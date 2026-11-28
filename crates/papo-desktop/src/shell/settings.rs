@@ -259,6 +259,12 @@ impl Shell {
             self.settings_players_on(on, tx);
             return;
         }
+        if let Change::Switch(row, on) = change
+            && let Some(switch) = Self::notification_switch(row, on)
+        {
+            self.save_notification_switch(row, switch);
+            return;
+        }
         let Some(panel) = self.settings.as_mut() else {
             return;
         };
@@ -327,6 +333,7 @@ impl Shell {
             Target::ProfilePicture(picture) => self.save_profile_picture(picture),
             Target::RemoveBanner => self.remove_banner(),
             Target::PickPicture(use_) => self.pick_profile_picture(use_, tx),
+            Target::Notification(switch) => self.save_notification_switch(row, switch),
         }
     }
 

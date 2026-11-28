@@ -77,6 +77,9 @@ pub(crate) enum PageId {
     Conversations,
     /// Conversations › Message highlights.
     Highlights,
+    /// The account's notification switches; channel modes are on the
+    /// server card.
+    Notifications,
     General,
     /// General › Trusted domains.
     Trusted,
@@ -88,11 +91,12 @@ pub(crate) enum PageId {
 impl PageId {
     /// Every page, nav pages first and in the nav's order: what the search
     /// looks through.
-    pub(crate) const ALL: [PageId; 13] = [
+    pub(crate) const ALL: [PageId; 14] = [
         PageId::Profile,
         PageId::Privacy,
         PageId::Appearance,
         PageId::Conversations,
+        PageId::Notifications,
         PageId::General,
         PageId::Diagnostics,
         PageId::Blocked,
@@ -108,9 +112,10 @@ impl PageId {
     pub(crate) const ACCOUNT: [PageId; 2] = [PageId::Profile, PageId::Privacy];
 
     /// The App pages in the nav, in order.
-    pub(crate) const NAV: [PageId; 4] = [
+    pub(crate) const NAV: [PageId; 5] = [
         PageId::Appearance,
         PageId::Conversations,
+        PageId::Notifications,
         PageId::General,
         PageId::Diagnostics,
     ];
@@ -122,6 +127,7 @@ impl PageId {
             | PageId::Privacy
             | PageId::Appearance
             | PageId::Conversations
+            | PageId::Notifications
             | PageId::General
             | PageId::Diagnostics => None,
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
@@ -225,6 +231,18 @@ pub(crate) enum RowId {
     PlayersSite(papo_sdk_ui::PlayerProvider),
     /// The notes under the sites.
     PlayersNote,
+    /// Notifications › Message notifications (`notifications.enabled`).
+    MessageNotifications,
+    /// Notifications › Notify mentions.
+    NotifyMentions,
+    /// Notifications › Show the message in the notification.
+    ShowMessage,
+    /// Notifications › Sound.
+    NotificationSound,
+    /// The line under the four that says they follow the account.
+    FollowsAccount,
+    /// Notifications › Channel notifications: the server card.
+    ChannelNotifications,
     Connected,
     Reconnect,
     Cache,
@@ -322,6 +340,8 @@ pub(crate) enum Target {
     RemoveBanner,
     /// A pick that couldn't be used: Try again opens the chooser again.
     PickPicture(crate::image_editor::state::Use),
+    /// One of the account's notification switches, set to a value.
+    Notification(papo_sdk::operations::settings::NotificationSwitch),
 }
 
 /// A profile photo or banner as the editor saved it: the staged picture

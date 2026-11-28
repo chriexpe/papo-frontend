@@ -59,6 +59,11 @@ line_icon!(
     "palette"
 );
 line_icon!(
+    /// The Notifications page in the settings nav.
+    BELL,
+    "bell"
+);
+line_icon!(
     /// The Privacy and security page in the settings nav.
     SHIELD,
     "shield"

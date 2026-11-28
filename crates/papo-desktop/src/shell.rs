@@ -109,8 +109,16 @@ pub(crate) struct Shell {
     day_ends_s: Option<f64>,
     /// Links waiting to open, trusted domains, the message under the pointer.
     content: content::Content,
-    /// Whether the window is on screen: read reports wait while it is not.
-    window_shown: bool,
+    /// Whether the window is on screen (read reports wait while it is not)
+    /// and has the keyboard (its shown channel is seen, §8).
+    window: WindowState,
+    /// The channel seen now (`sync_seen_channel`), which the notifier tells
+    /// each account's session.
+    seen: tokio::sync::watch::Sender<Option<crate::timeline::TimelineKey>>,
+    /// The notifications shown this run, for a click to open.
+    notified: Arc<crate::notifier::Shown>,
+    /// A clicked notification waiting for its account to be shown.
+    waiting_notified: Option<crate::notifier::Notified>,
     /// The last ⌛ press's number; each takes the next.
     seeks: u64,
     /// Each signed-in account's queue, quick reactions and people's
@@ -296,7 +304,13 @@ impl Default for Shell {
             today: LocalTime::system().today(),
             day_ends_s: None,
             content: content::Content::default(),
-            window_shown: true,
+            window: WindowState {
+                shown: true,
+                focused: false,
+            },
+            seen: tokio::sync::watch::channel(None).0,
+            notified: Arc::default(),
+            waiting_notified: None,
             seeks: 0,
             activity: HashMap::new(),
             card: server_card::CardState::default(),
@@ -354,6 +368,15 @@ impl Default for Shell {
     }
 }
 
+/// The window's place on the desktop, as the shell hears of it.
+#[derive(Clone, Copy)]
+struct WindowState {
+    /// On screen.
+    shown: bool,
+    /// It has the keyboard.
+    focused: bool,
+}
+
 impl BridgeHost for Shell {
     fn sdk_opened(&mut self, sdk: Sdk<Self>) {
         sdk.watch(|client, updates| account_watch::run(client, updates, Shell::accounts_changed));
@@ -362,6 +385,10 @@ impl BridgeHost for Shell {
         sdk.watch(|client, updates| direct_list::run(client, updates, Shell::direct_posted));
         sdk.run(reconnect_hints::run);
         sdk.watch(crate::system_font::run);
+        let shown = Arc::clone(&self.notified);
+        sdk.watch(move |client, _updates| crate::notifier::run(client, shown));
+        let seen = self.seen.subscribe();
+        sdk.watch(move |client, _updates| crate::notifier::tell_seen(client, seen));
         self.sdk = Some(sdk);
     }
 
@@ -470,6 +497,7 @@ mod message_menu;
 mod message_open;
 mod navigate;
 mod new_message;
+mod notified;
 mod outgoing;
 mod own_pictures;
 mod picker;
@@ -508,6 +536,7 @@ mod settings_conversations;
 mod settings_diagnostics;
 mod settings_file;
 mod settings_general;
+mod settings_notifications;
 mod settings_password;
 mod settings_players;
 mod sign_in_flow;

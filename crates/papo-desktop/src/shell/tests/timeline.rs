@@ -118,7 +118,7 @@ fn no_read_report_goes_while_the_window_is_hidden_or_a_popup_covers_the_rows() {
         "the window is off screen"
     );
     rt.update(|shell, _tx| {
-        shell.window_shown = true;
+        shell.window.shown = true;
         shell.content.link = Some(Prompt {
             url: "https://example.invalid/".to_owned(),
             host: "example.invalid".to_owned(),

@@ -48,6 +48,7 @@ mod menu;
 mod message_media;
 mod navigation;
 mod notice;
+mod notifier;
 mod own_profile;
 mod person_avatar;
 mod picker;
@@ -69,6 +70,7 @@ mod saving;
 mod sdk_bridge;
 mod server_card;
 mod server_list;
+mod session_tasks;
 mod settings;
 mod shell;
 mod shortcuts_sheet;
@@ -125,11 +127,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .on_close_request(Shell::close_requested)
         // Read reports wait while the window is off screen.
         .on_visibility(Shell::window_visibility)
+        // The channel shown while the window has the keyboard notifies not.
+        .on_focus(Shell::window_focus)
         // Liquid glass on the floating surfaces: Rune's frame, with a lens
         // at each glass surface (`glass`).
         .compositor(glass::GlassCompositor::default());
     let post = Arc::new(app.handle());
     lifecycle.attach(Arc::new(app.handle()));
+    listen_to_notifications(app.handle());
     let bridge = Rc::new(RefCell::new(BridgeSlot::NotStarted));
     let starter = Rc::clone(&bridge);
     let secrets = Arc::clone(&keyring);
@@ -154,6 +159,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     lifecycle.stop();
     result?;
     Ok(())
+}
+
+/// Names the app to the notification server (its desktop entry gives the
+/// icon), and opens what a click on one of its notifications points at:
+/// the window comes forward with the server's activation token, as a later
+/// launch's does (`lifecycle`), and the shell opens the message.
+fn listen_to_notifications(app: rune::AppHandle<Shell>) {
+    let identity = rune_notify::Identity::new(window::APP_ID, strings::window_title());
+    if let Err(error) = rune_notify::register(&identity) {
+        log::warn!("notifications carry no app name: {error}");
+    }
+    rune_notify::on_click(move |click| {
+        lifecycle::AppControl::activate(&app, click.activation_token().map(str::to_owned));
+        let id = click.id.clone();
+        app.post(Box::new(move |shell: &mut Shell, _tx| {
+            shell.notification_clicked(&id)
+        }));
+    });
 }
 
 /// Whether the SDK bridge has started, once the first frame is ready.

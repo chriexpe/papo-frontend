@@ -125,6 +125,7 @@ impl Shell {
     /// Shows Direct in the server's place.
     pub(crate) fn select_direct(&mut self, tx: &mut Tx) {
         self.worked_outside();
+        self.waiting_notified = None;
         self.awaited_dm = None;
         self.nav.select_direct();
         // The list builds only the rows on screen: the picked one, the

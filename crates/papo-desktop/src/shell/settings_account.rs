@@ -39,6 +39,10 @@ impl Shell {
             blocked: server.blocked.clone(),
             password_changed: panel.is_some_and(|panel| panel.password_changed),
             asking: panel.and_then(|panel| panel.asking),
+            notifications: self
+                .activity
+                .get(&account.id)
+                .and_then(|activity| activity.notifications),
         })
     }
 

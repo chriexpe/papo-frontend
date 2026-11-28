@@ -42,12 +42,13 @@ impl Shell {
     /// back (`App::on_visibility`).
     /// Drafts not saved yet are saved as it goes.
     pub(crate) fn window_visibility(&mut self, shown: bool, tx: &mut Tx) {
-        self.window_shown = shown;
+        self.window.shown = shown;
         if !shown {
             self.flush_composer();
         }
         self.video_window_shown(shown, tx);
         self.report_reading();
+        self.sync_seen_channel();
     }
 
     /// The header or the foot floating over the conversation is now
@@ -73,7 +74,7 @@ impl Shell {
     /// now: never while the window is off screen or a popup covers the
     /// rows. Marks it on its way.
     pub(super) fn report_due_now(&mut self) -> Option<(TimelineKey, u64, Report)> {
-        if !self.window_shown || self.popup_shown() {
+        if !self.window.shown || self.popup_shown() {
             return None;
         }
         let open = self.tabs.shown_mut()?;

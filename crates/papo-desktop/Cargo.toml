@@ -32,6 +32,9 @@ rune = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22
     "svg",
 ] }
 rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
+# System notifications (`docs/design.md` §8): the Notification portal in
+# Flatpak, org.freedesktop.Notifications outside it (R-010).
+rune-notify = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
 papo-sdk = { path = "../sdk/core" }
 # The rail's per-server badge aggregates (ServerListService::subscribe_badges).
 papo-sdk-ui = { path = "../sdk/ui" }
