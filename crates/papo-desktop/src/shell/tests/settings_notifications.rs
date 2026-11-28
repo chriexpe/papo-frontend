@@ -52,10 +52,19 @@ fn before_the_server_confirms_them_the_switches_say_not_connected() {
     let tree = tree(&rt);
     assert!(tree.contains("Message notifications"), "{tree}");
     assert!(tree.contains("Not connected"), "{tree}");
-    assert!(
-        !tree.contains("\"switch\""),
-        "no switch shows a value the server did not confirm: {tree}"
-    );
+    let json = rt.accessibility_json();
+    for row in [
+        RowId::MessageNotifications,
+        RowId::NotifyMentions,
+        RowId::ShowMessage,
+        RowId::NotificationSound,
+    ] {
+        assert_eq!(
+            checked(&json, &row.key()),
+            None,
+            "{row:?} is no switch until the server confirms its value"
+        );
+    }
     assert!(
         tree.contains("These follow your account on Lumen."),
         "{tree}"
@@ -83,9 +92,12 @@ fn the_switches_show_what_the_server_confirmed() {
 }
 
 /// Whether the switch keyed `key` reads as checked in the accessibility
-/// tree; none when no such node.
+/// tree; none when no such node, or it is no switch.
 fn checked(node: &serde_json::Value, key: &str) -> Option<bool> {
     if node["key"] == key {
+        if node["role"] != "switch" {
+            return None;
+        }
         let states = node["states"].as_array();
         return Some(states.is_some_and(|states| states.iter().any(|state| state == "checked")));
     }

@@ -2,7 +2,7 @@
 //! Notify mentions, Show the message in the notification and Sound, which
 //! follow the account (`notifications.*`, as the server confirmed them),
 //! then Channel notifications, which opens the server card where each
-//! channel's mode is. The tray counter is the tray's (it comes with it).
+//! channel's mode is; and Tray counter, this device's.
 //!
 //! Owns this page's rows; saving a switch is the shell's
 //! (`shell/settings_notifications`).
@@ -17,6 +17,9 @@ use crate::strings;
 /// The nav row's line: whether notifications are on, once the account said.
 pub(crate) fn notifications_summary(cx: &Context<'_>) -> String {
     match cx.account.and_then(|account| account.notifications) {
+        Some(switches) if switches.enabled && cx.general.tray_counter && cx.tray_shown => {
+            strings::settings_notifications_summary_tray().to_owned()
+        }
         Some(switches) if switches.enabled => strings::settings_notifications_on().to_owned(),
         Some(_) => strings::settings_notifications_off().to_owned(),
         None => strings::settings_offline().to_owned(),
@@ -31,6 +34,15 @@ pub(super) fn notifications(cx: &Context<'_>) -> Vec<Group> {
             rows: switches(account),
         });
     }
+    groups.push(Group {
+        title: None,
+        rows: vec![Row {
+            id: RowId::TrayCounter,
+            title: strings::settings_tray_counter().to_owned(),
+            sub: Some(strings::settings_tray_counter_sub().to_owned()),
+            kind: Kind::Switch(cx.general.tray_counter),
+        }],
+    });
     groups.push(Group {
         title: None,
         rows: vec![Row {

@@ -183,6 +183,8 @@ impl AppControl for FakeApp {
     }
 
     fn quit(&self) {}
+
+    fn tray_host(&self, _present: bool) {}
 }
 
 #[tokio::test]
@@ -203,7 +205,7 @@ async fn a_launch_before_the_app_is_attached_raises_it_once_attached_and_stop_le
     let app = FakeApp::default();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let quitting = AtomicBool::new(false);
-    let serving = serve_app(&app, Some(running), None, &quitting, stopped);
+    let serving = serve_app(&app, Some(running), None, None, &quitting, stopped);
     let asked = async {
         while app.asked.lock().unwrap().is_empty() {
             tokio::task::yield_now().await;

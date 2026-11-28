@@ -139,7 +139,7 @@ impl Shell {
     /// None while the window is hidden, another app is in front, or a popup
     /// or the settings cover the conversation.
     fn seen_channel(&self) -> Option<TimelineKey> {
-        if !self.window.shown || !self.window.focused || self.popup_shown() {
+        if !self.window.shown() || !self.window.focused || self.popup_shown() {
             return None;
         }
         self.tabs.shown().map(|open| open.key)
@@ -158,6 +158,7 @@ impl Shell {
 
     /// The window got or lost the keyboard.
     pub(crate) fn window_focus(&mut self, focused: bool, _tx: &mut Tx) {
+        log::debug!("the window has the keyboard: {focused}");
         self.window.focused = focused;
         self.sync_seen_channel();
     }

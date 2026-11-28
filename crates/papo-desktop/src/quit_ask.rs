@@ -23,8 +23,8 @@ pub(crate) const QUIT_ASK_KEY: &str = "quit-uploading";
 pub(crate) enum Leaving {
     /// Quit (Ctrl+Q).
     Quit,
-    /// Close the window (Ctrl+W, its close button): without a tray this
-    /// ends the app too.
+    /// Close the window (Ctrl+W, its close button): to the tray while one
+    /// shows the icon and Close to tray is on, else it ends the app too.
     Close,
 }
 
@@ -65,20 +65,30 @@ impl Shell {
     /// Ctrl+Q or Ctrl+W: leaves at once, or asks first while an upload
     /// runs.
     pub(crate) fn leave_or_ask(&mut self, leaving: Leaving, tx: &mut Tx) {
+        if leaving == Leaving::Close && self.hides_to_tray() {
+            self.hide_to_tray(tx);
+            return;
+        }
         if self.uploading_anywhere() {
             self.leaving = Some(leaving);
             return;
         }
-        leave(leaving, tx);
+        self.leave(leaving, tx);
     }
 
     /// Allows the window to close unless an upload needs confirmation.
-    pub(crate) fn close_requested(&mut self, _tx: &mut Tx) -> CloseResponse {
-        if !self.uploading_anywhere() {
+    pub(crate) fn close_requested(&mut self, tx: &mut Tx) -> CloseResponse {
+        // Hidden to the tray, the uploads go on: nothing to ask.
+        if self.hides_to_tray() {
             return CloseResponse::Close;
         }
-        self.leaving = Some(Leaving::Close);
-        CloseResponse::Defer
+        if self.uploading_anywhere() {
+            self.leaving = Some(Leaving::Close);
+            return CloseResponse::Defer;
+        }
+        // The app keeps running without its window only for the tray.
+        tx.quit();
+        CloseResponse::Close
     }
 
     /// Cancel, Escape or Return: the app stays, the uploads go on.
@@ -99,16 +109,18 @@ impl Shell {
     /// Quit (or close) after all.
     pub(crate) fn leave_anyway(&mut self, tx: &mut Tx) {
         if let Some(leaving) = self.leaving.take() {
-            leave(leaving, tx);
+            self.leave(leaving, tx);
         }
     }
-}
 
-/// Does what was asked for. A close that follows the question doesn't ask
-/// again (`Tx::close_window` isn't a close request).
-fn leave(leaving: Leaving, tx: &mut Tx) {
-    match leaving {
-        Leaving::Quit => tx.quit(),
-        Leaving::Close => tx.close_window(),
+    /// Does what was asked for: a close hides to the tray when one shows
+    /// the icon, else it quits, as Quit does. A close that follows the
+    /// question doesn't ask again (`Tx::close_window` isn't a close
+    /// request).
+    fn leave(&mut self, leaving: Leaving, tx: &mut Tx) {
+        match leaving {
+            Leaving::Close if self.hides_to_tray() => self.hide_to_tray(tx),
+            Leaving::Quit | Leaving::Close => tx.quit(),
+        }
     }
 }

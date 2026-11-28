@@ -1,0 +1,193 @@
+//! The system tray from the shell's side (`docs/design.md` §8, D9
+//! additions; §6): whether closing hides the window to the tray, what a
+//! click or a menu pick on the tray's icon does, and showing the window
+//! again when the tray goes away while it is hidden, so Papo is never a
+//! process nobody can reach.
+//!
+//! The window hides to the tray only while a tray host shows the icon and
+//! Close to tray is on. Quit always quits, through the exit fence (asking
+//! first while an upload runs, in a window it shows for that).
+
+use rune::{AppHandle, Tray, TrayEvent, Tx};
+
+use super::{Presence, Shell};
+use crate::badges::Badge;
+use crate::quit_ask::Leaving;
+use crate::system_tray::{Asked, asked, icon, menu, tooltip};
+use crate::tray_icon::Mark;
+
+/// The tray as the shell holds it.
+#[derive(Default)]
+pub(crate) struct TrayState {
+    /// The icon; none where the platform has none, or before it is made.
+    tray: Option<Tray>,
+    /// An icon exists to hide to (the tray above, or a test's).
+    icon: bool,
+    /// A tray host shows the icon now (`lifecycle::tray_host`).
+    host: bool,
+    /// Whether the menu offers Hide Papo (the window shows) as it was set.
+    menu_shown: Option<bool>,
+    /// The badge the icon carries now.
+    mark: Option<Mark>,
+}
+
+impl Shell {
+    /// Takes the tray's icon, once made (`lib::run`).
+    pub(crate) fn adopt_tray(&mut self, tray: Option<Tray>) {
+        self.tray.icon = tray.is_some();
+        self.tray.tray = tray;
+        self.tray.menu_shown = None;
+        self.tray.mark = None;
+        self.sync_tray_menu();
+        self.sync_tray_badge();
+    }
+
+    /// Keeps the icon's badge and tooltip in step with what every account
+    /// has unread (mentions and direct messages counted, else a dot), while
+    /// Tray counter is on. The icon is set only when its badge changes.
+    pub(crate) fn sync_tray_badge(&mut self) {
+        let Some(tray) = &self.tray.tray else {
+            return;
+        };
+        let mark = if self.general.settings().tray_counter {
+            Mark::of(Badge::sum(
+                self.nav.servers().account_badges.values().copied(),
+            ))
+        } else {
+            Mark::Nothing
+        };
+        if self.tray.mark.as_ref() == Some(&mark) {
+            return;
+        }
+        if let Some(icon) = icon(&mark)
+            && let Err(error) = tray.set_icon(icon)
+        {
+            log::warn!("the tray icon was not changed: {error}");
+        }
+        tray.set_tooltip(tooltip(&mark));
+        self.tray.mark = Some(mark);
+    }
+
+    /// Whether closing the window hides it to the tray now.
+    pub(crate) fn hides_to_tray(&self) -> bool {
+        self.tray_shown() && self.general.settings().close_to_tray
+    }
+
+    /// Whether a tray host shows the icon now.
+    pub(crate) fn tray_shown(&self) -> bool {
+        self.tray.host && self.tray.icon
+    }
+
+    /// The language changed: the tooltip and the menu are written again.
+    pub(crate) fn tray_language_changed(&mut self) {
+        self.tray.mark = None;
+        self.tray.menu_shown = None;
+        self.sync_tray_menu();
+        self.sync_tray_badge();
+    }
+
+    /// A tray that shows an icon, without making one: what headless tests
+    /// hide to.
+    #[cfg(test)]
+    pub(crate) fn fake_tray(&mut self, host: bool) {
+        self.tray.icon = true;
+        self.tray.host = host;
+    }
+
+    /// The tray host came or went. One that goes while the window is hidden
+    /// brings the window back. Returns whether the view changed (Close to
+    /// tray's row says why it can't be on).
+    pub(crate) fn tray_host_changed(&mut self, present: bool, app: &AppHandle<Shell>) -> bool {
+        log::debug!("a tray host shows the icon: {present}");
+        self.tray.host = present;
+        if !present && self.window.presence == Presence::Closed {
+            app.open();
+        }
+        true
+    }
+
+    /// A click on the tray's icon or a pick in its menu.
+    pub(crate) fn tray_event(
+        &mut self,
+        event: &TrayEvent,
+        app: &AppHandle<Shell>,
+        tx: &mut Tx,
+    ) -> bool {
+        match asked(event) {
+            Asked::Toggle(token) => {
+                if self.window.shown() && self.window.focused {
+                    self.hide_to_tray(tx);
+                } else {
+                    show(app, token);
+                }
+            }
+            Asked::Open => show(app, None),
+            Asked::Hide => self.hide_to_tray(tx),
+            Asked::Quit => {
+                self.leave_or_ask(Leaving::Quit, tx);
+                // The question needs a window in front to be asked in.
+                if self.leaving.is_some() && !(self.window.shown() && self.window.focused) {
+                    show(app, None);
+                }
+            }
+            Asked::Nothing => return false,
+        }
+        true
+    }
+
+    /// Hides the window to the tray, while one shows the icon; the app and
+    /// its accounts go on.
+    pub(crate) fn hide_to_tray(&mut self, tx: &mut Tx) {
+        if self.tray_shown() {
+            tx.close_window();
+        }
+    }
+
+    /// The window closed while the app runs on: it is off screen, and the
+    /// shown timeline keeps its place, since the window that comes back
+    /// draws a new viewport (Wayland makes a new one).
+    pub(crate) fn window_left(&mut self) {
+        self.window.presence = Presence::Closed;
+        if let Some(open) = self.tabs.shown_mut() {
+            open.hide();
+        }
+        self.sync_tray_menu();
+    }
+
+    /// The window is back after closing (`on_ready` of the window Wayland
+    /// made anew, or shown again elsewhere): the shown timeline returns to
+    /// its place.
+    pub(crate) fn window_back(&mut self) -> bool {
+        if self.window.presence != Presence::Closed {
+            return false;
+        }
+        self.window.presence = Presence::Shown;
+        if let Some(open) = self.tabs.shown_mut() {
+            open.shown_again();
+        }
+        self.sync_tray_menu();
+        true
+    }
+
+    /// Keeps the tray menu's first item (Open Papo, Hide Papo) in step with
+    /// the window.
+    pub(crate) fn sync_tray_menu(&mut self) {
+        let shown = self.window.shown();
+        if self.tray.menu_shown == Some(shown) {
+            return;
+        }
+        if let Some(tray) = &self.tray.tray {
+            tray.set_menu(menu(shown));
+            self.tray.menu_shown = Some(shown);
+        }
+    }
+}
+
+/// Shows and focuses the window, with the tray host's activation token when
+/// it gave one.
+fn show(app: &AppHandle<Shell>, token: Option<String>) {
+    match token {
+        Some(token) => app.activate(token),
+        None => app.open(),
+    }
+}

@@ -4246,6 +4246,7 @@ dependencies = [
  "rune-i18n",
  "rune-notify",
  "serde_json",
+ "skrifa",
  "tempfile",
  "tokio",
  "unicode-segmentation",

@@ -77,8 +77,10 @@ mod shortcuts_sheet;
 mod sign_in;
 mod strings;
 mod system_font;
+mod system_tray;
 mod tabs;
 mod timeline;
+mod tray_icon;
 mod trusted_domains;
 mod typing_line;
 mod unsent_media;
@@ -122,6 +124,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     rune::orderly_exit();
     let keyring = Arc::new(Keyring::start(SecretService::default)?);
     let app = rune::App::new(window::spec())
+        // Closing hides the window to the tray while one shows Papo's icon;
+        // otherwise the close request quits (`quit_ask`).
+        .keep_running()
         .on_close(Shell::window_closing)
         // Closing while an upload runs asks first (`quit_ask`).
         .on_close_request(Shell::close_requested)
@@ -135,6 +140,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let post = Arc::new(app.handle());
     lifecycle.attach(Arc::new(app.handle()));
     listen_to_notifications(app.handle());
+    start_tray(app.handle());
     let bridge = Rc::new(RefCell::new(BridgeSlot::NotStarted));
     let starter = Rc::clone(&bridge);
     let secrets = Arc::clone(&keyring);
@@ -146,6 +152,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if matches!(*slot, BridgeSlot::NotStarted) {
             *slot = start_bridge(Arc::clone(&secrets), &post);
         }
+        // A window made anew after closing to the tray: the timeline returns
+        // to its place.
+        post.update_if(|shell: &mut Shell, _tx| shell.window_back());
     });
     let result = app.try_run();
     // The exit fence: the window is gone; shut the SDK down before the
@@ -177,6 +186,20 @@ fn listen_to_notifications(app: rune::AppHandle<Shell>) {
             shell.notification_clicked(&id)
         }));
     });
+}
+
+/// Makes the tray's icon off the main thread (it can wait seconds for the
+/// session bus) and hands it to the shell.
+fn start_tray(app: rune::AppHandle<Shell>) {
+    let spawned = std::thread::Builder::new()
+        .name("papo-tray-start".to_owned())
+        .spawn(move || {
+            let tray = system_tray::start(&app);
+            app.update(move |shell, _tx| shell.adopt_tray(tray));
+        });
+    if let Err(error) = spawned {
+        log::warn!("no tray icon: its thread did not start: {error}");
+    }
 }
 
 /// Whether the SDK bridge has started, once the first frame is ready.

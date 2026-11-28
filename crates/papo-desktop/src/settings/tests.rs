@@ -35,6 +35,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
         system_font_known: false,
         reduced_motion: false,
         pictures: None,
+        tray_shown: true,
     }
 }
 

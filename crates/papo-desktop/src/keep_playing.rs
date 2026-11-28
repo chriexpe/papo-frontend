@@ -1,7 +1,9 @@
 //! Keep playing when hidden (Settings › Conversations › Media; Christian, 2026-11-25): which
-//! sound a person started goes on while the window is off screen (minimised, hidden, covered
-//! whole). Muted autoplays always stop then. Owns the value and its saved form; the stores apply
-//! it (`video_store`, `audio_store`).
+//! sound a person started goes on while the window is off screen (minimised, hidden to the
+//! tray, covered whole). Muted autoplays always stop then. Provider players count by their kind
+//! (Christian, 2026-11-28): a track as audio, a video as video; one not kept stops at once.
+//! Owns the value and its saved form; the stores apply it (`video_store`, `audio_store`, the
+//! players' poll).
 
 /// Which sound keeps playing while the window is off screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

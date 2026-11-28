@@ -1,8 +1,10 @@
 //! The General settings (`docs/design.md` §8, General): the interface's
 //! language (the system's, or one of the app's own), whether a link to a
 //! host that is not trusted asks first, and whether new attachments start
-//! anonymized (shown under Privacy and security, §14.10), and where Save
-//! puts media (§14.6). All are this device's. The trusted domains are
+//! anonymized (shown under Privacy and security, §14.10), where Save puts
+//! media (§14.6), whether closing hides to the tray (General › System) and
+//! whether the tray counts (Notifications › Tray counter). All are this
+//! device's. The trusted domains are
 //! `links`' own list.
 //!
 //! Owns the values, their defaults and their keys in this device's
@@ -28,6 +30,10 @@ const CONFIRM_LINKS_KEY: &str = "confirm_links";
 const ANONYMIZE_NEW_KEY: &str = "anonymize_new_attachments";
 /// "Save media to": an absolute folder, or absent for the system's Downloads.
 const SAVE_MEDIA_TO_KEY: &str = "save_media_to";
+/// General › System › "Close to tray".
+const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
+/// Notifications › "Tray counter".
+const TRAY_COUNTER_KEY: &str = "tray_counter";
 
 /// Which language the interface speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +46,10 @@ pub(crate) enum Language {
 
 /// Everything the General page holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent device switches, each its own row"
+)]
 pub(crate) struct GeneralSettings {
     pub(crate) language: Language,
     /// A link to a host that is neither the server's nor trusted asks
@@ -50,6 +60,11 @@ pub(crate) struct GeneralSettings {
     pub(crate) anonymize_new: bool,
     /// The folder Save puts media in; none for the system's Downloads.
     pub(crate) save_media_to: Option<PathBuf>,
+    /// Closing the window hides it to the tray, while a tray shows the
+    /// app's icon; off, or without a tray, closing quits.
+    pub(crate) close_to_tray: bool,
+    /// The tray's icon carries the unread count (Notifications' row).
+    pub(crate) tray_counter: bool,
 }
 
 impl GeneralSettings {
@@ -70,6 +85,8 @@ impl Default for GeneralSettings {
             confirm_links: true,
             anonymize_new: false,
             save_media_to: None,
+            close_to_tray: true,
+            tray_counter: true,
         }
     }
 }
@@ -110,6 +127,10 @@ impl GeneralStore {
                 .get::<String>(SAVE_MEDIA_TO_KEY)
                 .map(PathBuf::from)
                 .filter(|folder| folder.is_absolute()),
+            close_to_tray: prefs
+                .get(CLOSE_TO_TRAY_KEY)
+                .unwrap_or(defaults.close_to_tray),
+            tray_counter: prefs.get(TRAY_COUNTER_KEY).unwrap_or(defaults.tray_counter),
         };
         GeneralStore {
             stored: Stored::new(settings),
@@ -176,6 +197,8 @@ fn entries(settings: &GeneralSettings) -> Vec<(&'static str, Value)> {
                     .map(|folder| folder.to_string_lossy())
             ),
         ),
+        (CLOSE_TO_TRAY_KEY, json!(settings.close_to_tray)),
+        (TRAY_COUNTER_KEY, json!(settings.tray_counter)),
     ]
 }
 

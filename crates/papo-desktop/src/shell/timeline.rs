@@ -164,7 +164,7 @@ impl Shell {
         tx: &mut Tx,
     ) -> bool {
         let shown = self.tabs.is_shown(key);
-        let watched = self.window.shown && !self.popup_shown();
+        let watched = self.window.shown() && !self.popup_shown();
         let Some(open) = self.tabs.get_mut(key, ticket) else {
             log::debug!("dropped a post from a closed timeline");
             return false;
@@ -392,6 +392,7 @@ impl Shell {
         self.save_shown_position();
         self.flush_composer();
         self.flush_settings();
+        self.window_left();
     }
 
     /// The reader's place moved: it is saved once it has rested for

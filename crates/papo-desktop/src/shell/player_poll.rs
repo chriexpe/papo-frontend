@@ -25,7 +25,7 @@ impl Shell {
             .tabs
             .shown()
             .and_then(|open| open.tracker.shown_span_pt())
-            .filter(|_| self.window.shown);
+            .filter(|_| self.window.shown());
         // A track keeps playing while its conversation shows, scrolled away included, and stops
         // the moment another shows (§15.4).
         let tracks: Vec<PlayerKey> = self
@@ -64,6 +64,18 @@ impl Shell {
         };
         // A shown conversation's track counts as fully in view.
         shares.extend(tracks_shown.into_iter().map(|key| (key, 1.0)));
+        // Off screen, a player still live was kept by Keep playing when
+        // hidden (`stop_hidden_players`): it is not released for want of
+        // being seen.
+        if !self.window.shown() {
+            shares.extend(
+                self.players
+                    .store
+                    .live_pages()
+                    .into_iter()
+                    .map(|(key, _)| (key, 1.0)),
+            );
+        }
         self.players.store.shown(&shares, clock_s);
         // A window resized under the viewer, or moved to a screen of another scale.
         for (key, _) in self.players.store.live_pages() {
@@ -79,6 +91,34 @@ impl Shell {
             tx.wake_after(Duration::from_secs_f64((next_s - clock_s).max(0.0)));
         }
         released | self.poll_rings(clock_s, tx)
+    }
+
+    /// The window went off screen: each provider player stops at once unless
+    /// Keep playing when hidden keeps its kind (a track as audio, anything
+    /// else as video). Hiding is deliberate, so the out-of-view grace, which
+    /// is for scrolling past, does not apply.
+    pub(super) fn stop_hidden_players(&mut self) {
+        let keep = self.conversations.settings().keep_playing;
+        let stopped: Vec<PlayerKey> = self
+            .players
+            .store
+            .live_pages()
+            .into_iter()
+            .map(|(key, _)| key)
+            .filter(|key| !self.kept_while_hidden(*key, keep))
+            .collect();
+        for key in stopped {
+            let commands = self.players.store.stop(key);
+            self.run_player_commands(commands);
+        }
+    }
+
+    /// Whether player `key` keeps playing while the window is off screen.
+    fn kept_while_hidden(&self, key: PlayerKey, keep: crate::keep_playing::KeepPlaying) -> bool {
+        match self.players.store.kind(key) {
+            Some(PlayerKind::Audio) => keep.audio(),
+            _ => keep.video(),
+        }
     }
 
     /// Loading players whose half-second has passed show their ring.

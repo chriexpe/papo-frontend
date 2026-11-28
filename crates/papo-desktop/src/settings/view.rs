@@ -32,6 +32,10 @@ use crate::shell::Shell;
 use crate::strings;
 
 /// What the panel is drawn from.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the system the panel reads"
+)]
 pub(crate) struct PanelView<'a> {
     pub(crate) panel: &'a SettingsPanel,
     /// The saved settings (the draft is the panel's own).
@@ -53,6 +57,8 @@ pub(crate) struct PanelView<'a> {
     pub(crate) grain: Option<&'a rune::Pixels>,
     /// The panel's account's own photo and banner, once fetched.
     pub(crate) pictures: Option<&'a crate::shell::Pictures>,
+    /// A system tray shows the app's icon now.
+    pub(crate) tray_shown: bool,
 }
 
 /// The panel over the app, with `preview` over the Profile page's rows
@@ -73,6 +79,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         system_font_known: panel.system_font_known,
         reduced_motion: panel.reduced_motion,
         pictures: panel.pictures,
+        tray_shown: panel.tray_shown,
     };
     // One margin from the window on three sides, the pill's own inset; the
     // bottom edge one gap above the account pill.

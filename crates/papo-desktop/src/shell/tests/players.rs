@@ -407,3 +407,36 @@ fn a_press_anywhere_on_the_poster_plays() {
     assert_eq!(rt.state.players.store.phase(key), Some(Phase::Asking));
     assert!(rt.state.viewer.is_none(), "not the picture viewer");
 }
+
+#[test]
+fn a_video_player_stops_the_moment_the_window_hides_by_default() {
+    let mut rt = with_youtube();
+    let key = player_key(&rt);
+    play_once(&mut rt);
+    assert!(rt.state.players.store.page(key).is_some());
+    rt.update(|shell, tx| shell.window_visibility(false, tx));
+    assert_eq!(
+        rt.state.players.store.page(key),
+        None,
+        "Keep playing: Audio"
+    );
+}
+
+#[test]
+fn a_video_player_kept_by_keep_playing_is_not_released_while_hidden() {
+    let mut rt = with_youtube();
+    let key = player_key(&rt);
+    play_once(&mut rt);
+    rt.update(|shell, tx| {
+        let mut settings = *shell.conversations.settings();
+        settings.keep_playing = crate::keep_playing::KeepPlaying::Video;
+        shell.set_conversations(settings, None, tx);
+        shell.window_visibility(false, tx);
+        shell.poll_players(100.0, tx);
+        shell.poll_players(111.0, tx);
+    });
+    assert!(
+        rt.state.players.store.page(key).is_some(),
+        "kept past the out-of-view ten seconds"
+    );
+}

@@ -89,6 +89,9 @@ gstreamer-app = { version = "0.24", features = ["v1_20"] }
 gstreamer-video = { version = "0.24", features = ["v1_20"] }
 # Copy image puts a picture on the clipboard as PNG (`docs/design.md` §14.7): the locked
 # decoder Rune and the SDK already use, for the off-thread decode and encode.
+# The tray counter's digits, outlined from the bundled Inter (`tray_icon`); the
+# version Rune already locks.
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # The Appearance settings as one JSON object under one settings key, so a
 # change is one atomic write (`appearance/stored.rs`); the version Rune's
