@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use rune::Image;
+use rune::{Image, ImageId};
 
 mod budgets;
 mod view;
@@ -64,8 +64,9 @@ struct Progress {
 /// How much larger a box must grow before its picture is fetched and decoded again.
 const REDECODE_GROWTH: f32 = 1.25;
 
-/// Conservative upper estimate for one in-flight animation's decoded CPU footprint before Rune
-/// reports its exact `decoded_bytes()`, aligned with Rune's 4 MiB hybrid streaming threshold.
+/// The most one in-flight animation is reserved against the animating budget before Rune
+/// reports its `decoded_bytes()`: an admission estimate, reconciled when the animation lands,
+/// not a bound (a streamed animation also keeps its encoded file and decoder canvas).
 const PRE_DECODE_ANIM_CAP_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Received media's state.
@@ -422,10 +423,40 @@ impl MediaStore {
             .map_or(0, |progress| progress.animated_bytes)
     }
 
-    /// Live animating bytes plus bytes reserved for in-flight animation decodes.
+    /// The Rune image `key` animates with, when it has one. Keys showing the same content (the
+    /// same bytes at the same box) share one content-addressed image, so budgets count each
+    /// image once.
+    pub(super) fn animated_image_id(&self, key: MediaKey) -> Option<ImageId> {
+        self.view
+            .drawn
+            .get(&key)
+            .and_then(|drawn| drawn.animated.as_ref())
+            .map(Image::id)
+    }
+
+    /// `key`'s live animated bytes, or none when its image is already in `counted`.
+    pub(super) fn uncounted_animated_bytes(
+        &self,
+        key: MediaKey,
+        counted: &HashSet<ImageId>,
+    ) -> u64 {
+        if self
+            .animated_image_id(key)
+            .is_some_and(|id| counted.contains(&id))
+        {
+            return 0;
+        }
+        self.live_animated_bytes(key)
+    }
+
+    /// Live animating bytes, each image once, plus bytes reserved for in-flight animation
+    /// decodes.
     fn active_and_reserved_anim_bytes(&self) -> u64 {
+        let mut counted = HashSet::new();
         let active = self.view.animating.iter().fold(0u64, |acc, key| {
-            acc.saturating_add(self.live_animated_bytes(*key))
+            let bytes = self.uncounted_animated_bytes(*key, &counted);
+            counted.extend(self.animated_image_id(*key));
+            acc.saturating_add(bytes)
         });
         let in_flight = self
             .in_flight_anim_bytes
@@ -435,8 +466,8 @@ impl MediaStore {
         active.saturating_add(in_flight)
     }
 
-    /// Conservative pre-decode byte estimate for `key`'s animation based on its drawn box size,
-    /// capped by Rune's hybrid streaming threshold.
+    /// The admission estimate for `key`'s animation before it decodes, from its drawn box
+    /// size, at most [`PRE_DECODE_ANIM_CAP_BYTES`].
     fn estimated_anim_bytes(&self, key: MediaKey) -> u64 {
         let px = self
             .progress
@@ -451,7 +482,7 @@ impl MediaStore {
             reason = "box_px is positive and bounded by window size"
         )]
         let side = u64::from((px.ceil().min(4096.0)) as u32);
-        // Frame 0 + mip chain (~4/3) + one active streaming buffer (~2x single frame), capped at 4 MiB.
+        // Frame 0 with its mips (about 4/3 of a frame) and one more frame being shown.
         let one_frame_with_mips = side.saturating_mul(side).saturating_mul(16) / 3;
         one_frame_with_mips
             .saturating_mul(2)

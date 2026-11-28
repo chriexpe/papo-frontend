@@ -442,7 +442,7 @@ fn a_video_player_kept_by_keep_playing_is_not_released_while_hidden() {
 }
 
 #[test]
-fn wpe_starts_lazily_on_play_and_unavailable_clears_pending_ask() {
+fn wpe_starts_lazily_on_play_and_unavailable_restores_the_poster() {
     let mut rt = with_youtube();
     let key = player_key(&rt);
     // Viewing a YouTube poster alone must NOT start the WebView thread.
@@ -458,11 +458,30 @@ fn wpe_starts_lazily_on_play_and_unavailable_clears_pending_ask() {
         rt.state.players.views().is_some(),
         "pressing Play starts the WebView thread lazily"
     );
-    // If WPE reports Unavailable while the consent ask is up, the ask is dismissed cleanly.
+    // WPE turns out missing while the consent ask is up: the poster returns, and nothing
+    // opens until the person presses play again.
     rt.update(|shell, tx| {
         shell.web_event(WebEvent::Unavailable("missing WPE".into()), tx);
     });
     settle(&mut rt);
     assert_eq!(rt.state.players.store.phase(key), None);
     assert!(!rt.state.players.loadable());
+    assert!(
+        rt.state.content.link.is_none(),
+        "the browser isn't opened unasked"
+    );
+    let tree = rt.accessibility_json().to_string();
+    assert!(tree.contains("Open in browser"), "{tree}");
+    focus_message(&mut rt);
+    press(&mut rt, Key::Text(" ".to_owned()));
+    settle(&mut rt);
+    assert!(
+        rt.state
+            .content
+            .link
+            .as_ref()
+            .is_some_and(|prompt| prompt.url.contains("youtube.com")),
+        "the next press opens the page by the link rules"
+    );
+    assert_eq!(opened(), Vec::<String>::new(), "no player loads");
 }

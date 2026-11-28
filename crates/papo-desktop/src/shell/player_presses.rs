@@ -195,7 +195,7 @@ impl Shell {
     }
 
     /// Opens the card's page (never the player's address) in the browser, by §9's link rules.
-    pub(super) fn open_player_page(&mut self, at: MediaAt, tx: &mut Tx) {
+    fn open_player_page(&mut self, at: MediaAt, tx: &mut Tx) {
         let Some(page) = self
             .preview_at(at)
             .and_then(|preview| preview.page().cloned())

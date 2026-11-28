@@ -148,6 +148,38 @@ fn a_gif_animates_while_it_shows_and_stays_warm_after() {
 }
 
 #[test]
+fn two_gifs_showing_one_image_count_it_once() {
+    const MIB: u64 = 1024 * 1024;
+    // Room for both decodes' 4 MiB admission estimates and one 5 MiB image, not two.
+    let mut store = MediaStore::with_budgets(Budgets {
+        still_warm_bytes: u64::MAX,
+        animated_warm_bytes: 0,
+        animating_bytes: 9 * MIB + MIB / 2,
+    });
+    let gifs: Vec<Want> = (1..=2)
+        .map(|n| Want {
+            gif: true,
+            ..want(n, Some((1024, 1024)))
+        })
+        .collect();
+    for job in store.want(gifs) {
+        store.landed(job, Some(picture(&images(), 2, 1)), 0);
+    }
+    // The same bytes in two messages: Rune's content-addressed cache gives both one image.
+    let shared = picture(&images(), 2, 2);
+    let mut jobs = store.show_gifs(vec![key(1), key(2)]);
+    assert_eq!(fetches(&jobs).len(), 2, "both admitted");
+    while let Some(job) = jobs.pop() {
+        jobs.extend(store.landed(job, Some(shared.clone()), 5 * MIB));
+    }
+    assert!(store.view().animates(key(1)));
+    assert!(
+        store.view().animates(key(2)),
+        "the shared image is paid for once"
+    );
+}
+
+#[test]
 fn animations_past_the_budget_show_still() {
     let mut store = MediaStore::with_budgets(Budgets {
         still_warm_bytes: u64::MAX,
@@ -166,7 +198,9 @@ fn animations_past_the_budget_show_still() {
     }
     let jobs = store.show_gifs(vec![key(1), key(2)]);
     for job in jobs {
-        store.landed(job, Some(picture(&images(), 2, 2)), 1000);
+        // Distinct content: two images, each counted.
+        let shade = 2 + u8::try_from(job.key.id.as_u128()).unwrap();
+        store.landed(job, Some(picture(&images(), 2, shade)), 1000);
     }
     assert!(store.view().animates(key(1)));
     assert!(!store.view().animates(key(2)), "past the budget");

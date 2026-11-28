@@ -45,20 +45,23 @@ impl Default for Budgets {
 }
 
 impl MediaStore {
-    /// Which showing GIFs animate: those with an animation, in order, while they fit.
+    /// Which showing GIFs animate: those with an animation, in order, while they fit (an image
+    /// two of them share counted once).
     pub(super) fn settle_animating(&mut self) {
         let mut total: u64 = 0;
         let mut animating = HashSet::new();
+        let mut counted = HashSet::new();
         for key in &self.showing {
             let has_animation = self
                 .view
                 .drawn
                 .get(key)
                 .is_some_and(|drawn| drawn.animated.is_some());
-            let bytes = self.live_animated_bytes(*key);
+            let bytes = self.uncounted_animated_bytes(*key, &counted);
             if has_animation && total.saturating_add(bytes) <= self.budgets.animating_bytes {
                 total = total.saturating_add(bytes);
                 animating.insert(*key);
+                counted.extend(self.animated_image_id(*key));
             }
         }
         for key in &animating {
@@ -104,7 +107,14 @@ impl MediaStore {
                 release_still.push(key);
             }
         }
-        // Idle animations stay warm most recently drawn first.
+        // Idle animations stay warm most recently drawn first; an image an animating GIF
+        // shares is already paid for.
+        let mut counted: HashSet<_> = self
+            .view
+            .animating
+            .iter()
+            .filter_map(|key| self.animated_image_id(*key))
+            .collect();
         let mut animated: Vec<(&MediaKey, &Progress)> = self.progress.iter().collect();
         animated.sort_unstable_by_key(|(_, progress)| std::cmp::Reverse(progress.used));
         for (key, _) in animated {
@@ -116,9 +126,10 @@ impl MediaStore {
             if !has_animation || self.view.animating.contains(key) {
                 continue;
             }
-            let bytes = self.live_animated_bytes(*key);
+            let bytes = self.uncounted_animated_bytes(*key, &counted);
             if animated_bytes.saturating_add(bytes) <= self.budgets.animated_warm_bytes {
                 animated_bytes = animated_bytes.saturating_add(bytes);
+                counted.extend(self.animated_image_id(*key));
             } else {
                 release_animation.push(*key);
             }

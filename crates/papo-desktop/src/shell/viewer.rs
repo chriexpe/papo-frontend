@@ -139,7 +139,8 @@ impl Shell {
                 Err(_) => None,
             };
             let image = match fetched {
-                Some(data) => Some(decoded(images.load(data.value.bytes)).await),
+                // Full size for zooming; an animation too large to keep streams its frames.
+                Some(data) => Some(decoded(images.load_animated(data.value.bytes)).await),
                 None => None,
             };
             updates.send(move |shell| {
