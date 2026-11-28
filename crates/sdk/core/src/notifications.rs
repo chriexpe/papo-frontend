@@ -117,6 +117,9 @@ pub struct NotificationDelivery {
     /// Who sent the message. Always given: a notification names its sender even when the
     /// preview policy keeps the content out.
     pub sender: NotificationSender,
+    /// The message's place in history (its time and ID), for opening it at that place on a
+    /// tap (`MessageKey::to_cursor`); None when the producer never learned it.
+    pub at: Option<crate::MessageKey>,
     /// The message is in a direct conversation, not a server channel.
     pub direct: bool,
     /// The message's content, absent unless account and device policy explicitly allow it.
@@ -315,6 +318,26 @@ impl NotificationService {
             return Err(NotificationError::InvalidData);
         }
         Ok(())
+    }
+    /// `target`, tapped now, at this account's current connection: the account must be this
+    /// one and the channel one it still reads on the connection it has now. A delivery's
+    /// target names the connection that admitted it, which a reconnect since then replaced,
+    /// so [`Self::validate_target`] alone would refuse every later tap. Never marks read.
+    /// # Errors
+    /// Returns foreign identity, missing channel or stale/revoked session.
+    pub fn current_target(
+        &self,
+        target: &NotificationTarget,
+    ) -> Result<NotificationTarget, NotificationError> {
+        if target.account != self.session.account() {
+            return Err(NotificationError::InvalidData);
+        }
+        let current = NotificationTarget {
+            generation: self.session.generation(),
+            ..target.clone()
+        };
+        self.validate_target(&current)?;
+        Ok(current)
     }
     /// Loads account-local device policy; backend channel/account settings are applied in addition.
     /// # Errors

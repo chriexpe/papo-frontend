@@ -124,6 +124,7 @@ mod tests {
                 author: Some(id(4)),
                 ..NotificationSender::default()
             },
+            at: None,
             direct: false,
             preview,
             sound: true,

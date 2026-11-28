@@ -345,6 +345,7 @@ pub(super) fn decide(
             webhook: candidate.webhook,
             external: candidate.external.clone(),
         },
+        at: candidate.message_point,
         direct: dm,
         preview: (settings.preview && backend.message_preview != Some(false)).then(|| {
             NotificationPreview {

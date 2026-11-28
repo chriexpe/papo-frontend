@@ -37,7 +37,10 @@ content travels only with the preview: the text (at most 512 characters) and, wh
 gateway delivered the message, its attachments; inbox rows carry text only.
 `papo-sdk-ui::notification_text` turns a delivery into the facts of a title and body: the
 sender's name, the channel or DM, the server's name and the message's one-line snippet
-(`message_snippet`, the reply line's rules). The words are the client's.
+(`message_snippet`, the reply line's rules). The words are the client's. A delivery also
+carries the message's place in history (`at`), so a tap opens the conversation at it;
+`NotificationService::current_target` re-checks a tapped target on the account's current
+connection, since a reconnect after the banner replaced the one that admitted it.
 
 The account's own switches (`notifications.enabled`, `.mentions`, `.messagePreview`,
 `.sound`) are read from `whoami` into `NotificationService::account_notifications`, the

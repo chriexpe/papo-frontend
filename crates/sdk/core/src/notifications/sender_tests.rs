@@ -52,3 +52,31 @@ fn a_delivery_names_its_sender_always_and_carries_content_only_with_a_preview() 
     assert_eq!(held.sender.author, Some(Uuid::from_u128(4)));
     client.shutdown().unwrap();
 }
+
+#[test]
+fn a_tap_after_a_reconnect_opens_on_the_connection_the_account_has_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, session) = fixture(dir.path());
+    let notifications = session.notifications();
+    let item = candidate();
+    let now = session.generation();
+    let earlier = super::NotificationTarget {
+        account: session.account(),
+        generation: crate::Generation::for_test(now.get().wrapping_sub(1)),
+        channel: item.channel,
+        message: item.message,
+    };
+    assert!(notifications.validate_target(&earlier).is_err());
+    let current = notifications.current_target(&earlier).unwrap();
+    assert_eq!(current.generation, now);
+    assert_eq!(
+        (current.channel, current.message),
+        (item.channel, item.message)
+    );
+    let foreign = super::NotificationTarget {
+        account: crate::AccountId::new(session.account().server(), Uuid::from_u128(77)),
+        ..earlier
+    };
+    assert!(notifications.current_target(&foreign).is_err());
+    client.shutdown().unwrap();
+}
