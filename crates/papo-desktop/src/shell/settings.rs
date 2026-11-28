@@ -259,6 +259,10 @@ impl Shell {
             self.settings_players_on(on, tx);
             return;
         }
+        if let Change::Switch(RowId::StartAtLogin, on) = change {
+            self.set_start_at_login(on);
+            return;
+        }
         if let Change::Switch(row, on) = change
             && let Some(switch) = Self::notification_switch(row, on)
         {
@@ -334,6 +338,7 @@ impl Shell {
             Target::RemoveBanner => self.remove_banner(),
             Target::PickPicture(use_) => self.pick_profile_picture(use_, tx),
             Target::Notification(switch) => self.save_notification_switch(row, switch),
+            Target::StartAtLogin(on) => self.set_start_at_login(on),
         }
     }
 

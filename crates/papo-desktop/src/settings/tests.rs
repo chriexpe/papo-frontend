@@ -35,7 +35,10 @@ fn context(appearance: &Appearance) -> Context<'_> {
         system_font_known: false,
         reduced_motion: false,
         pictures: None,
-        tray_shown: true,
+        system: super::rows::SystemFacts {
+            tray_shown: true,
+            start_at_login: Some(false),
+        },
     }
 }
 

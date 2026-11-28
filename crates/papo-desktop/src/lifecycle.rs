@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use tokio::sync::oneshot;
 
@@ -68,7 +69,7 @@ pub(crate) enum Start {
 /// The running lifecycle thread. [`Lifecycle::quitting`] and
 /// [`Lifecycle::stop`] are its parts of the exit fence.
 pub(crate) struct Lifecycle {
-    attach: Option<oneshot::Sender<Arc<dyn AppControl>>>,
+    attach: Option<oneshot::Sender<Attached>>,
     /// Set once the app has quit: later launches are refused.
     quitting: Arc<AtomicBool>,
     stop: Option<oneshot::Sender<()>>,
@@ -120,9 +121,17 @@ impl Lifecycle {
     /// Connects later launches and the exit signals to `app`. Until then a
     /// later launch's activation waits, and a signal ends the process as it
     /// would without Papo.
-    pub(crate) fn attach(&mut self, app: Arc<dyn AppControl>) {
-        if let Some(attach) = self.attach.take() {
-            let _ = attach.send(app);
+    /// `tray_grace`: how long a first "no tray" waits for one to appear
+    /// (a start hidden at login, before the panel has its tray).
+    /// Without the thread, no tray can be watched: the app hears "no tray"
+    /// at once.
+    pub(crate) fn attach(&mut self, app: Arc<dyn AppControl>, tray_grace: Duration) {
+        let unsent = match self.attach.take() {
+            Some(attach) => attach.send((app, tray_grace)).err().map(|(app, _)| app),
+            None => Some(app),
+        };
+        if let Some(app) = unsent {
+            app.tray_host(false);
         }
     }
 
@@ -149,6 +158,9 @@ impl Lifecycle {
     }
 }
 
+/// The app, and how long a first "no tray" waits (`Lifecycle::attach`).
+type Attached = (Arc<dyn AppControl>, Duration);
+
 /// What the claim decided, as the thread reports it.
 enum Claimed {
     Running,
@@ -160,7 +172,7 @@ fn serve(
     launch: &Launch,
     quitting: Arc<AtomicBool>,
     claimed: &std_mpsc::Sender<Claimed>,
-    attached: oneshot::Receiver<Arc<dyn AppControl>>,
+    attached: oneshot::Receiver<Attached>,
     stopped: oneshot::Receiver<()>,
 ) {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -178,7 +190,7 @@ fn serve(
     runtime.block_on(async move {
         let instance = match claim(launch, quitting).await {
             Some(Claim::HandedOff) => {
-                log::info!("Papo is already running; it was asked to show its window");
+                log::info!("Papo is already running; this launch ends");
                 let _ = claimed.send(Claimed::HandedOff);
                 return;
             }
@@ -208,23 +220,24 @@ async fn claim(launch: &Launch, quitting: Arc<AtomicBool>) -> Option<Claim> {
 async fn run(
     instance: Option<Instance>,
     quitting: Arc<AtomicBool>,
-    attached: oneshot::Receiver<Arc<dyn AppControl>>,
+    attached: oneshot::Receiver<Attached>,
     mut stopped: oneshot::Receiver<()>,
 ) {
-    let app = tokio::select! {
+    let attached = tokio::select! {
         app = attached => app.ok(),
         _ = &mut stopped => None,
     };
-    let Some(app) = app else {
+    let Some((app, tray_grace)) = attached else {
         return;
     };
     let signals = ExitSignals::install()
         .inspect_err(|error| log::warn!("SIGTERM and SIGINT keep their default action: {error}"))
         .ok();
     let hosts = match zbus::Connection::session().await {
-        Ok(connection) => Some(tray_host::TrayHosts::watch(connection).await),
+        Ok(connection) => Some(tray_host::TrayHosts::watch(connection, tray_grace).await),
         Err(error) => {
             log::warn!("no tray watch: the session bus failed: {error}");
+            app.tray_host(false);
             None
         }
     };

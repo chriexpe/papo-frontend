@@ -17,7 +17,7 @@ use crate::strings;
 /// The nav row's line: whether notifications are on, once the account said.
 pub(crate) fn notifications_summary(cx: &Context<'_>) -> String {
     match cx.account.and_then(|account| account.notifications) {
-        Some(switches) if switches.enabled && cx.general.tray_counter && cx.tray_shown => {
+        Some(switches) if switches.enabled && cx.general.tray_counter && cx.system.tray_shown => {
             strings::settings_notifications_summary_tray().to_owned()
         }
         Some(switches) if switches.enabled => strings::settings_notifications_on().to_owned(),

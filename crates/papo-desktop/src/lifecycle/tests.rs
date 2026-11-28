@@ -23,6 +23,7 @@ fn launch(activation_token: Option<&str>, startup_id: Option<&str>) -> Launch {
     Launch {
         activation_token: activation_token.map(str::to_owned),
         startup_id: startup_id.map(str::to_owned),
+        at_login: false,
     }
 }
 
@@ -98,6 +99,23 @@ async fn a_second_launch_hands_its_activation_token_to_the_first() {
     assert!(matches!(second, Claim::HandedOff));
     let activation = next_activation(&mut running).await;
     assert_eq!(activation.token.as_deref(), Some("wayland-token"));
+}
+
+#[tokio::test]
+async fn a_start_at_login_leaves_a_running_papo_as_it_is() {
+    let bus = PrivateBus::start();
+    let mut running = first(&bus, &Arc::default()).await;
+    let at_login = Launch {
+        at_login: true,
+        ..launch(Some("wayland-token"), None)
+    };
+    let second = claim(bus.builder(), &at_login, DEADLINES, Arc::default())
+        .await
+        .unwrap();
+    assert!(matches!(second, Claim::HandedOff));
+    // The claim returned without calling, so nothing is on its way.
+    let asked = tokio::time::timeout(Duration::from_millis(50), running.next_activation()).await;
+    assert!(asked.is_err(), "the window was not asked for");
 }
 
 #[tokio::test]

@@ -12,10 +12,12 @@ mod account_watch;
 mod appearance;
 mod attaching;
 mod audio_store;
+mod autostart;
 mod badges;
 mod channel_pane;
 mod checkbox;
 mod composer;
+mod config_dir;
 mod confirm;
 mod conversation_settings;
 mod design;
@@ -94,6 +96,7 @@ mod window;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use papo_sdk::{ClientConfig, DataRoot};
 
@@ -123,6 +126,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // the exit fence below runs after the window is gone.
     rune::orderly_exit();
     let keyring = Arc::new(Keyring::start(SecretService::default)?);
+    let hidden = starts_hidden();
     let app = rune::App::new(window::spec())
         // Closing hides the window to the tray while one shows Papo's icon;
         // otherwise the close request quits (`quit_ask`).
@@ -137,14 +141,32 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Liquid glass on the floating surfaces: Rune's frame, with a lens
         // at each glass surface (`glass`).
         .compositor(glass::GlassCompositor::default());
+    // Started hidden, the window opens from the tray's icon, or by itself
+    // when no tray can show the icon (`Shell::started_hidden`).
+    let app = if hidden { app.windowless() } else { app };
     let post = Arc::new(app.handle());
-    lifecycle.attach(Arc::new(app.handle()));
+    if hidden {
+        // Before the tray and its watch can answer, so either one finding no
+        // tray opens the window.
+        app.handle().update(|shell, _tx| shell.started_hidden());
+    }
+    let tray_grace = if hidden {
+        TRAY_AT_LOGIN_GRACE
+    } else {
+        Duration::ZERO
+    };
+    lifecycle.attach(Arc::new(app.handle()), tray_grace);
     listen_to_notifications(app.handle());
-    start_tray(app.handle());
+    start_tray(&app.handle());
     let bridge = Rc::new(RefCell::new(BridgeSlot::NotStarted));
     let starter = Rc::clone(&bridge);
     let secrets = Arc::clone(&keyring);
-    // Opening the profile reads SQLite and restores sessions, so it waits for
+    if hidden {
+        // No first frame comes to start it: the accounts connect now, so
+        // their notifications and the tray's counter work while hidden.
+        *bridge.borrow_mut() = start_bridge(Arc::clone(&keyring), &post);
+    }
+    // Otherwise opening the profile (SQLite, restoring sessions) waits for
     // the first frame. `on_ready` runs again when Wayland recreates the
     // window; the bridge starts once.
     let app = app.on_ready(move |_window| {
@@ -188,18 +210,42 @@ fn listen_to_notifications(app: rune::AppHandle<Shell>) {
     });
 }
 
+/// How long a start at login waits for the panel's tray before it shows
+/// the window instead: the panel may start after Papo.
+const TRAY_AT_LOGIN_GRACE: Duration = Duration::from_secs(15);
+
+/// Whether this launch starts hidden in the tray: a start at login
+/// (`autostart`) with Start in the tray on.
+fn starts_hidden() -> bool {
+    if !autostart::launched_at_login(std::env::args_os().skip(1)) {
+        return false;
+    }
+    let prefs = device_settings::SettingsFile::read();
+    general_settings::GeneralStore::read(&prefs)
+        .settings()
+        .start_in_tray
+}
+
 /// Makes the tray's icon off the main thread (it can wait seconds for the
 /// session bus) and hands it to the shell.
-fn start_tray(app: rune::AppHandle<Shell>) {
+fn start_tray(app: &rune::AppHandle<Shell>) {
+    let maker = app.clone();
     let spawned = std::thread::Builder::new()
         .name("papo-tray-start".to_owned())
         .spawn(move || {
-            let tray = system_tray::start(&app);
-            app.update(move |shell, _tx| shell.adopt_tray(tray));
+            let tray = system_tray::start(&maker);
+            adopt_tray(&maker, tray);
         });
     if let Err(error) = spawned {
         log::warn!("no tray icon: its thread did not start: {error}");
+        adopt_tray(app, None);
     }
+}
+
+/// Hands the tray's icon, or its absence, to the shell.
+fn adopt_tray(app: &rune::AppHandle<Shell>, tray: Option<rune::Tray>) {
+    let handle = app.clone();
+    app.update(move |shell, _tx| shell.adopt_tray(tray, &handle));
 }
 
 /// Whether the SDK bridge has started, once the first frame is ready.

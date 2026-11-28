@@ -218,6 +218,10 @@ pub(crate) enum RowId {
     SaveMediaTo,
     /// System › Close to tray.
     CloseToTray,
+    /// System › Start at login.
+    StartAtLogin,
+    /// System › Start in the tray.
+    StartInTray,
     /// Notifications › Tray counter.
     TrayCounter,
     Language,
@@ -346,6 +350,8 @@ pub(crate) enum Target {
     PickPicture(crate::image_editor::state::Use),
     /// One of the account's notification switches, set to a value.
     Notification(papo_sdk::operations::settings::NotificationSwitch),
+    /// Start at login, set on or off.
+    StartAtLogin(bool),
 }
 
 /// A profile photo or banner as the editor saved it: the staged picture

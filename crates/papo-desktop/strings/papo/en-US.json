@@ -821,6 +821,10 @@
   "settings.close_to_tray": "Close to tray",
   "settings.close_to_tray_sub": "Closing the window keeps Papo running",
   "settings.close_to_tray_none": "No tray on this desktop, so closing quits",
+  "settings.start_at_login": "Start at login",
+  "settings.start_in_tray": "Start in the tray",
+  "settings.start_in_tray_sub": "When started at login",
+  "settings.start_at_login_failed": "Couldn't change starting at login.",
   "settings.tray_counter": "Tray counter",
   "settings.tray_counter_sub": "This device only",
   "settings.notifications_summary_tray": "On · tray counter"

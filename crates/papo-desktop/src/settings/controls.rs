@@ -151,10 +151,10 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
             .gap(look.space(SPACE_MD))
             .role("alert")
             .child(
-                text(if setting_id == RowId::ClearCache {
-                    strings::settings_clear_cache_failed()
-                } else {
-                    strings::settings_save_failed()
+                text(match setting_id {
+                    RowId::ClearCache => strings::settings_clear_cache_failed(),
+                    RowId::StartAtLogin => strings::settings_start_at_login_failed(),
+                    _ => strings::settings_save_failed(),
                 })
                 .font(look.font(TYPE_SMALL))
                 .color(look.palette.danger),

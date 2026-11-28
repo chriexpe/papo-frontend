@@ -184,6 +184,7 @@ pub(super) fn applied(current: &GeneralSettings, change: &Change) -> Option<Gene
         Change::Switch(RowId::AnonymizeNew, on) => next.anonymize_new = on,
         Change::Switch(RowId::CloseToTray, on) => next.close_to_tray = on,
         Change::Switch(RowId::TrayCounter, on) => next.tray_counter = on,
+        Change::Switch(RowId::StartInTray, on) => next.start_in_tray = on,
         _ => return None,
     }
     Some(next)

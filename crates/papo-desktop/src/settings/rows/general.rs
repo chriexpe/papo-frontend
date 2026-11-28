@@ -60,15 +60,40 @@ pub(super) fn general(cx: &Context<'_>) -> Vec<Group> {
         },
         Group {
             title: Some(strings::settings_group_system().to_owned()),
-            rows: vec![close_to_tray(cx)],
+            rows: system(cx),
         },
     ]
+}
+
+/// General › System: Close to tray; Start at login where it can be set;
+/// Start in the tray while Start at login is on (§8: shown only then, never
+/// greyed).
+fn system(cx: &Context<'_>) -> Vec<Row> {
+    let mut rows = vec![close_to_tray(cx)];
+    let Some(at_login) = cx.system.start_at_login else {
+        return rows;
+    };
+    rows.push(Row {
+        id: RowId::StartAtLogin,
+        title: strings::settings_start_at_login().to_owned(),
+        sub: None,
+        kind: Kind::Switch(at_login),
+    });
+    if at_login {
+        rows.push(Row {
+            id: RowId::StartInTray,
+            title: strings::settings_start_in_tray().to_owned(),
+            sub: Some(strings::settings_start_in_tray_sub().to_owned()),
+            kind: Kind::Switch(cx.general.start_in_tray),
+        });
+    }
+    rows
 }
 
 /// Close to tray: a switch while a tray shows the icon; without one,
 /// closing quits, and the row says so instead (§8, D9 additions).
 fn close_to_tray(cx: &Context<'_>) -> Row {
-    let (sub, kind) = if cx.tray_shown {
+    let (sub, kind) = if cx.system.tray_shown {
         (
             strings::settings_close_to_tray_sub(),
             Kind::Switch(cx.general.close_to_tray),

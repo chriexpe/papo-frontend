@@ -8,10 +8,7 @@ use std::path::{Path, PathBuf};
 /// The system's Downloads folder; none when neither the user directories nor `HOME` say.
 pub(crate) fn downloads_folder() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"));
+    let config = crate::config_dir::config_dir().unwrap_or_else(|| home.join(".config"));
     let named = std::fs::read_to_string(config.join("user-dirs.dirs"))
         .ok()
         .and_then(|text| download_dir(&text, &home));
