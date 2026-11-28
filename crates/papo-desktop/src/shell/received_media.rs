@@ -6,6 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use papo_sdk::{AccountId, Attachment, MediaSource, OperationKind, OutgoingSnapshot, Uuid};
 use papo_sdk_ui::{
@@ -14,9 +16,7 @@ use papo_sdk_ui::{
 use rune::Tx;
 
 use super::Shell;
-use super::staged_files::decoded;
 use crate::design::{Lead, Look, MESSAGE_ROW_INSET, TIMELINE_INSET};
-use crate::gif_frames::gif_frames;
 use crate::media_store::{Fetch, Job, MediaKey, MediaOf, Want};
 use crate::message_media::received::{MediaAt, MediaStyle, attachment_id, is_hidden, split};
 
@@ -26,7 +26,8 @@ const NEAR_ROWS: usize = 6;
 /// The share of a GIF that must show for it to animate (§14.4: at least half).
 const GIF_SHOWN_SHARE: f32 = 0.5;
 
-/// Where the shown timeline's GIFs are and which one the pointer or keyboard is on.
+/// Where the shown timeline's GIFs are, which one the pointer or keyboard is on, and the
+/// cancellation/expiry handles for received-media fetches.
 #[derive(Default)]
 pub(crate) struct GifPlaces {
     /// Each GIF box's GIF and rect, by its place: the same GIF can show in two boxes.
@@ -34,6 +35,12 @@ pub(crate) struct GifPlaces {
     hovered: Option<MediaKey>,
     /// The system's reduced motion, as the view last saw it.
     reduced_motion: bool,
+    /// Cooperative cancellation flags for currently running received-media jobs.
+    cancels: HashMap<(MediaKey, Fetch), Arc<AtomicBool>>,
+    /// Next window-clock wake scheduled for warm cache expiry.
+    next_warm_expiry_s: Option<f64>,
+    /// Set when media visibility or landed items change so `poll_media` re-scans once.
+    warm_dirty: bool,
 }
 
 impl Shell {
@@ -216,8 +223,51 @@ impl Shell {
             .rects
             .retain(|_, (key, _)| wanted.contains(key));
         let jobs = self.media.want(wants);
+        self.cancel_obsolete_media_jobs();
+        self.mark_warm_dirty();
         self.run_media_jobs(jobs);
         self.want_emoji();
+    }
+
+    /// Marks the warm received-media expiry schedule dirty so `poll_media` re-scans once.
+    fn mark_warm_dirty(&mut self) {
+        self.gif_places.next_warm_expiry_s = None;
+        self.gif_places.warm_dirty = true;
+    }
+
+    /// Signals cancellation for in-flight media jobs whose row or GIF left view, freeing their
+    /// decode work early when scrolled past.
+    fn cancel_obsolete_media_jobs(&mut self) {
+        let obsolete = self.media.obsolete_in_flight();
+        for key in obsolete {
+            if let Some(flag) = self.gif_places.cancels.remove(&key) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// Expires idle warm received-media stills and animations past their TTLs and schedules a
+    /// single wake for the next entry due.
+    pub(super) fn poll_media(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
+        if !clock_s.is_finite() {
+            return false;
+        }
+        if !self.gif_places.warm_dirty
+            && self
+                .gif_places
+                .next_warm_expiry_s
+                .is_none_or(|due| clock_s < due)
+        {
+            return false;
+        }
+        self.gif_places.warm_dirty = false;
+        let (evicted, next_due_s) = self.media.expire_warm(clock_s);
+        self.gif_places.next_warm_expiry_s = next_due_s;
+        if let Some(due_s) = next_due_s {
+            let wait_s = (due_s - clock_s).clamp(0.05, 86_400.0);
+            tx.wake_after(Duration::from_secs_f64(wait_s));
+        }
+        evicted
     }
 
     /// The GIF tab's tiles near its list join `wants`, each fetched from its address.
@@ -259,34 +309,72 @@ impl Shell {
                     continue;
                 }
             };
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.gif_places
+                .cancels
+                .insert((job.key, job.fetch), Arc::clone(&cancel));
             sdk.run(move |client| async move {
+                if cancel.load(Ordering::Acquire) {
+                    updates.send(move |shell| {
+                        let jobs = shell.media.cancelled(job);
+                        shell.run_media_jobs(jobs);
+                        false
+                    });
+                    return;
+                }
                 let fetched = match client.session(job.key.account) {
                     Ok(session) => session.media().fetch(source, false).await.ok(),
                     Err(_) => None,
                 };
-                let (image, animated_bytes) = match fetched {
-                    None => (None, 0),
+                if cancel.load(Ordering::Acquire) {
+                    updates.send(move |shell| {
+                        let jobs = shell.media.cancelled(job);
+                        shell.run_media_jobs(jobs);
+                        false
+                    });
+                    return;
+                }
+                let outcome = match fetched {
+                    None => Some((None, 0)),
                     Some(data) => {
                         let bytes = data.value.bytes;
-                        match job.fetch {
+                        let image = match job.fetch {
                             Fetch::Animation => {
-                                let frames = gif_frames(&bytes).unwrap_or(1);
-                                let image = decoded(images.load(bytes)).await;
-                                let animated = crate::media_store::decoded_bytes(&image, frames);
-                                (Some(image), animated)
+                                images.load_scaled_animated(bytes, job.box_pt, scale)
                             }
                             Fetch::Thumbnail | Fetch::Original => {
-                                let image =
-                                    decoded(images.load_scaled(bytes, job.box_pt, scale)).await;
-                                (Some(image), 0)
+                                images.load_scaled(bytes, job.box_pt, scale)
                             }
-                        }
+                        };
+                        decoded_cancellable(image, &cancel).await.map(|image| {
+                            match job.fetch {
+                                Fetch::Animation if image.is_animated() => {
+                                    let animated = crate::media_store::decoded_bytes(&image);
+                                    (Some(image), animated)
+                                }
+                                // Rune fell back to a single still frame (or failed): keep the
+                                // still rather than retaining a duplicate still as `animated`.
+                                Fetch::Animation => (None, 0),
+                                Fetch::Thumbnail | Fetch::Original => (Some(image), 0),
+                            }
+                        })
                     }
                 };
                 updates.send(move |shell| {
-                    let jobs = shell.media.landed(job, image, animated_bytes);
-                    shell.run_media_jobs(jobs);
-                    true
+                    shell.gif_places.cancels.remove(&(job.key, job.fetch));
+                    shell.mark_warm_dirty();
+                    match outcome {
+                        None => {
+                            let jobs = shell.media.cancelled(job);
+                            shell.run_media_jobs(jobs);
+                            false
+                        }
+                        Some((image, animated_bytes)) => {
+                            let jobs = shell.media.landed(job, image, animated_bytes);
+                            shell.run_media_jobs(jobs);
+                            true
+                        }
+                    }
                 });
             });
         }
@@ -338,6 +426,8 @@ impl Shell {
         let jobs = self
             .media
             .show_gifs(showing.into_iter().map(|(_, key)| key).collect());
+        self.cancel_obsolete_media_jobs();
+        self.mark_warm_dirty();
         self.run_media_jobs(jobs);
         let after = self.media.view();
         self.gif_places
@@ -386,6 +476,21 @@ impl Shell {
             }
         }
     }
+}
+
+/// Waits for `image` to finish decoding unless `cancel` is signalled first, dropping the handle
+/// immediately on cancellation so Rune's decoder workers abort obsolete work cooperatively.
+async fn decoded_cancellable(image: rune::Image, cancel: &AtomicBool) -> Option<rune::Image> {
+    if cancel.load(Ordering::Acquire) {
+        return None;
+    }
+    while !image.is_ready() {
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    (!cancel.load(Ordering::Acquire)).then_some(image)
 }
 
 /// Where `open`'s visible rows are in its items now: around the rows visible at the last

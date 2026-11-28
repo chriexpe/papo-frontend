@@ -49,11 +49,11 @@ opt-level = 3
 # fixes Papo needs before upstream lands them, on the `papo` branch of
 # chriexpe/rune; each fix's commit says when it can go.
 [patch.crates-io]
-winit = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-sctk-adwaita = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-parley_engine = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-wgpu-hal = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-naga = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-accesskit_atspi_common = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-accesskit_windows = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
-accesskit_macos = { git = "https://github.com/chriexpe/rune", rev = "7638f0a632b8f8c3132e22809d0de57eb479c0ef" }
+winit = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+sctk-adwaita = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+parley_engine = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+wgpu-hal = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+naga = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+accesskit_atspi_common = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+accesskit_windows = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }
+accesskit_macos = { git = "https://github.com/chriexpe/rune", rev = "98abab7dcaeb7706c25591594a4a8f0effb109ac" }

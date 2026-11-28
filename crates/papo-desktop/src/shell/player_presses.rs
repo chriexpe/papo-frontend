@@ -131,6 +131,10 @@ impl Shell {
             return;
         }
         self.want_players();
+        if !self.players.loadable() {
+            self.open_player_page(at, tx);
+            return;
+        }
         self.players.ats.insert(key, at);
         match self.players.store.phase(key) {
             // Its page takes the keyboard once it draws.
@@ -191,7 +195,7 @@ impl Shell {
     }
 
     /// Opens the card's page (never the player's address) in the browser, by §9's link rules.
-    fn open_player_page(&mut self, at: MediaAt, tx: &mut Tx) {
+    pub(super) fn open_player_page(&mut self, at: MediaAt, tx: &mut Tx) {
         let Some(page) = self
             .preview_at(at)
             .and_then(|preview| preview.page().cloned())

@@ -1,9 +1,9 @@
 //! The shell's side of provider players (`docs/design.md` §15.3–§15.5, §15.7): the WebView
-//! thread, started the first time a player poster is wanted (so a person who never sees one
-//! pays nothing), its events, the players' surfaces, where each box is (for the out-of-view
-//! rule), the ring's half-second, and one sound at a time with D7c's media. The rules are
-//! `provider_players`'; presses, keys, menus and the viewer are `player_presses`'; the
-//! setting's page is `settings_players`'.
+//! thread, started lazily the first time a person presses play (or opens Embedded players in
+//! Settings, so scrolling past link cards pays zero WebKit memory), its events, the players'
+//! surfaces, where each box is (for the out-of-view rule), the ring's half-second, and one sound
+//! at a time with D7c's media. The rules are `provider_players`'; presses, keys, menus and the
+//! viewer are `player_presses`'; the setting's page is `settings_players`'.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -151,8 +151,8 @@ impl Players {
 }
 
 impl Shell {
-    /// A player poster is wanted (shown or near): the WebView thread starts, once, if players
-    /// are on, so a press on play finds WPE already open or known missing.
+    /// Starts the WebView thread lazily on demand (first Play press) when embedded players are on,
+    /// so scrolling past link cards pays zero WebKit memory.
     pub(super) fn want_players(&mut self) {
         if self.players.settings.settings().on {
             self.start_web_views();
