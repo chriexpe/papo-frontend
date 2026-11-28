@@ -4,15 +4,14 @@
 //! (which the SDK ranks into the quick reactions and Frequently used), its
 //! people's activity (presence marks, status phrases, who types where), its
 //! custom emoji catalog, and its connection with the heartbeat's round trip
-//! (Settings › Diagnostics).
+//! (Settings › Diagnostics), and its notification switches as the server
+//! confirmed them (Settings › Notifications).
 //!
 //! Owns only the watch loops and what they post. The queue, the usage
 //! counts, the ranking and the activity stay in the SDK; what the shell
 //! draws and says from them is the shell's.
 
-use std::collections::HashMap;
 use std::collections::HashSet;
-use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -23,7 +22,6 @@ use papo_sdk_ui::{
     AccountActivity, ActivityService, ExpressionLibraryService, ExpressionLibraryUpdate,
 };
 use rune::Tx;
-use tokio::task::{AbortHandle, JoinSet};
 
 use crate::diagnostics::Link;
 use crate::sdk_bridge::Updates;
@@ -42,6 +40,8 @@ pub(crate) enum Posted {
     Emojis(Arc<EmojiCatalog>),
     /// Its connection now.
     Link(Link),
+    /// Its notification switches as the server last confirmed them.
+    Notifications(Option<papo_sdk::AccountNotifications>),
     /// The account's session closed: nothing more comes for it.
     Closed,
 }
@@ -49,49 +49,18 @@ pub(crate) enum Posted {
 /// Applies a post on the UI thread; returns whether the view changed.
 pub(crate) type Apply<S> = fn(&mut S, AccountId, Posted, &mut Tx) -> bool;
 
-/// Runs until the client closes: one watch per open session, started as
-/// sessions open and dropped as they close (or with this watch). A watch
-/// that ended by itself starts again only when the sessions change, so one
-/// that cannot subscribe never spins.
+/// Runs until the client closes: one watch per open session
+/// (`session_tasks`); a session that closes is posted as `Closed`.
 pub(crate) async fn run<S: 'static>(client: ClientHandle, updates: Updates<S>, apply: Apply<S>) {
-    let mut sessions = client.subscribe_session_changes();
-    let mut tasks = JoinSet::new();
-    let mut running: HashMap<AccountId, AbortHandle> = HashMap::new();
-    loop {
-        sessions.borrow_and_update();
-        let registry = Arc::clone(&client.subscribe_registry().borrow());
-        let open: Vec<Session> = registry
-            .accounts
-            .iter()
-            .filter_map(|account| client.session(account.id).ok())
-            .collect();
-        running.retain(|account, task| {
-            let kept = open.iter().any(|session| session.account() == *account);
-            if !kept {
-                task.abort();
-                let account = *account;
-                updates.send_tx(move |state, tx| apply(state, account, Posted::Closed, tx));
-            }
-            kept && !task.is_finished()
-        });
-        for session in open {
-            if let Entry::Vacant(slot) = running.entry(session.account()) {
-                slot.insert(tasks.spawn(account_watch(session, updates.clone(), apply)));
-            }
-        }
-        loop {
-            tokio::select! {
-                changed = sessions.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                    break;
-                }
-                // Reaped, not restarted: see above.
-                Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
-            }
-        }
-    }
+    let closed = updates.clone();
+    crate::session_tasks::run(
+        client,
+        |session| account_watch(session, updates.clone(), apply),
+        move |account| {
+            closed.send_tx(move |state, tx| apply(state, account, Posted::Closed, tx));
+        },
+    )
+    .await;
 }
 
 /// One account's queue, library, activity and connection, until its
@@ -121,6 +90,9 @@ async fn account_watch<S: 'static>(session: Session, updates: Updates<S>, apply:
     // A watch that closes stops being read; the queue says the session
     // closed.
     let mut watching_link = true;
+    let mut switches = session.notifications().subscribe_account_notifications();
+    post(Posted::Notifications(*switches.borrow_and_update()));
+    let mut watching_switches = true;
     let people = ActivityService::new(session.clone()).subscribe();
     post(Posted::People(Arc::new(people.snapshot)));
     let mut people = people.stream;
@@ -164,6 +136,12 @@ async fn account_watch<S: 'static>(session: Session, updates: Updates<S>, apply:
                     return;
                 }
                 post(Posted::Outgoing(Arc::clone(&outgoing.borrow_and_update())));
+            }
+            changed = switches.changed(), if watching_switches => {
+                watching_switches = changed.is_ok();
+                if watching_switches {
+                    post(Posted::Notifications(*switches.borrow_and_update()));
+                }
             }
             // The stream ends with the session, which the queue reports.
             Some(activity) = people.next() => post(Posted::People(Arc::new(activity))),

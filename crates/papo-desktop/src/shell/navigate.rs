@@ -68,11 +68,14 @@ impl Shell {
         self.drop_unshown_dms();
         self.retain_timelines();
         self.sync_timeline(Some(tx));
+        self.notified_account_shown(tx);
         true
     }
 
     pub(crate) fn select_server(&mut self, server: ServerId, tx: &mut Tx) {
         self.worked_outside();
+        // Going somewhere drops a click still waiting for its account.
+        self.waiting_notified = None;
         // A card's Message no longer takes the person back to Direct.
         self.awaited_dm = None;
         self.nav.select_server(server);

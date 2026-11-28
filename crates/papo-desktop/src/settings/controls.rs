@@ -172,6 +172,23 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     )
 }
 
+/// A row's title, and its line under it when it has one.
+fn row_words(title: &str, sub: Option<&str>, look: &Look) -> El {
+    let words = col().grow(1.0).min_w(0.0).child(
+        text(title.to_owned())
+            .font(look.font(TYPE_BODY_MEDIUM))
+            .color(look.palette.text_primary),
+    );
+    match sub {
+        Some(sub) => words.child(
+            text(sub.to_owned())
+                .font(look.font(TYPE_CAPTION))
+                .color(look.palette.text_muted),
+        ),
+        None => words,
+    }
+}
+
 /// A row of title, summary and its control at the end: a switch, a
 /// choice, a sub-page or the accent swatches.
 fn plain_row(setting: Row, look: &Look) -> El {
@@ -181,18 +198,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
         sub,
         kind,
     } = setting;
-    let mut words = col().grow(1.0).min_w(0.0).child(
-        text(title.clone())
-            .font(look.font(TYPE_BODY_MEDIUM))
-            .color(look.palette.text_primary),
-    );
-    if let Some(sub) = &sub {
-        words = words.child(
-            text(sub.clone())
-                .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_muted),
-        );
-    }
+    let words = row_words(&title, sub.as_deref(), look);
     let line = row()
         .key(id.key())
         .w_full()
@@ -202,6 +208,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
         .gap(look.space(SPACE_LG))
         .center_y()
         .child(words);
+    let opens = matches!(kind, Kind::Opens);
     let spoken = match &sub {
         Some(sub) => format!("{title}, {sub}"),
         None => title.clone(),
@@ -252,10 +259,13 @@ fn plain_row(setting: Row, look: &Look) -> El {
         Kind::Value(value) => line
             .label(format!("{spoken}, {value}"))
             .child(value_text(&value, look)),
-        Kind::Action => pressable(line, look)
+        Kind::Action | Kind::Opens => pressable(line, look)
             .role("button")
             .label(spoken)
-            .on_press_tx(move |shell: &mut Shell, tx| shell.settings_action(id, tx)),
+            .on_press_tx(move |shell: &mut Shell, tx| shell.settings_action(id, tx))
+            .children(
+                opens.then(|| icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted)),
+            ),
         Kind::Folder => pressable(line, look)
             .role("button")
             .label(format!("{spoken}, {}", strings::settings_change()))

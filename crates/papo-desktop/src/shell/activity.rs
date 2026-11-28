@@ -46,6 +46,8 @@ pub(crate) struct Activity {
     pub(crate) custom: papo_sdk_ui::message_content::CustomEmojis,
     /// Its connection; none until posted.
     pub(crate) link: Option<crate::diagnostics::Link>,
+    /// Its notification switches as the server confirmed them.
+    pub(crate) notifications: Option<papo_sdk::AccountNotifications>,
     /// Refused reactions already being dropped, so each is said once.
     dropping: HashSet<Uuid>,
 }
@@ -86,6 +88,11 @@ impl Shell {
                         .as_ref()
                         .and_then(|menu| menu.card.as_ref())
                         .is_some_and(|card| card.key.account == account)
+            }
+            Posted::Notifications(switches) => {
+                self.activity.entry(account).or_default().notifications = switches;
+                // Only Settings › Notifications shows them, and its nav line.
+                self.settings.is_some()
             }
             Posted::Link(link) => {
                 let came_back = matches!(link, crate::diagnostics::Link::Online { .. })

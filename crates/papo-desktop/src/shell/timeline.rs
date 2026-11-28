@@ -164,7 +164,7 @@ impl Shell {
         tx: &mut Tx,
     ) -> bool {
         let shown = self.tabs.is_shown(key);
-        let watched = self.window_shown && !self.popup_shown();
+        let watched = self.window.shown && !self.popup_shown();
         let Some(open) = self.tabs.get_mut(key, ticket) else {
             log::debug!("dropped a post from a closed timeline");
             return false;
@@ -323,6 +323,7 @@ impl Shell {
         self.poll_composer(clock_s, tx);
         let restored = self.restore_shown(tx);
         self.report_reading();
+        self.sync_seen_channel();
         if self.save_wake_s.is_some_and(|wake_s| wake_s <= clock_s) {
             self.save_wake_s = None;
             match self.save_due_s {

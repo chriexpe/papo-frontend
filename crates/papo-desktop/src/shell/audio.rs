@@ -278,9 +278,9 @@ impl Shell {
         let keep = self.conversations.settings().keep_playing;
         self.videos
             .store
-            .set_window_shown(self.window_shown, keep.video());
+            .set_window_shown(self.window.shown, keep.video());
         self.reconcile_videos();
-        if !self.window_shown && !keep.audio() {
+        if !self.window.shown && !keep.audio() {
             self.pause_audio();
         }
     }

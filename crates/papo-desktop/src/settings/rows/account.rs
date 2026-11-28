@@ -38,6 +38,9 @@ pub(crate) struct AccountFacts {
     pub(crate) password_changed: bool,
     /// The destructive row asking its question, if one is.
     pub(crate) asking: Option<RowId>,
+    /// Its notification switches as the server confirmed them, once its
+    /// connection read them.
+    pub(crate) notifications: Option<papo_sdk::AccountNotifications>,
 }
 
 /// A text row: its value or what shows without one, and its longest.

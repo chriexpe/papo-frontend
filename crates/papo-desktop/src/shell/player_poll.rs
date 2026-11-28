@@ -25,7 +25,7 @@ impl Shell {
             .tabs
             .shown()
             .and_then(|open| open.tracker.shown_span_pt())
-            .filter(|_| self.window_shown);
+            .filter(|_| self.window.shown);
         // A track keeps playing while its conversation shows, scrolled away included, and stops
         // the moment another shows (§15.4).
         let tracks: Vec<PlayerKey> = self

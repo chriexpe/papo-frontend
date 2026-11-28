@@ -793,5 +793,22 @@
   "server_card.mode_mixed": "—",
   "server_card.mark_read": "Mark all as read",
   "server_card.mark_read_failed": "Couldn't mark them as read.",
-  "server_card.address_copied": "Copied"
+  "server_card.address_copied": "Copied",
+  "notification.title_channel": "{{author}} · #{{channel}}",
+  "notification.title_direct": "{{author}}",
+  "notification.title_server": "{{title}} ({{server}})",
+  "notification.new_message": "New message",
+  "notification.direct_message": "Direct message",
+  "settings.notifications": "Notifications",
+  "settings.notifications_summary_on": "On",
+  "settings.notifications_summary_off": "Off",
+  "settings.message_notifications": "Message notifications",
+  "settings.message_notifications_sub": "Messages and mentions",
+  "settings.notify_mentions": "Notify mentions",
+  "settings.show_message": "Show the message in the notification",
+  "settings.show_message_sub": "Off, shows only who sent it",
+  "settings.sound": "Sound",
+  "settings.channel_notifications": "Channel notifications",
+  "settings.channel_notifications_sub": "Kept on each server's card",
+  "settings.follows_account": "These follow your account on {{server}}."
 }
