@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::storage_error::StorageError;
 
-pub(crate) const VERSION: i64 = 6;
+pub(crate) const VERSION: i64 = 7;
 
 /// Refuses newer files before persistent pragmas, then migrates and recovers interrupted sends.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
@@ -54,6 +54,12 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         transaction.pragma_update(None, "user_version", 6)?;
         transaction.commit()?;
     }
+    if version < 7 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("state_v7.sql"))?;
+        transaction.pragma_update(None, "user_version", 7)?;
+        transaction.commit()?;
+    }
     // A committed Sending may have crossed the socket boundary, even before its first byte.
     connection.execute(
         "UPDATE operations SET state='Unknown' WHERE state='Sending'",
@@ -85,6 +91,8 @@ mod tests {
                 "expression_favorites",
                 "expression_recent",
                 "expression_usage",
+                "last_channels",
+                "last_place",
                 "notification_ledger",
                 "notification_state",
                 "operations",
@@ -110,7 +118,7 @@ mod tests {
         let mut connection = Connection::open(&path).unwrap();
         assert!(matches!(
             migrate(&mut connection),
-            Err(StorageError::NewerSchema { found: 7 })
+            Err(StorageError::NewerSchema { found }) if found == VERSION + 1
         ));
         drop(connection);
         assert_eq!(std::fs::read(path).unwrap(), before);
