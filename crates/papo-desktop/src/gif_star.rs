@@ -5,7 +5,7 @@
 //! conversation GIF. What a press does is the shell's.
 
 use papo_sdk::{Gif, Message, Uuid};
-use rune::{El, Tx, el, icon, row};
+use rune::{Anim, El, Transition, Tx, el, icon, row};
 
 use crate::design::{Look, Surfaces};
 use crate::icons::{STAR, STAR_FILLED};
@@ -71,6 +71,7 @@ pub(crate) fn star<S: 'static>(
     // Its own wrapper takes the GIF's group: the disc is a group of its own, for its icon.
     let mut holder = el()
         .pin(None, Some(place.inset_pt), Some(place.inset_pt), None)
+        .transition(Transition::identity())
         .child(disc);
     if !place.always {
         // At rest nothing shows; it comes and goes at once, as the hover bar does.
@@ -132,5 +133,7 @@ pub(crate) fn with_star<S: TimelineHost>(
         move |host: &mut S, tx| host.gif_star_pressed(at, tx),
         look,
     );
-    cell.hover_group().child(disc)
+    cell.hover_group()
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .child(disc)
 }

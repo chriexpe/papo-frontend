@@ -49,10 +49,12 @@ impl Shell {
         if self.settings.is_some() {
             self.close_settings();
             tx.focus(SETTINGS_BUTTON_KEY, true);
+            tx.instant();
             return;
         }
         self.settings = Some(SettingsPanel::new());
         tx.focus(SEARCH_KEY, true);
+        tx.instant();
     }
 
     /// Closes the panel; a drag still running is dropped, not saved.
@@ -65,6 +67,7 @@ impl Shell {
     pub(crate) fn dismiss_settings(&mut self, tx: &mut Tx) {
         self.close_settings();
         tx.focus(SETTINGS_BUTTON_KEY, true);
+        tx.instant();
     }
 
     #[cfg(test)]

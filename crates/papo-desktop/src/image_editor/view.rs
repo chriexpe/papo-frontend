@@ -8,7 +8,9 @@
 //!
 //! Pure: drawn from the open editor; input goes to the shell.
 
-use rune::{El, Icon, Image, KeyEvent, SurfaceFit, col, el, icon, row, text, text_input};
+use rune::{
+    El, Icon, Image, KeyEvent, SurfaceFit, Transition, col, el, icon, row, text, text_input,
+};
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
@@ -73,11 +75,24 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .child(body)
         .children(options(editor, look))
         .child(foot(shown, look));
+    // Keep the centering wrapper out of the default opacity transition so the
+    // glass dialog samples the real backdrop on frame 1; the scrim fades as
+    // its own sibling behind it.
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .padding(look.space(SPACE_XXL))
-        .fill(look.palette.scrim)
-        .child(frame)
+        .transition(Transition::identity())
+        .child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(look.palette.scrim)
+                .a11y_hidden(),
+        )
+        .child(
+            el().w_full()
+                .h_full()
+                .center()
+                .padding(look.space(SPACE_XXL))
+                .transition(Transition::identity())
+                .child(frame),
+        )
 }
 
 /// The title and, for an attachment, the name field and Random name.

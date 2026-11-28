@@ -6,7 +6,7 @@
 //! them. Esc closes; while the player has focus its own keys work. Spoken as a dialog named for
 //! the player. Pure: the state is the shell's.
 
-use rune::{Color, Cursor, El, NativeSurface, col, el, row, text};
+use rune::{Color, Cursor, El, NativeSurface, Transition, col, el, row, text};
 
 use super::view::button;
 use super::{CLEAR_SIDE_PT, CLEAR_TOP_PT};
@@ -57,6 +57,7 @@ pub(crate) fn view(shown: &ProviderShown<'_>, look: &Look) -> El {
     .on_wheel(|shell: &mut Shell, wheel, tx| shell.player_viewer_wheel(wheel, tx));
     el().key(PROVIDER_VIEWER_KEY)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(Transition::identity())
         .role("dialog")
         .label(label)
         .modal_trap()
@@ -149,6 +150,7 @@ fn top(shown: &ProviderShown<'_>, title: &str, look: &Look) -> El {
         )
         .items_center()
         .gap(look.space(SPACE_MD))
+        .transition(Transition::identity())
         .child(about.shrink())
         .child(el().grow(1.0))
         .child(actions)

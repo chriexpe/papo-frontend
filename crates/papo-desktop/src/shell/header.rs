@@ -6,7 +6,7 @@
 //! Owns the header's layout and the header buttons' shared shape; the
 //! panels they open are `search_panel`'s and `pins_panel`'s.
 
-use rune::{El, icon, row};
+use rune::{El, Transition, icon, row};
 
 use super::Shell;
 use super::pins::PINS_BUTTON_KEY;
@@ -37,6 +37,7 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look) -> Option<El
             .w_full()
             .px(look.space(SPACE_LG))
             .pt(look.space(SPACE_LG))
+            .transition(Transition::identity())
             // A title pill stretched by its description stops one gap before
             // the actions pill.
             .gap(look.space(SPACE_LG))

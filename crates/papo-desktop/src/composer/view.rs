@@ -8,7 +8,7 @@
 //! to the shell.
 
 use papo_sdk::Uuid;
-use rune::{El, KeyEvent, PillStyle, auto_grow, col, icon, row, text, text_input};
+use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text, text_input};
 
 use super::Composer;
 use super::bars::bar;
@@ -143,6 +143,7 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
         .grow(1.0)
         .min_w(0.0)
         .gap(look.space(SPACE_SM))
+        .transition(Transition::identity())
         .children(note.map(|note| {
             text(note)
                 .key("composer-note")
@@ -162,6 +163,7 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
         .w_full()
         .gap(look.space(SPACE_MD))
         .items_end()
+        .transition(Transition::identity())
         .children(attach)
         .child(stack)
 }

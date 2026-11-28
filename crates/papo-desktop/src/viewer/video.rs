@@ -5,7 +5,7 @@
 //!
 //! Pure: the player is `shell::viewer_video`'s.
 
-use rune::{Color, El, Icon, el, icon, row, text};
+use rune::{Color, El, Icon, Transition, el, icon, row, text};
 
 use super::CLEAR_SIDE_PT;
 use crate::design::{
@@ -70,6 +70,7 @@ pub(crate) fn bar(video: &VideoShown, look: &Look) -> El {
         Some(CLEAR_SIDE_PT),
         Some(look.space(SPACE_LG) + look.space(SPACE_SM)),
     )
+    .transition(Transition::identity())
     .child(controls)
 }
 

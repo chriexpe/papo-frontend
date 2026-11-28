@@ -405,9 +405,15 @@ pub(crate) fn view(
         .padding(look.space(SPACE_SM))
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
+        // Children mount at full opacity alongside the glass pill rather than
+        // fading in separate isolated layers over ~0.7 s.
+        .instant_changes()
         .role(role)
         .focus_group()
-        .modal(true, Shell::close_menu)
+        .modal_tx(true, |shell: &mut Shell, tx| {
+            shell.close_menu();
+            tx.instant();
+        })
         .on_key(|shell: &mut Shell, event: &rune::KeyEvent, tx| shell.menu_escape(event, tx))
         .anchored_fit(anchor, side, align, look.space(SPACE_SM))
         .children(content)

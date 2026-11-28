@@ -6,7 +6,7 @@
 //! Pure: what shows and what a press means are `reading`'s; the presses go
 //! to the host.
 
-use rune::{El, LoopSpec, col, icon, row, text};
+use rune::{El, LoopSpec, Transition, col, icon, row, text};
 
 use super::reading::Jump;
 use super::view::{Style, TimelineHost};
@@ -46,7 +46,8 @@ pub(super) fn jump_stack<S: TimelineHost>(open: &OpenTimeline, style: &Style) ->
             Some(style.insets_pt[1] + look.space(JUMP_INSET)),
         )
         .gap(look.space(JUMP_GAP))
-        .items_end();
+        .items_end()
+        .transition(Transition::identity());
     if hourglass {
         stack = stack.child(
             round_button("hourglass", &HOURGLASS, strings::hourglass(), look)
@@ -144,6 +145,7 @@ pub(super) fn seeking_pill<S: TimelineHost>(key: TimelineKey, look: &Look) -> El
         .pin(Some(0.0), None, Some(0.0), Some(look.space(JUMP_INSET)))
         .justify_center()
         .gap(look.space(SPACE_SM))
+        .transition(Transition::identity())
         .child(pill)
 }
 
@@ -184,5 +186,6 @@ pub(crate) fn saved_pill<S: TimelineHost>(name: &str, below_pt: f32, look: &Look
             Some(below_pt + look.space(JUMP_INSET)),
         )
         .justify_center()
+        .transition(Transition::identity())
         .child(pill)
 }

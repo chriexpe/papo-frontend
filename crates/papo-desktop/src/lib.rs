@@ -141,6 +141,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .on_visibility(Shell::window_visibility)
         // The channel shown while the window has the keyboard notifies not.
         .on_focus(Shell::window_focus)
+        // Warm optional effect pipelines (isolated layers, backdrop blur) off
+        // the UI thread once the first frame rests so opening Settings or media
+        // controls never stalls on shader compilation.
+        .prewarm_effects(rune::PrewarmEffects::ISOLATION | rune::PrewarmEffects::BACKDROP_BLUR)
         // Liquid glass on the floating surfaces: Rune's frame, with a lens
         // at each glass surface (`glass`).
         .compositor(glass::GlassCompositor::default());

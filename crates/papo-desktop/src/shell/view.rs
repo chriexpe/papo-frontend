@@ -3,7 +3,7 @@
 //! and the "Connected to" pill. Pure: reads the shell and the system's light
 //! or dark preference.
 
-use rune::{Cx, El, HelpLook, col, el, icon, row, text};
+use rune::{Cx, El, HelpLook, Transition, col, el, icon, row, text};
 
 use super::outgoing::resend_confirm;
 use super::{Shell, Stage};
@@ -351,6 +351,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
     let foot = col()
         .key(FOOT_KEY)
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .transition(Transition::identity())
         // A taller composer, a reply bar or the typing line covers more rows.
         .on_layout_tx(|shell: &mut Shell, rect, tx| {
             shell.floating_moved(super::reading::Floating::Foot, rect[3]);
@@ -466,6 +467,7 @@ fn connected_pill(server: &str, look: &Look) -> El {
     row()
         .pin(Some(0.0), Some(look.space(SPACE_XL)), Some(0.0), None)
         .justify_center()
+        .transition(Transition::identity())
         .child(pill)
 }
 

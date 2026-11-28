@@ -3,7 +3,7 @@
 //! and "No GIFs". The search and the chips are `view`'s.
 
 use papo_sdk_ui::MediaFit;
-use rune::{El, LoopSpec, ScrollSpec, col, el, icon, row, text};
+use rune::{Anim, El, LoopSpec, ScrollSpec, col, el, icon, row, text};
 
 use super::super::masonry::{self, GAP_PT, Placed};
 use super::super::{GifPicker, Giphy, Shelf};
@@ -102,6 +102,7 @@ fn tile(picker: &GifPicker, placed: Placed, width_pt: f32, given: &GifLook<'_>) 
         .role("option")
         .label(label)
         .hover_group()
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .on_press_tx(move |shell: &mut Shell, tx| {
             let keep = tx.mods().shift;
             shell.gif_pressed(at, keep, tx);

@@ -218,6 +218,7 @@ fn top(shown: &Shown<'_>, look: &Look) -> El {
             None,
         )
         .items_center()
+        .transition(Transition::identity())
         .child(author_pill(shown.viewer, look))
         .child(el().grow(1.0))
         .child(actions_pill(shown, look))
@@ -383,5 +384,6 @@ fn arrow(glyph: &'static Icon, label: &'static str, by: isize, side: Align, look
     col()
         .pin(left, Some(0.0), right, Some(0.0))
         .justify_center()
+        .transition(Transition::identity())
         .child(button)
 }
