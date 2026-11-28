@@ -11,7 +11,7 @@ rune-proof = ["dep:rune", "papo-call/benchmark-telemetry"]
 [dependencies]
 gstreamer = "0.24"
 gstreamer-app = "0.24"
-rune = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204", optional = true }
+rune = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f", optional = true }
 log = "0.4"
 papo-api = { path = "../../../crates/sdk/api" }
 papo-call = { path = "../../../crates/papo-call" }

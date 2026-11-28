@@ -23,6 +23,10 @@ pub(crate) const RAIL_STEP_PT: f32 = RAIL_TILE_PT + RAIL_GAP_PT;
 
 /// The app's navigation state.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts: Direct shown, its blocked list, its accounts, a place chosen"
+)]
 pub(crate) struct Navigation {
     servers: ServerList,
     selected: Option<ServerId>,
@@ -52,6 +56,9 @@ pub(crate) struct Navigation {
     direct_accounts: bool,
     /// The server whose removal waits for the person to confirm.
     pub(crate) removing: Option<ServerId>,
+    /// A place was chosen (a server, a channel, Direct), not only fallen
+    /// back to: the last place no longer replaces it at launch.
+    chosen: bool,
 }
 
 /// A rail tile being dragged.
@@ -164,6 +171,7 @@ impl Navigation {
 
     /// Shows Direct in the server's place; the server's accounts close.
     pub(crate) fn select_direct(&mut self) {
+        self.chosen = true;
         self.direct = true;
         self.accounts = None;
         self.card = None;
@@ -219,6 +227,7 @@ impl Navigation {
     /// close.
     pub(crate) fn select_server(&mut self, id: ServerId) {
         if self.servers.get(id).is_some() {
+            self.chosen = true;
             self.direct = false;
             self.selected = Some(id);
             if self.accounts != Some(id) {
@@ -266,6 +275,7 @@ impl Navigation {
     /// Shows `channel` in the selected server; the one left is where Back
     /// goes.
     pub(crate) fn select_channel(&mut self, channel: &str) {
+        self.chosen = true;
         let left = self.selected_channel().map(str::to_owned);
         if let Some(server) = self.selected {
             if let Some(left) = left.filter(|left| left != channel) {
@@ -374,6 +384,7 @@ fn same_servers(a: &[ServerId], b: &[ServerId]) -> bool {
     a.len() == b.len() && a.iter().all(|id| b.contains(id))
 }
 
+mod last_place;
 mod moves;
 
 mod overlays;

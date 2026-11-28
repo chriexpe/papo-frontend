@@ -142,3 +142,26 @@ fn a_start_at_login_that_cannot_change_says_so_under_its_row() {
     );
     assert!(tree.contains("settings-retry"), "{tree}");
 }
+
+#[test]
+fn a_quit_saves_the_window_once_even_when_its_close_runs_after() {
+    use crate::window_size::Sample;
+    let mut rt = with_tray(true);
+    rt.update(|shell, tx| {
+        shell.window_size.reported(Sample {
+            physical_px: (1500, 900),
+            scale: 1.0,
+            maximized: false,
+            full_screen: false,
+        });
+        shell.app_quitting(tx);
+        assert!(shell.window_size.closing().is_none(), "the quit saved it");
+        assert!(!shell.window.shown());
+        // A close hook after the quit's saves nothing twice.
+        shell.window_closing(tx);
+    });
+    assert_eq!(
+        rt.state.window_size.opening((360.0, 400.0)).size_pt,
+        Some((1500.0, 900.0))
+    );
+}

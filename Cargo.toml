@@ -50,11 +50,11 @@ opt-level = 3
 # chriexpe/rune (or a branch on top of it while a fix is under review); each
 # fix's commit says when it can go.
 [patch.crates-io]
-winit = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-sctk-adwaita = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-parley_engine = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-wgpu-hal = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-naga = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-accesskit_atspi_common = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-accesskit_windows = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
-accesskit_macos = { git = "https://github.com/chriexpe/rune", rev = "e62122adc022ee1223bee9c2d0604628647de204" }
+winit = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+sctk-adwaita = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+parley_engine = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+wgpu-hal = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+naga = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+accesskit_atspi_common = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+accesskit_windows = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+accesskit_macos = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }

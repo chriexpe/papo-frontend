@@ -63,9 +63,12 @@ impl Shell {
             }
             self.icon_bytes.retain(|id, _| self.icons.contains_key(id));
         }
+        let before = self.server_accounts();
         self.nav.servers_changed(list);
+        self.accounts_switched(&before);
         // An account switch: the other account's conversation goes.
         self.drop_unshown_dms();
+        self.restore_place(tx);
         self.retain_timelines();
         self.sync_timeline(Some(tx));
         self.notified_account_shown(tx);
