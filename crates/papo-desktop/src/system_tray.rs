@@ -1,0 +1,128 @@
+//! The system tray's icon (`docs/design.md` §8, D9 additions): Papo's icon
+//! with the unread badge (`tray_icon`), its tooltip, and a menu of Open
+//! Papo (Hide Papo while the window shows), a separator and Quit. A primary
+//! click shows the window, or hides it when it shows and has the keyboard.
+//!
+//! Owns making the `rune::Tray` and its icon's pixels. Rune runs it on its
+//! own thread (`StatusNotifierItem` and dbusmenu on Linux), so it answers while
+//! the window is hidden; what a click or a pick does is the shell's
+//! (`shell/system_tray`). Whether a tray shows it at all is
+//! `lifecycle::tray_host`'s.
+
+use std::sync::LazyLock;
+
+use rune::{AppHandle, Color, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+
+use crate::design::{Accent, Background, MENTION_HIGHLIGHT_HUE_DEGREES, Palette, Theme};
+use crate::shell::Shell;
+use crate::strings;
+use crate::tray_icon::{self, ICON_PX, Mark};
+use crate::window::APP_ID;
+
+/// The menu items' ids.
+pub(crate) const OPEN_ID: &str = "open";
+pub(crate) const HIDE_ID: &str = "hide";
+pub(crate) const QUIT_ID: &str = "quit";
+
+/// Papo's icon at [`ICON_PX`], straight RGBA; none when it can't be read.
+static ICON: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
+    let decoded = image::load_from_memory_with_format(
+        include_bytes!("../../../assets/icon.png"),
+        image::ImageFormat::Png,
+    );
+    match decoded {
+        Ok(icon) => {
+            let pixels = icon
+                .resize_exact(ICON_PX, ICON_PX, image::imageops::FilterType::Lanczos3)
+                .to_rgba8();
+            Some(pixels.into_raw())
+        }
+        Err(error) => {
+            log::warn!("the tray icon was not read: {error}");
+            None
+        }
+    }
+});
+
+/// The icon with `mark` on it, in the rail's mention red (Graphite's: the
+/// panel's colours are not the app's); none when the icon can't be read.
+pub(crate) fn icon(mark: &Mark) -> Option<TrayIcon> {
+    let base = ICON.as_ref()?;
+    let red = Palette::with(
+        Theme::Graphite,
+        Accent::default(),
+        &Background::default(),
+        MENTION_HIGHLIGHT_HUE_DEGREES,
+    )
+    .mention;
+    let pixels = tray_icon::badged(base, mark, red, Color::WHITE);
+    Some(TrayIcon::rgba(ICON_PX, ICON_PX, pixels))
+}
+
+/// The tooltip for `mark`: "Papo", or with the count.
+pub(crate) fn tooltip(mark: &Mark) -> String {
+    match mark {
+        Mark::Nothing => strings::tray_tooltip().to_owned(),
+        Mark::Dot => strings::tray_tooltip_unread().to_owned(),
+        // "1" is an exact one: a lower bound reads "1+".
+        Mark::Count(count) if count == "1" => strings::tray_tooltip_one().to_owned(),
+        Mark::Count(count) => strings::tray_tooltip_count(count),
+    }
+}
+
+/// The menu: Open Papo while the window is hidden, Hide Papo while it
+/// shows; then Quit.
+pub(crate) fn menu(window_shown: bool) -> Vec<TrayItem> {
+    let first = if window_shown {
+        TrayItem::action(HIDE_ID, strings::tray_hide())
+    } else {
+        TrayItem::action(OPEN_ID, strings::tray_open())
+    };
+    vec![
+        first,
+        TrayItem::Separator,
+        TrayItem::action(QUIT_ID, strings::shortcuts_quit()),
+    ]
+}
+
+/// Papo's tray icon, its events handed to the shell through `app`; none
+/// where the platform has no tray or the icon can't be read. Its menu is
+/// set for a shown window; the shell sets it right when it takes the icon.
+pub(crate) fn start(app: &AppHandle<Shell>) -> Option<Tray> {
+    let icon = icon(&Mark::Nothing)?;
+    let spec = TraySpec::new(APP_ID, strings::window_title(), icon)
+        .tooltip(tooltip(&Mark::Nothing))
+        .menu(menu(true));
+    let handle = app.clone();
+    let made = Tray::new(spec, move |event| {
+        let app = handle.clone();
+        handle.update_if(move |shell: &mut Shell, tx: &mut rune::Tx| {
+            shell.tray_event(&event, &app, tx)
+        });
+    });
+    made.inspect_err(|error| log::warn!("no tray icon: {error}"))
+        .ok()
+}
+
+/// What a tray event asks of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// The primary click, with the host's activation token.
+    Toggle(Option<String>),
+    Open,
+    Hide,
+    Quit,
+    /// A menu item this app does not have.
+    Nothing,
+}
+
+/// What `event` asks.
+pub(crate) fn asked(event: &TrayEvent) -> Asked {
+    match event {
+        TrayEvent::Activate { token } => Asked::Toggle(token.clone()),
+        TrayEvent::Menu(id) if id == OPEN_ID => Asked::Open,
+        TrayEvent::Menu(id) if id == HIDE_ID => Asked::Hide,
+        TrayEvent::Menu(id) if id == QUIT_ID => Asked::Quit,
+        _ => Asked::Nothing,
+    }
+}

@@ -4,7 +4,8 @@
 //! Owns the lifecycle thread. It claims Papo's name on the session bus before
 //! the window exists (`single_instance`), holds it while the process runs,
 //! turns later launches into window activations and SIGTERM or SIGINT into a
-//! quit (`exit_signals`), and lets go of the name at the end of the exit
+//! quit (`exit_signals`), watches whether a system tray shows the app's
+//! icon (`tray_host`), and lets go of the name at the end of the exit
 //! fence. The window and the quit itself are Rune's ([`AppControl`]); the
 //! SDK's shutdown is `sdk_bridge`'s.
 
@@ -12,6 +13,7 @@ mod exit_signals;
 mod single_instance;
 #[cfg(test)]
 mod tests;
+mod tray_host;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,9 +32,11 @@ pub(crate) trait AppControl: Send + Sync {
     fn activate(&self, token: Option<String>);
     /// Quits as the window closing would: the exit fence runs after.
     fn quit(&self);
+    /// Whether a system tray shows the app's icon now.
+    fn tray_host(&self, present: bool);
 }
 
-impl<S: 'static> AppControl for rune::AppHandle<S> {
+impl AppControl for rune::AppHandle<crate::shell::Shell> {
     fn activate(&self, token: Option<String>) {
         match token {
             Some(token) => rune::AppHandle::activate(self, token),
@@ -42,6 +46,13 @@ impl<S: 'static> AppControl for rune::AppHandle<S> {
 
     fn quit(&self) {
         rune::AppHandle::quit(self);
+    }
+
+    fn tray_host(&self, present: bool) {
+        let app = self.clone();
+        self.update_if(move |shell: &mut crate::shell::Shell, _tx: &mut rune::Tx| {
+            shell.tray_host_changed(present, &app)
+        });
     }
 }
 
@@ -210,7 +221,14 @@ async fn run(
     let signals = ExitSignals::install()
         .inspect_err(|error| log::warn!("SIGTERM and SIGINT keep their default action: {error}"))
         .ok();
-    serve_app(app.as_ref(), instance, signals, &quitting, stopped).await;
+    let hosts = match zbus::Connection::session().await {
+        Ok(connection) => Some(tray_host::TrayHosts::watch(connection).await),
+        Err(error) => {
+            log::warn!("no tray watch: the session bus failed: {error}");
+            None
+        }
+    };
+    serve_app(app.as_ref(), instance, signals, hosts, &quitting, stopped).await;
 }
 
 /// Serves later launches and the exit signals until stopped. Holding
@@ -219,6 +237,7 @@ async fn serve_app(
     app: &dyn AppControl,
     mut instance: Option<Instance>,
     mut signals: Option<ExitSignals>,
+    mut hosts: Option<tray_host::TrayHosts>,
     quitting: &AtomicBool,
     mut stopped: oneshot::Receiver<()>,
 ) {
@@ -226,6 +245,7 @@ async fn serve_app(
     loop {
         tokio::select! {
             _ = &mut stopped => break,
+            present = next_tray_host(hosts.as_mut()) => app.tray_host(present),
             Some(activation) = next_activation(instance.as_mut()) => {
                 log::info!("a later launch asked for the window");
                 app.activate(activation.token);
@@ -255,6 +275,15 @@ const EXIT_SIGNALLED_TWICE: i32 = 1;
 async fn next_activation(instance: Option<&mut Instance>) -> Option<single_instance::Activation> {
     match instance {
         Some(instance) => instance.next_activation().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether a tray host is registered, when that changes; never, without a
+/// watch.
+async fn next_tray_host(hosts: Option<&mut tray_host::TrayHosts>) -> bool {
+    match hosts {
+        Some(hosts) => hosts.next().await,
         None => std::future::pending().await,
     }
 }

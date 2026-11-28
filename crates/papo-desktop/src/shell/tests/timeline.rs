@@ -118,7 +118,7 @@ fn no_read_report_goes_while_the_window_is_hidden_or_a_popup_covers_the_rows() {
         "the window is off screen"
     );
     rt.update(|shell, _tx| {
-        shell.window.shown = true;
+        shell.window.presence = crate::shell::Presence::Shown;
         shell.content.link = Some(Prompt {
             url: "https://example.invalid/".to_owned(),
             host: "example.invalid".to_owned(),
@@ -142,4 +142,25 @@ fn no_read_report_goes_while_the_window_is_hidden_or_a_popup_covers_the_rows() {
         "only the visible rows: {}",
         report.ids.len()
     );
+}
+
+#[test]
+fn closing_to_the_tray_and_coming_back_returns_the_reader_to_their_place() {
+    let mut rt = showing_a_timeline();
+    for _ in 0..6 {
+        rt.wheel(700.0, 300.0, 300.0);
+        rt.frame(FRAME_S);
+    }
+    let before = rt.state.tabs.shown().unwrap().current_anchor();
+    assert!(before.message().is_some(), "the reader left the newest");
+    rt.update(Shell::window_closing);
+    assert!(!rt.state.window.shown());
+    rt.update(|shell, _tx| {
+        assert!(shell.window_back());
+    });
+    assert_eq!(rt.state.tabs.shown().unwrap().restore, Some(before));
+    for _ in 0..10 {
+        rt.frame(FRAME_S);
+    }
+    assert_eq!(rt.state.tabs.shown().unwrap().current_anchor(), before);
 }

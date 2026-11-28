@@ -69,6 +69,7 @@ impl Shell {
         self.retain_timelines();
         self.sync_timeline(Some(tx));
         self.notified_account_shown(tx);
+        self.sync_tray_badge();
         true
     }
 

@@ -216,6 +216,10 @@ pub(crate) enum RowId {
     KeepPlaying,
     /// Files › Save media to.
     SaveMediaTo,
+    /// System › Close to tray.
+    CloseToTray,
+    /// Notifications › Tray counter.
+    TrayCounter,
     Language,
     ConfirmLinks,
     Trusted,

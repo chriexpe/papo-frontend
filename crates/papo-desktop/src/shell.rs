@@ -172,6 +172,8 @@ pub(crate) struct Shell {
     stretched: Option<activity::Stretched>,
     /// The server card's waiting and failed rows and its "Copied".
     card: server_card::CardState,
+    /// The system tray's icon and whether a tray shows it.
+    tray: system_tray::TrayState,
     /// The emoji and GIF picker, while open (`shell/emoji_picker.rs`, `shell/gif_picker.rs`).
     pub(crate) picker: Option<crate::picker::OpenPicker>,
     /// What a picker's search edits when no such tab is open: nothing reads it.
@@ -305,7 +307,7 @@ impl Default for Shell {
             day_ends_s: None,
             content: content::Content::default(),
             window: WindowState {
-                shown: true,
+                presence: Presence::Shown,
                 focused: false,
             },
             seen: tokio::sync::watch::channel(None).0,
@@ -314,6 +316,7 @@ impl Default for Shell {
             seeks: 0,
             activity: HashMap::new(),
             card: server_card::CardState::default(),
+            tray: system_tray::TrayState::default(),
             direct: direct_list::DirectRows::new(),
             awaited_dm: None,
             dm_peers: std::collections::BTreeSet::new(),
@@ -370,11 +373,28 @@ impl Default for Shell {
 
 /// The window's place on the desktop, as the shell hears of it.
 #[derive(Clone, Copy)]
-struct WindowState {
-    /// On screen.
-    shown: bool,
+pub(crate) struct WindowState {
+    presence: Presence,
     /// It has the keyboard.
     focused: bool,
+}
+
+impl WindowState {
+    /// On screen.
+    fn shown(self) -> bool {
+        self.presence == Presence::Shown
+    }
+}
+
+/// Where the window is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Presence {
+    Shown,
+    /// Minimised, or covered whole: still a window.
+    OffScreen,
+    /// Closed while the app runs on (to the tray): the shown timeline keeps
+    /// its place for when the window is back.
+    Closed,
 }
 
 impl BridgeHost for Shell {
@@ -541,6 +561,7 @@ mod settings_password;
 mod settings_players;
 mod sign_in_flow;
 mod staged_files;
+mod system_tray;
 #[cfg(test)]
 mod tests;
 mod timeline;

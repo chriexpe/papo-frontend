@@ -42,13 +42,22 @@ impl Shell {
     /// back (`App::on_visibility`).
     /// Drafts not saved yet are saved as it goes.
     pub(crate) fn window_visibility(&mut self, shown: bool, tx: &mut Tx) {
-        self.window.shown = shown;
+        log::debug!("the window shows: {shown}");
+        if shown {
+            // Back from the tray, the timeline returns to its place.
+            if !self.window_back() {
+                self.window.presence = super::Presence::Shown;
+            }
+        } else if self.window.presence == super::Presence::Shown {
+            self.window.presence = super::Presence::OffScreen;
+        }
         if !shown {
             self.flush_composer();
         }
         self.video_window_shown(shown, tx);
         self.report_reading();
         self.sync_seen_channel();
+        self.sync_tray_menu();
     }
 
     /// The header or the foot floating over the conversation is now
@@ -74,7 +83,7 @@ impl Shell {
     /// now: never while the window is off screen or a popup covers the
     /// rows. Marks it on its way.
     pub(super) fn report_due_now(&mut self) -> Option<(TimelineKey, u64, Report)> {
-        if !self.window.shown || self.popup_shown() {
+        if !self.window.shown() || self.popup_shown() {
             return None;
         }
         let open = self.tabs.shown_mut()?;

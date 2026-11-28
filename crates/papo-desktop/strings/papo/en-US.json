@@ -810,5 +810,18 @@
   "settings.sound": "Sound",
   "settings.channel_notifications": "Channel notifications",
   "settings.channel_notifications_sub": "Kept on each server's card",
-  "settings.follows_account": "These follow your account on {{server}}."
+  "settings.follows_account": "These follow your account on {{server}}.",
+  "tray.tooltip": "Papo",
+  "tray.tooltip_count": "Papo · {{count}} mentions and messages",
+  "tray.tooltip_one": "Papo · 1 mention or message",
+  "tray.tooltip_unread": "Papo · unread messages",
+  "tray.open": "Open Papo",
+  "tray.hide": "Hide Papo",
+  "settings.group_system": "System",
+  "settings.close_to_tray": "Close to tray",
+  "settings.close_to_tray_sub": "Closing the window keeps Papo running",
+  "settings.close_to_tray_none": "No tray on this desktop, so closing quits",
+  "settings.tray_counter": "Tray counter",
+  "settings.tray_counter_sub": "This device only",
+  "settings.notifications_summary_tray": "On · tray counter"
 }

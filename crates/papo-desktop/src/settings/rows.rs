@@ -149,6 +149,10 @@ pub(crate) enum Track {
 }
 
 /// What the rows are built from.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the system the rows read"
+)]
 pub(crate) struct Context<'a> {
     pub(crate) appearance: &'a Appearance,
     pub(crate) conversations: &'a ConversationSettings,
@@ -168,6 +172,8 @@ pub(crate) struct Context<'a> {
     pub(crate) reduced_motion: bool,
     /// The panel's account's own photo and banner, once fetched.
     pub(crate) pictures: Option<&'a crate::shell::Pictures>,
+    /// A system tray shows the app's icon now (Close to tray needs one).
+    pub(crate) tray_shown: bool,
 }
 
 /// What Diagnostics shows: the panel's account's server and connection,

@@ -259,6 +259,7 @@ fn settings_panel(
         pictures: shell
             .subject_account()
             .and_then(|account| shell.profile_pictures.get(account, account.user())),
+        tray_shown: shell.tray_shown(),
     };
     Some(crate::settings::view(&view, preview, look))
 }

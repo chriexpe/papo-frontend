@@ -1,7 +1,8 @@
 //! The General page and its Trusted domains and Embedded players sub-pages
 //! (`docs/design.md` §8, §15.7): Language; Links (Confirm external links,
 //! Trusted domains, Embedded players), the domains themselves with a field
-//! that adds one, and the players' switch and sites; Files (Save media to).
+//! that adds one, and the players' switch and sites; Files (Save media to);
+//! System (Close to tray).
 //!
 //! Owns these pages' rows; the settings are `general_settings`',
 //! `trusted_domains`' and `embedded_players`'.
@@ -57,7 +58,30 @@ pub(super) fn general(cx: &Context<'_>) -> Vec<Group> {
                 kind: Kind::Folder,
             }],
         },
+        Group {
+            title: Some(strings::settings_group_system().to_owned()),
+            rows: vec![close_to_tray(cx)],
+        },
     ]
+}
+
+/// Close to tray: a switch while a tray shows the icon; without one,
+/// closing quits, and the row says so instead (§8, D9 additions).
+fn close_to_tray(cx: &Context<'_>) -> Row {
+    let (sub, kind) = if cx.tray_shown {
+        (
+            strings::settings_close_to_tray_sub(),
+            Kind::Switch(cx.general.close_to_tray),
+        )
+    } else {
+        (strings::settings_close_to_tray_none(), Kind::Info)
+    };
+    Row {
+        id: RowId::CloseToTray,
+        title: strings::settings_close_to_tray().to_owned(),
+        sub: Some(sub.to_owned()),
+        kind,
+    }
 }
 
 /// A folder as the row shows it: the home folder as "~".

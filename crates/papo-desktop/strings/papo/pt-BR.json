@@ -810,5 +810,18 @@
   "settings.sound": "Som",
   "settings.channel_notifications": "Notificações dos canais",
   "settings.channel_notifications_sub": "Ficam no cartão de cada servidor",
-  "settings.follows_account": "Seguem sua conta em {{server}}."
+  "settings.follows_account": "Seguem sua conta em {{server}}.",
+  "tray.tooltip": "Papo",
+  "tray.tooltip_count": "Papo · {{count}} menções e mensagens",
+  "tray.tooltip_one": "Papo · 1 menção ou mensagem",
+  "tray.tooltip_unread": "Papo · mensagens não lidas",
+  "tray.open": "Abrir o Papo",
+  "tray.hide": "Ocultar o Papo",
+  "settings.group_system": "Sistema",
+  "settings.close_to_tray": "Fechar para a bandeja",
+  "settings.close_to_tray_sub": "Fechar a janela deixa o Papo aberto",
+  "settings.close_to_tray_none": "Sem bandeja nesta área de trabalho, então fechar encerra o Papo",
+  "settings.tray_counter": "Contador na bandeja",
+  "settings.tray_counter_sub": "Só neste aparelho",
+  "settings.notifications_summary_tray": "Ligadas · contador na bandeja"
 }

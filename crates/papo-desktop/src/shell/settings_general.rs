@@ -32,6 +32,8 @@ impl Shell {
             self.write_general(next, row, tx);
         }
         self.language_in_effect(tx);
+        // Tray counter shows or takes the badge at once.
+        self.sync_tray_badge();
         super::appearance::keep_place(reading, tx);
     }
 
@@ -40,6 +42,8 @@ impl Shell {
     fn language_in_effect(&mut self, tx: &mut Tx) {
         if crate::strings::use_language(self.general.settings().language) {
             tx.set_title(crate::strings::window_title());
+            // The tray's tooltip and menu speak it too.
+            self.tray_language_changed();
         }
     }
 
@@ -71,6 +75,8 @@ impl Shell {
         }
         if !ok {
             self.language_in_effect(tx);
+            // Tray counter, taken back, takes its badge back too.
+            self.sync_tray_badge();
         }
         super::appearance::keep_place(reading, tx);
         if let Some(next) = next {
@@ -176,6 +182,8 @@ pub(super) fn applied(current: &GeneralSettings, change: &Change) -> Option<Gene
         Change::Language(language) => next.language = language,
         Change::Switch(RowId::ConfirmLinks, on) => next.confirm_links = on,
         Change::Switch(RowId::AnonymizeNew, on) => next.anonymize_new = on,
+        Change::Switch(RowId::CloseToTray, on) => next.close_to_tray = on,
+        Change::Switch(RowId::TrayCounter, on) => next.tray_counter = on,
         _ => return None,
     }
     Some(next)
