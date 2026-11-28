@@ -1,6 +1,7 @@
 //! The strings of the system tray and of General › System (`docs/design.md`
 //! §8, D9 additions): the tray's tooltip and menu, Close to tray and its
-//! line without a tray, and the tray counter's row. The catalog entries are
+//! line without a tray, Start at login and Start in the tray, and the tray
+//! counter's row. The catalog entries are
 //! `tray.*` and the rows' keys.
 
 use super::{I18N, Key, catalog};
@@ -51,6 +52,24 @@ pub(crate) fn settings_close_to_tray_sub() -> &'static str {
 
 pub(crate) fn settings_close_to_tray_none() -> &'static str {
     text!("settings.close_to_tray_none")
+}
+
+/// Start at login, and the line when it could not be changed.
+pub(crate) fn settings_start_at_login() -> &'static str {
+    text!("settings.start_at_login")
+}
+
+pub(crate) fn settings_start_at_login_failed() -> &'static str {
+    text!("settings.start_at_login_failed")
+}
+
+/// Start in the tray, and its line.
+pub(crate) fn settings_start_in_tray() -> &'static str {
+    text!("settings.start_in_tray")
+}
+
+pub(crate) fn settings_start_in_tray_sub() -> &'static str {
+    text!("settings.start_in_tray_sub")
 }
 
 /// Notifications › Tray counter, and its line.

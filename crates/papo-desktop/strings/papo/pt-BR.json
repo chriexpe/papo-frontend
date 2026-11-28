@@ -821,6 +821,10 @@
   "settings.close_to_tray": "Fechar para a bandeja",
   "settings.close_to_tray_sub": "Fechar a janela deixa o Papo aberto",
   "settings.close_to_tray_none": "Sem bandeja nesta área de trabalho, então fechar encerra o Papo",
+  "settings.start_at_login": "Abrir ao iniciar a sessão",
+  "settings.start_in_tray": "Abrir na bandeja",
+  "settings.start_in_tray_sub": "Quando aberto ao iniciar a sessão",
+  "settings.start_at_login_failed": "Não deu para mudar a abertura ao iniciar a sessão.",
   "settings.tray_counter": "Contador na bandeja",
   "settings.tray_counter_sub": "Só neste aparelho",
   "settings.notifications_summary_tray": "Ligadas · contador na bandeja"

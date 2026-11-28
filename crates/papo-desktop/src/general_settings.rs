@@ -2,10 +2,10 @@
 //! language (the system's, or one of the app's own), whether a link to a
 //! host that is not trusted asks first, and whether new attachments start
 //! anonymized (shown under Privacy and security, §14.10), where Save puts
-//! media (§14.6), whether closing hides to the tray (General › System) and
-//! whether the tray counts (Notifications › Tray counter). All are this
-//! device's. The trusted domains are
-//! `links`' own list.
+//! media (§14.6), whether closing hides to the tray and a start at login
+//! opens hidden (General › System), and whether the tray counts
+//! (Notifications › Tray counter). All are this device's. The trusted
+//! domains are `links`' own list.
 //!
 //! Owns the values, their defaults and their keys in this device's
 //! settings file. A change shows at once and is written off the UI thread;
@@ -34,6 +34,11 @@ const SAVE_MEDIA_TO_KEY: &str = "save_media_to";
 const CLOSE_TO_TRAY_KEY: &str = "close_to_tray";
 /// Notifications › "Tray counter".
 const TRAY_COUNTER_KEY: &str = "tray_counter";
+/// General › System › "Start in the tray".
+const START_IN_TRAY_KEY: &str = "start_in_tray";
+/// Inside Flatpak, what the Background portal last granted for "Start at
+/// login": the sandbox can't read the autostart entry the portal wrote.
+const AT_LOGIN_GRANTED_KEY: &str = "start_at_login_granted";
 
 /// Which language the interface speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,6 +70,13 @@ pub(crate) struct GeneralSettings {
     pub(crate) close_to_tray: bool,
     /// The tray's icon carries the unread count (Notifications' row).
     pub(crate) tray_counter: bool,
+    /// A start at login opens hidden in the tray, while a tray shows the
+    /// icon.
+    pub(crate) start_in_tray: bool,
+    /// Inside Flatpak, whether the Background portal starts Papo at login,
+    /// as it last answered. Outside, the autostart entry says, and this is
+    /// unused.
+    pub(crate) at_login_granted: bool,
 }
 
 impl GeneralSettings {
@@ -87,6 +99,8 @@ impl Default for GeneralSettings {
             save_media_to: None,
             close_to_tray: true,
             tray_counter: true,
+            start_in_tray: true,
+            at_login_granted: false,
         }
     }
 }
@@ -131,6 +145,12 @@ impl GeneralStore {
                 .get(CLOSE_TO_TRAY_KEY)
                 .unwrap_or(defaults.close_to_tray),
             tray_counter: prefs.get(TRAY_COUNTER_KEY).unwrap_or(defaults.tray_counter),
+            start_in_tray: prefs
+                .get(START_IN_TRAY_KEY)
+                .unwrap_or(defaults.start_in_tray),
+            at_login_granted: prefs
+                .get(AT_LOGIN_GRANTED_KEY)
+                .unwrap_or(defaults.at_login_granted),
         };
         GeneralStore {
             stored: Stored::new(settings),
@@ -199,6 +219,8 @@ fn entries(settings: &GeneralSettings) -> Vec<(&'static str, Value)> {
         ),
         (CLOSE_TO_TRAY_KEY, json!(settings.close_to_tray)),
         (TRAY_COUNTER_KEY, json!(settings.tray_counter)),
+        (START_IN_TRAY_KEY, json!(settings.start_in_tray)),
+        (AT_LOGIN_GRANTED_KEY, json!(settings.at_login_granted)),
     ]
 }
 

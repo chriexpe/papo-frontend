@@ -174,6 +174,8 @@ pub(crate) struct Shell {
     card: server_card::CardState,
     /// The system tray's icon and whether a tray shows it.
     tray: system_tray::TrayState,
+    /// Start at login (General › System).
+    at_login: start_at_login::AtLogin,
     /// The emoji and GIF picker, while open (`shell/emoji_picker.rs`, `shell/gif_picker.rs`).
     pub(crate) picker: Option<crate::picker::OpenPicker>,
     /// What a picker's search edits when no such tab is open: nothing reads it.
@@ -317,6 +319,7 @@ impl Default for Shell {
             activity: HashMap::new(),
             card: server_card::CardState::default(),
             tray: system_tray::TrayState::default(),
+            at_login: start_at_login::AtLogin::default(),
             direct: direct_list::DirectRows::new(),
             awaited_dm: None,
             dm_peers: std::collections::BTreeSet::new(),
@@ -438,6 +441,7 @@ impl Shell {
         self.recent_jumps = crate::recent_jumps::RecentJumps::read(&prefs);
         self.conversations = crate::conversation_settings::ConversationStore::read(&prefs);
         self.general = crate::general_settings::GeneralStore::read(&prefs);
+        self.read_start_at_login();
         // Before the first frame: the window opens in the chosen language.
         crate::strings::use_language(self.general.settings().language);
         self.appearance = crate::appearance::AppearanceStore::read(&prefs);
@@ -561,6 +565,7 @@ mod settings_password;
 mod settings_players;
 mod sign_in_flow;
 mod staged_files;
+mod start_at_login;
 mod system_tray;
 #[cfg(test)]
 mod tests;

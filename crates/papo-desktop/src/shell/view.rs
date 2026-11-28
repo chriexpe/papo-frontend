@@ -259,7 +259,10 @@ fn settings_panel(
         pictures: shell
             .subject_account()
             .and_then(|account| shell.profile_pictures.get(account, account.user())),
-        tray_shown: shell.tray_shown(),
+        system: crate::settings::rows::SystemFacts {
+            tray_shown: shell.tray_shown(),
+            start_at_login: shell.start_at_login(),
+        },
     };
     Some(crate::settings::view(&view, preview, look))
 }

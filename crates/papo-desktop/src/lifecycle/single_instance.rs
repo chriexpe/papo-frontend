@@ -42,16 +42,20 @@ pub(crate) struct Launch {
     pub(crate) activation_token: Option<String>,
     /// `DESKTOP_STARTUP_ID`: the X11 startup-notification id.
     pub(crate) startup_id: Option<String>,
+    /// A start at login (`autostart`): when Papo already runs, it has
+    /// nothing to show, so it is left as it is.
+    pub(crate) at_login: bool,
 }
 
 impl Launch {
-    /// This process's launch, from its environment. An empty value counts as
-    /// none.
+    /// This process's launch, from its environment and arguments. An empty
+    /// value counts as none.
     pub(crate) fn from_env() -> Launch {
         let read = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
         Launch {
             activation_token: read("XDG_ACTIVATION_TOKEN"),
             startup_id: read("DESKTOP_STARTUP_ID"),
+            at_login: crate::autostart::launched_at_login(std::env::args_os().skip(1)),
         }
     }
 
@@ -73,6 +77,7 @@ impl std::fmt::Debug for Launch {
         f.debug_struct("Launch")
             .field("activation_token", &self.activation_token.is_some())
             .field("startup_id", &self.startup_id.is_some())
+            .field("at_login", &self.at_login)
             .finish()
     }
 }
@@ -169,6 +174,10 @@ pub(crate) async fn claim(
         RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
     ) {
         return Ok(Claim::First(instance));
+    }
+    if launch.at_login {
+        // Papo runs already: a start at login leaves it as it is.
+        return Ok(Claim::HandedOff);
     }
     match tokio::time::timeout(deadlines.answer, hand_off(&instance.bus, launch)).await {
         Ok(Ok(())) => return Ok(Claim::HandedOff),

@@ -78,3 +78,67 @@ fn without_a_tray_close_to_tray_says_why_instead_of_a_switch() {
         .expect("the row");
     assert!(!row.focusable, "nothing to flip");
 }
+
+#[test]
+fn a_hidden_start_waits_for_the_tray_and_shows_the_window_when_none_can_show_it() {
+    let mut rt = app();
+    rt.update(|shell, _tx| {
+        shell.started_hidden();
+        // Before the icon and the watch answer, the tray may still come.
+        shell.fake_tray_facts(None, None);
+        assert!(!shell.window_unreachable());
+        shell.fake_tray_facts(Some(true), None);
+        assert!(!shell.window_unreachable());
+        shell.fake_tray_facts(Some(true), Some(true));
+        assert!(!shell.window_unreachable());
+        shell.fake_tray_facts(Some(true), Some(false));
+        assert!(shell.window_unreachable(), "no host shows the icon");
+        shell.fake_tray_facts(Some(false), None);
+        assert!(shell.window_unreachable(), "no icon could be made");
+        shell.window_back();
+        assert!(!shell.window_unreachable(), "the window shows");
+    });
+}
+
+fn system_rows(rt: &mut Runtime<Shell>) -> String {
+    open(rt);
+    click(rt, &format!("settings-nav-{:?}", PageId::General));
+    tree(rt)
+}
+
+#[test]
+fn start_in_the_tray_shows_only_while_start_at_login_is_on_and_the_flip_writes_the_entry() {
+    let config = tempfile::tempdir().unwrap();
+    let entry = config.path().join("autostart").join("papo.desktop");
+    let mut rt = with_tray(true);
+    let path = entry.clone();
+    rt.update(move |shell, _tx| shell.start_at_login_in(path));
+    let off = system_rows(&mut rt);
+    assert!(off.contains("Start at login"), "{off}");
+    assert!(!off.contains("Start in the tray"), "{off}");
+    rt.update(|shell, tx| shell.set_start_at_login_now(true, tx));
+    assert!(entry.is_file(), "the autostart entry is written");
+    rt.frame(FRAME_S);
+    let on = tree(&rt);
+    assert!(on.contains("Start in the tray"), "{on}");
+    rt.update(|shell, tx| shell.set_start_at_login_now(false, tx));
+    assert!(!entry.exists(), "and removed");
+}
+
+#[test]
+fn a_start_at_login_that_cannot_change_says_so_under_its_row() {
+    let config = tempfile::tempdir().unwrap();
+    let entry = config.path().join("autostart").join("papo.desktop");
+    let mut rt = with_tray(true);
+    rt.update(move |shell, _tx| shell.start_at_login_in(entry));
+    system_rows(&mut rt);
+    // Headless, no SDK runs the change.
+    click(&mut rt, &RowId::StartAtLogin.key());
+    rt.frame(FRAME_S);
+    let tree = tree(&rt);
+    assert!(
+        tree.contains("Couldn't change starting at login."),
+        "{tree}"
+    );
+    assert!(tree.contains("settings-retry"), "{tree}");
+}

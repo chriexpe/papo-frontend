@@ -19,34 +19,57 @@ use crate::tray_icon::Mark;
 /// The tray as the shell holds it.
 #[derive(Default)]
 pub(crate) struct TrayState {
-    /// The icon; none where the platform has none, or before it is made.
-    tray: Option<Tray>,
-    /// An icon exists to hide to (the tray above, or a test's).
-    icon: bool,
-    /// A tray host shows the icon now (`lifecycle::tray_host`).
-    host: bool,
+    icon: Icon,
+    /// Whether a tray host shows the icon now (`lifecycle::tray_host`);
+    /// none until the watch first answers.
+    host: Option<bool>,
     /// Whether the menu offers Hide Papo (the window shows) as it was set.
     menu_shown: Option<bool>,
     /// The badge the icon carries now.
     mark: Option<Mark>,
 }
 
+/// Papo's tray icon.
+#[derive(Default)]
+enum Icon {
+    /// Being made, off the main thread.
+    #[default]
+    Making,
+    /// Made. A headless test has none to hold, only says one exists.
+    Made(Option<Tray>),
+    /// None could be made: the platform has no tray, or the icon failed.
+    Missing,
+}
+
+impl TrayState {
+    /// The icon to change, when one was made.
+    fn tray(&self) -> Option<&Tray> {
+        match &self.icon {
+            Icon::Made(tray) => tray.as_ref(),
+            Icon::Making | Icon::Missing => None,
+        }
+    }
+}
+
 impl Shell {
     /// Takes the tray's icon, once made (`lib::run`).
-    pub(crate) fn adopt_tray(&mut self, tray: Option<Tray>) {
-        self.tray.icon = tray.is_some();
-        self.tray.tray = tray;
+    pub(crate) fn adopt_tray(&mut self, tray: Option<Tray>, app: &AppHandle<Shell>) {
+        self.tray.icon = match tray {
+            Some(tray) => Icon::Made(Some(tray)),
+            None => Icon::Missing,
+        };
         self.tray.menu_shown = None;
         self.tray.mark = None;
         self.sync_tray_menu();
         self.sync_tray_badge();
+        self.keep_window_reachable(app);
     }
 
     /// Keeps the icon's badge and tooltip in step with what every account
     /// has unread (mentions and direct messages counted, else a dot), while
     /// Tray counter is on. The icon is set only when its badge changes.
     pub(crate) fn sync_tray_badge(&mut self) {
-        let Some(tray) = &self.tray.tray else {
+        let Some(tray) = self.tray.tray() else {
             return;
         };
         let mark = if self.general.settings().tray_counter {
@@ -75,7 +98,30 @@ impl Shell {
 
     /// Whether a tray host shows the icon now.
     pub(crate) fn tray_shown(&self) -> bool {
-        self.tray.host && self.tray.icon
+        self.tray.host == Some(true) && matches!(self.tray.icon, Icon::Made(_))
+    }
+
+    /// Opens the window when nothing could open it otherwise.
+    fn keep_window_reachable(&self, app: &AppHandle<Shell>) {
+        if self.window_unreachable() {
+            app.open();
+        }
+    }
+
+    /// The window is closed and no tray can show the icon (none could be
+    /// made, or no host shows it), so Papo would be a process nobody can
+    /// reach. Until both are known, it is not.
+    pub(crate) fn window_unreachable(&self) -> bool {
+        let no_icon = matches!(self.tray.icon, Icon::Missing);
+        let no_host = self.tray.host == Some(false);
+        self.window.presence == Presence::Closed && (no_icon || no_host)
+    }
+
+    /// Papo started hidden (at login, with Start in the tray on): the
+    /// window is closed until the tray's icon opens it, or until no tray
+    /// can show it.
+    pub(crate) fn started_hidden(&mut self) {
+        self.window_left();
     }
 
     /// The language changed: the tooltip and the menu are written again.
@@ -90,7 +136,19 @@ impl Shell {
     /// hide to.
     #[cfg(test)]
     pub(crate) fn fake_tray(&mut self, host: bool) {
-        self.tray.icon = true;
+        self.fake_tray_facts(Some(true), Some(host));
+    }
+
+    /// What a headless test says of the tray: whether an icon was made
+    /// (none: still being made), and what the host watch answered (none:
+    /// not yet).
+    #[cfg(test)]
+    pub(crate) fn fake_tray_facts(&mut self, made: Option<bool>, host: Option<bool>) {
+        self.tray.icon = match made {
+            None => Icon::Making,
+            Some(true) => Icon::Made(None),
+            Some(false) => Icon::Missing,
+        };
         self.tray.host = host;
     }
 
@@ -99,10 +157,8 @@ impl Shell {
     /// tray's row says why it can't be on).
     pub(crate) fn tray_host_changed(&mut self, present: bool, app: &AppHandle<Shell>) -> bool {
         log::debug!("a tray host shows the icon: {present}");
-        self.tray.host = present;
-        if !present && self.window.presence == Presence::Closed {
-            app.open();
-        }
+        self.tray.host = Some(present);
+        self.keep_window_reachable(app);
         true
     }
 
@@ -176,7 +232,7 @@ impl Shell {
         if self.tray.menu_shown == Some(shown) {
             return;
         }
-        if let Some(tray) = &self.tray.tray {
+        if let Some(tray) = self.tray.tray() {
             tray.set_menu(menu(shown));
             self.tray.menu_shown = Some(shown);
         }
