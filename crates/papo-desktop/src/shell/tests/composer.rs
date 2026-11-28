@@ -39,6 +39,7 @@ pub(super) fn in_general() -> Runtime<Shell> {
             name: (*name).to_owned(),
             topic: None,
             badge: crate::badges::Badge::default(),
+            notify: Some(crate::server_list::NotifyMode::Mentions),
         })
         .collect();
     rt.update(|shell, tx| {

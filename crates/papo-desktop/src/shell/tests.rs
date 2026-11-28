@@ -37,6 +37,7 @@ mod profile_card;
 mod quit_ask;
 mod replying;
 mod search;
+mod server_card;
 mod settings;
 mod settings_account;
 mod settings_colours;

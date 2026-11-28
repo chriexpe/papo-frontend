@@ -18,8 +18,10 @@ fn server(name: &str, channels: &[&str]) -> ServerEntry {
         id: id(name),
         name: name.to_owned(),
         address: format!("{name}.example.invalid"),
+        url: format!("https://{name}.example.invalid"),
         host: None,
         owner: None,
+        people: None,
         icon: None,
         account: None,
         accounts: Vec::new(),
@@ -30,6 +32,7 @@ fn server(name: &str, channels: &[&str]) -> ServerEntry {
                 name: (*channel).to_owned(),
                 topic: None,
                 badge: Badge::default(),
+                notify: Some(crate::server_list::NotifyMode::Mentions),
             })
             .collect(),
         voice_channels: Vec::new(),
@@ -283,6 +286,7 @@ fn no_other_unread_channel_or_a_voice_room_selected_steps_nowhere() {
         name: "hangout".to_owned(),
         topic: None,
         badge: Badge::default(),
+        notify: Some(crate::server_list::NotifyMode::Mentions),
     });
     nav.servers_changed(ServerList {
         servers: vec![lumen],

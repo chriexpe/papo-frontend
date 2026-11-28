@@ -49,6 +49,7 @@ fn entry(id: u128, name: &str) -> ChannelEntry {
         name: name.to_owned(),
         topic: None,
         badge: Badge::Nothing,
+        notify: Some(NotifyMode::Mentions),
     }
 }
 
@@ -94,6 +95,7 @@ fn a_signed_in_server_takes_its_name_owner_icon_and_channels_from_its_resources(
         ServerResources {
             name: Some("Lumen".to_owned()),
             owner: Some("nadia".to_owned()),
+            people: None,
             icon: Some(Arc::from(&b"png"[..])),
             text_channels,
             voice_channels,

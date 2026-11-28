@@ -410,7 +410,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         .child(if shell.nav.direct_shown() {
             direct_pane::view(shell, look)
         } else {
-            channel_pane::view(&shell.nav, &shell.icons, look)
+            channel_pane::view(&shell.nav, &shell.icons, &shell.card_facts(), look)
         })
         .child(edge())
         .child(conversation)

@@ -123,3 +123,54 @@ pub(crate) fn badge_labelled(name: &str, badge: &str) -> String {
 pub(crate) fn direct_accounts() -> &'static str {
     text!("accounts.direct")
 }
+
+/// The server card's people line: "3 online · 12 people".
+pub(crate) fn server_people(online: u64, count: u64) -> String {
+    const KEY: PluralKey = PluralKey::named(catalog::PLURALS, "server_card.people");
+    I18N.plural_format(KEY, count, &[("online", &online)])
+}
+
+/// What assistive technology announces for the card's address Copy.
+pub(crate) fn copy_address() -> &'static str {
+    text!("server_card.copy_address")
+}
+
+/// The card's address Copy just after a press.
+pub(crate) fn address_copied() -> &'static str {
+    text!("server_card.address_copied")
+}
+
+/// The caption over the card's channel modes, in capitals as the card
+/// shows it (the caller writes it so).
+pub(crate) fn server_card_notifications() -> &'static str {
+    text!("server_card.notifications")
+}
+
+/// The card's last channel row, which sets every channel's mode.
+pub(crate) fn all_channels() -> &'static str {
+    text!("server_card.all_channels")
+}
+
+/// A channel's notification mode, as its row and menu name it.
+pub(crate) fn notify_mode(mode: crate::server_list::NotifyMode) -> &'static str {
+    match mode {
+        crate::server_list::NotifyMode::All => text!("server_card.mode_all"),
+        crate::server_list::NotifyMode::Mentions => text!("server_card.mode_mentions"),
+        crate::server_list::NotifyMode::Off => text!("server_card.mode_off"),
+    }
+}
+
+/// All channels' value while the channels' modes differ.
+pub(crate) fn notify_mode_mixed() -> &'static str {
+    text!("server_card.mode_mixed")
+}
+
+/// The card's Mark all as read.
+pub(crate) fn mark_all_read() -> &'static str {
+    text!("server_card.mark_read")
+}
+
+/// The line under Mark all as read when it failed.
+pub(crate) fn mark_all_read_failed() -> &'static str {
+    text!("server_card.mark_read_failed")
+}

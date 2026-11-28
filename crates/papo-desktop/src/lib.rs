@@ -67,6 +67,7 @@ mod remove_server;
 mod save_folder;
 mod saving;
 mod sdk_bridge;
+mod server_card;
 mod server_list;
 mod settings;
 mod shell;
