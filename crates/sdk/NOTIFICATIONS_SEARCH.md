@@ -31,6 +31,25 @@ observable fault rather than an unproven platform candidate. A persisted monoton
 following a wall-clock rollback. Collection cannot resurrect an old identity.
 Removing an account deletes its policy, polling boundary and ledger entries.
 
+A delivery always names its sender (author, webhook, bridged identity) and whether it
+is a direct conversation, so a banner can say who wrote even with the preview off. Its
+content travels only with the preview: the text (at most 512 characters) and, when the live
+gateway delivered the message, its attachments; inbox rows carry text only.
+`papo-sdk-ui::notification_text` turns a delivery into the facts of a title and body: the
+sender's name, the channel or DM, the server's name and the message's one-line snippet
+(`message_snippet`, the reply line's rules). The words are the client's. A delivery also
+carries the message's place in history (`at`), so a tap opens the conversation at it;
+`NotificationService::current_target` re-checks a tapped target on the account's current
+connection, since a reconnect after the banner replaced the one that admitted it.
+
+The account's own switches (`notifications.enabled`, `.mentions`, `.messagePreview`,
+`.sound`) are read from `whoami` into `NotificationService::account_notifications`, the
+confirmed values clients show. `Operations::change_notification_switch` changes one of them:
+the backend replaces the whole configuration and zeroes what a request leaves out, so the
+SDK reads the configuration back right before writing, sets the one switch on it, refuses
+a read-back that does not state every field, and runs one change per account at a time.
+Saving publishes no gateway event, so another device learns of it at its next connection.
+
 Policy combines backend account switches, backend channel modes, durable device
 account/channel settings, mutes, direct conversations, own-message suppression,
 explicit foreground-visible channels and known read points. Preview delivery is

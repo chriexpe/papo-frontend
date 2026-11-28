@@ -2,7 +2,7 @@
 use super::BackgroundOutcome;
 use crate::{ClientError, Session};
 enum RowOutcome {
-    Handled(Option<crate::NotificationDelivery>),
+    Handled(Option<Box<crate::NotificationDelivery>>),
     Deferred,
     Pending,
 }
@@ -113,7 +113,7 @@ pub(super) async fn catch_up(
                         // evidence loads (later claimed rows dedupe in the ledger).
                         deferred = true;
                     }
-                    RowOutcome::Handled(Some(delivery)) => deliveries.push(delivery),
+                    RowOutcome::Handled(Some(delivery)) => deliveries.push(*delivery),
                     RowOutcome::Handled(None) => {}
                 }
                 boundary = inbox::InboxCursor::from_record(&record.record)?;

@@ -25,6 +25,15 @@ pub(crate) struct CatchUpCommit {
     pub state: CatchUpState,
 }
 
+/// One channel marked read at once: its local read point moves to `point`, and its catch-up
+/// state becomes `catch_up` (cleared up to that point).
+#[derive(Clone)]
+pub(crate) struct MarkedRead {
+    pub channel: Uuid,
+    pub point: MessageKey,
+    pub catch_up: CatchUpState,
+}
+
 pub(crate) struct LoadedReadingMeta {
     pub catch_up: BTreeMap<Uuid, CatchUpState>,
     pub positions: BTreeMap<Uuid, ReadingPosition>,
@@ -326,5 +335,39 @@ impl Registry {
             })
             .await
             .map_err(ClientError::from)
+    }
+
+    /// Commits `marks` in one FULL transaction: each channel's local read point advances as a
+    /// visible report's does (never backwards), and its catch-up state is replaced. A channel
+    /// fenced since the caller looked is left out; returns the marks committed.
+    pub(crate) async fn commit_marked_read(
+        &self,
+        session: Arc<SessionInner>,
+        generation: Generation,
+        marks: Vec<MarkedRead>,
+    ) -> Result<Vec<MarkedRead>, ReadingError> {
+        let account = session.account;
+        self.writer
+            .write(move |tx| -> Result<Vec<MarkedRead>, CatchUpWriteError> {
+                session.epochs.validate(generation)?;
+                visible_account(tx, account)?;
+                let mut committed = Vec::with_capacity(marks.len());
+                for mark in marks {
+                    if session
+                        .reading
+                        .positions
+                        .check_current_channel(mark.channel, generation)
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    crate::read_points::advance_local_in_tx(tx, account, mark.channel, mark.point)?;
+                    upsert_catch_up_tx(tx, account, mark.channel, &mark.catch_up)?;
+                    committed.push(mark);
+                }
+                Ok(committed)
+            })
+            .await
+            .map_err(ReadingError::from)
     }
 }

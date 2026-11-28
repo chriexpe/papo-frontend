@@ -3,13 +3,16 @@
 #[cfg(test)]
 mod tests;
 
-use super::{NotificationDelivery, NotificationTarget};
+use super::{NotificationDelivery, NotificationPreview, NotificationSender, NotificationTarget};
 use crate::{
     BackendMode, ChannelRecord, DirectRecord, Generation, ResourceSnapshot, ResourceTable, Session,
     Uuid, reading::evidence::ReadEvidence,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The most of a message's text a preview carries: the backend's own inbox preview length.
+const PREVIEW_MAX_CHARS: usize = 512;
 
 /// Admitted channel/DM metadata view consumed by notification policy.
 /// Never a complete `ResourceSnapshot`: only channel and DM lists are carried here, so unloaded
@@ -255,7 +258,13 @@ pub(crate) struct Candidate {
     pub channel: Uuid,
     pub message: Uuid,
     pub author: Option<Uuid>,
+    /// The webhook that posted it; its `author` names no person.
+    pub webhook: Option<Uuid>,
+    /// The bridged or webhook identity the message speaks as.
+    pub external: Option<papo_api::wire::ExternalAuthor>,
     pub content: String,
+    /// Only the live gateway message carries them; inbox rows have text only.
+    pub attachments: Vec<papo_api::wire::Attachment>,
     pub triggered: bool,
     pub read: bool,
     pub trigger_revision: Option<u64>,
@@ -330,8 +339,20 @@ pub(super) fn decide(
             channel: candidate.channel,
             message: candidate.message,
         },
-        preview: (settings.preview && backend.message_preview != Some(false))
-            .then(|| candidate.content.chars().take(512).collect()),
+        // The sender shows whatever the preview policy says; only the content waits for it.
+        sender: NotificationSender {
+            author: candidate.author,
+            webhook: candidate.webhook,
+            external: candidate.external.clone(),
+        },
+        at: candidate.message_point,
+        direct: dm,
+        preview: (settings.preview && backend.message_preview != Some(false)).then(|| {
+            NotificationPreview {
+                content: candidate.content.chars().take(PREVIEW_MAX_CHARS).collect(),
+                attachments: candidate.attachments.clone(),
+            }
+        }),
         sound: settings.sound && backend.sound != Some(false),
     }))
 }

@@ -1,4 +1,5 @@
 //! Versioned backend account notification policy; device overrides remain in FULL state.sqlite.
+use super::AccountNotifications;
 use crate::{ClientError, Generation, session::SessionInner};
 use papo_api::wire::{Notifications, WhoamiResponseSettings};
 
@@ -34,12 +35,18 @@ pub(crate) fn remember(
                 current.generation != generation
                     || effective_config(&current.config) != effective_config(&config)
             });
+            let confirmed = switches(&config);
             *cached = Some(BackendPolicy {
                 generation,
                 version,
                 config,
             });
             drop(cached);
+            session.notifications.account.send_if_modified(|current| {
+                let changed = *current != Some(confirmed);
+                *current = Some(confirmed);
+                changed
+            });
             if changed {
                 session.notifications.policy_changes.send_replace(());
             }
@@ -49,10 +56,21 @@ pub(crate) fn remember(
 }
 
 fn effective_config(config: &Notifications) -> [bool; 4] {
-    [
-        config.enabled != Some(false),
-        config.mentions != Some(false),
-        config.message_preview != Some(false),
-        config.sound != Some(false),
-    ]
+    let AccountNotifications {
+        enabled,
+        mentions,
+        message_preview,
+        sound,
+    } = switches(config);
+    [enabled, mentions, message_preview, sound]
+}
+
+/// The switches as the delivery policy reads them: unstated is on.
+fn switches(config: &Notifications) -> AccountNotifications {
+    AccountNotifications {
+        enabled: config.enabled != Some(false),
+        mentions: config.mentions != Some(false),
+        message_preview: config.message_preview != Some(false),
+        sound: config.sound != Some(false),
+    }
 }

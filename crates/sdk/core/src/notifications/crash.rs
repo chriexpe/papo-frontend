@@ -29,7 +29,7 @@ fn notification_claim_child() {
                 panic!("expected delivery");
             };
             if std::env::var_os("PAPO_NOTIFICATION_AFTER_HANDOFF").is_some() {
-                deliver::handoff(&session, delivery).unwrap();
+                deliver::handoff(&session, *delivery).unwrap();
             }
         })
         .unwrap();

@@ -24,6 +24,8 @@ mod read_evidence_tests;
 #[cfg(test)]
 mod retention_tests;
 #[cfg(test)]
+mod sender_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use crate::{AccountId, ClientError, Generation, Session, Uuid};
@@ -106,15 +108,63 @@ pub struct NotificationTarget {
     pub message: Uuid,
 }
 
-/// Claimed at-most-once platform handoff. Clients translate generic/private presentation.
+/// Claimed at-most-once platform handoff. Clients translate generic/private presentation;
+/// `papo_sdk_ui::notification_text` names its sender and place and sums its preview up.
 #[derive(Clone)]
 pub struct NotificationDelivery {
     /// Scoped identity; call `validate_target` before presentation/tap navigation.
     pub target: NotificationTarget,
-    /// Preview is absent unless account and device policy explicitly allow it.
-    pub preview: Option<String>,
+    /// Who sent the message. Always given: a notification names its sender even when the
+    /// preview policy keeps the content out.
+    pub sender: NotificationSender,
+    /// The message's place in history (its time and ID), for opening it at that place on a
+    /// tap (`MessageKey::to_cursor`); None when the producer never learned it.
+    pub at: Option<crate::MessageKey>,
+    /// The message is in a direct conversation, not a server channel.
+    pub direct: bool,
+    /// The message's content, absent unless account and device policy explicitly allow it.
+    pub preview: Option<NotificationPreview>,
     /// Whether sound is permitted by the shared policy.
     pub sound: bool,
+}
+
+/// Who sent a notified message, as the message states it; never its content.
+#[derive(Clone, Default)]
+pub struct NotificationSender {
+    /// The author's backend user; for a webhook's message it names no person.
+    pub author: Option<Uuid>,
+    /// The webhook that posted the message.
+    pub webhook: Option<Uuid>,
+    /// The bridged or webhook identity the message speaks as, which wins over `author`.
+    pub external: Option<papo_api::wire::ExternalAuthor>,
+}
+
+/// The account's own notification switches (`notifications.*`) as the server confirmed them.
+/// A switch the server leaves unstated counts as on, as the delivery policy reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the backend's four independent switches"
+)]
+pub struct AccountNotifications {
+    /// Notify at all (`notifications.enabled`).
+    pub enabled: bool,
+    /// Notify mentions and replies (`notifications.mentions`).
+    pub mentions: bool,
+    /// Show the message in the notification (`notifications.messagePreview`).
+    pub message_preview: bool,
+    /// Play the notification sound (`notifications.sound`).
+    pub sound: bool,
+}
+
+/// A notified message's content, carried only where the preview policy allows it.
+#[derive(Clone, Default)]
+pub struct NotificationPreview {
+    /// The message's source text, at most 512 characters; may be empty (media only).
+    pub content: String,
+    /// The message's attachments when the live gateway delivered it; empty from inbox rows,
+    /// which carry text only.
+    pub attachments: Vec<papo_api::wire::Attachment>,
 }
 
 pub(crate) struct Notifications {
@@ -130,6 +180,8 @@ pub(crate) struct Notifications {
     pub events: Mutex<Option<mpsc::Sender<crate::Generated<papo_api::gateway::Event>>>>,
     pub status: watch::Sender<NotificationStatus>,
     pub policy_changes: watch::Sender<()>,
+    /// The confirmed account switches, from each `whoami` of the current connection.
+    pub account: watch::Sender<Option<AccountNotifications>>,
     pub deferred_evictions: AtomicU64,
     pub lookup_evictions: AtomicU64,
 }
@@ -149,6 +201,7 @@ impl Default for Notifications {
             events: Mutex::default(),
             status: watch::channel(NotificationStatus::Ready).0,
             policy_changes: watch::channel(()).0,
+            account: watch::channel(None).0,
             deferred_evictions: AtomicU64::new(0),
             lookup_evictions: AtomicU64::new(0),
         }
@@ -187,6 +240,19 @@ impl NotificationService {
                 .lookup_evictions
                 .load(std::sync::atomic::Ordering::Relaxed),
         }
+    }
+    /// The account's notification switches as the server last confirmed them; None until
+    /// this account's connection has read them. Change one with
+    /// `Operations::change_notification_switch`. A change made on another device shows at the
+    /// next connection: the backend announces none.
+    #[must_use]
+    pub fn account_notifications(&self) -> Option<AccountNotifications> {
+        *self.session.inner.notifications.account.borrow()
+    }
+    /// Follows [`Self::account_notifications`].
+    #[must_use]
+    pub fn subscribe_account_notifications(&self) -> watch::Receiver<Option<AccountNotifications>> {
+        self.session.inner.notifications.account.subscribe()
     }
     /// Supplies currently visible channels, without navigation/widget state. Empty means no suppression.
     /// # Errors
@@ -252,6 +318,26 @@ impl NotificationService {
             return Err(NotificationError::InvalidData);
         }
         Ok(())
+    }
+    /// `target`, tapped now, at this account's current connection: the account must be this
+    /// one and the channel one it still reads on the connection it has now. A delivery's
+    /// target names the connection that admitted it, which a reconnect since then replaced,
+    /// so [`Self::validate_target`] alone would refuse every later tap. Never marks read.
+    /// # Errors
+    /// Returns foreign identity, missing channel or stale/revoked session.
+    pub fn current_target(
+        &self,
+        target: &NotificationTarget,
+    ) -> Result<NotificationTarget, NotificationError> {
+        if target.account != self.session.account() {
+            return Err(NotificationError::InvalidData);
+        }
+        let current = NotificationTarget {
+            generation: self.session.generation(),
+            ..target.clone()
+        };
+        self.validate_target(&current)?;
+        Ok(current)
     }
     /// Loads account-local device policy; backend channel/account settings are applied in addition.
     /// # Errors
