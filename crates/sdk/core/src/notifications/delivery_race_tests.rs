@@ -171,7 +171,7 @@ fn handoff_drops_delivery_when_channel_revoked_after_claim_in_same_generation() 
                 generation,
                 HistoryClosedReason::PermissionDenied,
             );
-            deliver::handoff(&session, delivery).unwrap();
+            deliver::handoff(&session, *delivery).unwrap();
             assert!(
                 tokio::time::timeout(
                     Duration::from_millis(50),

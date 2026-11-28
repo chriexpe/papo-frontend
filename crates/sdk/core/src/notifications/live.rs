@@ -166,11 +166,14 @@ async fn process(
                 channel: super::id(Some(&message.channel_id))?,
                 message: super::id(Some(&message.id))?,
                 author: message.author_id.parse().ok(),
+                webhook: message.webhook_id.as_deref().and_then(|id| id.parse().ok()),
+                external: message.external_author,
                 triggered: matches!(
                     policy::classify_direct(&message.content, session.account().user()),
                     policy::Classification::KnownTrigger(_)
                 ),
                 content: message.content,
+                attachments: message.attachments,
                 read: false,
                 trigger_revision: None,
                 observed_at_us: point.created_at_us,
@@ -204,6 +207,8 @@ async fn process(
                 };
                 if let Some((_, recent)) = recent_candidate {
                     candidate.message_point = recent.message_point;
+                    // The inbox row carries text only; the live message also had its files.
+                    candidate.attachments.clone_from(&recent.attachments);
                 }
                 if candidate.message_point.is_none() {
                     if !state.lookup_queue.is_empty() {
@@ -314,7 +319,7 @@ async fn retry_evidence(
             continue;
         }
         let step = match deliver(session, generation, candidate.clone()).await {
-            Ok(DeliveryOutcome::Handled(Some(delivery))) => handoff(session, delivery),
+            Ok(DeliveryOutcome::Handled(Some(delivery))) => handoff(session, *delivery),
             Ok(DeliveryOutcome::Handled(None)) => Ok(()),
             Ok(DeliveryOutcome::Deferred) => {
                 queue_deferred(session, state, generation, candidate);
@@ -343,7 +348,7 @@ async fn deliver_or_defer(
         state.observe_watches();
     }
     match deliver(session, generation, candidate.clone()).await? {
-        DeliveryOutcome::Handled(Some(delivery)) => handoff(session, delivery)?,
+        DeliveryOutcome::Handled(Some(delivery)) => handoff(session, *delivery)?,
         DeliveryOutcome::Handled(None) => {}
         DeliveryOutcome::Deferred => {
             queue_deferred(session, state, generation, candidate);

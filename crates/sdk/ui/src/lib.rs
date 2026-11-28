@@ -55,6 +55,8 @@ pub use mention_suggestions::{
     mention_suggestions,
 };
 pub use message_snippet::{Snippet, SnippetPart, snippet};
+mod notification_text;
+pub use notification_text::{NotificationPlace, NotificationText, notification_text};
 pub mod operations;
 pub use operations::{OperationService, ReactionService};
 mod search;

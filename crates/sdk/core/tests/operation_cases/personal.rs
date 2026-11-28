@@ -6,7 +6,9 @@ use papo_api::wire::{
 };
 use papo_sdk::{
     ClientError,
-    operations::{OperationError, RefreshStatus, profile::ProfileChange},
+    operations::{
+        OperationError, RefreshStatus, profile::ProfileChange, settings::NotificationSwitch,
+    },
 };
 
 use super::{Fixture, Result, setup};
@@ -227,6 +229,54 @@ fn account_and_channel_settings_refresh_without_changing_another_account() -> Re
         assert_eq!(
             second.subscribe_resources().borrow().version,
             before.version
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn one_notification_switch_keeps_the_rest_of_the_saved_config_and_confirms_it() -> Result {
+    let f = Fixture::new(papo_test_server::Config::default())?;
+    f.run(async {
+        let (first, second, _) = setup(&f).await?;
+        let notifications = first.notifications();
+        let before = notifications.account_notifications();
+        assert_eq!(before.map(|switches| switches.message_preview), Some(true));
+        let receipt = first
+            .operations()
+            .change_notification_switch(NotificationSwitch::MessagePreview(false))
+            .await?;
+        assert_eq!(receipt.refresh, RefreshStatus::Updated);
+        let saved = receipt.value.config.ok_or("no config saved")?;
+        let switches = saved.notifications.ok_or("no notifications saved")?;
+        assert_eq!(switches.message_preview, Some(false));
+        assert_eq!(switches.enabled, Some(true));
+        assert_eq!(switches.sound, Some(true));
+        assert_eq!(saved.theme.as_deref(), Some("system"));
+        let display = saved.display.ok_or("no display saved")?;
+        assert_eq!(display.message_density.as_deref(), Some("normal"));
+        assert_eq!(display.show_avatars, Some(true));
+        let confirmed = notifications
+            .account_notifications()
+            .ok_or("not confirmed")?;
+        assert!(!confirmed.message_preview);
+        assert!(confirmed.enabled && confirmed.mentions && confirmed.sound);
+        // A second change merges over the first one's save.
+        first
+            .operations()
+            .change_notification_switch(NotificationSwitch::Sound(false))
+            .await?;
+        let confirmed = notifications
+            .account_notifications()
+            .ok_or("not confirmed")?;
+        assert!(!confirmed.message_preview && !confirmed.sound);
+        assert_eq!(
+            second
+                .notifications()
+                .account_notifications()
+                .map(|switches| switches.message_preview),
+            Some(true)
         );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
