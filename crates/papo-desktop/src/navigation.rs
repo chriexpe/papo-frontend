@@ -1,8 +1,8 @@
 //! Where the person is in the app: Direct or the selected server and, per
 //! server, the selected channel; the direct conversation picked in Direct;
 //! the rail's order while a reorder is on its way to the SDK or a tile is
-//! being dragged; the open menu, the open accounts and the remove
-//! confirmation.
+//! being dragged; the open menu, what grows from the pills (`overlays`:
+//! the accounts, the server card) and the remove confirmation.
 //!
 //! Owns these transitions and nothing the SDK holds: the server list itself
 //! comes from `server_list`, and reordering or removing is sent to the SDK by
@@ -46,6 +46,8 @@ pub(crate) struct Navigation {
     pub(crate) menu: Option<OpenMenu>,
     /// The server whose accounts are open: its pill grown from ⇄.
     accounts: Option<ServerId>,
+    /// The server whose card is open: its pill grown from its body.
+    card: Option<ServerId>,
     /// Whether Direct's accounts are open: every account on every server.
     direct_accounts: bool,
     /// The server whose removal waits for the person to confirm.
@@ -99,6 +101,9 @@ impl Navigation {
             && !order.contains(&removing)
         {
             self.removing = None;
+        }
+        if self.card.is_some_and(|server| !order.contains(&server)) {
+            self.card = None;
         }
         if self.accounts.is_some_and(|server| !order.contains(&server)) {
             self.accounts = None;
@@ -161,6 +166,7 @@ impl Navigation {
     pub(crate) fn select_direct(&mut self) {
         self.direct = true;
         self.accounts = None;
+        self.card = None;
     }
 
     /// The direct conversation picked in Direct, while Direct is shown.
@@ -218,34 +224,10 @@ impl Navigation {
             if self.accounts != Some(id) {
                 self.accounts = None;
             }
+            if self.card != Some(id) {
+                self.card = None;
+            }
         }
-    }
-
-    /// Whether the selected server's accounts are open.
-    pub(crate) fn accounts_open(&self) -> bool {
-        self.accounts.is_some() && self.accounts == self.selected
-    }
-
-    /// Opens the selected server's accounts, closing the other overlays.
-    pub(crate) fn open_accounts(&mut self) {
-        self.dismiss_overlays();
-        self.accounts = self.selected;
-    }
-
-    pub(crate) fn close_accounts(&mut self) {
-        self.accounts = None;
-        self.direct_accounts = false;
-    }
-
-    /// Whether Direct's accounts are open.
-    pub(crate) fn direct_accounts_open(&self) -> bool {
-        self.direct_accounts && self.direct_shown()
-    }
-
-    /// Opens Direct's accounts, closing the other overlays.
-    pub(crate) fn open_direct_accounts(&mut self) {
-        self.dismiss_overlays();
-        self.direct_accounts = true;
     }
 
     /// The selected server's channel: the one picked, else its first text
@@ -333,16 +315,6 @@ impl Navigation {
         self.drag = None;
     }
 
-    /// Clears what a newly opened screen covers: a drag, the menu and the
-    /// remove confirmation.
-    pub(crate) fn dismiss_overlays(&mut self) {
-        self.drag = None;
-        self.menu = None;
-        self.accounts = None;
-        self.direct_accounts = false;
-        self.removing = None;
-    }
-
     /// How far the dragged tile is drawn from its place in the preview, in
     /// points, so it stays under the pointer.
     pub(crate) fn drag_offset(&self, server: ServerId) -> f32 {
@@ -404,5 +376,6 @@ fn same_servers(a: &[ServerId], b: &[ServerId]) -> bool {
 
 mod moves;
 
+mod overlays;
 #[cfg(test)]
 mod tests;

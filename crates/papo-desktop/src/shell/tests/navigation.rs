@@ -27,8 +27,10 @@ pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
         id: named(name),
         name: name.to_owned(),
         address: format!("{name}.example.invalid"),
+        url: format!("https://{name}.example.invalid"),
         host: None,
         owner: Some("nadia".to_owned()),
+        people: None,
         icon: None,
         account: Some(ana(name)),
         accounts: vec![ana(name)],
@@ -39,6 +41,7 @@ pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
                 name: (*channel).to_owned(),
                 topic: None,
                 badge: Badge::default(),
+                notify: Some(crate::server_list::NotifyMode::Mentions),
             })
             .collect(),
         voice_channels: vec![ChannelEntry {
@@ -46,6 +49,7 @@ pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
             name: "hangout".to_owned(),
             topic: None,
             badge: Badge::default(),
+            notify: Some(crate::server_list::NotifyMode::Mentions),
         }],
         direct_badges: std::collections::BTreeMap::new(),
         blocked: Vec::new(),
@@ -132,7 +136,7 @@ fn tab_goes_rail_then_add_then_the_server_pill_then_channels() {
     rt.accessibility_action(&tile_key(named("Lumen")), Action::Focus, None);
     rt.frame(FRAME_S);
     let mut order = vec![focused(&rt).unwrap()];
-    for _ in 0..4 {
+    for _ in 0..5 {
         press(&mut rt, Key::Tab);
         order.push(focused(&rt).unwrap());
     }
@@ -141,6 +145,7 @@ fn tab_goes_rail_then_add_then_the_server_pill_then_channels() {
         [
             tile_key(named("Lumen")),
             ADD_KEY.to_owned(),
+            "server-body".to_owned(),
             "switch-account".to_owned(),
             "server-options".to_owned(),
             "channel-Lumen-general".to_owned(),

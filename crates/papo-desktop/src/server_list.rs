@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use papo_sdk::{
-    AccountId, BadgesSnapshot, ChannelKind, ChannelRecord, ClientHandle, MAX_ICON_BYTES,
-    MediaSource, RegistrySnapshot, ResourceSnapshot, SavedAccount, ServerId, Session, Uuid,
+    AccountId, BackendMode, BadgesSnapshot, ChannelKind, ChannelRecord, ClientHandle,
+    MAX_ICON_BYTES, MediaSource, RegistrySnapshot, ResourceSnapshot, SavedAccount, ServerId,
+    Session, Uuid,
 };
 use papo_sdk_ui::{ServerBadgesSnapshot, ServerListService};
 use tokio::sync::watch;
@@ -68,10 +69,14 @@ pub(crate) struct ServerEntry {
     pub(crate) name: String,
     /// Its address as shown: without `https://` or a trailing slash.
     pub(crate) address: String,
+    /// Its address as saved, scheme included: what Copy address copies.
+    pub(crate) url: String,
     /// Its address's host, lowercase: a link to it opens without asking.
     pub(crate) host: Option<String>,
     /// Its owner's username, when the resource names one.
     pub(crate) owner: Option<String>,
+    /// How many people the server says it has, once its resources are read.
+    pub(crate) people: Option<u64>,
     /// Its icon's encoded bytes from the account's media store, at most
     /// `MAX_ICON_BYTES`; not decoded here.
     pub(crate) icon: Option<Arc<[u8]>>,
@@ -127,6 +132,43 @@ pub(crate) struct ChannelEntry {
     /// Its description, when it has one (§8: shown as the channel opens).
     pub(crate) topic: Option<String>,
     pub(crate) badge: Badge,
+    /// The account's notification mode in it, as the server holds it; none
+    /// for a value this client does not know.
+    pub(crate) notify: Option<NotifyMode>,
+}
+
+/// A channel's notification mode (`docs/design.md` §8, D9 additions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum NotifyMode {
+    All,
+    Mentions,
+    Off,
+}
+
+impl NotifyMode {
+    /// The three, in the menu's order.
+    pub(crate) const ALL: [NotifyMode; 3] =
+        [NotifyMode::All, NotifyMode::Mentions, NotifyMode::Off];
+
+    /// The mode the server holds for a channel; a channel never set is
+    /// Mentions only, as the backend answers it.
+    fn of(mode: Option<&BackendMode>) -> Option<NotifyMode> {
+        match mode {
+            Some(BackendMode::All) => Some(NotifyMode::All),
+            Some(BackendMode::OnlyMentions) | None => Some(NotifyMode::Mentions),
+            Some(BackendMode::Off) => Some(NotifyMode::Off),
+            Some(_) => None,
+        }
+    }
+
+    /// The backend's spelling, for `update_channel_settings`.
+    pub(crate) fn backend(self) -> BackendMode {
+        match self {
+            NotifyMode::All => BackendMode::All,
+            NotifyMode::Mentions => BackendMode::OnlyMentions,
+            NotifyMode::Off => BackendMode::Off,
+        }
+    }
 }
 
 /// A person the account blocks, as Direct's Blocked list shows them.
@@ -143,6 +185,8 @@ pub(crate) struct ServerResources {
     pub(crate) name: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) icon: Option<Arc<[u8]>>,
+    /// How many people the server says it has.
+    pub(crate) people: Option<u64>,
     pub(crate) text_channels: Vec<ChannelEntry>,
     pub(crate) voice_channels: Vec<ChannelEntry>,
     /// Each direct conversation's badge, by channel.
@@ -175,10 +219,12 @@ pub(crate) fn project(
                     .and_then(|found| found.name.clone())
                     .unwrap_or_else(|| address.clone()),
                 address,
+                url: saved.address.as_str().to_owned(),
                 host: url::Url::parse(saved.address.as_str())
                     .ok()
                     .and_then(|url| url.host_str().map(str::to_ascii_lowercase)),
                 owner: found.and_then(|found| found.owner.clone()),
+                people: found.and_then(|found| found.people),
                 icon: found.and_then(|found| found.icon.clone()),
                 account: account.map(AccountEntry::of),
                 accounts: registry
@@ -266,6 +312,7 @@ pub(crate) fn channels<'a>(
                 .clone()
                 .filter(|topic| !topic.trim().is_empty()),
             badge,
+            notify: NotifyMode::of(channel.notification_settings.as_ref()),
         });
     }
     (text, voice)
@@ -476,6 +523,9 @@ fn resources(
             .filter(|name| !name.trim().is_empty()),
         owner: server.and_then(|server| server.owner_username.clone()),
         icon,
+        people: server
+            .and_then(|server| server.member_count)
+            .and_then(|count| u64::try_from(count).ok()),
         text_channels,
         voice_channels,
         direct_badges,

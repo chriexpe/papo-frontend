@@ -391,6 +391,11 @@ impl Shell {
             }
             MenuAction::Person { key, user, action } => self.person_action(key, user, action, tx),
             MenuAction::Setting(choice) => self.settings_chosen(choice, tx),
+            MenuAction::NotifyMode {
+                server,
+                target,
+                mode,
+            } => self.notify_mode_picked(server, target, mode),
             MenuAction::SearchScope { channel } => {
                 let scope = if channel {
                     super::search::Scope::Channel

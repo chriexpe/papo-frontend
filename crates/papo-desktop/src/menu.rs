@@ -31,6 +31,13 @@ pub(crate) use strip::Strip;
 pub(crate) enum MenuAction {
     /// Ask to remove this server.
     RemoveServer(ServerId),
+    /// Set the notification mode of a channel, or of all of them, on the
+    /// server card of `server`.
+    NotifyMode {
+        server: ServerId,
+        target: crate::server_card::call::ModeTarget,
+        mode: crate::server_list::NotifyMode,
+    },
     /// Take this tile out of the shown tray.
     RemoveTile(crate::composer::tray::TileId),
     /// Opens the image editor on a tray tile.

@@ -781,5 +781,17 @@
   "emoji.category.objects": "Objetos",
   "emoji.category.symbols": "Símbolos",
   "emoji.category.flags": "Bandeiras",
-  "reaction.more_emoji": "Mais emojis"
+  "reaction.more_emoji": "Mais emojis",
+  "server_card.people.one": "{{online}} online · 1 pessoa",
+  "server_card.people.other": "{{online}} online · {{count}} pessoas",
+  "server_card.copy_address": "Copiar endereço",
+  "server_card.notifications": "Notificações",
+  "server_card.all_channels": "Todos os canais",
+  "server_card.mode_all": "Todas as mensagens",
+  "server_card.mode_mentions": "Só menções",
+  "server_card.mode_off": "Desligadas",
+  "server_card.mode_mixed": "—",
+  "server_card.mark_read": "Marcar tudo como lido",
+  "server_card.mark_read_failed": "Não deu para marcar como lido.",
+  "server_card.address_copied": "Copiado"
 }

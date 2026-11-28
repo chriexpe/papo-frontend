@@ -338,7 +338,7 @@ impl Shell {
                 None => {}
             }
         }
-        let copied_ended = self.end_copied(clock_s);
+        let copied_ended = self.end_copied(clock_s) | self.poll_card_copied(clock_s);
         let new_day = self.follow_the_day(clock_s, tx);
         if new_day {
             // "today" and "2d" mean other days now.

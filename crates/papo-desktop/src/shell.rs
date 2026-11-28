@@ -162,6 +162,8 @@ pub(crate) struct Shell {
     pinning: reacting::Pinning,
     /// The hover bar stretched into its strip, while one is.
     stretched: Option<activity::Stretched>,
+    /// The server card's waiting and failed rows and its "Copied".
+    card: server_card::CardState,
     /// The emoji and GIF picker, while open (`shell/emoji_picker.rs`, `shell/gif_picker.rs`).
     pub(crate) picker: Option<crate::picker::OpenPicker>,
     /// What a picker's search edits when no such tab is open: nothing reads it.
@@ -297,6 +299,7 @@ impl Default for Shell {
             window_shown: true,
             seeks: 0,
             activity: HashMap::new(),
+            card: server_card::CardState::default(),
             direct: direct_list::DirectRows::new(),
             awaited_dm: None,
             dm_peers: std::collections::BTreeSet::new(),
@@ -497,6 +500,7 @@ mod search_list;
 mod search_open;
 mod search_panel;
 mod search_run;
+mod server_card;
 mod settings;
 mod settings_account;
 mod settings_colours;

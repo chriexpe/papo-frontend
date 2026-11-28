@@ -6,7 +6,8 @@
 //! that account its server's active one; the SDK keeps each account's
 //! session and cache apart.
 //!
-//! Owns the grown pill's sections, their keys, keyboard and accessibility.
+//! Owns the grown pill's sections, their keys, keyboard and accessibility,
+//! and the section, divider and row a server card grows the same way.
 //! The pill's own row is `channel_pane`'s; switching and adding are the
 //! shell's.
 
@@ -91,14 +92,16 @@ pub(crate) fn grown(server: &ServerEntry, pill_row: El, look: &Look) -> El {
         .child(section(look).child(add_account(look)))
 }
 
-fn section(look: &Look) -> El {
+/// A block of rows in a grown pill, inset from its edges.
+pub(crate) fn section(look: &Look) -> El {
     col()
         .w_full()
         .padding(look.space(SPACE_SM))
         .py(look.space(SPACE_MD))
 }
 
-fn divider(look: &Look) -> El {
+/// The hairline between a grown pill's blocks.
+pub(crate) fn divider(look: &Look) -> El {
     el().w_full().h(PANE_EDGE_PT).fill(look.palette.line_subtle)
 }
 
@@ -152,7 +155,7 @@ fn add_account(look: &Look) -> El {
 }
 
 /// A pressable row in the grown pill.
-fn choice(key: String, look: &Look) -> El {
+pub(crate) fn choice(key: String, look: &Look) -> El {
     row()
         .key(key)
         .w_full()
