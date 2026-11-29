@@ -92,6 +92,7 @@ mod video_volume;
 mod viewer;
 mod web_view;
 mod window;
+mod window_size;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -129,12 +130,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // the exit fence below runs after the window is gone.
     rune::orderly_exit();
     let keyring = Arc::new(Keyring::start(SecretService::default)?);
-    let hidden = starts_hidden();
-    let app = rune::App::new(window::spec())
+    let prefs = device_settings::SettingsFile::read();
+    let hidden = starts_hidden(&prefs);
+    let opening = window_size::WindowSize::read(&prefs).opening(window::MIN_SIZE_PT);
+    log::debug!("the window opens as {opening:?}");
+    let app = rune::App::new(window::spec(opening.size_pt))
+        // The window reopens as it closed (`window_size`).
+        .maximized(opening.maximized)
+        .on_window_geometry(Shell::window_geometry)
         // Closing hides the window to the tray while one shows Papo's icon;
         // otherwise the close request quits (`quit_ask`).
         .keep_running()
         .on_close(Shell::window_closing)
+        // A quit doesn't close the window first on Linux (`shell::quitting`).
+        .on_quit(Shell::app_quitting)
         // Closing while an upload runs asks first (`quit_ask`).
         .on_close_request(Shell::close_requested)
         // Read reports wait while the window is off screen.
@@ -223,12 +232,11 @@ const TRAY_AT_LOGIN_GRACE: Duration = Duration::from_secs(15);
 
 /// Whether this launch starts hidden in the tray: a start at login
 /// (`autostart`) with Start in the tray on.
-fn starts_hidden() -> bool {
+fn starts_hidden(prefs: &rune::prefs::Prefs) -> bool {
     if !autostart::launched_at_login(std::env::args_os().skip(1)) {
         return false;
     }
-    let prefs = device_settings::SettingsFile::read();
-    general_settings::GeneralStore::read(&prefs)
+    general_settings::GeneralStore::read(prefs)
         .settings()
         .start_in_tray
 }

@@ -25,6 +25,7 @@ mod emoji_picker;
 mod emoji_suggestions;
 mod gif_favorites;
 mod gif_picker;
+mod last_place;
 mod links;
 mod media;
 mod message_menu;

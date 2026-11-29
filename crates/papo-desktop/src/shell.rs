@@ -176,6 +176,10 @@ pub(crate) struct Shell {
     tray: system_tray::TrayState,
     /// Start at login (General › System).
     at_login: start_at_login::AtLogin,
+    /// The window's size and state for the next launch.
+    window_size: crate::window_size::WindowSize,
+    /// Where Papo was, restored at launch and remembered after.
+    last_place: last_place::LastPlaceState,
     /// The emoji and GIF picker, while open (`shell/emoji_picker.rs`, `shell/gif_picker.rs`).
     pub(crate) picker: Option<crate::picker::OpenPicker>,
     /// What a picker's search edits when no such tab is open: nothing reads it.
@@ -270,6 +274,10 @@ pub(crate) enum Stage {
 }
 
 impl Default for Shell {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line per field of the shell's state"
+    )]
     fn default() -> Self {
         Shell {
             composer: Composer::default(),
@@ -320,6 +328,8 @@ impl Default for Shell {
             card: server_card::CardState::default(),
             tray: system_tray::TrayState::default(),
             at_login: start_at_login::AtLogin::default(),
+            window_size: crate::window_size::WindowSize::default(),
+            last_place: last_place::LastPlaceState::default(),
             direct: direct_list::DirectRows::new(),
             awaited_dm: None,
             dm_peers: std::collections::BTreeSet::new(),
@@ -413,6 +423,7 @@ impl BridgeHost for Shell {
         let seen = self.seen.subscribe();
         sdk.watch(move |client, _updates| crate::notifier::tell_seen(client, seen));
         self.sdk = Some(sdk);
+        self.load_last_place();
     }
 
     fn sdk_failed(&mut self, failure: OpenFailure) {
@@ -438,6 +449,7 @@ impl Shell {
         let prefs = crate::device_settings::SettingsFile::read();
         self.content.trusted = crate::trusted_domains::Trusted::read(&prefs);
         self.layout = crate::layout_prefs::LayoutPrefs::read(&prefs);
+        self.window_size = crate::window_size::WindowSize::read(&prefs);
         self.recent_jumps = crate::recent_jumps::RecentJumps::read(&prefs);
         self.conversations = crate::conversation_settings::ConversationStore::read(&prefs);
         self.general = crate::general_settings::GeneralStore::read(&prefs);
@@ -511,6 +523,7 @@ mod header;
 mod hover_bar;
 mod jump;
 mod jump_view;
+mod last_place;
 mod link_cards;
 mod media_copy;
 mod media_menu;
@@ -537,6 +550,7 @@ mod preview_wants;
 mod profile_card;
 mod profile_pane;
 mod profile_pictures;
+mod quitting;
 mod reacting;
 mod reactions_list;
 mod reactors;
@@ -582,6 +596,7 @@ mod viewer_input;
 mod viewer_items;
 mod viewer_video;
 mod viewer_view;
+mod window_size;
 
 pub(crate) use new_message::{
     DIRECT_PILL_KEY, FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, candidate_key,

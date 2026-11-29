@@ -63,6 +63,7 @@ impl Shell {
         if self.sdk.is_none() {
             return;
         }
+        self.sync_last_place();
         let wanted = self.wanted_timeline();
         let Some(switch) = self
             .tabs
@@ -387,12 +388,19 @@ impl Shell {
         changed
     }
 
-    /// The window closes: the shown timeline's place and every unsaved
-    /// draft are saved now.
-    pub(crate) fn window_closing(&mut self, _tx: &mut Tx) {
+    /// The window closes (to the tray or for good): the shown timeline's
+    /// place, every unsaved draft, the settings waiting to be written and
+    /// the window's size and state are saved now.
+    /// A window already closed (to the tray, or by a quit's hook) saved
+    /// its place and drafts then; only what may change since is written.
+    pub(crate) fn window_closing(&mut self, tx: &mut Tx) {
+        self.window_size_closing(tx);
+        self.flush_settings();
+        if self.window.presence == super::Presence::Closed {
+            return;
+        }
         self.save_shown_position();
         self.flush_composer();
-        self.flush_settings();
         self.window_left();
     }
 

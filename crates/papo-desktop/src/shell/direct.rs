@@ -50,7 +50,7 @@ impl Shell {
         self.direct = rows;
         self.drop_unshown_dms();
         self.check_picked_dm();
-        if self.pick_awaited_dm(tx) {
+        if self.pick_awaited_dm(tx) || self.pick_restored_conversation(tx) {
             return true;
         }
         if self.nav.direct_shown() {
