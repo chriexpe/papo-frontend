@@ -37,4 +37,10 @@ impl TestServer {
     pub async fn whoami_requests(&self) -> u64 {
         self.state.lock().await.whoami_requests
     }
+
+    /// TCP connections accepted since this fixture started: a client reusing its connections
+    /// opens few.
+    pub async fn accepted_connections(&self) -> u64 {
+        self.state.lock().await.accepted_connections
+    }
 }

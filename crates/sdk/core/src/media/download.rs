@@ -9,10 +9,12 @@ pub(super) async fn download(
     source: &MediaSource,
 ) -> Result<papo_api::media::MediaResponse, MediaError> {
     if let MediaSource::External(url) = source {
-        return external(url, &epoch.cancel).await;
+        return external(&session.client.inner.media, url, &epoch.cancel).await;
     }
     let work = async {
-        let rest = rest_for(session, epoch, source).await?;
+        // One verified client per connection, so one connection pool: a public avatar goes out
+        // through its credential-free side.
+        let rest = crate::scoped_request::authenticated(session, epoch).await?;
         let response = match source {
             MediaSource::Range {
                 source,
@@ -84,34 +86,6 @@ async fn embed_image(
     })
 }
 
-/// The client `source` is fetched with. A public avatar goes out with no credential at all, so
-/// it needs no sign-in; everything else takes the session's client, verified once per connection.
-async fn rest_for(
-    session: &Session,
-    epoch: &Epoch,
-    source: &MediaSource,
-) -> Result<papo_api::RestClient, MediaError> {
-    if matches!(
-        source,
-        MediaSource::UserAvatar { .. } | MediaSource::WebhookAvatar { .. }
-    ) {
-        return Ok(session
-            .client
-            .inner
-            .transport(&session.inner.address, None)?);
-    }
-    Ok(crate::scoped_request::authenticated(session, epoch).await?)
-}
-
-pub(crate) fn anonymous_client() -> Result<reqwest::Client, MediaError> {
-    reqwest::Client::builder()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|_| MediaError::InvalidData)
-}
-
 pub(super) fn denied(error: &MediaError) -> bool {
     matches!(
         error,
@@ -127,6 +101,7 @@ pub(super) fn denied(error: &MediaError) -> bool {
 }
 
 async fn external(
+    store: &super::MediaStore,
     url: &str,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<papo_api::media::MediaResponse, MediaError> {
@@ -135,7 +110,8 @@ async fn external(
         return Err(MediaError::InvalidData);
     }
     let work = async {
-        let mut response = anonymous_client()?
+        let mut response = store
+            .anonymous_client()?
             .get(url)
             .send()
             .await
