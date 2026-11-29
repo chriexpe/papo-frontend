@@ -82,6 +82,10 @@ impl Compositor<Shell> for GlassCompositor {
         false
     }
 
+    fn release_gpu(&mut self) {
+        self.fx = None;
+    }
+
     fn render(&mut self, frame: &mut Frame<'_, Shell>) {
         let (device, queue, size) = (frame.device, frame.queue, frame.size);
         let marks = &frame.rt.marks;
@@ -168,5 +172,125 @@ impl Compositor<Shell> for GlassCompositor {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::compose::Compositor;
+    use rune::render::{KIND_EFFECT, Kind};
+    use rune::{Env, Runtime};
+
+    use super::GlassCompositor;
+    use crate::account_watch::Accounts;
+    use crate::design::{GLASS_MARK, Theme};
+    use crate::settings::RowId;
+    use crate::shell::{Shell, view};
+
+    /// Counts `(total_glass_slots, isolated_glass_slots, total_layers)` in
+    /// `rt`'s painted instances. A glass slot inside an open `Kind::Layer`
+    /// samples the layer's own empty offscreen target instead of the window
+    /// behind it.
+    fn glass_isolation(rt: &Runtime<Shell>) -> (usize, usize, usize) {
+        let mut depth = 0usize;
+        let mut glass_total = 0usize;
+        let mut glass_isolated = 0usize;
+        let mut layers = 0usize;
+        for (index, instance) in rt.instances.iter().enumerate() {
+            match instance.kind() {
+                Some(Kind::Layer) => {
+                    depth += 1;
+                    layers += 1;
+                }
+                Some(Kind::LayerEnd) => {
+                    depth = depth.saturating_sub(1);
+                }
+                Some(Kind::Effect)
+                    if instance.params[1] == KIND_EFFECT
+                        && rt.marks.get(index).copied().unwrap_or(0) == GLASS_MARK =>
+                {
+                    glass_total += 1;
+                    if depth > 0 {
+                        glass_isolated += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        (glass_total, glass_isolated, layers)
+    }
+
+    fn running_runtime() -> Runtime<Shell> {
+        let mut shell = Shell::default();
+        shell.accounts_changed(Accounts {
+            saved: 1,
+            signed_out: Vec::new(),
+        });
+        let mut rt = Runtime::with_text(
+            shell,
+            view,
+            (1000.0, 700.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+            crate::fonts::text_system(),
+        );
+        rt.on_key = Some(Shell::on_key);
+        rt.track_marks = true;
+        // Settle the initial frame so subsequent opens are animated commits
+        // where Rune's default `Transition::opacity()` would otherwise trigger.
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    #[test]
+    fn opening_settings_menu_and_jump_never_isolates_glass_slots() {
+        let mut rt = running_runtime();
+
+        // Opening Settings: glass panel and its contents land on frame 1
+        // without an isolated opacity layer.
+        rt.update(Shell::toggle_settings);
+        rt.frame(1.0 / 60.0);
+        let (glass, isolated, layers) = glass_isolation(&rt);
+        assert!(glass >= 1, "settings panel must paint a glass slot");
+        assert_eq!(isolated, 0, "settings glass slot must not sit in a layer");
+        assert_eq!(layers, 0, "settings must not spawn isolated layers on open");
+
+        // Opening a dropdown / context menu over Settings: both glass slots
+        // stay unisolated on frame 1.
+        rt.update(|shell, tx| shell.settings_choice(RowId::Theme, Theme::Graphite, tx));
+        rt.frame(1.0 / 60.0);
+        let (glass, isolated, layers) = glass_isolation(&rt);
+        assert!(glass >= 2, "settings and menu must both paint glass slots");
+        assert_eq!(isolated, 0, "menu glass slot must not sit in a layer");
+        assert_eq!(layers, 0, "menu must not spawn isolated layers on open");
+
+        // Dismissing Settings unmounts it without leaving a fading isolated
+        // glass layer behind.
+        rt.update(|shell, tx| {
+            shell.close_menu();
+            shell.dismiss_settings(tx);
+        });
+        rt.frame(1.0 / 60.0);
+        let (glass, isolated, _) = glass_isolation(&rt);
+        assert_eq!(glass, 0, "dismissed settings must unmount immediately");
+        assert_eq!(isolated, 0);
+
+        // Opening the Jump dialog (Ctrl+K): the scrim is a separate sibling, so
+        // the glass card itself is never isolated on frame 1.
+        rt.update(Shell::toggle_jump);
+        rt.frame(1.0 / 60.0);
+        let (glass, isolated, _) = glass_isolation(&rt);
+        assert!(glass >= 1, "jump dialog must paint a glass slot");
+        assert_eq!(isolated, 0, "jump card glass slot must not sit in a layer");
+    }
+
+    #[test]
+    fn release_gpu_clears_cached_renderer() {
+        let mut compositor = GlassCompositor::default();
+        compositor.release_gpu();
+        assert!(compositor.fx.is_none());
     }
 }

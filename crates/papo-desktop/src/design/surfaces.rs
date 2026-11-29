@@ -8,7 +8,7 @@
 //! Owns how a surface is built from the look; the look's values are
 //! `look`'s.
 
-use rune::{Color, El};
+use rune::{Color, El, Transition};
 
 use super::look::Look;
 use super::{CHROME_GRADIENT_DEGREES, ChromeFill, PILL_OUTLINE_PT, Theme};
@@ -120,7 +120,13 @@ impl Look {
         // group (a message row) whose box holds the pointer unless another
         // group is over it there, so the surface is one, and the rows the
         // conversation scrolls under it don't light through it.
-        self.shadows(el.hover_group())
+        //
+        // Keep floating surfaces out of Rune's default opacity entrance/exit
+        // transition: while opacity is below 1.0 Rune isolates the surface into
+        // an offscreen `Rgba16Float` layer whose backdrop copy is its own empty
+        // target rather than the window behind it, leaving glass solid until
+        // the spring settles to 1.0 (~0.7 s).
+        self.shadows(el.transition(Transition::identity()).hover_group())
     }
 
     /// The lift and contact shadows at the depth setting; none at 0.

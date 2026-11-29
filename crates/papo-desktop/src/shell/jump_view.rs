@@ -6,7 +6,7 @@
 //! jump does is `jump`'s.
 
 use papo_sdk_ui::{JumpKind, JumpTarget};
-use rune::{El, KeyEvent, ScrollSpec, col, el, icon, row, text, text_input};
+use rune::{El, KeyEvent, ScrollSpec, Transition, col, el, icon, row, text, text_input};
 
 use super::Shell;
 use super::jump::{JUMP_FIELD_KEY, target_key};
@@ -97,13 +97,12 @@ pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
                 .child(field),
         )
         .child(list);
-    // Over the whole window, the card centred near its top. The scrim is
-    // the modal (focus kept inside, the app inert, Escape closes), so it
-    // hears what lands outside the card: a press or a scroll there closes
-    // it, as a press outside a menu does.
+    // Over the whole window, the card centred near its top. The modal root
+    // keeps full opacity so it never isolates the glass card into an offscreen
+    // layer; the scrim fades as its own sibling behind the card.
     Some(
         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(look.palette.scrim)
+            .transition(Transition::identity())
             .modal(false, Shell::close_jump)
             .on_press(Shell::close_jump)
             .on_wheel(|shell: &mut Shell, _wheel, _tx| {
@@ -111,11 +110,17 @@ pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
                 true
             })
             .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(look.palette.scrim)
+                    .a11y_hidden(),
+            )
+            .child(
                 col()
                     .w_full()
                     .h_full()
                     .items_center()
                     .pt(look.space(SPACE_XXL) * 2.0)
+                    .transition(Transition::identity())
                     .child(card),
             ),
     )

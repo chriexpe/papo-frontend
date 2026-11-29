@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Transition, col, el, icon, row, text};
 
 use super::controls::{self, Ctx};
 use super::rows::account::AccountFacts;
@@ -96,10 +96,13 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         .child(super::nav::view(panel.panel, &context, look))
         .child(body);
     // The holder spans the margins and centres the panel in them, so a
-    // wide window caps it and a narrow one keeps it at the margin.
+    // wide window caps it and a narrow one keeps it at the margin. Keep it
+    // out of the default opacity transition so it never isolates the glass
+    // panel inside it into an offscreen layer.
     row()
         .pin(Some(margin), Some(margin), Some(margin), Some(bottom))
         .justify_center()
+        .transition(Transition::identity())
         .child(frame)
 }
 
@@ -261,7 +264,11 @@ fn head(title: &str, scope: &str, back: Option<PageId>, look: &Look) -> El {
             .max_lines(1),
     )
     .child(
-        button("settings-close", &X, strings::settings_close())
-            .on_press_tx(|shell: &mut Shell, _tx| shell.close_settings()),
+        button("settings-close", &X, strings::settings_close()).on_press_tx(
+            |shell: &mut Shell, tx| {
+                shell.close_settings();
+                tx.instant();
+            },
+        ),
     )
 }
