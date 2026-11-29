@@ -10,8 +10,8 @@ use super::{
     coordinator::SessionCalls,
     media_port::VideoDestination,
     model::{
-        AudioTarget, CallAttemptId, CallEndReason, CallError, CallSnapshot, CameraFacing,
-        RoomsSnapshot, VideoKind, VideoTarget,
+        AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings, CallSnapshot,
+        CameraFacing, RoomsSnapshot, VideoKind, VideoTarget,
     },
     startup::SessionIceFetcher,
 };
@@ -46,6 +46,9 @@ impl Calls {
 
     /// Joins `channel` on this session's socket, returning a `CallHandle` immediately.
     ///
+    /// `settings` is how the person arrives (microphone, sound, camera), as chosen before Join;
+    /// `CallSettings::default()` arrives with the microphone and camera off.
+    ///
     /// Leaving a previous call on this same account and joining `channel` run back-to-back on
     /// the same socket with no barrier timer or socket rotation. Joining while another account
     /// holds the client-wide lease returns `CallError::Busy`; use `ClientHandle::switch_call`.
@@ -53,7 +56,7 @@ impl Calls {
     /// # Errors
     /// Returns typed precondition or lease failures (`Busy`, `Offline`, `Forbidden`,
     /// `PermissionUnknown`, `NotVoiceChannel`, `MediaUnavailable`, `ReleasePending`, `Closed`).
-    pub fn join(&self, channel: Uuid) -> Result<CallHandle, CallError> {
+    pub fn join(&self, channel: Uuid, settings: CallSettings) -> Result<CallHandle, CallError> {
         let media_factory = self.session.client.inner.config.media_engine.clone();
         let ice_fetcher = Arc::new(SessionIceFetcher {
             client: self.session.client.clone(),
@@ -61,6 +64,7 @@ impl Calls {
         });
         let (attempt, snapshot_cell) = self.session.inner.calls.join(
             channel,
+            settings,
             media_factory,
             ice_fetcher,
             &self.session.client.inner.runtime,
@@ -159,12 +163,22 @@ impl CallHandle {
         );
     }
 
-    /// Sets local microphone mute intent.
+    /// Turns the microphone off or on. On while sound is off brings sound back too.
     ///
     /// # Errors
     /// Returns `CallError::Ended` if this attempt has already ended.
     pub fn set_muted(&self, muted: bool) -> Result<(), CallError> {
         controls::set_muted(&self.calls, self.attempt, muted, &self.runtime)
+    }
+
+    /// Turns the call's sound off (the microphone goes off with it) or back on (the microphone
+    /// returns to how it was before). Only the call's sound: other playback is unaffected, and
+    /// the server learns only that the microphone is muted.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_sound_off(&self, off: bool) -> Result<(), CallError> {
+        controls::set_sound_off(&self.calls, self.attempt, off, &self.runtime)
     }
 
     /// Sets local camera publication intent (`voice_camera` is ordered ahead of the offer).

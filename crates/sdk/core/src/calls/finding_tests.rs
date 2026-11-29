@@ -12,7 +12,9 @@ use super::{
         MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaStartFuture,
         VideoDestinationId,
     },
-    model::{CallAttemptId, CallConfig, CallEndReason, CallError, CallPhase, VideoKind},
+    model::{
+        CallAttemptId, CallConfig, CallEndReason, CallError, CallPhase, CallSettings, VideoKind,
+    },
     startup::{IceFetchFuture, IceFetcher},
 };
 use crate::{
@@ -185,6 +187,7 @@ async fn replacing_call_before_socket_drains_voice_join_does_not_swallow_replace
     let (a1, c1) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             Arc::new(ImmediateIce),
             &rt,
@@ -200,6 +203,7 @@ async fn replacing_call_before_socket_drains_voice_join_does_not_swallow_replace
     let (a2, c2) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             Arc::new(ImmediateIce),
             &rt,
@@ -334,7 +338,14 @@ async fn concurrent_controls_execute_wire_and_media_commands_in_exact_state_orde
     });
     let root = CancellationToken::new();
     let (attempt, cell) = calls
-        .join(ch, Some(factory), Arc::new(ImmediateIce), &rt, &root)
+        .join(
+            ch,
+            CallSettings::default(),
+            Some(factory),
+            Arc::new(ImmediateIce),
+            &rt,
+            &root,
+        )
         .unwrap();
     let handle = CallHandle::from_parts(acct, attempt, Arc::clone(&calls), cell, rt.clone());
     assert!(matches!(
@@ -365,7 +376,7 @@ async fn concurrent_controls_execute_wire_and_media_commands_in_exact_state_orde
     let h2 = handle.clone();
     let t2 = std::thread::spawn(move || h2.on_audio_focus_lost().unwrap());
     // Give Thread 2 time to mutate state (muted = true) and wait on media_dispatch.
-    while !handle.snapshot().settings.muted {
+    while !handle.snapshot().settings.audio.mic_muted() {
         std::thread::yield_now();
     }
     release.wait();
@@ -373,7 +384,7 @@ async fn concurrent_controls_execute_wire_and_media_commands_in_exact_state_orde
     t2.join().unwrap();
 
     // Snapshot, wire FIFO, and MediaLease must ALL end in muted=true with SetMuted(false) first.
-    assert!(handle.snapshot().settings.muted);
+    assert!(handle.snapshot().settings.audio.mic_muted());
     let mutes: Vec<bool> = commands
         .lock()
         .unwrap()
@@ -419,6 +430,7 @@ async fn local_destination_bind_and_unbind_increment_slot_plan_revision_monotoni
     let (attempt, cell) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             Arc::new(ImmediateIce),
             &rt,
@@ -522,6 +534,7 @@ async fn closed_command_channel_fails_active_attempt_instead_of_silently_droppin
     let (attempt, cell) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             Arc::new(ImmediateIce),
             &rt,

@@ -168,7 +168,8 @@ fn begin_media_start(
     }
     active.media_start_in_flight = true;
     Some(InitialMediaSettings {
-        muted: active.settings.muted,
+        muted: active.settings.audio.mic_muted(),
+        sound_off: active.settings.audio.sound_off(),
         camera_on: active.settings.camera_on,
         camera_facing: active.settings.camera_facing,
     })
@@ -276,12 +277,14 @@ fn sync_pre_start_controls(
     initial_settings: InitialMediaSettings,
     effects: &mut SideEffects,
 ) {
-    if active.settings.muted != initial_settings.muted {
-        active
-            .pending_media_commands
-            .push_back(MediaCommand::SetMuted {
-                muted: active.settings.muted,
-            });
+    // Microphone and sound changed while media was starting.
+    for command in super::local_audio::media_commands(
+        initial_settings.muted,
+        initial_settings.sound_off,
+        active.settings.audio,
+        false,
+    ) {
+        active.pending_media_commands.push_back(command);
         effects.drain_media = true;
     }
     if active.settings.camera_facing != initial_settings.camera_facing {

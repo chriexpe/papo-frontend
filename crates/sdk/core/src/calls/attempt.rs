@@ -90,6 +90,7 @@ impl ActiveAttempt {
         generation: Generation,
         attempt: CallAttemptId,
         channel: Uuid,
+        settings: CallSettings,
         cancel: CancellationToken,
     ) -> (Self, Arc<StateCell<CallSnapshot>>) {
         let initial = CallSnapshot {
@@ -101,7 +102,7 @@ impl ActiveAttempt {
             phase: CallPhase::Preparing,
             peer_id: None,
             video_codec: None,
-            settings: CallSettings::default(),
+            settings,
             mic_capture: CaptureState::Inactive,
             camera_capture: CaptureState::Inactive,
             transport: MediaTransportState::New,
@@ -121,7 +122,7 @@ impl ActiveAttempt {
             phase: CallPhase::Preparing,
             peer_id: None,
             video_codec: None,
-            settings: CallSettings::default(),
+            settings,
             mic_capture: CaptureState::Inactive,
             camera_capture: CaptureState::Inactive,
             transport: MediaTransportState::New,

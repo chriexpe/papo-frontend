@@ -26,7 +26,8 @@ use super::{
     lease::ClientCallLease,
     media_port::{MediaCommand, MediaEngineFactory, MediaLease},
     model::{
-        CallAttemptId, CallConfig, CallEndReason, CallError, CallPhase, CallSnapshot, RoomsSnapshot,
+        CallAttemptId, CallConfig, CallEndReason, CallError, CallPhase, CallSettings, CallSnapshot,
+        RoomsSnapshot,
     },
     reducer::{ActivePeerRef, VoiceReducer},
     startup::{self, IceFetcher},
@@ -152,6 +153,7 @@ impl SessionCalls {
     pub(crate) fn join(
         self: &Arc<Self>,
         channel: Uuid,
+        settings: CallSettings,
         media_factory: Option<Arc<dyn MediaEngineFactory>>,
         ice_fetcher: Arc<dyn IceFetcher>,
         runtime: &tokio::runtime::Handle,
@@ -207,8 +209,14 @@ impl SessionCalls {
 
             let generation = guard.generation;
             let cancel = session_root.child_token();
-            let (active, cell) =
-                ActiveAttempt::new(self.account, generation, attempt, channel, cancel.clone());
+            let (active, cell) = ActiveAttempt::new(
+                self.account,
+                generation,
+                attempt,
+                channel,
+                settings,
+                cancel.clone(),
+            );
             let snap = active.snapshot(self.account, &guard.reducer);
             active.snapshot_cell.send_replace(snap.clone());
             self.active_cell.send_replace(Some(snap));

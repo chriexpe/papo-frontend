@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     handle::CallHandle,
-    model::{CallEndReason, CallError},
+    model::{CallEndReason, CallError, CallSettings},
 };
 
 /// A joined call the caller has not received yet.
@@ -43,7 +43,7 @@ impl Drop for SwitchGuard {
 }
 
 impl ClientHandle {
-    /// Transfers the client-wide call lease to `(account, channel)`.
+    /// Transfers the client-wide call lease to `(account, channel)`, arriving with `settings`.
     ///
     /// Validates target preconditions first, leaves any active call on another account, waits
     /// for its media lease to drain within `CallConfig::drain_timeout`, and joins on the target
@@ -59,6 +59,7 @@ impl ClientHandle {
         &self,
         account: AccountId,
         channel: Uuid,
+        settings: CallSettings,
     ) -> Result<CallHandle, CallError> {
         let guard = SwitchGuard {
             cancel: self.inner.pool.root.child_token(),
@@ -68,7 +69,9 @@ impl ClientHandle {
         let cancel = guard.cancel.clone();
         let unclaimed = Arc::clone(&guard.unclaimed);
         let outcome = self
-            .dispatch(async move { Ok(switch(&this, account, channel, &cancel, &unclaimed).await) })
+            .dispatch(async move {
+                Ok(switch(&this, account, channel, settings, &cancel, &unclaimed).await)
+            })
             .await
             // The client closing and the runtime losing the task both mean no switch happened.
             .unwrap_or(Err(CallError::Closed));
@@ -83,6 +86,7 @@ async fn switch(
     client: &ClientHandle,
     account: AccountId,
     channel: Uuid,
+    settings: CallSettings,
     cancel: &CancellationToken,
     unclaimed: &UnclaimedCall,
 ) -> Result<(), CallError> {
@@ -135,7 +139,7 @@ async fn switch(
     if cancel.is_cancelled() {
         return Err(CallError::Closed);
     }
-    let handle = target.calls().join(channel)?;
+    let handle = target.calls().join(channel, settings)?;
     *unclaimed.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);
     // Store, then check: a caller dropped on another thread during the synchronous join may
     // have run its guard before the store, finding nothing to leave.

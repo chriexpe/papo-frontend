@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+pub use super::local_audio::LocalAudio;
+
 pub use super::snapshots::{
     AudioTarget, CallParticipant, CallSnapshot, ParticipantPlayback, PlaybackSettings, RoomMember,
     RoomsSnapshot, SpeakingState, VideoBinding, VideoTarget, VoiceDeviceState, VoiceRoom,
@@ -285,23 +287,16 @@ pub enum CameraFacing {
     Back,
 }
 
-/// Desired local call settings; calls always start muted with camera off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Desired local call settings: how a call is joined, then what the controls ask for.
+///
+/// The default joins with the microphone off and the camera off; a client passes what the
+/// person chose before pressing Join.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CallSettings {
-    /// Desired local microphone mute intent (`true` at join).
-    pub muted: bool,
-    /// Desired local camera publish intent (`false` at join).
+    /// Desired microphone and sound.
+    pub audio: LocalAudio,
+    /// Desired local camera publish intent.
     pub camera_on: bool,
     /// Desired camera facing direction.
     pub camera_facing: CameraFacing,
-}
-
-impl Default for CallSettings {
-    fn default() -> Self {
-        Self {
-            muted: true,
-            camera_on: false,
-            camera_facing: CameraFacing::Front,
-        }
-    }
 }

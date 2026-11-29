@@ -8,7 +8,9 @@ use super::{
     handle::CallHandle,
     lease::ClientCallLease,
     media_port::{IceServerConfig, MediaEngineFactory, MediaReportKind},
-    model::{CallConfig, CallEndReason, CallError, CallPhase, VideoKind, VideoTarget},
+    model::{
+        CallConfig, CallEndReason, CallError, CallPhase, CallSettings, VideoKind, VideoTarget,
+    },
     startup::{IceFetchFuture, IceFetcher},
 };
 use crate::{
@@ -192,6 +194,7 @@ async fn leave_before_voice_join_sends_no_leave_and_leave_after_voice_join_ignor
     let (attempt1, cell1) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ice_gated,
             &rt,
@@ -214,6 +217,7 @@ async fn leave_before_voice_join_sends_no_leave_and_leave_after_voice_join_ignor
     let (attempt2, cell2) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             FakeIceFetcher::immediate(),
             &rt,
@@ -279,6 +283,7 @@ async fn release_pending_blocks_new_join_until_late_drain_completes() {
     let (attempt1, cell1) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             FakeIceFetcher::immediate(),
             &rt,
@@ -306,6 +311,7 @@ async fn release_pending_blocks_new_join_until_late_drain_completes() {
     assert!(matches!(
         calls.join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             FakeIceFetcher::immediate(),
             &rt,
@@ -322,6 +328,7 @@ async fn release_pending_blocks_new_join_until_late_drain_completes() {
     let (attempt2, _) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             FakeIceFetcher::immediate(),
             &rt,
@@ -349,6 +356,7 @@ async fn post_join_subscribe_rejection_retries_with_backoff_on_fake_clock() {
     let (attempt, cell) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             FakeIceFetcher::immediate(),
             &rt,

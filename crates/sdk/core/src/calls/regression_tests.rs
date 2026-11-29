@@ -10,7 +10,7 @@ use super::{
         IceServerConfig, MediaCommand, MediaEngineFactory, MediaReportKind, VideoDestinationId,
     },
     model::{
-        AudioTarget, CallConfig, CallEndReason, CallPhase, CallWarning, CameraFacing,
+        AudioTarget, CallConfig, CallEndReason, CallPhase, CallSettings, CallWarning, CameraFacing,
         PlaybackSettings, VideoKind, VideoTarget,
     },
     startup::{IceFetchFuture, IceFetcher},
@@ -195,6 +195,7 @@ async fn rejoin_during_preparing_before_media_start_never_wedges_lease() {
     let (a1, c1) = calls
         .join(
             ch_a,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ice_gated,
             &rt,
@@ -208,6 +209,7 @@ async fn rejoin_during_preparing_before_media_start_never_wedges_lease() {
     let (a2, c2) = calls
         .join(
             ch_b,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ScriptedIce::immediate(),
             &rt,
@@ -252,6 +254,7 @@ async fn leave_before_socket_drains_voice_join_skips_wire_leave_and_preserves_ne
     let (a1, c1) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ScriptedIce::immediate(),
             &rt,
@@ -274,6 +277,7 @@ async fn leave_before_socket_drains_voice_join_skips_wire_leave_and_preserves_ne
     let (a2, c2) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ScriptedIce::immediate(),
             &rt,
@@ -374,6 +378,7 @@ fn join_now(
     let (attempt, cell) = calls
         .join(
             channel,
+            CallSettings::default(),
             Some(Arc::clone(media) as Arc<dyn MediaEngineFactory>),
             ScriptedIce::immediate(),
             rt,
@@ -982,6 +987,7 @@ async fn controls_during_in_flight_media_start_sync_to_lease_on_install() {
     let (attempt, cell) = calls
         .join(
             ch,
+            CallSettings::default(),
             Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
             ScriptedIce::immediate(),
             &rt,

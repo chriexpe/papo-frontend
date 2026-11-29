@@ -166,12 +166,13 @@ impl CallService {
         Self { session }
     }
 
-    /// Joins `channel` on this session's socket, returning an attempt-scoped `CallHandle`.
+    /// Joins `channel` on this session's socket with the chosen arrival `settings`, returning an
+    /// attempt-scoped `CallHandle`.
     ///
     /// # Errors
     /// Returns typed precondition or lease failures from `Calls::join`.
-    pub fn join(&self, channel: Uuid) -> Result<CallHandle, CallError> {
-        self.session.calls().join(channel)
+    pub fn join(&self, channel: Uuid, settings: CallSettings) -> Result<CallHandle, CallError> {
+        self.session.calls().join(channel, settings)
     }
 
     /// Reattaches to this session's active call handle after navigation or view rebuild.

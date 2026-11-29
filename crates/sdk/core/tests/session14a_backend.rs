@@ -2,6 +2,7 @@
 //! Run only through `scripts/papo-backend-proof.py`, never against a live user server.
 #![cfg(feature = "test-support")]
 
+use papo_sdk::CallSettings;
 use std::{error::Error, sync::Arc, time::Duration};
 
 use papo_api::{
@@ -335,14 +336,14 @@ async fn prove_sdk_rejoin_and_invalid_sdp(
     })
     .await?;
 
-    let call1 = owner.calls().join(voice_a)?;
+    let call1 = owner.calls().join(voice_a, CallSettings::default())?;
     let snap1 = wait_phase(&call1, |p| p == CallPhase::Joined).await?;
     let peer1 = snap1.peer_id.clone().ok_or("peer1")?;
     let gen1 = snap1.generation;
     assert!(snap1.video_codec.is_some());
 
     // Back-to-back A -> A rejoin on the SAME socket generation (no barrier, no socket rotation).
-    let call2 = owner.calls().join(voice_a)?;
+    let call2 = owner.calls().join(voice_a, CallSettings::default())?;
     assert_eq!(
         call1.snapshot().phase,
         CallPhase::Ended(CallEndReason::Switched)
@@ -361,7 +362,7 @@ async fn prove_sdk_rejoin_and_invalid_sdp(
     assert!(matches!(leave1, KnownEvent::VoiceLeave(_)));
 
     // Back-to-back A -> B rejoin on the SAME socket generation.
-    let call3 = owner.calls().join(voice_b)?;
+    let call3 = owner.calls().join(voice_b, CallSettings::default())?;
     assert_eq!(
         call2.snapshot().phase,
         CallPhase::Ended(CallEndReason::Switched)
@@ -496,7 +497,7 @@ async fn prove_audience_scope_and_self_leave(
 
     // Read-only user is forbidden on SDK AND rejected with voice-forbidden on raw WS.
     assert!(matches!(
-        readonly.calls().join(scoped_ch),
+        readonly.calls().join(scoped_ch, CallSettings::default()),
         Err(CallError::Forbidden)
     ));
     let ro_raw = login_raw(address, "readonlyproof", password).await?;
@@ -514,7 +515,7 @@ async fn prove_audience_scope_and_self_leave(
     assert_eq!(err.code.as_deref(), Some("voice-forbidden"));
 
     // Voice-only user (read_channel=false, connect_voice=true) joins successfully via SDK.
-    let call = voiceonly.calls().join(scoped_ch)?;
+    let call = voiceonly.calls().join(scoped_ch, CallSettings::default())?;
     let joined = wait_phase(&call, |p| p == CallPhase::Joined).await?;
     assert_eq!(joined.channel, scoped_ch);
     call.set_muted(false)?;
