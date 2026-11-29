@@ -9,6 +9,7 @@
 use papo_sdk::AccountId;
 use rune::{El, col, el, icon, row, text};
 
+use crate::avatar_photos::AvatarPhotos;
 use crate::channel_pane::pill_button_radius;
 use crate::design::{
     AVATAR_ROW, DM_ROW_HEIGHT_PT, FOCUS_RING_PT, Look, PILL_BUTTON_PT, PILL_ICON_PT,
@@ -51,6 +52,7 @@ pub(crate) const BLOCKED_BUTTON_KEY: &str = "direct-blocked";
 /// Unblock at the end. Their conversations are not in the list: the backend
 /// leaves out conversations blocked in either direction.
 pub(super) fn blocked_list(shell: &Shell, look: &Look) -> El {
+    let photos = &shell.avatar_photos();
     let rows: Vec<El> = shell
         .navigation()
         .servers()
@@ -61,7 +63,7 @@ pub(super) fn blocked_list(shell: &Shell, look: &Look) -> El {
             server
                 .blocked
                 .iter()
-                .map(move |person| blocked_row(account.id, &server.name, person, look))
+                .map(move |person| blocked_row(account.id, &server.name, person, photos, look))
         })
         .collect();
     if rows.is_empty() {
@@ -79,7 +81,13 @@ pub(super) fn blocked_list(shell: &Shell, look: &Look) -> El {
         .children(rows)
 }
 
-fn blocked_row(account: AccountId, server: &str, person: &BlockedPerson, look: &Look) -> El {
+fn blocked_row(
+    account: AccountId,
+    server: &str,
+    person: &BlockedPerson,
+    photos: &AvatarPhotos,
+    look: &Look,
+) -> El {
     let name = person
         .name
         .clone()
@@ -96,6 +104,7 @@ fn blocked_row(account: AccountId, server: &str, person: &BlockedPerson, look: &
         .label(strings::direct_title_label(&name, server))
         .child(person_avatar(
             &name,
+            photos.user(account, user),
             AVATAR_ROW,
             None,
             look.palette.surface_sidebar,

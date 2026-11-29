@@ -124,6 +124,10 @@ fn hit_row(shell: &Shell, index: usize, style: &Style) -> El {
         whole.as_ref().map(|message| Arc::as_ptr(message) as usize),
         media,
         style.emoji.of_content(open.key.account, &item.content),
+        style
+            .avatars
+            .of_message(open.key.account, whole.as_deref().unwrap_or(&item.message))
+            .cloned(),
     );
     memo(format!("hit-{id}"), version, || {
         let shown = standalone_hit::<Shell>(open, item, whole.as_deref(), style);

@@ -8,6 +8,7 @@
 //! italic beside a dashed square, and one not available "Reply to an
 //! earlier message", neither pressable.
 
+use crate::avatar_photos::{AvatarPhoto, photo_or_letter};
 use crate::emoji_images::{EmojiLook, with_images};
 use papo_sdk::Uuid;
 use rune::{El, Span, el, icon, row, text};
@@ -33,6 +34,8 @@ pub(super) struct ReplyLine {
     pub(super) jump: Option<Uuid>,
     /// What the original's custom emoji draw as, by their ranges of its snippet.
     pub(super) emoji: Vec<(std::ops::Range<usize>, EmojiLook)>,
+    /// The photo the original author's avatar shows, once landed.
+    pub(super) photo: Option<AvatarPhoto>,
 }
 
 /// The reply line of a message in timeline `key`, at a density whose lead
@@ -120,17 +123,22 @@ fn content<S: TimelineHost>(key: TimelineKey, line: &ReplyLine, look: &Look) -> 
                     .weight(WEIGHT_SEMIBOLD)
                     .color(look.palette.text_secondary),
             ];
-            let avatar = el()
+            let radius_pt = look.radius(RADIUS_AVATAR) / 2.0;
+            let tile = el()
                 .size(REPLY_AVATAR_PT, REPLY_AVATAR_PT)
-                .radius(look.radius(RADIUS_AVATAR) / 2.0)
-                .center()
+                .radius(radius_pt)
                 .fill(look.palette.surface_hover)
-                .a11y_hidden()
-                .child(
+                .a11y_hidden();
+            let avatar = photo_or_letter(
+                tile,
+                line.photo.as_ref().map(AvatarPhoto::pixels),
+                radius_pt,
+                || {
                     text(initial(&name))
                         .font(look.font(TYPE_SMALL))
-                        .color(look.palette.text_secondary),
-                );
+                        .color(look.palette.text_secondary)
+                },
+            );
             snippet_at = Some(name.len() + 1);
             (Some(avatar), format!("{name} {snippet}"), spans)
         }

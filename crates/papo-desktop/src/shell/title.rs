@@ -10,6 +10,7 @@ use papo_sdk_ui::{PresenceMark, display_name};
 use rune::{El, icon, row, text};
 
 use super::Shell;
+use crate::avatar_photos::AvatarPhoto;
 use crate::design::{
     AVATAR_TITLE, HEADER_PILL_HEIGHT, Look, PILL_ICON_PT, RADIUS_PILL, SPACE_LG, SPACE_SM,
     Surfaces, TYPE_BODY_STRONG, TYPE_CAPTION,
@@ -27,6 +28,8 @@ pub(crate) enum Title<'a> {
         name: String,
         server: String,
         presence: Option<PresenceMark>,
+        /// The photo the person's avatar shows, once read.
+        photo: Option<AvatarPhoto>,
     },
 }
 
@@ -67,6 +70,7 @@ impl Shell {
                 presence: self
                     .people(account)
                     .and_then(|people| people.presence_mark(picked.user)),
+                photo: self.avatar_photos().user(account, picked.user).cloned(),
             };
         }
         let channel = self
@@ -122,6 +126,7 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
             name,
             server,
             presence,
+            photo,
         } => {
             let spoken = match presence {
                 Some(mark) => strings::person_with_presence(name, *mark),
@@ -130,6 +135,7 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
             pill.label(strings::direct_title_label(&spoken, server))
                 .child(person_avatar(
                     name,
+                    photo.as_ref(),
                     AVATAR_TITLE,
                     *presence,
                     look.palette.surface_pill,

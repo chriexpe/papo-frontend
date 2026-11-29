@@ -145,6 +145,17 @@ impl Shell {
         };
         jump.found = found;
         jump.highlight = 0;
+        let people: Vec<_> = jump
+            .found
+            .iter()
+            .filter_map(|target| match target.kind {
+                JumpKind::Direct { peer: user, .. } | JumpKind::Person { user } => {
+                    Some((target.account, user))
+                }
+                _ => None,
+            })
+            .collect();
+        self.want_avatars_of(people);
         true
     }
 

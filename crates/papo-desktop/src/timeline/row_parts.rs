@@ -23,6 +23,7 @@ use super::replies::OriginalText;
 use super::replies::original_text;
 use super::reply_line::ReplyLine;
 use super::view::Style;
+use crate::avatar_photos::AvatarPhoto;
 use crate::emoji_images::EmojiLook;
 use crate::strings;
 
@@ -67,6 +68,8 @@ pub(super) struct Parts<'a> {
     /// The colour of the author's role their name takes (§4, Role colours), as 8-bit sRGB;
     /// none for an author without a coloured role, or one bridged from elsewhere.
     pub(super) name_colour: Option<[u8; 3]>,
+    /// The photo the author's avatar shows, once landed.
+    pub(super) photo: Option<AvatarPhoto>,
     pub(super) time: String,
     /// The message's source, which its content is parsed from: the content
     /// changes with it.
@@ -163,6 +166,13 @@ pub(super) fn parts<'a>(
             .as_deref()
             .and_then(|id| Uuid::parse_str(id).ok());
         ReplyLine {
+            photo: match &text {
+                OriginalText::Message {
+                    avatar: Some(avatar),
+                    ..
+                } => style.avatars.get(open.key.account, avatar).cloned(),
+                _ => None,
+            },
             emoji: match &text {
                 OriginalText::Message { emoji, .. } => style.emoji.of(open.key.account, emoji),
                 _ => Vec::new(),
@@ -196,6 +206,7 @@ pub(super) fn parts<'a>(
         name: author_name(message, open.resources.as_deref()),
         author: AuthorKind::of(message),
         name_colour: author_colour(message, open.resources.as_deref()),
+        photo: style.avatars.of_message(open.key.account, message).cloned(),
         time: at_us.map_or_else(String::new, |at_us| style.time.time_label(at_us)),
         // An edit in flight's text stands for it: the row is redrawn when
         // it changes.

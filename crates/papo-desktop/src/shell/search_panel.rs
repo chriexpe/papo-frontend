@@ -124,10 +124,12 @@ fn open_body(
 ) -> Option<El> {
     let look = style.look;
     let this_year = chrono::Datelike::year(&shell.search_calendar().today);
+    let photos = shell.avatar_photos();
+    let people = (search.account, &photos);
     match list {
         // A date already read: what it means, over the results.
         Some(list @ FieldList::Dates { read: true, .. }) => {
-            let meaning = search_list::list_view(list, usize::MAX, this_year, &look);
+            let meaning = search_list::list_view(list, usize::MAX, this_year, people, &look);
             Some(col().w_full().child(meaning).children(results_area(
                 shell,
                 search,
@@ -138,7 +140,7 @@ fn open_body(
         Some(list) => {
             // The same row the field names to assistive technology.
             let at = search.highlight.min(list.len().saturating_sub(1));
-            Some(search_list::list_view(list, at, this_year, &look))
+            Some(search_list::list_view(list, at, this_year, people, &look))
         }
         None => results_area(shell, search, style, max_height_pt),
     }

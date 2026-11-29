@@ -5,12 +5,13 @@
 //! it holds and what a pick writes are `search_field`'s. Pure.
 
 use chrono::Datelike;
-use papo_sdk::{SearchDate, SearchKeyword};
+use papo_sdk::{AccountId, SearchDate, SearchKeyword};
 use papo_sdk_ui::{DateSuggestion, SearchSuggestion, SuggestedValue};
 use rune::{El, ScrollSpec, col, icon, row, text};
 
 use super::Shell;
 use super::search_field::{FieldList, has_text, keyword_text};
+use crate::avatar_photos::{AvatarPhoto, AvatarPhotos};
 use crate::channel_pane::avatar;
 use crate::design::{
     Look, MENU_ROW_HEIGHT_PT, PILL_ICON_PT, RADIUS_PILL, SPACE_SM, TYPE_BODY, TYPE_CAPTION,
@@ -28,7 +29,14 @@ pub(crate) fn option_key(index: usize) -> String {
 
 /// The filters, or a filter's values with "Which Lia?" over an
 /// ambiguous name's.
-pub(super) fn list_view(list: &FieldList, highlight: usize, this_year: i32, look: &Look) -> El {
+/// `photos` are what its people's avatars show, as `account` sees them.
+pub(super) fn list_view(
+    list: &FieldList,
+    highlight: usize,
+    this_year: i32,
+    (account, photos): (AccountId, &AvatarPhotos),
+    look: &Look,
+) -> El {
     let (heading, rows): (Option<String>, Vec<El>) = match list {
         FieldList::Filters(keywords) => (
             Some(strings::search_filters().to_owned()),
@@ -43,7 +51,13 @@ pub(super) fn list_view(list: &FieldList, highlight: usize, this_year: i32, look
             items
                 .iter()
                 .enumerate()
-                .map(|(index, item)| value_row(item, index, index == highlight, look))
+                .map(|(index, item)| {
+                    let photo = match item.value {
+                        SuggestedValue::Person(user) => photos.user(account, user),
+                        _ => None,
+                    };
+                    value_row(item, index, index == highlight, photo, look)
+                })
                 .collect(),
         ),
         FieldList::Dates { items, .. } => (
@@ -135,7 +149,13 @@ fn filter_row(keyword: SearchKeyword, index: usize, chosen: bool, look: &Look) -
         )
 }
 
-fn value_row(item: &SearchSuggestion, index: usize, chosen: bool, look: &Look) -> El {
+fn value_row(
+    item: &SearchSuggestion,
+    index: usize,
+    chosen: bool,
+    photo: Option<&AvatarPhoto>,
+    look: &Look,
+) -> El {
     match item.value {
         SuggestedValue::Person(_) => {
             let name = item.name.clone().unwrap_or_default();
@@ -148,7 +168,7 @@ fn value_row(item: &SearchSuggestion, index: usize, chosen: bool, look: &Look) -
                 .as_ref()
                 .map_or_else(|| name.clone(), |handle| format!("{name} {handle}"));
             option_row(index, label, chosen, look)
-                .child(avatar(&name, None, look))
+                .child(avatar(&name, photo.map(AvatarPhoto::pixels), look))
                 .child(
                     text(name)
                         .font(look.font(TYPE_BODY))

@@ -166,6 +166,8 @@ pub(crate) struct Shell {
     editor_openings: u64,
     /// People's photos and banners fetched this run.
     pub(crate) profile_pictures: profile_pictures::ProfilePictures,
+    /// The photos avatars outside the profile cards show, read this run.
+    pub(crate) avatar_reads: avatar_reads::AvatarReads,
     /// Pins and unpins on their way.
     pinning: reacting::Pinning,
     /// The hover bar stretched into its strip, while one is.
@@ -348,6 +350,7 @@ impl Default for Shell {
             editor: None,
             editor_openings: 0,
             profile_pictures: profile_pictures::ProfilePictures::default(),
+            avatar_reads: avatar_reads::AvatarReads::default(),
             pinning: reacting::Pinning::default(),
             stretched: None,
             picker: None,
@@ -505,6 +508,7 @@ mod audio;
 mod audio_presses;
 mod audio_reads;
 mod audio_sources;
+mod avatar_reads;
 mod composer;
 mod composer_input;
 mod content;

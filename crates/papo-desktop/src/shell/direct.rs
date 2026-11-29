@@ -47,6 +47,7 @@ impl Shell {
         // Remembered for an unblock, which reopens what a block hid.
         self.dm_peers
             .extend(rows.iter().map(|row| (row.id.account, row.user)));
+        self.want_avatars_of(rows.iter().map(|row| (row.id.account, row.user)));
         self.direct = rows;
         self.drop_unshown_dms();
         self.check_picked_dm();

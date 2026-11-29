@@ -7,6 +7,7 @@ use papo_sdk_ui::{ReactionChip, Reactor};
 use rune::{El, Key, KeyEvent, el, icon, row, text};
 
 use super::super::Shell;
+use crate::avatar_photos::{AvatarPhoto, photo_or_letter};
 use crate::design::{
     FOCUS_RING_PT, Look, PILL_AVATAR_PT, PILL_BUTTON_PT, RADIUS_AVATAR, RADIUS_CONTROL,
     RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, TYPE_BODY, TYPE_CAPTION, TYPE_SMALL_MEDIUM,
@@ -145,6 +146,7 @@ fn tab(
 pub(super) fn reactor_row(
     reactor: &Reactor,
     name: &str,
+    photo: Option<&AvatarPhoto>,
     all: bool,
     emoji: &ReactionEmojiLook,
     look: &Look,
@@ -173,7 +175,7 @@ pub(super) fn reactor_row(
             shell.reactor_pressed(user, tx);
             true
         })
-        .child(person_avatar(name, look))
+        .child(person_avatar(name, photo, look))
         .child(
             text(name.to_owned())
                 .font(look.font(TYPE_BODY))
@@ -210,17 +212,18 @@ pub(super) fn reactor_row(
 
 /// A person's 24 px avatar, centred on its row (the timeline's sits lower,
 /// on its message's first line).
-fn person_avatar(name: &str, look: &Look) -> El {
-    el().size(PILL_AVATAR_PT, PILL_AVATAR_PT)
-        .radius(look.radius(RADIUS_AVATAR))
-        .center()
+fn person_avatar(name: &str, photo: Option<&AvatarPhoto>, look: &Look) -> El {
+    let radius_pt = look.radius(RADIUS_AVATAR);
+    let tile = el()
+        .size(PILL_AVATAR_PT, PILL_AVATAR_PT)
+        .radius(radius_pt)
         .fill(look.palette.surface_hover)
-        .a11y_hidden()
-        .child(
-            text(crate::rail::initial(name))
-                .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_secondary),
-        )
+        .a11y_hidden();
+    photo_or_letter(tile, photo.map(AvatarPhoto::pixels), radius_pt, || {
+        text(crate::rail::initial(name))
+            .font(look.font(TYPE_CAPTION))
+            .color(look.palette.text_secondary)
+    })
 }
 
 /// A row while its page is on its way.

@@ -30,6 +30,17 @@ impl Shell {
         };
         search.highlight = 0;
         search.run_due_s = Some(tx.clock() + RUN_AFTER_S);
+        let account = search.account;
+        if let Some(super::search_field::FieldList::Values { items, .. }) = self.search_list() {
+            let users: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item.value {
+                    papo_sdk_ui::SuggestedValue::Person(user) => Some(user),
+                    _ => None,
+                })
+                .collect();
+            self.want_avatars(account, users);
+        }
         // Each edit asks its own wake; an earlier one finds the text not
         // rested yet and waits for this one.
         tx.wake_after(Duration::from_secs_f64(RUN_AFTER_S));

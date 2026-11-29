@@ -178,6 +178,8 @@ pub(crate) struct Style {
     pub(crate) saved_pill: Option<String>,
     /// What custom emoji draw as.
     pub(crate) emoji: crate::emoji_images::EmojiLooks,
+    /// The photos people's avatars show.
+    pub(crate) avatars: crate::avatar_photos::AvatarPhotos,
 }
 
 /// The shown timeline: its rows, skeleton rows while it opens, and

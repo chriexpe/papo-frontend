@@ -145,7 +145,9 @@ fn target_row(shell: &Shell, target: &JumpTarget, chosen: bool, look: &Look) -> 
             let presence = shell
                 .people(target.account)
                 .and_then(|people| people.presence_mark(user));
-            person_avatar(&target.name, AVATAR_ROW, presence, surface, look)
+            let photos = shell.avatar_photos();
+            let photo = photos.user(target.account, user);
+            person_avatar(&target.name, photo, AVATAR_ROW, presence, surface, look)
         }
         JumpKind::Server => avatar(&target.name, None, look),
     };

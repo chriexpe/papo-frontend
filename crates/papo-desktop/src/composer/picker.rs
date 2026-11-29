@@ -14,6 +14,7 @@ use papo_sdk::{AccountId, MentionTarget};
 use papo_sdk_ui::{EmojiLanguage, EmojiQuery, EmojiSuggestion, MentionQuery, MentionSuggestion};
 use rune::{Align, Cx, El, ScrollSpec, Side, TextStyle, col, row, text};
 
+use crate::avatar_photos::{AvatarPhoto, AvatarPhotos};
 use crate::channel_pane::avatar;
 use crate::design::{
     Look, MENU_ROW_HEIGHT_PT, RADIUS_PILL, SPACE_LG, SPACE_SM, Surfaces, TYPE_BODY, TYPE_SMALL,
@@ -181,10 +182,12 @@ pub(crate) struct EmojiRows<'a> {
 }
 
 /// Draws `picker` above the pill keyed `pill_key`, as wide as it.
+/// `photos` are what its people's avatars show, as `account` sees them.
 pub(crate) fn view(
     picker: &Picker,
     pill_key: &str,
     emoji: &EmojiRows<'_>,
+    (account, photos): (AccountId, &AvatarPhotos),
     look: &Look,
     cx: &Cx<Shell>,
 ) -> El {
@@ -193,7 +196,13 @@ pub(crate) fn view(
         Rows::People(people) => people
             .iter()
             .enumerate()
-            .map(|(index, person)| person_row(person, index == picker.selected, look))
+            .map(|(index, person)| {
+                let photo = match person.target {
+                    MentionTarget::User(user) => photos.user(account, user),
+                    MentionTarget::Everyone => None,
+                };
+                person_row(person, index == picker.selected, photo, look)
+            })
             .collect(),
         Rows::Emoji(found) => found
             .iter()
@@ -253,7 +262,12 @@ fn row_frame(choice: Choice, label: String, selected: bool, look: &Look) -> El {
     }
 }
 
-fn person_row(candidate: &MentionSuggestion, selected: bool, look: &Look) -> El {
+fn person_row(
+    candidate: &MentionSuggestion,
+    selected: bool,
+    photo: Option<&AvatarPhoto>,
+    look: &Look,
+) -> El {
     let label = match &candidate.username {
         Some(username) if *username != candidate.name => {
             format!("{} @{username}", candidate.name)
@@ -268,7 +282,11 @@ fn person_row(candidate: &MentionSuggestion, selected: bool, look: &Look) -> El 
         (MentionTarget::User(_), None) => None,
     };
     row_frame(Choice::Person(candidate.target), label, selected, look)
-        .child(avatar(&candidate.name, None, look))
+        .child(avatar(
+            &candidate.name,
+            photo.map(AvatarPhoto::pixels),
+            look,
+        ))
         .child(
             text(candidate.name.clone())
                 .font(look.font(TYPE_BODY))

@@ -92,6 +92,7 @@ fn draw<S: TimelineHost>(
     let look = style.look;
     let spacing = look.row_spacing(style.layout);
     let resources = open.resources.as_deref();
+    let photo = style.avatars.of_message(open.key.account, message);
     let known = message.external_author.is_some()
         || message
             .author_id
@@ -158,7 +159,7 @@ fn draw<S: TimelineHost>(
         .w_full()
         .gap(spacing.lead_gap_pt)
         .items_start()
-        .child(avatar(&name, lead_pt, &look, |tile| tile))
+        .child(avatar(&name, photo, lead_pt, &look, |tile| tile))
         .child(
             col()
                 .grow(1.0)

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use papo_sdk_ui::{DirectMessageItem, display_name};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, col, el, icon, row, text};
 
+use crate::avatar_photos::AvatarPhoto;
 use crate::badges::Badge;
 use crate::channel_pane::{chrome, pill_row, row_badge, row_name};
 use crate::design::{
@@ -70,10 +71,12 @@ pub(crate) fn view(shell: &Shell, look: &Look) -> El {
     };
     let servers = shell.navigation().servers();
     let accounts_open = shell.navigation().direct_accounts_open();
-    let accounts = direct_account(shell)
-        .map(|account| crate::account_switch::direct_pill(account, servers, accounts_open, look));
+    let photos = shell.avatar_photos();
+    let accounts = direct_account(shell).map(|account| {
+        crate::account_switch::direct_pill(account, servers, &photos, accounts_open, look)
+    });
     // Last, so it draws over the conversations and the pill.
-    let grown = accounts_open.then(|| crate::account_switch::direct_grown(servers, look));
+    let grown = accounts_open.then(|| crate::account_switch::direct_grown(servers, &photos, look));
     col()
         .key("channel-pane")
         .role("navigation")
@@ -171,6 +174,8 @@ struct Shown<'a> {
     server: String,
     badge: Badge,
     presence: Option<papo_sdk_ui::PresenceMark>,
+    /// The photo the person's avatar shows, once read.
+    photo: Option<AvatarPhoto>,
     typing: bool,
     picked: bool,
 }
@@ -191,6 +196,7 @@ impl<'a> Shown<'a> {
                 .copied()
                 .unwrap_or_default(),
             presence: people.and_then(|people| people.presence_mark(item.user)),
+            photo: shell.avatar_photos().user(account, item.user).cloned(),
             typing: people.is_some_and(|people| {
                 people
                     .typing_in(item.id.channel)
@@ -254,6 +260,7 @@ impl<'a> Shown<'a> {
             )
             .child(person_avatar(
                 &self.name,
+                self.photo.as_ref(),
                 AVATAR_ROW,
                 self.presence,
                 surface,

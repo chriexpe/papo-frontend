@@ -174,6 +174,9 @@ fn candidate_row(shell: &Shell, index: usize, look: &Look) -> El {
         .on_press_tx(move |shell: &mut Shell, tx| shell.person_picked(index, tx))
         .child(person_avatar(
             &candidate.name,
+            shell
+                .avatar_photos()
+                .user(candidate.account, candidate.user),
             AVATAR_ROW,
             presence,
             surface,

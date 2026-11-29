@@ -15,6 +15,7 @@ use rune::{
 
 use super::video::VideoShown;
 use super::{CLEAR_SIDE_PT, CLEAR_TOP_PT, Viewer};
+use crate::avatar_photos::{AvatarPhoto, photo_or_letter};
 use crate::design::{
     FOCUS_RING_PT, HIDDEN_BLUR_PT, Look, PILL_ICON_PT, RADIUS_AVATAR, RADIUS_PILL, SPACE_LG,
     SPACE_MD, SPACE_SM, Surfaces, TYPE_CAPTION, TYPE_CAPTION_MEDIUM, TYPE_SMALL, TYPE_SMALL_MEDIUM,
@@ -43,6 +44,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) ring: bool,
     /// The saved pill's file name, once a save ended.
     pub(crate) saved_pill: Option<&'a str>,
+    /// The photo the author's avatar shows, once read.
+    pub(crate) author_photo: Option<AvatarPhoto>,
     /// The item is sensitive and not revealed: blurred under the `eye-off` mark until pressed.
     pub(crate) hidden: bool,
     /// The id the item shares with its box in the conversation (only the one the viewer opened
@@ -219,13 +222,24 @@ fn top(shown: &Shown<'_>, look: &Look) -> El {
         )
         .items_center()
         .transition(Transition::identity())
-        .child(author_pill(shown.viewer, look))
+        .child(author_pill(shown.viewer, shown.author_photo.as_ref(), look))
         .child(el().grow(1.0))
         .child(actions_pill(shown, look))
 }
 
 /// The author, the time, and "2 of 5" in an album.
-fn author_pill(viewer: &Viewer, look: &Look) -> El {
+fn author_pill(viewer: &Viewer, photo: Option<&AvatarPhoto>, look: &Look) -> El {
+    let radius_pt = look.radius(RADIUS_AVATAR);
+    let tile = el()
+        .size(VIEWER_AVATAR_PT, VIEWER_AVATAR_PT)
+        .radius(radius_pt)
+        .fill(look.palette.surface_hover)
+        .a11y_hidden();
+    let avatar = photo_or_letter(tile, photo.map(AvatarPhoto::pixels), radius_pt, || {
+        text(crate::rail::initial(&viewer.author))
+            .font(look.font(TYPE_CAPTION_MEDIUM))
+            .color(look.palette.text_secondary)
+    });
     let count = (viewer.items.len() > 1)
         .then(|| strings::viewer_count(viewer.current + 1, viewer.items.len()));
     row()
@@ -236,18 +250,7 @@ fn author_pill(viewer: &Viewer, look: &Look) -> El {
         .center_y()
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
-        .child(
-            el().size(VIEWER_AVATAR_PT, VIEWER_AVATAR_PT)
-                .radius(look.radius(RADIUS_AVATAR))
-                .center()
-                .fill(look.palette.surface_hover)
-                .a11y_hidden()
-                .child(
-                    text(crate::rail::initial(&viewer.author))
-                        .font(look.font(TYPE_CAPTION_MEDIUM))
-                        .color(look.palette.text_secondary),
-                ),
-        )
+        .child(avatar)
         .child(
             text(viewer.author.clone())
                 .font(look.font(TYPE_SMALL_MEDIUM))

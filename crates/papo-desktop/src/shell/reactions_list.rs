@@ -199,6 +199,7 @@ pub(super) fn body(shell: &Shell, look: &Look) -> Option<El> {
         .collect();
     let keys: Vec<Uuid> = rows.iter().map(|reactor| reactor.user).collect();
     let all = view.filter.is_none();
+    let account = view.key.account;
     let look = *look;
     let emoji = shell.reaction_emoji(view.key.account);
     let row_emoji = emoji.clone();
@@ -218,8 +219,15 @@ pub(super) fn body(shell: &Shell, look: &Look) -> Option<El> {
                     None => format!("reactor-skeleton-{index}"),
                 })
             },
-            move |_shell: &Shell, index| match rows.get(index) {
-                Some(reactor) => rows::reactor_row(reactor, &names[index], all, &row_emoji, &look),
+            move |shell: &Shell, index| match rows.get(index) {
+                Some(reactor) => rows::reactor_row(
+                    reactor,
+                    &names[index],
+                    shell.avatar_photos().user(account, reactor.user),
+                    all,
+                    &row_emoji,
+                    &look,
+                ),
                 None => rows::skeleton_row(&look),
             },
         )
