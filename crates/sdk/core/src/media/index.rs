@@ -71,9 +71,15 @@ impl MediaStore {
         user: crate::Uuid,
     ) -> Result<(), MediaError> {
         let _gate = self.gate.lock().await;
+        let avatar = MediaSource::UserAvatar { user };
         // A removal grants nothing, so a newer connection does not undo it.
-        self.remove_reference(session, None, &MediaSource::UserAvatar { user })
-            .await
+        let removed = self.remove_reference(session, None, &avatar).await?;
+        // None was held (a first avatar, or one never read here): whoever shows the letter
+        // still hears that a picture exists now.
+        if !removed {
+            ring(announcer(session, &avatar).as_ref());
+        }
+        Ok(())
     }
     pub(crate) async fn opened(
         &self,
@@ -124,16 +130,17 @@ impl MediaStore {
     ) -> Result<(), MediaError> {
         self.remove_reference(session, Some(generation), source)
             .await
+            .map(|_| ())
     }
 
     /// Removes `source`'s reference for this account, fenced by `generation` when given; whoever
-    /// shows it hears of it in the same write.
+    /// shows it hears of it in the same write. Returns whether one was held.
     async fn remove_reference(
         &self,
         session: &Session,
         generation: Option<crate::Generation>,
         source: &MediaSource,
-    ) -> Result<(), MediaError> {
+    ) -> Result<bool, MediaError> {
         self.flights
             .end(session.account(), |flying| flying == source);
         let account = account_key(session.account());
@@ -142,7 +149,7 @@ impl MediaStore {
         let listeners = announcer(session, source);
         self.writer
             .cache_write(move |tx| {
-                let remove = || -> Result<(), MediaError> {
+                let remove = || -> Result<bool, MediaError> {
                     let removed = tx.execute(
                         "DELETE FROM refs WHERE account=?1 AND source=?2",
                         params![account, key],
@@ -150,7 +157,7 @@ impl MediaStore {
                     if removed > 0 {
                         ring(listeners.as_ref());
                     }
-                    Ok(())
+                    Ok(removed > 0)
                 };
                 match generation {
                     Some(generation) => owner.inner.epochs.apply(generation, remove)?,
@@ -327,18 +334,32 @@ impl MediaStore {
     }
 }
 
+/// Who hears that a picture reads differently, and which picture.
+#[derive(Clone)]
+struct Announcer {
+    count: tokio::sync::watch::Sender<u64>,
+    changed: tokio::sync::broadcast::Sender<MediaSource>,
+    source: MediaSource,
+}
+
 /// Who hears that `source` reads differently: `session`'s changes, for a picture that changes
 /// under one key ([`MediaSource::changes_in_place`]).
-fn announcer(session: &Session, source: &MediaSource) -> Option<tokio::sync::watch::Sender<u64>> {
-    source
-        .changes_in_place()
-        .then(|| session.inner.media_changes.clone())
+fn announcer(session: &Session, source: &MediaSource) -> Option<Announcer> {
+    source.changes_in_place().then(|| Announcer {
+        count: session.inner.media_changes.clone(),
+        changed: session.inner.media_changed.clone(),
+        source: source.clone(),
+    })
 }
 
 /// Tells whoever listens; called inside the write that made the change, so no cancellation falls
 /// between the two.
-fn ring(listeners: Option<&tokio::sync::watch::Sender<u64>>) {
+fn ring(listeners: Option<&Announcer>) {
     if let Some(listeners) = listeners {
-        listeners.send_modify(|count| *count = count.wrapping_add(1));
+        listeners
+            .count
+            .send_modify(|count| *count = count.wrapping_add(1));
+        // No receiver is no one to tell.
+        let _ = listeners.changed.send(listeners.source.clone());
     }
 }

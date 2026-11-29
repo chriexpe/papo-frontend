@@ -251,3 +251,40 @@ fn an_avatar_download_a_change_overtook_stores_nothing() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn a_first_avatar_is_announced_by_its_source_though_none_was_held() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, other) = accounts(&f).await?;
+        let user = other.account().user();
+        let mut changed = session.media().changed_sources();
+        f.server()
+            .set_encoded_media(avatar_answer(user, b"first", 200))
+            .await?;
+        // The pinned backend's avatar_update event, for someone whose avatar was never read.
+        change_profile(&f, &session, profile(user, "media-second", Some(b"first"))).await?;
+        assert_eq!(changed.recv().await?, MediaSource::UserAvatar { user });
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_download_announces_only_its_own_avatar() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, other) = accounts(&f).await?;
+        let user = other.account().user();
+        let avatar = MediaSource::UserAvatar { user };
+        f.server()
+            .set_encoded_media(avatar_answer(user, b"first", 200))
+            .await?;
+        let mut changed = session.media().changed_sources();
+        session.media().fetch(avatar.clone()).await?;
+        assert_eq!(changed.recv().await?, avatar);
+        assert!(changed.try_recv().is_err(), "nothing else read differently");
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

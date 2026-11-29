@@ -106,6 +106,14 @@ impl MediaService {
         self.session.inner.media_changes.subscribe()
     }
 
+    /// Each change [`MediaService::changes`] counts, by the picture that changed, so whoever
+    /// shows many reads again only that one. The 256 newest are kept: a receiver further behind
+    /// gets `Lagged`, and reads again every picture it shows.
+    #[must_use]
+    pub fn changed_sources(&self) -> tokio::sync::broadcast::Receiver<MediaSource> {
+        self.session.inner.media_changed.subscribe()
+    }
+
     /// Collects unreferenced encoded files after the 24-hour recovery grace period.
     /// # Errors
     /// Returns revoked session or filesystem/index failures.

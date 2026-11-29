@@ -56,6 +56,8 @@ pub(crate) struct SessionInner {
     pub expression_changes: watch::Sender<u64>,
     /// Counts changes to this account's changing pictures (server icon, avatars).
     pub media_changes: watch::Sender<u64>,
+    /// Each of those changes, by the picture that changed.
+    pub media_changed: tokio::sync::broadcast::Sender<crate::MediaSource>,
     pub emoji_catalog: crate::emoji_catalog::Shared,
     pub calls: Arc<crate::calls::SessionCalls>,
 }
@@ -135,6 +137,7 @@ impl SessionInner {
             notifications: crate::notifications::Notifications::default(),
             expression_changes: watch::channel(0).0,
             media_changes: watch::channel(0).0,
+            media_changed: tokio::sync::broadcast::channel(crate::media::CHANGED_KEPT).0,
             emoji_catalog: crate::emoji_catalog::Shared::default(),
             calls,
         })

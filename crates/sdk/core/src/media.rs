@@ -106,6 +106,9 @@ pub struct MediaData {
     pub range: Option<MediaRange>,
 }
 
+/// How many picture changes [`MediaService::changed_sources`] keeps for a receiver behind.
+pub(crate) const CHANGED_KEPT: usize = 256;
+
 /// Sanitized media errors; response text, paths, URLs and credentials are excluded. Cloneable:
 /// every request that waited on one download gets that download's failure.
 #[derive(Clone, Debug, thiserror::Error)]

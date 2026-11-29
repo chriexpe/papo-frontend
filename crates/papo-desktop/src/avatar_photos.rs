@@ -74,6 +74,15 @@ impl AvatarOwner {
         }
     }
 
+    /// Whose picture `source` is, for a picture that changes under one key.
+    pub(crate) fn of_source(source: &MediaSource) -> Option<AvatarOwner> {
+        match source {
+            MediaSource::UserAvatar { user } => Some(AvatarOwner::User(*user)),
+            MediaSource::WebhookAvatar { webhook } => Some(AvatarOwner::Webhook(*webhook)),
+            _ => None,
+        }
+    }
+
     /// Whose picture `message`'s avatar shows: a bridged author's own (none when the bridge
     /// names none), else the webhook's that posted it, else its author's.
     pub(crate) fn of_message(message: &Message) -> Option<AvatarOwner> {
@@ -243,5 +252,19 @@ mod tests {
             AvatarOwner::bridged("http://plain.example.invalid/a.png"),
             None
         );
+    }
+
+    #[test]
+    fn an_announced_avatar_names_whose_it_is_and_nothing_else_does() {
+        let id = Uuid::from_u128(5);
+        assert_eq!(
+            AvatarOwner::of_source(&MediaSource::UserAvatar { user: id }),
+            Some(AvatarOwner::User(id))
+        );
+        assert_eq!(
+            AvatarOwner::of_source(&MediaSource::WebhookAvatar { webhook: id }),
+            Some(AvatarOwner::Webhook(id))
+        );
+        assert_eq!(AvatarOwner::of_source(&MediaSource::ServerIcon), None);
     }
 }

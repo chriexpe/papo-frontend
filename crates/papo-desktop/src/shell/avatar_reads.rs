@@ -1,9 +1,9 @@
 //! Reading the photos avatars show outside the profile cards (`docs/design.md` §10): people's,
-//! webhooks' and bridged authors'. Each one the shown views name is read once a run through the SDK's media store (from
-//! the disk when it holds the photo, else downloaded), decoded off the UI thread, and read
-//! again from the disk when the SDK says one of the account's pictures changed: a photo the
-//! change dropped is downloaded again. A read that started before a newer one is dropped when
-//! it lands.
+//! webhooks' and bridged authors'. Each one the shown views name is read once a run through the
+//! SDK's media store (from the disk when it holds the photo, else downloaded) and decoded off
+//! the UI thread. When the SDK says one avatar changed, only that one is read again: from the
+//! disk when the change stored it, else downloaded. A read that started before a newer one is
+//! dropped when it lands.
 //!
 //! What views draw is `avatar_photos`'; the profile cards' own reads, banner included, are
 //! `profile_pictures`'.
@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use papo_sdk::{AccountId, MediaData, MediaError, Session, Uuid};
 use rune::ImageCache;
+use tokio::sync::broadcast::error::RecvError;
 
 use super::Shell;
 use super::staged_files::decoded;
@@ -28,13 +29,15 @@ pub(crate) struct AvatarReads {
     photos: AvatarPhotos,
     /// People whose photo was read, or is being read, this run.
     asked: HashSet<Whose>,
-    /// People whose first read failed: read again when their account comes back online. The
+    /// People whose last read failed: read again when their account comes back online. The
     /// backend saying a person has no photo fails it too, so that is once a connection.
     failed: HashSet<Whose>,
     /// The request each person's shown photo, or its absence, came from.
     shown_from: HashMap<Whose, u64>,
     /// The last request handed out; requests count up as reads start, on the UI thread.
     last_request: u64,
+    /// Accounts whose avatar changes are watched.
+    watched: HashSet<AccountId>,
 }
 
 impl AvatarReads {
@@ -74,13 +77,12 @@ impl AvatarReads {
         self.photos.set(person.0, person.1, photo)
     }
 
-    /// The people `account` has a landed read of, and whether each shows a photo. A read still
-    /// on its way lands on its own.
-    fn landed_by(&self, account: AccountId) -> Vec<(AvatarOwner, bool)> {
-        self.shown_from
-            .keys()
+    /// Whose avatars `account` has read, or is reading.
+    fn asked_by(&self, account: AccountId) -> Vec<AvatarOwner> {
+        self.asked
+            .iter()
             .filter(|(by, _)| *by == account)
-            .map(|(by, owner)| (owner.clone(), self.photos.get(*by, owner).is_some()))
+            .map(|(_, owner)| owner.clone())
             .collect()
     }
 }
@@ -90,10 +92,9 @@ impl AvatarReads {
 enum Read {
     /// From the disk when it holds it, else downloaded: the first read this run.
     First,
-    /// From the disk, after a change to the account's pictures. `had_photo` says whether one
-    /// showed: one the change dropped is downloaded again; a person who had none still has
-    /// none, unless the disk now holds one.
-    Again { had_photo: bool },
+    /// After the SDK said this picture changed: from the disk when the change stored it,
+    /// else downloaded (the change let the held one go, or none was ever held).
+    Changed,
 }
 
 /// A read of one person's photo, ready to run off the UI thread.
@@ -112,23 +113,18 @@ impl AvatarRead {
         let source = self.person.1.source();
         let read = match self.how {
             Read::First => media.fetch(source).await,
-            Read::Again { had_photo } => match media.cached(source.clone()).await {
-                Err(MediaError::Unavailable) if had_photo => media.fetch(source).await,
+            Read::Changed => match media.cached(source.clone()).await {
+                Err(MediaError::Unavailable) => media.fetch(source).await,
                 read => read,
             },
         };
         let (person, request) = (self.person.clone(), self.request);
         let photo = match read {
             Ok(read) => self.decode(read.value).await,
-            // Nothing on the disk after a change: what shows still stands.
-            Err(_) if matches!(self.how, Read::Again { had_photo: false }) => return,
             Err(error) => {
                 log::debug!("an avatar was not read: {error}");
-                let first = matches!(self.how, Read::First);
                 self.updates.send(move |shell| {
-                    if first {
-                        shell.avatar_reads.failed.insert(person.clone());
-                    }
+                    shell.avatar_reads.failed.insert(person.clone());
                     shell.avatar_reads.landed(person, request, None)
                 });
                 return;
@@ -189,7 +185,7 @@ impl Shell {
         if reads.is_empty() {
             return;
         }
-        self.watch_pictures(account);
+        self.watch_avatars(account);
         self.run_avatar_reads(account, reads);
     }
 
@@ -220,15 +216,62 @@ impl Shell {
         self.want_avatars(account, again);
     }
 
-    /// `account`'s pictures changed: the photos of everyone read are read again.
-    pub(super) fn avatars_changed(&mut self, account: AccountId) {
+    /// Watches `account`'s avatar changes, once: each reads again only the avatar that
+    /// changed; fallen behind, every one read.
+    fn watch_avatars(&mut self, account: AccountId) {
+        if !self.avatar_reads.watched.insert(account) {
+            return;
+        }
+        let Some(sdk) = self.sdk.clone() else {
+            return;
+        };
+        let updates = sdk.updates();
+        sdk.run(move |client| async move {
+            let Ok(session) = client.session(account) else {
+                return;
+            };
+            let mut changed = session.media().changed_sources();
+            loop {
+                match changed.recv().await {
+                    Ok(source) => {
+                        let Some(owner) = AvatarOwner::of_source(&source) else {
+                            continue;
+                        };
+                        updates.send(move |shell| {
+                            shell.avatar_changed(account, owner);
+                            false
+                        });
+                    }
+                    Err(RecvError::Lagged(_)) => updates.send(move |shell| {
+                        shell.avatars_changed(account);
+                        false
+                    }),
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        });
+    }
+
+    /// `owner`'s avatar changed: read again, if it was read.
+    fn avatar_changed(&mut self, account: AccountId, owner: AvatarOwner) {
+        let whose = (account, owner);
+        if !self.avatar_reads.asked.contains(&whose) {
+            return;
+        }
+        let request = self.avatar_reads.request();
+        let read = self.avatar_read(whose, request, Read::Changed);
+        self.run_avatar_reads(account, read.into_iter().collect());
+    }
+
+    /// Changes were missed: every avatar `account` read is read again.
+    fn avatars_changed(&mut self, account: AccountId) {
         let reads: Vec<AvatarRead> = self
             .avatar_reads
-            .landed_by(account)
+            .asked_by(account)
             .into_iter()
-            .filter_map(|(owner, had_photo)| {
+            .filter_map(|owner| {
                 let request = self.avatar_reads.request();
-                self.avatar_read((account, owner), request, Read::Again { had_photo })
+                self.avatar_read((account, owner), request, Read::Changed)
             })
             .collect();
         self.run_avatar_reads(account, reads);
@@ -308,12 +351,16 @@ mod tests {
     }
 
     #[test]
-    fn a_change_reads_again_only_the_landed_and_knows_who_had_a_photo() {
+    fn missed_changes_read_again_everyone_the_account_read_or_is_reading() {
         let mut reads = AvatarReads::default();
         let first = reads.ask(person()).expect("a first read");
-        assert!(reads.landed_by(person().0).is_empty(), "still on its way");
-        reads.landed(person(), first, Some(photo()));
-        assert_eq!(reads.landed_by(person().0), [(person().1, true)]);
+        assert_eq!(reads.asked_by(person().0), [person().1], "still on its way");
+        reads.landed(person(), first, None);
+        assert_eq!(
+            reads.asked_by(person().0),
+            [person().1],
+            "no photo, read all the same"
+        );
     }
 
     #[test]
