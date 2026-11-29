@@ -9,11 +9,6 @@ pub(crate) fn card_label(name: &str) -> String {
     template!("card.label", "name" => name)
 }
 
-/// The badge after an app's or a bridged author's name.
-pub(crate) fn app_badge() -> &'static str {
-    text!("members.app")
-}
-
 /// The roles section's heading.
 pub(crate) fn card_roles() -> &'static str {
     text!("card.roles")
