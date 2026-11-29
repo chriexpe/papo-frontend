@@ -202,6 +202,27 @@ pub(crate) fn role_name(role: Color, palette: &Palette) -> Color {
     })
 }
 
+/// A chip naming a role, filled with the role's colour `role` (Christian,
+/// 2026-11-28): its hue and as much of its chroma as sRGB shows, starting at
+/// the card's lightness (`surface.pill`) and moving away from the text until
+/// every text floor holds on it, as a highlight does.
+pub(crate) fn role_chip(role: Color, palette: &Palette) -> Color {
+    let (_, chroma, hue_degrees) = lch(role);
+    let start = lch(palette.surface_pill).0;
+    let text = Text {
+        primary: palette.text_primary,
+        secondary: palette.text_secondary,
+        muted: palette.text_muted,
+        link: palette.link,
+    };
+    let dark = palette.text_primary.to_oklab()[0] > palette.surface_pill.to_oklab()[0];
+    readable_background(
+        oklch(start, in_gamut(start, chroma, hue_degrees), hue_degrees),
+        dark,
+        &text,
+    )
+}
+
 /// Every surface a role-coloured name sits on.
 pub(crate) fn role_name_surfaces(palette: &Palette) -> [Color; 5] {
     [

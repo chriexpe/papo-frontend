@@ -164,7 +164,7 @@ pub(crate) use floors::card_rule;
 pub(crate) use look::{Glass, Look, LookSpec, Scale};
 pub(crate) use reading::*;
 pub(crate) use replies::*;
-pub(crate) use role_ink::role_ink;
+pub(crate) use role_ink::{role_chip_fill, role_ink};
 pub(crate) use sizes::*;
 pub(crate) use surfaces::{GLASS_MARK, GlassData, Surfaces};
 pub(crate) use theme::Theme;

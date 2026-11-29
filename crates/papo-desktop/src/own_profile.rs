@@ -10,7 +10,7 @@
 //! saving the shell's (`shell/settings_account`).
 
 use papo_sdk::{ResourceSnapshot, Uuid};
-use papo_sdk_ui::{person, requested_profile};
+use papo_sdk_ui::{RoleLabel, person, requested_profile};
 
 /// What the account's resources say about itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub(crate) struct OwnProfile {
     pub(crate) status: Option<String>,
     pub(crate) about: Option<String>,
     pub(crate) typing: Option<String>,
-    pub(crate) roles: Vec<String>,
+    pub(crate) roles: Vec<RoleTag>,
     /// When the account was created, as the backend writes it.
     pub(crate) since: Option<String>,
     /// The profile has been read back, so its text rows can be edited.
@@ -39,11 +39,7 @@ impl OwnProfile {
         OwnProfile {
             nickname: text(member.nickname.clone()),
             username: member.username.clone(),
-            roles: member
-                .roles
-                .iter()
-                .filter_map(|role| role.name.clone())
-                .collect(),
+            roles: RoleTag::all(&member.roles),
             known: profile.is_some(),
             has_banner: snapshot
                 .profiles
@@ -67,5 +63,28 @@ impl OwnProfile {
             ),
             since: profile.and_then(|profile| profile.member_since),
         }
+    }
+}
+
+/// A role as its chip shows it: its name, and its colour when it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RoleTag {
+    pub(crate) name: String,
+    /// 8-bit sRGB, from the server's `#RRGGBB`.
+    pub(crate) colour: Option<[u8; 3]>,
+}
+
+impl RoleTag {
+    /// The named ones of `roles`, in the backend's order.
+    pub(crate) fn all(roles: &[RoleLabel]) -> Vec<RoleTag> {
+        roles
+            .iter()
+            .filter_map(|role| {
+                Some(RoleTag {
+                    name: role.name.clone()?,
+                    colour: role.rgb(),
+                })
+            })
+            .collect()
     }
 }

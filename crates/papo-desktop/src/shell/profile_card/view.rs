@@ -26,7 +26,7 @@ pub(in crate::shell) struct PersonFacts {
     pub(in crate::shell) username: Option<String>,
     pub(in crate::shell) presence: Option<PresenceMark>,
     pub(in crate::shell) status: Option<String>,
-    pub(in crate::shell) roles: Vec<String>,
+    pub(in crate::shell) roles: Vec<crate::own_profile::RoleTag>,
     pub(in crate::shell) about: Option<String>,
     /// "3 March 2025".
     pub(in crate::shell) since: Option<String>,
@@ -53,11 +53,7 @@ impl PersonFacts {
             status: people
                 .and_then(|people| people.status_phrase(user))
                 .map(str::to_owned),
-            roles: member
-                .roles
-                .iter()
-                .filter_map(|role| role.name.clone())
-                .collect(),
+            roles: crate::own_profile::RoleTag::all(&member.roles),
             about: profile
                 .as_ref()
                 .and_then(|profile| profile.description.clone())
@@ -256,14 +252,23 @@ fn section(heading: &str, body: El, look: &Look) -> El {
 }
 
 /// A role's chip. Role colours come with their slice.
-fn role_chip(role: &str, look: &Look) -> El {
+/// A role's chip: filled with its colour when it has one (fitted so its text
+/// reads), else the neutral chip.
+fn role_chip(role: &crate::own_profile::RoleTag, look: &Look) -> El {
+    let (fill, edge) = role.colour.map_or(
+        (look.palette.surface_content, look.palette.line_subtle),
+        |colour| {
+            let fill = crate::design::role_chip_fill(colour, &look.palette);
+            (fill, fill)
+        },
+    );
     el().px(look.space(SPACE_SM))
         .py(look.space(SPACE_SM) / 2.0)
         .radius(look.radius(RADIUS_CONTROL))
-        .fill(look.palette.surface_content)
-        .border(1.0, look.palette.line_subtle)
+        .fill(fill)
+        .border(1.0, edge)
         .child(
-            text(role.to_owned())
+            text(role.name.clone())
                 .font(look.font(TYPE_CAPTION))
                 .color(look.palette.text_secondary),
         )
