@@ -111,11 +111,15 @@ impl MediaStore {
         let root = self.root.clone();
         let lease = Arc::clone(&self.lease);
         let pins = self.pins.clone();
-        tokio::task::spawn_blocking(move || {
+        let digest = tokio::task::spawn_blocking(move || {
             let _lease = lease;
             install_checked(&root, &bytes, &pins)
         })
         .await
-        .map_err(|_| MediaError::TaskStopped)?
+        .map_err(|_| MediaError::TaskStopped)??;
+        // Written from bytes just hashed to it: a stream need not check this file again.
+        self.verified
+            .record(digest, &self.root.media_content(&digest));
+        Ok(digest)
     }
 }

@@ -23,6 +23,9 @@ pub struct EncodedMedia {
     pub status: u16,
     /// Optional scripted partial-representation header, including deliberately invalid values.
     pub content_range: Option<String>,
+    /// Answers `Range: bytes=start-` and `bytes=start-end` with 206 and the slice, as the backend's
+    /// `http.ServeContent` does; false sends `bytes` with `status` whatever the request asks.
+    pub ranges: bool,
 }
 /// Header-only observation; never retains credential values or user search text.
 #[derive(Clone)]
@@ -109,6 +112,21 @@ pub(crate) fn handle(
             .is_some_and(|value| value.as_bytes() == etag.as_bytes())
     });
     let mut reply = Reply::empty();
+    if value.ranges
+        && value.status == 200
+        && let Some((start, end)) = headers
+            .get(header::RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|range| asked_range(range, value.bytes.len()))
+    {
+        reply.status = 206;
+        reply.encoded = Some(value.bytes[start..=end].to_vec());
+        reply.headers.push((
+            "content-range".into(),
+            format!("bytes {start}-{end}/{}", value.bytes.len()),
+        ));
+        return Some(reply);
+    }
     reply.status = if unchanged { 304 } else { value.status };
     reply.encoded = Some(if unchanged {
         Vec::new()
@@ -122,4 +140,18 @@ pub(crate) fn handle(
         reply.headers.push(("content-range".into(), range.clone()));
     }
     Some(reply)
+}
+
+/// The byte span `bytes=start-` or `bytes=start-end` asks of a `length`-byte body, cut at its end;
+/// none for another form or a start past the end.
+fn asked_range(range: &str, length: usize) -> Option<(usize, usize)> {
+    let (start, end) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let start: usize = start.parse().ok()?;
+    let last = length.checked_sub(1)?;
+    let end = if end.is_empty() {
+        last
+    } else {
+        end.parse::<usize>().ok()?.min(last)
+    };
+    (start <= end).then_some((start, end))
 }

@@ -53,7 +53,7 @@ pub use expressions::{ExpressionFault, ExpressionUpdate};
 mod media;
 pub use media::{
     EmojiMetadata, EmojiPage, MediaData, MediaError, MediaRange, MediaSave, MediaService,
-    MediaSource, SaveFailure, SaveProgress, SaveState, SaveTarget,
+    MediaSource, MediaStream, SaveFailure, SaveProgress, SaveState, SaveTarget,
 };
 mod history;
 mod images;

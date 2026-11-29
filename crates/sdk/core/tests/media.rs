@@ -17,6 +17,8 @@ mod lifecycle;
 mod save;
 #[path = "media_cases/server_icon.rs"]
 mod server_icon;
+#[path = "media_cases/stream.rs"]
+mod stream;
 use fixture::{Fixture, Result, login, register};
 use papo_sdk::{MediaError, MediaSource, Session, UnixMicros, Uuid};
 use papo_test_server::{Config, EncodedMedia};
@@ -52,6 +54,7 @@ fn giphy_transport_is_cookie_free_paginated_and_generation_scoped() -> Result {
                 etag: None,
                 status: 200,
                 content_range: None,
+                ranges: false,
             })
             .await?;
         let page = session.expressions().trending(0).await?;
@@ -107,6 +110,7 @@ fn giphy_trending_searches_come_from_the_provider_without_credentials() -> Resul
                 etag: None,
                 status: 200,
                 content_range: None,
+                ranges: false,
             })
             .await?;
         let searches = session.expressions().trending_searches().await?;
@@ -146,6 +150,7 @@ fn encoded(path: String, users: BTreeSet<String>) -> EncodedMedia {
         etag: None,
         status: 200,
         content_range: None,
+        ranges: false,
     }
 }
 
