@@ -1,6 +1,6 @@
 //! Account-isolated cache persistence and recovery; session identity verification is tested above this layer.
 
-use super::resource_fixtures::snapshot;
+use super::resource_fixtures::{ranked_roles, snapshot};
 use super::*;
 use crate::{
     ServerAddress,
@@ -193,6 +193,29 @@ fn unknown_versions_corrupt_files_and_wrong_identity_rebuild_before_reads() {
             .unwrap();
         worker.join().unwrap();
     }
+}
+
+#[test]
+fn a_members_roles_reload_in_the_backend_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut worker = StorageWorker::shared(WorkerConfig::default()).unwrap();
+    let caches = factory(DataRoot::new(directory.path()), &worker);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let cache = caches.open(account(1)).await.unwrap();
+        cache.replace(&ranked_roles(Generation(4))).await.unwrap();
+        let loaded = cache.load(Generation(5)).await.unwrap();
+        let roles = loaded
+            .users
+            .get(Uuid::from_u128(7))
+            .and_then(|user| user.roles.clone());
+        assert_eq!(roles, Some(vec![Uuid::from_u128(9), Uuid::from_u128(3)]));
+        caches.close(account(1)).await.unwrap();
+    });
+    worker
+        .shutdown(Instant::now() + Duration::from_secs(3))
+        .unwrap();
+    worker.join().unwrap();
 }
 
 #[test]

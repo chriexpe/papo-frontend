@@ -209,7 +209,8 @@ pub struct UserRecord {
     pub created_at: Option<String>,
     /// The signed-in account's assignments come from roster or targeted member evidence.
     /// For a peer, the newest accepted member, profile, DM or block summary that supplies
-    /// assignments updates this display field. An explicit empty list clears it.
+    /// assignments updates this display field. An explicit empty list clears it. The list is in
+    /// the backend's order (oldest role first), which a name's role colour relies on.
     pub roles: Option<Vec<Uuid>>,
 }
 

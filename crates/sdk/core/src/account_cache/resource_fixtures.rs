@@ -50,6 +50,48 @@ pub(super) fn roster(count: u128, generation: Generation) -> ResourceSnapshot {
     .unwrap()
 }
 
+/// User 7 holds roles 9 and 3, in that order: the backend's, which is not their id order.
+pub(super) fn ranked_roles(generation: Generation) -> ResourceSnapshot {
+    let diagnostics = Diagnostics::default();
+    let own = Uuid::from_u128(1);
+    let admission = Admission::for_test(own, &diagnostics);
+    let role = |n: u128| Role {
+        id: Some(Uuid::from_u128(n).to_string()),
+        name: Some(format!("role {n}")),
+        permissions: Some(papo_api::wire::RolePermissions::default()),
+        ..Default::default()
+    };
+    let assignment = |n: u128| RoleSummary {
+        id: Some(Uuid::from_u128(n).to_string()),
+        ..Default::default()
+    };
+    let users = vec![
+        UserSummary {
+            id: Some(own.to_string()),
+            roles: Some(Vec::new()),
+            ..Default::default()
+        },
+        UserSummary {
+            id: Some(Uuid::from_u128(7).to_string()),
+            roles: Some(vec![assignment(9), assignment(3)]),
+            ..Default::default()
+        },
+    ];
+    AdmittedMutation {
+        roles: Some(
+            admission
+                .roles(papo_api::wire::RoleListResponse {
+                    roles: Some(vec![role(3), role(9)]),
+                })
+                .unwrap(),
+        ),
+        roster: Some(admission.roster(users).unwrap()),
+        ..Default::default()
+    }
+    .apply(&ResourceSnapshot::empty(generation), own)
+    .unwrap()
+}
+
 pub(super) fn snapshot() -> ResourceSnapshot {
     let own = Uuid::from_u128(1);
     let diagnostics = Diagnostics::default();
