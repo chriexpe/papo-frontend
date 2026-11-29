@@ -718,3 +718,153 @@ fn missing_factory_still_watches_admitted_cold_presence_and_filters_denied_chann
     })??;
     h.finish()
 }
+
+/// Two accounts on one server, both online and seeing one voice channel; the first is in a
+/// call there whose media lease drains only when the test says so.
+async fn first_account_in_a_held_call(
+    h: &CallHarness,
+    media: &FakeMediaFactory,
+    prefix: &str,
+) -> Result<(
+    papo_sdk::AccountId,
+    Uuid,
+    Arc<papo_sdk::FakeMediaLeaseHandle>,
+)> {
+    let client = h.client().handle();
+    let server_id = client
+        .add_server(&h.server().base_url(), UnixMicros(0))
+        .await?
+        .id;
+    let auth = client.auth(server_id)?;
+    register(&auth, &format!("{prefix}-one")).await?;
+    let first = login(&auth, &format!("{prefix}-one")).await?;
+    online(&first).await?;
+    register(&auth, &format!("{prefix}-two")).await?;
+    let second = login(&auth, &format!("{prefix}-two")).await?;
+    online(&second).await?;
+    let channel: Uuid = h
+        .server()
+        .create_voice_channel(&format!("{prefix}-switch"))
+        .await?
+        .id
+        .ok_or("channel")?
+        .parse()?;
+    wait_for_channel(&first, channel).await?;
+    wait_for_channel(&second, channel).await?;
+    let call = first.calls().join(channel)?;
+    wait_phase(&call, |phase| phase == CallPhase::Joined).await?;
+    let lease = media.latest_lease().ok_or("first lease")?;
+    lease.set_auto_drain(false);
+    Ok((second.account(), channel, lease))
+}
+
+/// Spins until `done`, failing instead of hanging if it takes longer than a few seconds.
+fn spin_until(what: &str, mut done: impl FnMut() -> bool) -> Result {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        if std::time::Instant::now() > deadline {
+            return Err(format!("timed out waiting for {what}").into());
+        }
+        std::thread::yield_now();
+    }
+    Ok(())
+}
+
+/// Polls `future` to completion on this thread, which has no Tokio runtime.
+fn block_on_non_tokio<F: std::future::Future>(future: F) -> F::Output {
+    use std::{
+        pin::pin,
+        task::{Context, Poll, Wake, Waker},
+    };
+
+    struct ThreadWaker(std::thread::Thread);
+    impl Wake for ThreadWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => return output,
+            Poll::Pending => std::thread::park(),
+        }
+    }
+}
+
+#[test]
+fn switch_call_runs_from_a_thread_without_tokio_through_the_drain() -> Result {
+    let media = FakeMediaFactory::new();
+    let h = CallHarness::open(Some(media.clone()), CallConfig::default())?;
+    let (second, channel, first_lease) =
+        h.run(first_account_in_a_held_call(&h, &media, "external"))??;
+
+    let client = h.client().handle();
+    let external =
+        std::thread::spawn(move || block_on_non_tokio(client.switch_call(second, channel)));
+    spin_until("the first call to stop", || first_lease.is_stopped())?;
+    first_lease.emit(MediaReportKind::Drained);
+    let call = external
+        .join()
+        .map_err(|_| "switch_call panicked off a Tokio runtime")??;
+    assert_eq!(call.account(), second);
+    call.leave();
+    h.finish()
+}
+
+#[test]
+fn a_switch_dropped_during_the_drain_never_joins_the_next_call() -> Result {
+    use std::task::{Context, Poll, Waker};
+
+    let media = FakeMediaFactory::new();
+    let h = CallHarness::open(Some(media.clone()), CallConfig::default())?;
+    let (second, channel, first_lease) =
+        h.run(first_account_in_a_held_call(&h, &media, "cancel"))??;
+
+    let client = h.client().handle();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut switch = Box::pin(client.switch_call(second, channel));
+    assert!(matches!(switch.as_mut().poll(&mut cx), Poll::Pending));
+    spin_until("the first call to stop", || first_lease.is_stopped())?;
+    drop(switch);
+
+    first_lease.emit(MediaReportKind::Drained);
+    h.run(async { tokio::time::sleep(Duration::from_millis(80)).await })?;
+    assert_eq!(media.leases().len(), 1, "no second call was started");
+    assert!(h.client().handle().active_call().is_none());
+    h.finish()
+}
+
+#[test]
+fn a_switch_dropped_after_it_joined_leaves_the_call_nobody_received() -> Result {
+    use std::task::{Context, Poll, Waker};
+
+    let media = FakeMediaFactory::new();
+    let h = CallHarness::open(Some(media.clone()), CallConfig::default())?;
+    let (second, channel, first_lease) =
+        h.run(first_account_in_a_held_call(&h, &media, "orphan"))??;
+    first_lease.set_auto_drain(true);
+
+    let client = h.client().handle();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut switch = Box::pin(client.switch_call(second, channel));
+    assert!(matches!(switch.as_mut().poll(&mut cx), Poll::Pending));
+    // The dispatched switch drains the first call and joins the second on its own; the caller
+    // is never polled again, so the joined handle is never received. (The drop lands after the
+    // join returned, so this covers the guard's side of the hand-over.)
+    spin_until("the second call to start", || media.leases().len() >= 2)?;
+    drop(switch);
+
+    let second_lease = media.latest_lease().ok_or("second lease")?;
+    h.run(async {
+        while h.client().handle().active_call().is_some() || !second_lease.is_stopped() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })?;
+    assert_eq!(media.leases().len(), 2);
+    h.finish()
+}

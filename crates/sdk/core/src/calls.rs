@@ -21,6 +21,7 @@ pub(crate) mod reducer_routes;
 pub(crate) mod snapshots;
 pub(crate) mod startup;
 pub(crate) mod subscriptions;
+mod switch;
 
 #[cfg(test)]
 mod coordinator_tests;
