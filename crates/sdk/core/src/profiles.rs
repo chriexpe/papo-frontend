@@ -58,20 +58,7 @@ impl Session {
         epoch: &Epoch,
         users: Vec<Uuid>,
     ) -> Result<Generated<Vec<UserProfile>>, ClientError> {
-        let secret = self
-            .inner
-            .read_secret(&self.client.inner.secrets, &epoch.cancel)
-            .await?
-            .ok_or(ClientError::SignedOut)?;
-        let rest = self
-            .client
-            .inner
-            .transport(&self.inner.address, Some(secret.expose()))?;
-        let who = self.client.inner.request(rest.whoami()).await?;
-        self.inner.epochs.validate(epoch.generation)?;
-        if who.id.as_deref().and_then(|id| id.parse().ok()) != Some(self.account().user()) {
-            return Err(ClientError::Identity);
-        }
+        let rest = crate::scoped_request::authenticated(self, epoch).await?;
         let cache = self.client.inner.caches.open(self.account()).await?;
         let connection = ResourceConnection {
             client: self.client.clone(),

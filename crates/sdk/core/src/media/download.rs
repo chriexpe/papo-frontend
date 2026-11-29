@@ -12,8 +12,8 @@ pub(super) async fn download(
     if let MediaSource::External(url) = source {
         return external(url, &epoch.cancel).await;
     }
-    let rest = authenticated(session, epoch).await?;
     let work = async {
+        let rest = rest_for(session, epoch, source).await?;
         let response = match source {
             MediaSource::Range {
                 source,
@@ -106,29 +106,23 @@ async fn embed_image(
     })
 }
 
-pub(super) async fn authenticated(
+/// The client `source` is fetched with. A public avatar goes out with no credential at all, so
+/// it needs no sign-in; everything else takes the session's client, verified once per connection.
+async fn rest_for(
     session: &Session,
     epoch: &Epoch,
+    source: &MediaSource,
 ) -> Result<papo_api::RestClient, MediaError> {
-    let secret = session
-        .inner
-        .read_secret(&session.client.inner.secrets, &epoch.cancel)
-        .await
-        .map_err(crate::ClientError::from)?
-        .ok_or(crate::ClientError::SignedOut)?;
-    let rest = session
-        .client
-        .inner
-        .transport(&session.inner.address, Some(secret.expose()))?;
-    let work = async {
-        let who = session.client.inner.request(rest.whoami()).await?;
-        if who.id.as_deref().and_then(|id| id.parse().ok()) != Some(session.account().user()) {
-            return Err(crate::ClientError::Identity.into());
-        }
-        session.inner.epochs.validate(epoch.generation)?;
-        Ok(rest)
-    };
-    tokio::select! {biased; ()=epoch.cancel.cancelled()=>Err(crate::ClientError::Superseded.into()),result=work=>result}
+    if matches!(
+        source,
+        MediaSource::UserAvatar { .. } | MediaSource::WebhookAvatar { .. }
+    ) {
+        return Ok(session
+            .client
+            .inner
+            .transport(&session.inner.address, None)?);
+    }
+    Ok(crate::scoped_request::authenticated(session, epoch).await?)
 }
 
 pub(crate) fn anonymous_client() -> Result<reqwest::Client, MediaError> {

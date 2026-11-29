@@ -279,6 +279,9 @@ fn observe(
     Option<crate::read_requests::UploadGuard>,
 ) {
     state.member_requests.record(method, path);
+    if (method, path) == ("GET", "/auth/whoami") {
+        state.whoami_requests = state.whoami_requests.saturating_add(1);
+    }
     if crate::message_requests::relevant(method, path) {
         state.outgoing.requests = state.outgoing.requests.saturating_add(1);
     }

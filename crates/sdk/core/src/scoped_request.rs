@@ -22,7 +22,12 @@ pub(crate) async fn authenticated(
         .client
         .inner
         .transport(&session.inner.address, Some(secret.expose()))?;
-    refresh_policy(session, epoch, &rest).await?;
+    // Superseding the generation stops the identity check, as it stops the request it guards.
+    tokio::select! {
+        biased;
+        () = epoch.cancel.cancelled() => return Err(ClientError::Superseded),
+        checked = refresh_policy(session, epoch, &rest) => checked?,
+    }
     *verified = Some((epoch.generation, rest.clone()));
     Ok(rest)
 }

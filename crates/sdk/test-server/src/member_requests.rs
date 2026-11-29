@@ -31,4 +31,10 @@ impl TestServer {
     pub async fn member_request_counts(&self) -> MemberRequestCounts {
         self.state.lock().await.member_requests
     }
+
+    /// `GET /auth/whoami` requests since this fixture started: how often a client verified who
+    /// it is signed in as.
+    pub async fn whoami_requests(&self) -> u64 {
+        self.state.lock().await.whoami_requests
+    }
 }
