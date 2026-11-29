@@ -198,7 +198,7 @@ pub(crate) fn view(
             .enumerate()
             .map(|(index, person)| {
                 let photo = match person.target {
-                    MentionTarget::User(user) => photos.get(account, Some(user)),
+                    MentionTarget::User(user) => photos.user(account, user),
                     MentionTarget::Everyone => None,
                 };
                 person_row(person, index == picker.selected, photo, look)

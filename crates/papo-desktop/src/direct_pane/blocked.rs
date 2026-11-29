@@ -104,7 +104,7 @@ fn blocked_row(
         .label(strings::direct_title_label(&name, server))
         .child(person_avatar(
             &name,
-            photos.get(account, Some(user)),
+            photos.user(account, user),
             AVATAR_ROW,
             None,
             look.palette.surface_sidebar,

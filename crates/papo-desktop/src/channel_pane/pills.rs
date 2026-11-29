@@ -214,7 +214,7 @@ pub(crate) fn own_photo<'a>(
     photos: &'a AvatarPhotos,
 ) -> Option<&'a Pixels> {
     photos
-        .get(account.id, Some(account.id.user()))
+        .user(account.id, account.id.user())
         .map(AvatarPhoto::pixels)
 }
 

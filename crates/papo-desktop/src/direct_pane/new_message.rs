@@ -176,7 +176,7 @@ fn candidate_row(shell: &Shell, index: usize, look: &Look) -> El {
             &candidate.name,
             shell
                 .avatar_photos()
-                .get(candidate.account, Some(candidate.user)),
+                .user(candidate.account, candidate.user),
             AVATAR_ROW,
             presence,
             surface,

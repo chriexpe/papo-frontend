@@ -70,10 +70,7 @@ impl Shell {
                 presence: self
                     .people(account)
                     .and_then(|people| people.presence_mark(picked.user)),
-                photo: self
-                    .avatar_photos()
-                    .get(account, Some(picked.user))
-                    .cloned(),
+                photo: self.avatar_photos().user(account, picked.user).cloned(),
             };
         }
         let channel = self

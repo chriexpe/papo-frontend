@@ -4,6 +4,7 @@
 //! show is the SDK's (`ReplyOriginal`, `snippet`); this names people and
 //! kinds in the user's language.
 
+use crate::avatar_photos::AvatarOwner;
 use papo_sdk::{MentionTarget, Message, ResourceSnapshot, Uuid};
 use papo_sdk_ui::message_content::MessageContent;
 use papo_sdk_ui::{ReplyOriginal, Snippet, SnippetPart, display_name, snippet};
@@ -25,6 +26,8 @@ pub(crate) enum OriginalText {
         id: Uuid,
         /// Its author's user ID, when it has one.
         author: Option<Uuid>,
+        /// Whose picture its author's avatar shows.
+        avatar: Option<AvatarOwner>,
         /// Its author's name.
         name: String,
         /// The message in one line.
@@ -72,7 +75,12 @@ fn message_text(
     let line = snippet_line(&snippet(message, content), resources);
     OriginalText::Message {
         id,
-        author: crate::avatar_photos::photo_author(message),
+        author: message
+            .author_id
+            .as_deref()
+            .and_then(|author| Uuid::parse_str(author).ok())
+            .filter(|_| message.webhook_id.is_none() && message.external_author.is_none()),
+        avatar: AvatarOwner::of_message(message),
         name: author_name(message, resources),
         snippet: line.text,
         emoji: line.emoji,

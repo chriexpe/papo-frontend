@@ -16,6 +16,7 @@ use rune::Tx;
 use tokio::sync::watch;
 
 use super::Shell;
+use crate::avatar_photos::AvatarOwner;
 use crate::design::{Lead, Look, MESSAGE_ROW_INSET, TIMELINE_INSET};
 use crate::media_store::{Fetch, MediaKey, Want};
 use crate::message_media::received::{MediaAt, MediaStyle, attachment_id, is_hidden, split};
@@ -412,8 +413,8 @@ impl Shell {
             .iter()
             .map(|(message, _)| message)
             .chain(&originals)
-            .filter_map(|message| crate::avatar_photos::photo_author(message));
-        let authors: HashSet<Uuid> = authors.chain([account.user()]).collect();
+            .filter_map(|message| AvatarOwner::of_message(message));
+        let authors: HashSet<AvatarOwner> = authors.chain([account.user().into()]).collect();
         self.want_avatars(account, authors);
     }
 }

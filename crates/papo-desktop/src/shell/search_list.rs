@@ -53,7 +53,7 @@ pub(super) fn list_view(
                 .enumerate()
                 .map(|(index, item)| {
                     let photo = match item.value {
-                        SuggestedValue::Person(user) => photos.get(account, Some(user)),
+                        SuggestedValue::Person(user) => photos.user(account, user),
                         _ => None,
                     };
                     value_row(item, index, index == highlight, photo, look)

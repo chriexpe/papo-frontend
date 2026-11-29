@@ -196,7 +196,7 @@ impl<'a> Shown<'a> {
                 .copied()
                 .unwrap_or_default(),
             presence: people.and_then(|people| people.presence_mark(item.user)),
-            photo: shell.avatar_photos().get(account, Some(item.user)).cloned(),
+            photo: shell.avatar_photos().user(account, item.user).cloned(),
             typing: people.is_some_and(|people| {
                 people
                     .typing_in(item.id.channel)

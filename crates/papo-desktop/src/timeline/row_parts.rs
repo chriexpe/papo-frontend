@@ -167,9 +167,10 @@ pub(super) fn parts<'a>(
             .and_then(|id| Uuid::parse_str(id).ok());
         ReplyLine {
             photo: match &text {
-                OriginalText::Message { author, .. } => {
-                    style.avatars.get(open.key.account, *author).cloned()
-                }
+                OriginalText::Message {
+                    avatar: Some(avatar),
+                    ..
+                } => style.avatars.get(open.key.account, *avatar).cloned(),
                 _ => None,
             },
             emoji: match &text {

@@ -80,7 +80,7 @@ impl Shell {
         // reports its layout, so the growth aims at where the picture comes to rest.
         self.viewer_room = self.expected_viewer_room();
         let mut viewer = Viewer::new(at, items, author, when);
-        viewer.author_user = crate::avatar_photos::photo_author(&message);
+        viewer.author_avatar = crate::avatar_photos::AvatarOwner::of_message(&message);
         self.viewer = Some(viewer);
         self.load_viewer_picture(tx);
         self.follow_viewer_video(tx);

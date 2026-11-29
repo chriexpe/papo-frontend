@@ -1,5 +1,5 @@
-//! Reading the photos people's avatars show outside the profile cards (`docs/design.md` §10).
-//! Each person the shown views name is read once a run through the SDK's media store (from
+//! Reading the photos avatars show outside the profile cards (`docs/design.md` §10): people's
+//! and webhooks'. Each one the shown views name is read once a run through the SDK's media store (from
 //! the disk when it holds the photo, else downloaded), decoded off the UI thread, and read
 //! again from the disk when the SDK says one of the account's pictures changed: a photo the
 //! change dropped is downloaded again. A read that started before a newer one is dropped when
@@ -11,28 +11,28 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use papo_sdk::{AccountId, MediaData, MediaError, MediaSource, Session, Uuid};
+use papo_sdk::{AccountId, MediaData, MediaError, Session, Uuid};
 use rune::ImageCache;
 
 use super::Shell;
 use super::staged_files::decoded;
-use crate::avatar_photos::{AVATAR_PHOTO_DECODE_PT, AvatarPhoto, AvatarPhotos};
+use crate::avatar_photos::{AVATAR_PHOTO_DECODE_PT, AvatarOwner, AvatarPhoto, AvatarPhotos};
 use crate::sdk_bridge::Updates;
 
-/// Whose photo: a person, as one account sees them.
-type Person = (AccountId, Uuid);
+/// Whose photo: a person or a webhook, as one account sees them.
+type Whose = (AccountId, AvatarOwner);
 
 /// The photos read this run.
 #[derive(Default)]
 pub(crate) struct AvatarReads {
     photos: AvatarPhotos,
     /// People whose photo was read, or is being read, this run.
-    asked: HashSet<Person>,
+    asked: HashSet<Whose>,
     /// People whose first read failed: read again when their account comes back online. The
     /// backend saying a person has no photo fails it too, so that is once a connection.
-    failed: HashSet<Person>,
+    failed: HashSet<Whose>,
     /// The request each person's shown photo, or its absence, came from.
-    shown_from: HashMap<Person, u64>,
+    shown_from: HashMap<Whose, u64>,
     /// The last request handed out; requests count up as reads start, on the UI thread.
     last_request: u64,
 }
@@ -47,7 +47,7 @@ impl AvatarReads {
     #[cfg(test)]
     pub(crate) fn read_for_test(&mut self, account: AccountId, user: Uuid, photo: AvatarPhoto) {
         let request = self.request();
-        self.landed((account, user), request, Some(photo));
+        self.landed((account, user.into()), request, Some(photo));
     }
 
     fn request(&mut self) -> u64 {
@@ -56,13 +56,13 @@ impl AvatarReads {
     }
 
     /// The request for the first read of `person` this run, unless one ran.
-    fn ask(&mut self, person: Person) -> Option<u64> {
+    fn ask(&mut self, person: Whose) -> Option<u64> {
         self.asked.insert(person).then(|| self.request())
     }
 
     /// Read `request` of `person` landed with `photo`. Returns whether what shows changed; a
     /// read older than the shown one changes nothing.
-    fn landed(&mut self, person: Person, request: u64, photo: Option<AvatarPhoto>) -> bool {
+    fn landed(&mut self, person: Whose, request: u64, photo: Option<AvatarPhoto>) -> bool {
         let newer = self
             .shown_from
             .get(&person)
@@ -76,11 +76,11 @@ impl AvatarReads {
 
     /// The people `account` has a landed read of, and whether each shows a photo. A read still
     /// on its way lands on its own.
-    fn landed_by(&self, account: AccountId) -> Vec<(Uuid, bool)> {
+    fn landed_by(&self, account: AccountId) -> Vec<(AvatarOwner, bool)> {
         self.shown_from
             .keys()
             .filter(|(by, _)| *by == account)
-            .map(|&(by, user)| (user, self.photos.get(by, Some(user)).is_some()))
+            .map(|(by, owner)| (*owner, self.photos.get(*by, *owner).is_some()))
             .collect()
     }
 }
@@ -98,7 +98,7 @@ enum Read {
 
 /// A read of one person's photo, ready to run off the UI thread.
 struct AvatarRead {
-    person: Person,
+    person: Whose,
     request: u64,
     how: Read,
     updates: Updates<Shell>,
@@ -109,9 +109,7 @@ struct AvatarRead {
 impl AvatarRead {
     async fn run(self, session: &Session) {
         let media = session.media();
-        let source = MediaSource::UserAvatar {
-            user: self.person.1,
-        };
+        let source = self.person.1.source();
         let read = match self.how {
             Read::First => media.fetch(source).await,
             Read::Again { had_photo } => match media.cached(source.clone()).await {
@@ -169,22 +167,23 @@ impl Shell {
         self.avatar_reads.photos()
     }
 
-    /// The avatars of `users`, as `account` sees them, are drawn: each not read this run is
-    /// read.
+    /// The avatars of `owners` (people or webhooks), as `account` sees
+    /// them, are drawn: each not read this run is read.
     pub(super) fn want_avatars(
         &mut self,
         account: AccountId,
-        users: impl IntoIterator<Item = Uuid>,
+        owners: impl IntoIterator<Item = impl Into<AvatarOwner>>,
     ) {
         // Without them nothing can read: no one is marked asked.
         if self.sdk.is_none() || self.images.is_none() {
             return;
         }
-        let reads: Vec<AvatarRead> = users
+        let reads: Vec<AvatarRead> = owners
             .into_iter()
-            .filter_map(|user| {
-                let request = self.avatar_reads.ask((account, user))?;
-                self.avatar_read((account, user), request, Read::First)
+            .filter_map(|owner| {
+                let owner = owner.into();
+                let request = self.avatar_reads.ask((account, owner))?;
+                self.avatar_read((account, owner), request, Read::First)
             })
             .collect();
         if reads.is_empty() {
@@ -195,7 +194,7 @@ impl Shell {
     }
 
     /// The avatars of `people`, each as its account sees them, are drawn.
-    pub(super) fn want_avatars_of(&mut self, people: impl IntoIterator<Item = Person>) {
+    pub(super) fn want_avatars_of(&mut self, people: impl IntoIterator<Item = (AccountId, Uuid)>) {
         let mut by_account: HashMap<AccountId, Vec<Uuid>> = HashMap::new();
         for (account, user) in people {
             by_account.entry(account).or_default().push(user);
@@ -208,15 +207,15 @@ impl Shell {
     /// `account` came back online: the people whose first read failed are read again.
     pub(super) fn avatars_reconnected(&mut self, account: AccountId) {
         let mut again = Vec::new();
-        self.avatar_reads.failed.retain(|&(by, user)| {
-            let theirs = by == account;
+        self.avatar_reads.failed.retain(|(by, owner)| {
+            let theirs = *by == account;
             if theirs {
-                again.push(user);
+                again.push(*owner);
             }
             !theirs
         });
-        for user in &again {
-            self.avatar_reads.asked.remove(&(account, *user));
+        for owner in &again {
+            self.avatar_reads.asked.remove(&(account, *owner));
         }
         self.want_avatars(account, again);
     }
@@ -227,9 +226,9 @@ impl Shell {
             .avatar_reads
             .landed_by(account)
             .into_iter()
-            .filter_map(|(user, had_photo)| {
+            .filter_map(|(owner, had_photo)| {
                 let request = self.avatar_reads.request();
-                self.avatar_read((account, user), request, Read::Again { had_photo })
+                self.avatar_read((account, owner), request, Read::Again { had_photo })
             })
             .collect();
         self.run_avatar_reads(account, reads);
@@ -251,7 +250,7 @@ impl Shell {
         }
     }
 
-    fn avatar_read(&self, person: Person, request: u64, how: Read) -> Option<AvatarRead> {
+    fn avatar_read(&self, person: Whose, request: u64, how: Read) -> Option<AvatarRead> {
         Some(AvatarRead {
             person,
             request,
@@ -270,13 +269,13 @@ mod tests {
     use papo_sdk::ServerAddress;
     use rune::Pixels;
 
-    fn person() -> Person {
+    fn person() -> Whose {
         let server = ServerAddress::parse("https://lumen.example.invalid")
             .expect("an address")
             .id();
         (
             AccountId::new(server, Uuid::from_u128(1)),
-            Uuid::from_u128(7),
+            AvatarOwner::User(Uuid::from_u128(7)),
         )
     }
 
@@ -305,7 +304,7 @@ mod tests {
             !reads.landed(person(), first, None),
             "the older read lands last"
         );
-        assert!(reads.photos().get(person().0, Some(person().1)).is_some());
+        assert!(reads.photos().get(person().0, person().1).is_some());
     }
 
     #[test]

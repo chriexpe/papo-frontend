@@ -223,7 +223,7 @@ pub(super) fn body(shell: &Shell, look: &Look) -> Option<El> {
                 Some(reactor) => rows::reactor_row(
                     reactor,
                     &names[index],
-                    shell.avatar_photos().get(account, Some(reactor.user)),
+                    shell.avatar_photos().user(account, reactor.user),
                     all,
                     &row_emoji,
                     &look,
