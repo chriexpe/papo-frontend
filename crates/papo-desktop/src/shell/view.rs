@@ -262,6 +262,7 @@ fn settings_panel(
         system: crate::settings::rows::SystemFacts {
             tray_shown: shell.tray_shown(),
             start_at_login: shell.start_at_login(),
+            at_login_note: shell.start_at_login_note(),
         },
     };
     Some(crate::settings::view(&view, preview, look))

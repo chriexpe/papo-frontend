@@ -7,7 +7,7 @@
 //! Owns these pages' rows; the settings are `general_settings`',
 //! `trusted_domains`' and `embedded_players`'.
 
-use super::{Context, Group, Kind, Row, SiteRow};
+use super::{AtLoginNote, Context, Group, Kind, Row, SiteRow};
 use crate::general_settings::Language;
 use crate::settings::{PageId, RowId};
 use crate::strings;
@@ -67,7 +67,7 @@ pub(super) fn general(cx: &Context<'_>) -> Vec<Group> {
 
 /// General › System: Close to tray; Start at login where it can be set;
 /// Start in the tray while Start at login is on (§8: shown only then, never
-/// greyed).
+/// greyed), and not before the system allowed it.
 fn system(cx: &Context<'_>) -> Vec<Row> {
     let mut rows = vec![close_to_tray(cx)];
     let Some(at_login) = cx.system.start_at_login else {
@@ -79,7 +79,8 @@ fn system(cx: &Context<'_>) -> Vec<Row> {
         sub: None,
         kind: Kind::Switch(at_login),
     });
-    if at_login {
+    let allowed = at_login && cx.system.at_login_note != Some(AtLoginNote::Waiting);
+    if allowed {
         rows.push(Row {
             id: RowId::StartInTray,
             title: strings::settings_start_in_tray().to_owned(),

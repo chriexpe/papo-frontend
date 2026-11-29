@@ -826,6 +826,8 @@
   "settings.start_in_tray": "Abrir na bandeja",
   "settings.start_in_tray_sub": "Quando aberto ao iniciar a sessão",
   "settings.start_at_login_failed": "Não deu para mudar a abertura ao iniciar a sessão.",
+  "settings.start_at_login_waiting": "Esperando o sistema permitir…",
+  "settings.start_at_login_declined": "O sistema não permitiu.",
   "settings.tray_counter": "Contador na bandeja",
   "settings.tray_counter_sub": "Só neste aparelho",
   "settings.notifications_summary_tray": "Ligadas · contador na bandeja"

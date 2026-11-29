@@ -126,6 +126,7 @@ fn main(
         waiting: panel.waiting,
         password: &panel.password,
         pictures: context.pictures,
+        at_login_note: context.system.at_login_note,
     };
     let query = panel.query();
     let (title, scope, back, blocks) = if query.is_empty() {

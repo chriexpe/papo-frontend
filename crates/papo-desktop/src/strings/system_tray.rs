@@ -63,6 +63,15 @@ pub(crate) fn settings_start_at_login_failed() -> &'static str {
     text!("settings.start_at_login_failed")
 }
 
+/// Start at login's line while the system asks the person, and after they say no.
+pub(crate) fn settings_start_at_login_waiting() -> &'static str {
+    text!("settings.start_at_login_waiting")
+}
+
+pub(crate) fn settings_start_at_login_declined() -> &'static str {
+    text!("settings.start_at_login_declined")
+}
+
 /// Start in the tray, and its line.
 pub(crate) fn settings_start_in_tray() -> &'static str {
     text!("settings.start_in_tray")

@@ -10,7 +10,7 @@
 
 use rune::{El, col, el, icon, row, text};
 
-use super::rows::{Group, Kind, Row, direction_name};
+use super::rows::{AtLoginNote, Group, Kind, Row, direction_name};
 use super::{Change, RowId, colour_field};
 use crate::appearance::Appearance;
 use crate::appearance::presets::Direction;
@@ -45,6 +45,8 @@ pub(super) struct Ctx<'a> {
     pub(super) password: &'a super::PasswordForm,
     /// The panel's account's own photo and banner, once fetched.
     pub(super) pictures: Option<&'a crate::shell::Pictures>,
+    /// Start at login's muted line, while it has one.
+    pub(super) at_login_note: Option<AtLoginNote>,
 }
 
 /// A group: its optional title, then its rows as one block of tiles.
@@ -133,42 +135,72 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         .corners(corners)
         .fill(look.palette.surface_tile)
         .child(body.corners(corners));
-    if refused {
-        return col().w_full().gap(look.space(SPACE_XS)).child(tile).child(
-            el().px(ROW_INSET_PT).role("alert").child(
-                text(strings::settings_trusted_invalid())
-                    .font(look.font(TYPE_SMALL))
-                    .color(look.palette.danger),
-            ),
-        );
+    let line = if refused {
+        Some(refused_line(look))
+    } else if failed {
+        Some(failed_line(setting_id, look))
+    } else {
+        cx.at_login_note
+            .filter(|_| setting_id == RowId::StartAtLogin)
+            .map(|note| at_login_line(note, look))
+    };
+    match line {
+        Some(line) => col()
+            .w_full()
+            .gap(look.space(SPACE_XS))
+            .child(tile)
+            .child(line),
+        None => tile,
     }
-    if !failed {
-        return tile;
-    }
-    col().w_full().gap(look.space(SPACE_XS)).child(tile).child(
-        row()
-            .px(ROW_INSET_PT)
-            .gap(look.space(SPACE_MD))
-            .role("alert")
-            .child(
-                text(match setting_id {
-                    RowId::ClearCache => strings::settings_clear_cache_failed(),
-                    RowId::StartAtLogin => strings::settings_start_at_login_failed(),
-                    _ => strings::settings_save_failed(),
-                })
-                .font(look.font(TYPE_SMALL))
-                .color(look.palette.danger),
-            )
-            .child(
-                text(strings::settings_save_retry())
-                    .key("settings-retry")
-                    .font(look.font(TYPE_SMALL_MEDIUM))
-                    .color(look.palette.danger)
-                    .role("button")
-                    .focusable(true)
-                    .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-                    .on_press_tx(|shell: &mut Shell, tx| shell.settings_retry(tx)),
-            ),
+}
+
+/// Trusted domains' line when what its field held was refused.
+fn refused_line(look: &Look) -> El {
+    el().px(ROW_INSET_PT).role("alert").child(
+        text(strings::settings_trusted_invalid())
+            .font(look.font(TYPE_SMALL))
+            .color(look.palette.danger),
+    )
+}
+
+/// The danger line of a row whose save failed, with Try again.
+fn failed_line(setting_id: RowId, look: &Look) -> El {
+    row()
+        .px(ROW_INSET_PT)
+        .gap(look.space(SPACE_MD))
+        .role("alert")
+        .child(
+            text(match setting_id {
+                RowId::ClearCache => strings::settings_clear_cache_failed(),
+                RowId::StartAtLogin => strings::settings_start_at_login_failed(),
+                _ => strings::settings_save_failed(),
+            })
+            .font(look.font(TYPE_SMALL))
+            .color(look.palette.danger),
+        )
+        .child(
+            text(strings::settings_save_retry())
+                .key("settings-retry")
+                .font(look.font(TYPE_SMALL_MEDIUM))
+                .color(look.palette.danger)
+                .role("button")
+                .focusable(true)
+                .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+                .on_press_tx(|shell: &mut Shell, tx| shell.settings_retry(tx)),
+        )
+}
+
+/// Start at login's line while the system asks, or after the person said
+/// no: their choice, not a fault, so muted and without Try again.
+fn at_login_line(note: AtLoginNote, look: &Look) -> El {
+    let line = match note {
+        AtLoginNote::Waiting => strings::settings_start_at_login_waiting(),
+        AtLoginNote::Declined => strings::settings_start_at_login_declined(),
+    };
+    el().px(ROW_INSET_PT).role("status").child(
+        text(line)
+            .font(look.font(TYPE_SMALL))
+            .color(look.palette.text_muted),
     )
 }
 
