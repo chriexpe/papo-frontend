@@ -1,0 +1,17 @@
+name: Install cargo-ndk
+description: Install one pinned cargo-ndk, restored from cache once that version has been built
+inputs:
+  version:
+    description: cargo-ndk release to install
+    default: "4.1.2"
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/cargo-ndk
+        key: cargo-ndk-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install cargo-ndk --locked --version "${{ inputs.version }}"
