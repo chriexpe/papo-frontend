@@ -88,14 +88,12 @@ fn a_row_says_the_persons_presence_and_typing_while_they_type() {
             status: PresenceStatus::Away,
             status_message: None,
             typing_phrase: None,
-            nickname: None,
         },
     )]);
     let typing = BTreeMap::from([(
         row.id.channel,
         vec![TypingItem {
             user: lia(),
-            nickname: None,
             phrase: None,
         }],
     )]);

@@ -1,5 +1,6 @@
 //! Fetches the admitted facts implied by a journaled event; the pump owns cancellation and ordering.
 
+use crate::session::SessionInner;
 use crate::{
     CacheResource,
     reconcile::ResourceConnection,
@@ -8,9 +9,15 @@ use crate::{
     resource_commit::{FetchResult, Observation},
     resources::AdmittedMutation,
 };
-use papo_api::gateway::{Event, KnownEvent};
+use papo_api::gateway::{Event, KnownEvent, PresenceUpdateEvent};
 
-pub(crate) fn relevant(event: &Event) -> bool {
+/// Whether `event` implies resource facts to admit. A presence update does when its nickname
+/// differs from the one `session` holds for a person it knows: the backend sends the stored
+/// nickname with every presence update, most of which change nothing.
+pub(crate) fn relevant(session: &SessionInner, event: &Event) -> bool {
+    if let Event::Known(KnownEvent::PresenceUpdate(update)) = event {
+        return changes_nickname(session, update);
+    }
     matches!(
         event,
         Event::Known(
@@ -84,7 +91,29 @@ pub(crate) async fn fetch(
         KnownEvent::DMUpdate(_) => {
             reconcile_fetch::social(connection, admission, observation, &mut mutation).await?;
         }
+        // The event states the nickname itself: nothing to fetch.
+        KnownEvent::PresenceUpdate(update) => {
+            let user = admission.event_user(&update.user_id)?;
+            if let Some(nickname) = update.nickname.clone() {
+                mutation
+                    .summaries
+                    .push(admission.presence_nickname(user, nickname)?);
+            }
+        }
         _ => {}
     }
     Ok(mutation)
+}
+
+/// Whether `update` states a nickname other than the one held for a person `session` knows.
+fn changes_nickname(session: &SessionInner, update: &PresenceUpdateEvent) -> bool {
+    let (Some(nickname), Ok(user)) = (update.nickname.as_deref(), update.user_id.parse()) else {
+        return false;
+    };
+    let resources = session.resources.borrow();
+    let Some(held) = resources.users.get(user) else {
+        return false;
+    };
+    let stated = crate::nickname::is_stated(nickname).then_some(nickname);
+    held.nickname.as_deref() != stated
 }

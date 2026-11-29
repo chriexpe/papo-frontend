@@ -97,6 +97,26 @@ impl Admission<'_> {
         Ok(self.member_rows(None, users, false)?.present)
     }
 
+    /// The nickname a live presence update states for `user`, alone: every other field of the
+    /// person stays as held, and a blank nickname reads as none. The backend sends the stored
+    /// nickname with every presence update, so it is the person's current one.
+    /// # Errors
+    /// Rejects what [`Admission::summaries`] would reject for one row.
+    pub fn presence_nickname(
+        self,
+        user: Uuid,
+        nickname: String,
+    ) -> Result<SummaryBatch, ResourceRejection> {
+        let summary = UserSummary {
+            nickname: NullableText::Value(nickname),
+            ..UserSummary::default()
+        };
+        Ok(SummaryBatch {
+            present: vec![self.user(CacheResource::Members, user, summary, false)?],
+            absent: Vec::new(),
+        })
+    }
+
     /// Rows dropped for ambiguity are never interpreted as authoritative omissions.
     pub fn summaries(
         self,

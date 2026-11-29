@@ -78,9 +78,19 @@ fn resources(key: TimelineKey) -> ResourceSnapshot {
 
 /// [`resources`], with the server owned by `owner`.
 pub(super) fn resources_owned_by(key: TimelineKey, owner: Uuid) -> ResourceSnapshot {
-    let person = |id: Uuid, name: &str| UserSummary {
+    snapshot(key, owner, None)
+}
+
+/// [`resources`], with Lia's nickname as the backend states it, admitted as the SDK admits it.
+pub(super) fn resources_with_lia_nicknamed(key: TimelineKey, nickname: &str) -> ResourceSnapshot {
+    snapshot(key, Uuid::from_u128(0x4001), Some(nickname))
+}
+
+fn snapshot(key: TimelineKey, owner: Uuid, lia_nickname: Option<&str>) -> ResourceSnapshot {
+    let person = |id: Uuid, name: &str, nickname: Option<&str>| UserSummary {
         id: Some(id.to_string()),
         username: Some(name.to_owned()),
+        nickname: nickname.map(Into::into).unwrap_or_default(),
         roles: Some(Vec::new()),
         ..UserSummary::default()
     };
@@ -103,7 +113,10 @@ pub(super) fn resources_owned_by(key: TimelineKey, owner: Uuid) -> ResourceSnaps
         Some(server),
         vec![channel],
         Vec::new(),
-        vec![person(key.account.user(), "me"), person(lia(), "lia")],
+        vec![
+            person(key.account.user(), "me", None),
+            person(lia(), "lia", lia_nickname),
+        ],
         Vec::new(),
         Vec::new(),
         Vec::new(),

@@ -141,6 +141,7 @@ async fn apply(
     snapshot.gaps = gaps;
     snapshot.channel_census_complete = (admitted || complete) && snapshot.gaps.census_known();
     let changed = snapshot.changed_groups(&stamp.base);
+    let own_names = renamed(&stamp.base, &snapshot, session.account.user());
     let visibility_changed = snapshot.channel_census_complete != stamp.base.channel_census_complete
         || snapshot.gaps != stamp.base.gaps;
 
@@ -191,6 +192,9 @@ async fn apply(
             } else if complete {
                 session.resource_recovery.send_replace(None);
             }
+            if let Some((username, display_name)) = own_names {
+                save_account_names(session, connection, username, display_name);
+            }
             Ok(Outcome::Accepted)
         }
         Err(error) => {
@@ -229,6 +233,50 @@ async fn persist(
         return Ok(connection.cache.writer_failed());
     }
     Ok(false)
+}
+
+/// The saved account's names, when this commit changed the account's own: its username, and
+/// its nickname or else its username, as a sign-in saves them.
+fn renamed(
+    base: &ResourceSnapshot,
+    next: &ResourceSnapshot,
+    own: crate::Uuid,
+) -> Option<(String, Option<String>)> {
+    let names = |snapshot: &ResourceSnapshot| {
+        snapshot
+            .users
+            .get(own)
+            .map(|user| (user.username.clone(), user.nickname.clone()))
+    };
+    let (username, nickname) = names(next)?;
+    if names(base) == Some((username.clone(), nickname.clone())) {
+        return None;
+    }
+    let username = username?;
+    let display_name = nickname.or_else(|| Some(username.clone()));
+    Some((username, display_name))
+}
+
+/// Saves the account's new names, so the accounts list names it as its own record does. Off
+/// the resource serial: a registry write never holds up a commit. One that fails leaves the
+/// older names until the next change or sign-in writes them again.
+fn save_account_names(
+    session: &SessionInner,
+    connection: &ResourceConnection,
+    username: String,
+    display_name: Option<String>,
+) {
+    let (client, account) = (connection.client.clone(), session.account);
+    session.tasks.spawn(async move {
+        let saved = client
+            .inner
+            .registry
+            .update_account_names(account, username, display_name)
+            .await;
+        if saved.is_ok() {
+            let _ = client.inner.publish_registry().await;
+        }
+    });
 }
 
 async fn install(
