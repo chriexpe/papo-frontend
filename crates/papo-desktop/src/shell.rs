@@ -590,6 +590,7 @@ mod title;
 mod tray;
 mod unsent;
 mod unsent_audio;
+mod video_bytes;
 mod videos;
 mod view;
 mod viewer;
