@@ -3,7 +3,31 @@ name: papo-sdk
 on:
   push:
     branches: [main]
+    tags: ["v*"]
+  # Only what the SDK checks read. Desktop-, Android-app- and papo-call-only pull requests
+  # skip it (papo-call depends on the SDK, not the reverse). main and release tags always run.
   pull_request:
+    paths:
+      - "crates/sdk/**"
+      - "android/sdk-proof/**"
+      - "android/settings.gradle.kts"
+      - "android/build.gradle.kts"
+      - "android/gradle.properties"
+      - "android/gradle/**"
+      - "android/gradlew"
+      - "scripts/papo-sdk-*.sh"
+      - "scripts/check-sdk-boundaries.py"
+      - "scripts/papo-api-*.py"
+      - "scripts/papo-backend-proof.py"
+      - "scripts/papo-*-proof.go"
+      - "tests/test_sdk_boundaries.py"
+      - "tests/test_papo_api_contract.py"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "clippy.toml"
+      - ".github/workflows/papo-sdk.yml"
+      - ".github/actions/install-cargo-ndk/**"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -16,6 +40,10 @@ env:
 jobs:
   sdk:
     name: SDK (${{ matrix.os }})
+    # Reading a pull request's changed files (the budgets step) needs pull-requests: read.
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -40,9 +68,32 @@ jobs:
       - name: Check SDK boundaries, format, Clippy, docs, tests and build
         shell: bash
         run: bash scripts/papo-sdk-check.sh
+      # The budget fixtures cost minutes and exercise history, storage, reconcile, reading,
+      # media, observables, permissions and the timeline projections, and the manifests that
+      # build them; a pull request runs them only when it touches those. main and release
+      # tags always run them.
+      - name: Decide whether the history and residency budgets apply
+        id: budgets
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          relevant='^(Cargo\.(lock|toml)|crates/sdk/[a-z-]+/Cargo\.toml|\.github/workflows/papo-sdk\.yml|crates/sdk/api/src/|crates/sdk/test-server/|crates/sdk/core/examples/|crates/sdk/ui/examples/|crates/sdk/core/src/(history|account_cache|storage|storage_worker|disk_budget|reconcile|reading|read_points|catch_up|resources|resource_admission|resource_commit|session|connection|media|images|observable|permissions)|crates/sdk/ui/src/(timeline|content_cache|message_content|channel_reading|list_diff|list_subscription))'
+          files=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json files --jq '.files[].path')
+          if grep -qE "$relevant" <<< "$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "History and residency budgets skipped: no change in what they exercise."
+          fi
       # Each fixture asserts its own budgets; the reports matter only when one fails.
       - name: Prove headless history work and residency budgets
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.os == 'ubuntu-24.04' && steps.budgets.outputs.run == 'true'
         shell: bash
         run: |
           mkdir -p target/papo-sdk-7c
@@ -83,9 +134,9 @@ jobs:
         with:
           key: sdk-emulator-proof
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-ndk and project Android SDK
+      - uses: ./.github/actions/install-cargo-ndk
+      - name: Install project Android SDK
         run: |
-          cargo install cargo-ndk --locked
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
       - name: Check proof formatting and build instrumentation APKs
         run: |
@@ -126,9 +177,9 @@ jobs:
         with:
           key: sdk-android-arm64
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-ndk and project NDK
+      - uses: ./.github/actions/install-cargo-ndk
+      - name: Install project NDK
         run: |
-          cargo install cargo-ndk --locked
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"
       - name: Build all SDK crates and arm64 binding library
         run: |

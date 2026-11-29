@@ -54,7 +54,7 @@ jobs:
             "platforms;android-37.2" \
             "build-tools;37.0.0" \
             "ndk;30.0.16248370"
-          cargo install cargo-ndk --locked
+      - uses: ./.github/actions/install-cargo-ndk
 
       - name: Prepare Android signing key
         env:

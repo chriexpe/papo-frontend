@@ -3,7 +3,9 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -32,7 +34,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --workspace --exclude papo-desktop
+      # The SDK crates' tests run in papo-sdk.yml (`scripts/papo-sdk-check.sh`, with their
+      # features), on every change that can affect them; repeating them here only doubled
+      # the slowest job. This covers papo-call, the call proof client and the legacy crates.
+      - run: >-
+          cargo test --locked --workspace --exclude papo-desktop
+          --exclude papo-api --exclude papo-sdk --exclude papo-sdk-ui
+          --exclude papo-ffi --exclude papo-test-server
 
   clippy:
     runs-on: ubuntu-24.04

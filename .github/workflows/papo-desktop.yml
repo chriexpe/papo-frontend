@@ -4,21 +4,22 @@ name: papo-desktop
 # client runs there. The workspace manifest is watched because Rune's crate
 # patches live in it.
 on:
+  # The desktop builds on papo-sdk, papo-sdk-ui (and papo-api through them) and papo-call,
+  # so a change to any of them can break it. main and release tags always run it.
   pull_request:
     paths:
       - crates/papo-desktop/**
+      - crates/sdk/api/**
+      - crates/sdk/core/**
+      - crates/sdk/ui/**
+      - crates/papo-call/**
       - scripts/papo-desktop-check.sh
       - .github/workflows/papo-desktop.yml
       - Cargo.toml
       - Cargo.lock
   push:
     branches: [main]
-    paths:
-      - crates/papo-desktop/**
-      - scripts/papo-desktop-check.sh
-      - .github/workflows/papo-desktop.yml
-      - Cargo.toml
-      - Cargo.lock
+    tags: ["v*"]
   workflow_dispatch:
 
 concurrency:
