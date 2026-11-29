@@ -1,7 +1,7 @@
 //! The photos people's avatars show outside the profile cards (`docs/design.md` §10): what
-//! views draw from, one cheap snapshot keyed by account and whose picture it is: a person's
-//! or a webhook's. One without a photo, or whose photo has not landed, keeps the letter tile,
-//! as a bridged author does.
+//! views draw from, one cheap snapshot keyed by account and whose picture it is: a person's,
+//! a webhook's or a bridged author's. One without a photo, or whose photo has not landed,
+//! keeps the letter tile.
 //!
 //! Reading the photos is `shell::avatar_reads`'; the profile cards read their own, banner
 //! included (`shell::profile_pictures`).
@@ -49,12 +49,19 @@ impl Hash for AvatarPhoto {
 }
 
 /// Whose picture an avatar shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AvatarOwner {
     /// A person: their profile photo.
     User(Uuid),
     /// A webhook posting under its own name: its picture.
     Webhook(Uuid),
+    /// An author bridged from elsewhere whose bridge names a picture on another site.
+    ///
+    /// Temporary, until the server relays every such picture (B-038): it is fetched from that
+    /// site, without the account's session but with the reader's IP address, which
+    /// `docs/design.md` §15 otherwise rules out. A picture the server already relays is a
+    /// [`AvatarOwner::User`] or [`AvatarOwner::Webhook`].
+    Bridged(Arc<str>),
 }
 
 impl AvatarOwner {
@@ -63,15 +70,18 @@ impl AvatarOwner {
         match self {
             AvatarOwner::User(user) => MediaSource::UserAvatar { user: *user },
             AvatarOwner::Webhook(webhook) => MediaSource::WebhookAvatar { webhook: *webhook },
+            AvatarOwner::Bridged(address) => MediaSource::External(address.to_string()),
         }
     }
 
-    /// Whose picture `message`'s avatar shows: the webhook's that posted it, else its
-    /// author's. A bridged author's keeps the letter: their picture is on the site they
-    /// come from, and fetching it from there would tell that site your IP address (§15).
+    /// Whose picture `message`'s avatar shows: a bridged author's own (none when the bridge
+    /// names none), else the webhook's that posted it, else its author's.
     pub(crate) fn of_message(message: &Message) -> Option<AvatarOwner> {
-        if message.external_author.is_some() {
-            return None;
+        if let Some(external) = &message.external_author {
+            return external
+                .avatar_url
+                .as_deref()
+                .and_then(AvatarOwner::bridged);
         }
         if let Some(webhook) = &message.webhook_id {
             return Uuid::parse_str(webhook).ok().map(AvatarOwner::Webhook);
@@ -81,6 +91,25 @@ impl AvatarOwner {
             .as_deref()
             .and_then(|author| Uuid::parse_str(author).ok())
             .map(AvatarOwner::User)
+    }
+}
+
+impl AvatarOwner {
+    /// The picture at `address`, as a bridge names it: the server's own avatar routes
+    /// (`/webhooks/{id}/avatar`, `/users/{id}/avatar`) read through the SDK's relayed sources,
+    /// an address on another site directly, anything else not at all.
+    fn bridged(address: &str) -> Option<AvatarOwner> {
+        if address.starts_with("https://") {
+            return Some(AvatarOwner::Bridged(address.into()));
+        }
+        let path = address.strip_prefix('/')?.strip_suffix("/avatar")?;
+        let (kind, id) = path.split_once('/')?;
+        let id = Uuid::parse_str(id).ok()?;
+        match kind {
+            "webhooks" => Some(AvatarOwner::Webhook(id)),
+            "users" => Some(AvatarOwner::User(id)),
+            _ => None,
+        }
     }
 }
 
@@ -96,18 +125,18 @@ pub(crate) struct AvatarPhotos(Arc<HashMap<(AccountId, AvatarOwner), AvatarPhoto
 
 impl AvatarPhotos {
     /// `owner`'s photo as `account` sees it, once landed.
-    pub(crate) fn get(&self, account: AccountId, owner: AvatarOwner) -> Option<&AvatarPhoto> {
-        self.0.get(&(account, owner))
+    pub(crate) fn get(&self, account: AccountId, owner: &AvatarOwner) -> Option<&AvatarPhoto> {
+        self.0.get(&(account, owner.clone()))
     }
 
     /// Person `user`'s photo as `account` sees it, once landed.
     pub(crate) fn user(&self, account: AccountId, user: Uuid) -> Option<&AvatarPhoto> {
-        self.get(account, AvatarOwner::User(user))
+        self.get(account, &AvatarOwner::User(user))
     }
 
     /// The photo `message`'s avatar shows, as `account` sees it, once landed.
     pub(crate) fn of_message(&self, account: AccountId, message: &Message) -> Option<&AvatarPhoto> {
-        self.get(account, AvatarOwner::of_message(message)?)
+        self.get(account, &AvatarOwner::of_message(message)?)
     }
 
     /// `owner`'s photo becomes `photo`, or goes. Returns whether that changed what shows.
@@ -180,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bridged_author_keeps_the_letter_rather_than_reach_their_site() {
+    fn a_bridged_author_shows_the_picture_their_bridge_names_over_the_webhooks() {
         let bridged = Message {
             external_author: Some(papo_sdk::ExternalAuthor {
                 avatar_url: Some("https://cdn.example.invalid/a.png".into()),
@@ -189,6 +218,30 @@ mod tests {
             webhook_id: Some(Uuid::from_u128(9).to_string()),
             ..message(7)
         };
-        assert_eq!(AvatarOwner::of_message(&bridged), None);
+        assert_eq!(
+            AvatarOwner::of_message(&bridged),
+            Some(AvatarOwner::Bridged(
+                "https://cdn.example.invalid/a.png".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_bridged_picture_the_server_relays_reads_through_its_own_route() {
+        let webhook = Uuid::from_u128(11);
+        let user = Uuid::from_u128(12);
+        assert_eq!(
+            AvatarOwner::bridged(&format!("/webhooks/{webhook}/avatar")),
+            Some(AvatarOwner::Webhook(webhook))
+        );
+        assert_eq!(
+            AvatarOwner::bridged(&format!("/users/{user}/avatar")),
+            Some(AvatarOwner::User(user))
+        );
+        assert_eq!(AvatarOwner::bridged("/emojis/x/image"), None);
+        assert_eq!(
+            AvatarOwner::bridged("http://plain.example.invalid/a.png"),
+            None
+        );
     }
 }

@@ -170,7 +170,7 @@ pub(super) fn parts<'a>(
                 OriginalText::Message {
                     avatar: Some(avatar),
                     ..
-                } => style.avatars.get(open.key.account, *avatar).cloned(),
+                } => style.avatars.get(open.key.account, avatar).cloned(),
                 _ => None,
             },
             emoji: match &text {

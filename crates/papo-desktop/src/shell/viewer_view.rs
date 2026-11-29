@@ -46,6 +46,7 @@ pub(super) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
         saved_pill: shell.saves.pill().map(|pill| pill.name.as_str()),
         author_photo: open
             .author_avatar
+            .as_ref()
             .and_then(|owner| shell.avatar_photos().get(open.at.account, owner).cloned()),
         hidden: shell.viewer_hidden(),
         matched: (item.index == open.at.index).then(|| viewer_match_id(open.at)),

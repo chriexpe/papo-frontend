@@ -1,5 +1,5 @@
-//! Reading the photos avatars show outside the profile cards (`docs/design.md` §10): people's
-//! and webhooks'. Each one the shown views name is read once a run through the SDK's media store (from
+//! Reading the photos avatars show outside the profile cards (`docs/design.md` §10): people's,
+//! webhooks' and bridged authors'. Each one the shown views name is read once a run through the SDK's media store (from
 //! the disk when it holds the photo, else downloaded), decoded off the UI thread, and read
 //! again from the disk when the SDK says one of the account's pictures changed: a photo the
 //! change dropped is downloaded again. A read that started before a newer one is dropped when
@@ -19,7 +19,7 @@ use super::staged_files::decoded;
 use crate::avatar_photos::{AVATAR_PHOTO_DECODE_PT, AvatarOwner, AvatarPhoto, AvatarPhotos};
 use crate::sdk_bridge::Updates;
 
-/// Whose photo: a person or a webhook, as one account sees them.
+/// Whose photo: a person, a webhook or a bridged author, as one account sees them.
 type Whose = (AccountId, AvatarOwner);
 
 /// The photos read this run.
@@ -70,7 +70,7 @@ impl AvatarReads {
         if !newer {
             return false;
         }
-        self.shown_from.insert(person, request);
+        self.shown_from.insert(person.clone(), request);
         self.photos.set(person.0, person.1, photo)
     }
 
@@ -80,7 +80,7 @@ impl AvatarReads {
         self.shown_from
             .keys()
             .filter(|(by, _)| *by == account)
-            .map(|(by, owner)| (*owner, self.photos.get(*by, *owner).is_some()))
+            .map(|(by, owner)| (owner.clone(), self.photos.get(*by, owner).is_some()))
             .collect()
     }
 }
@@ -117,7 +117,7 @@ impl AvatarRead {
                 read => read,
             },
         };
-        let (person, request) = (self.person, self.request);
+        let (person, request) = (self.person.clone(), self.request);
         let photo = match read {
             Ok(read) => self.decode(read.value).await,
             // Nothing on the disk after a change: what shows still stands.
@@ -127,7 +127,7 @@ impl AvatarRead {
                 let first = matches!(self.how, Read::First);
                 self.updates.send(move |shell| {
                     if first {
-                        shell.avatar_reads.failed.insert(person);
+                        shell.avatar_reads.failed.insert(person.clone());
                     }
                     shell.avatar_reads.landed(person, request, None)
                 });
@@ -167,7 +167,7 @@ impl Shell {
         self.avatar_reads.photos()
     }
 
-    /// The avatars of `owners` (people or webhooks), as `account` sees
+    /// The avatars of `owners` (people, webhooks or bridged authors), as `account` sees
     /// them, are drawn: each not read this run is read.
     pub(super) fn want_avatars(
         &mut self,
@@ -182,7 +182,7 @@ impl Shell {
             .into_iter()
             .filter_map(|owner| {
                 let owner = owner.into();
-                let request = self.avatar_reads.ask((account, owner))?;
+                let request = self.avatar_reads.ask((account, owner.clone()))?;
                 self.avatar_read((account, owner), request, Read::First)
             })
             .collect();
@@ -210,12 +210,12 @@ impl Shell {
         self.avatar_reads.failed.retain(|(by, owner)| {
             let theirs = *by == account;
             if theirs {
-                again.push(*owner);
+                again.push(owner.clone());
             }
             !theirs
         });
         for owner in &again {
-            self.avatar_reads.asked.remove(&(account, *owner));
+            self.avatar_reads.asked.remove(&(account, owner.clone()));
         }
         self.want_avatars(account, again);
     }
@@ -304,7 +304,7 @@ mod tests {
             !reads.landed(person(), first, None),
             "the older read lands last"
         );
-        assert!(reads.photos().get(person().0, person().1).is_some());
+        assert!(reads.photos().get(person().0, &person().1).is_some());
     }
 
     #[test]
