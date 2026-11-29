@@ -133,7 +133,7 @@ pub(crate) enum Fetch {
     Thumbnail,
     /// The original, decoded at the box's size.
     Original,
-    /// The original, decoded whole so it animates.
+    /// The original, decoded at the box's size so it animates.
     Animation,
 }
 
@@ -142,8 +142,10 @@ pub(crate) enum Fetch {
 pub(crate) struct Job {
     pub(crate) key: MediaKey,
     pub(crate) fetch: Fetch,
-    /// For a box-size decode, the box's longer side in points.
+    /// The box's longer side in points for scaled still and animation decodes.
     pub(crate) box_pt: f32,
+    /// The box's longer side in device pixels at dispatch time, recorded when the job lands.
+    pub(crate) box_px: f32,
 }
 
 /// What a view draws for an attachment.
@@ -151,7 +153,7 @@ pub(crate) struct Job {
 pub(crate) struct Drawn {
     /// The still picture: the thumbnail, then the original once sharper.
     pub(crate) still: Option<Image>,
-    /// The original decoded whole, for a GIF while it animates.
+    /// The original decoded at the box's size, for a GIF while it animates.
     pub(crate) animated: Option<Image>,
     /// Loading failed; Retry asks again.
     pub(crate) failed: bool,
@@ -187,10 +189,8 @@ impl MediaView {
     }
 }
 
-/// An image's decoded bytes with its mips, from its size, times `frames` for an animation.
-pub(crate) fn decoded_bytes(image: &Image, frames: usize) -> u64 {
-    let frames = u64::try_from(frames.max(1)).unwrap_or(u64::MAX);
-    image.size().map_or(0, |[width, height]| {
-        (u64::from(width) * u64::from(height) * 4 * 4 / 3).saturating_mul(frames)
-    })
+/// An image's exact live decoded CPU bytes as reported by Rune (mip chains plus any retained
+/// animation frames or streaming buffers).
+pub(crate) fn decoded_bytes(image: &Image) -> u64 {
+    u64::try_from(image.decoded_bytes()).unwrap_or(u64::MAX)
 }

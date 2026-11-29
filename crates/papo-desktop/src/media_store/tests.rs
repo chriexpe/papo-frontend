@@ -148,6 +148,38 @@ fn a_gif_animates_while_it_shows_and_stays_warm_after() {
 }
 
 #[test]
+fn two_gifs_showing_one_image_count_it_once() {
+    const MIB: u64 = 1024 * 1024;
+    // Room for both decodes' 4 MiB admission estimates and one 5 MiB image, not two.
+    let mut store = MediaStore::with_budgets(Budgets {
+        still_warm_bytes: u64::MAX,
+        animated_warm_bytes: 0,
+        animating_bytes: 9 * MIB + MIB / 2,
+    });
+    let gifs: Vec<Want> = (1..=2)
+        .map(|n| Want {
+            gif: true,
+            ..want(n, Some((1024, 1024)))
+        })
+        .collect();
+    for job in store.want(gifs) {
+        store.landed(job, Some(picture(&images(), 2, 1)), 0);
+    }
+    // The same bytes in two messages: Rune's content-addressed cache gives both one image.
+    let shared = picture(&images(), 2, 2);
+    let mut jobs = store.show_gifs(vec![key(1), key(2)]);
+    assert_eq!(fetches(&jobs).len(), 2, "both admitted");
+    while let Some(job) = jobs.pop() {
+        jobs.extend(store.landed(job, Some(shared.clone()), 5 * MIB));
+    }
+    assert!(store.view().animates(key(1)));
+    assert!(
+        store.view().animates(key(2)),
+        "the shared image is paid for once"
+    );
+}
+
+#[test]
 fn animations_past_the_budget_show_still() {
     let mut store = MediaStore::with_budgets(Budgets {
         still_warm_bytes: u64::MAX,
@@ -166,7 +198,9 @@ fn animations_past_the_budget_show_still() {
     }
     let jobs = store.show_gifs(vec![key(1), key(2)]);
     for job in jobs {
-        store.landed(job, Some(picture(&images(), 2, 2)), 1000);
+        // Distinct content: two images, each counted.
+        let shade = 2 + u8::try_from(job.key.id.as_u128()).unwrap();
+        store.landed(job, Some(picture(&images(), 2, shade)), 1000);
     }
     assert!(store.view().animates(key(1)));
     assert!(!store.view().animates(key(2)), "past the budget");
@@ -292,4 +326,200 @@ fn a_refetch_that_fails_keeps_the_picture_it_had() {
         store.want([larger]).is_empty(),
         "not asked again at the same size"
     );
+}
+
+#[test]
+fn animations_request_their_box_size_and_redecode_on_growth() {
+    let mut store = MediaStore::default();
+    let mut gif = want(1, Some((1024, 1024)));
+    gif.gif = true;
+    gif.box_pt = 110.0;
+    gif.box_px = 220.0;
+    for job in store.want([gif]) {
+        store.landed(job, Some(picture(&images(), 4, 1)), 0);
+    }
+    let jobs = store.show_gifs(vec![key(1)]);
+    let anim = jobs
+        .into_iter()
+        .find(|job| job.fetch == Fetch::Animation)
+        .expect("animation requested");
+    assert!((anim.box_pt - 110.0).abs() < 1e-3);
+    store.landed(anim, Some(picture(&images(), 4, 2)), 1000);
+
+    // Growing the box past REDECODE_GROWTH re-requests the animation at the larger size.
+    gif.box_pt = 400.0;
+    gif.box_px = 800.0;
+    let jobs = store.want([gif]);
+    let bigger = jobs
+        .into_iter()
+        .find(|job| job.fetch == Fetch::Animation)
+        .expect("animation re-requested at larger box");
+    assert!((bigger.box_pt - 400.0).abs() < 1e-3);
+}
+
+#[test]
+fn pre_decode_admission_defers_over_budget_animations_and_cancels_obsolete_jobs() {
+    let mut store = MediaStore::with_budgets(Budgets {
+        still_warm_bytes: u64::MAX,
+        animated_warm_bytes: 0,
+        animating_bytes: 1_500,
+    });
+    let gifs: Vec<Want> = (1..=2)
+        .map(|n| Want {
+            gif: true,
+            box_pt: 20.0,
+            box_px: 20.0,
+            ..want(n, Some((1024, 1024)))
+        })
+        .collect();
+    for job in store.want(gifs) {
+        store.landed(job, Some(picture(&images(), 2, 1)), 0);
+    }
+    // First animation is admitted; second is deferred while the first's reservation fills budget.
+    let jobs = store.show_gifs(vec![key(1), key(2)]);
+    assert_eq!(fetches(&jobs), [(1, Fetch::Animation)]);
+    // Scrolling away marks job 1 obsolete so the shell can cancel it early.
+    store.show_gifs(Vec::new());
+    assert_eq!(store.obsolete_in_flight(), vec![(key(1), Fetch::Animation)]);
+    assert_eq!(store.cancelled(jobs[0]), Vec::<Job>::new());
+    assert_eq!(store.obsolete_in_flight(), Vec::<(MediaKey, Fetch)>::new());
+}
+
+#[test]
+fn warm_animations_and_stills_expire_after_their_idle_ttls() {
+    let mut store = MediaStore::default();
+    let gif = Want {
+        gif: true,
+        ..want(1, Some((1024, 1024)))
+    };
+    for job in store.want([gif]) {
+        store.landed(job, Some(picture(&images(), 4, 1)), 0);
+    }
+    for job in store.show_gifs(vec![key(1)]) {
+        store.landed(job, Some(picture(&images(), 4, 2)), 1000);
+    }
+    assert!(store.view().animates(key(1)));
+
+    // Leave view: both still and animation are now warm/idle.
+    store.show_gifs(Vec::new());
+    store.want([]);
+    let (evicted, next_due) = store.expire_warm(10.0);
+    assert!(!evicted);
+    assert_eq!(next_due, Some(10.0 + budgets::WARM_ANIMATION_TTL_S));
+    assert!(
+        store
+            .view()
+            .get(key(1))
+            .is_some_and(|drawn| drawn.animated.is_some() && drawn.still.is_some())
+    );
+
+    // After WARM_ANIMATION_TTL_S: warm animation expires, warm still stays until WARM_STILL_TTL_S.
+    let (evicted, next_due) = store.expire_warm(10.0 + budgets::WARM_ANIMATION_TTL_S);
+    assert!(evicted);
+    assert_eq!(next_due, Some(10.0 + budgets::WARM_STILL_TTL_S));
+    assert!(
+        store
+            .view()
+            .get(key(1))
+            .is_some_and(|drawn| drawn.animated.is_none() && drawn.still.is_some())
+    );
+
+    // After WARM_STILL_TTL_S: warm still expires too, leaving zero idle warm retention.
+    let (evicted, next_due) = store.expire_warm(10.0 + budgets::WARM_STILL_TTL_S);
+    assert!(evicted);
+    assert_eq!(next_due, None);
+    assert!(store.view().get(key(1)).is_none());
+}
+
+#[test]
+fn cancelled_job_re_enqueues_if_row_or_gif_became_wanted_again() {
+    // 1. Still scrolled out, cancelled while returning to view -> re-enqueued immediately.
+    let mut store = MediaStore::default();
+    let jobs = store.want([want(1, None)]);
+    assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
+    store.want([]);
+    assert_eq!(store.obsolete_in_flight(), vec![(key(1), Fetch::Original)]);
+    // Row scrolls back in before the cancellation update lands on the shell thread.
+    assert!(store.want([want(1, None)]).is_empty(), "still in flight");
+    let restarted = store.cancelled(jobs[0]);
+    assert_eq!(
+        fetches(&restarted),
+        [(1, Fetch::Original)],
+        "must re-request once cancelled slot clears"
+    );
+
+    // 2. Same race for a GIF animation.
+    let mut store = MediaStore::default();
+    let mut gif = want(2, Some((1024, 1024)));
+    gif.gif = true;
+    for job in store.want([gif]) {
+        store.landed(job, Some(picture(&images(), 4, 1)), 0);
+    }
+    let anim = store.show_gifs(vec![key(2)]);
+    assert_eq!(fetches(&anim), [(2, Fetch::Animation)]);
+    store.show_gifs(Vec::new());
+    assert_eq!(store.obsolete_in_flight(), vec![(key(2), Fetch::Animation)]);
+    assert!(store.show_gifs(vec![key(2)]).is_empty(), "still in flight");
+    let restarted = store.cancelled(anim[0]);
+    assert_eq!(
+        fetches(&restarted),
+        [(2, Fetch::Animation)],
+        "showing GIF must re-request animation after cancellation"
+    );
+}
+
+#[test]
+fn animation_growth_during_in_flight_decode_still_triggers_redecode() {
+    let mut store = MediaStore::default();
+    let mut gif = want(1, Some((1024, 1024)));
+    gif.gif = true;
+    gif.box_pt = 100.0;
+    gif.box_px = 100.0;
+    for job in store.want([gif]) {
+        store.landed(job, Some(picture(&images(), 4, 1)), 0);
+    }
+    let anim = store.show_gifs(vec![key(1)]);
+    assert_eq!(fetches(&anim), [(1, Fetch::Animation)]);
+    assert!((anim[0].box_px - 100.0).abs() < 1e-3);
+
+    // Box grows while the 100px animation is still in flight (the still also refetches).
+    gif.box_pt = 400.0;
+    gif.box_px = 400.0;
+    let grow_jobs = store.want([gif]);
+    assert_eq!(fetches(&grow_jobs), [(1, Fetch::Thumbnail)]);
+    store.landed(grow_jobs[0], Some(picture(&images(), 4, 1)), 0);
+
+    // When the 100px animation lands, asked_anim_px records 100px (not 400px), so landed()
+    // immediately schedules a 400px redecode instead of staying blurry.
+    let follow = store.landed(anim[0], Some(picture(&images(), 4, 2)), 1000);
+    assert_eq!(fetches(&follow), [(1, Fetch::Animation)]);
+    assert!((follow[0].box_px - 400.0).abs() < 1e-3);
+}
+
+#[test]
+fn re_entering_animating_resets_warm_animation_idle_timer() {
+    let mut store = MediaStore::default();
+    let gif = Want {
+        gif: true,
+        ..want(1, Some((1024, 1024)))
+    };
+    for job in store.want([gif]) {
+        store.landed(job, Some(picture(&images(), 4, 1)), 0);
+    }
+    for job in store.show_gifs(vec![key(1)]) {
+        store.landed(job, Some(picture(&images(), 4, 2)), 1000);
+    }
+    // Goes idle at t=10.
+    store.show_gifs(Vec::new());
+    let (evicted, _) = store.expire_warm(10.0);
+    assert!(!evicted);
+
+    // Returns to animating at t=25, then goes idle again at t=26 -> TTL must start fresh at t=26,
+    // NOT evict at t=40 (10 + 30) from the stale timestamp.
+    store.show_gifs(vec![key(1)]);
+    assert!(store.view().animates(key(1)));
+    store.show_gifs(Vec::new());
+    let (evicted, due) = store.expire_warm(40.0);
+    assert!(!evicted, "re-animating must clear prior anim_idle_since_s");
+    assert_eq!(due, Some(40.0 + budgets::WARM_ANIMATION_TTL_S));
 }

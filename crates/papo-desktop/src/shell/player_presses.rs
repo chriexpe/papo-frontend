@@ -131,6 +131,10 @@ impl Shell {
             return;
         }
         self.want_players();
+        if !self.players.loadable() {
+            self.open_player_page(at, tx);
+            return;
+        }
         self.players.ats.insert(key, at);
         match self.players.store.phase(key) {
             // Its page takes the keyboard once it draws.

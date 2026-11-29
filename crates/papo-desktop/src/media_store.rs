@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use rune::Image;
+use rune::{Image, ImageId};
 
 mod budgets;
 mod view;
@@ -45,17 +45,29 @@ struct Progress {
     want: Want,
     /// The last tick a view wanted it.
     used: u64,
-    /// The animation's decoded bytes, once it landed.
+    /// The animation's live decoded bytes, once it landed.
     animated_bytes: u64,
     /// The box's longer side in device pixels the still was asked for: a box much larger
     /// asks again.
     asked_px: f32,
+    /// The box's longer side in device pixels the animation was asked for: a box much larger
+    /// asks again so a growing window or Image size setting stays sharp.
+    asked_anim_px: f32,
     /// The animation could not be fetched or decoded: it is not asked for again.
     animation_failed: bool,
+    /// Window clock timestamp when this entry's still left the wanted set (for warm TTL).
+    still_idle_since_s: Option<f64>,
+    /// Window clock timestamp when this entry's animation stopped animating (for warm TTL).
+    anim_idle_since_s: Option<f64>,
 }
 
 /// How much larger a box must grow before its picture is fetched and decoded again.
 const REDECODE_GROWTH: f32 = 1.25;
+
+/// The most one in-flight animation is reserved against the animating budget before Rune
+/// reports its `decoded_bytes()`: an admission estimate, reconciled when the animation lands,
+/// not a bound (a streamed animation also keeps its encoded file and decoder canvas).
+const PRE_DECODE_ANIM_CAP_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Received media's state.
 #[derive(Default)]
@@ -69,6 +81,8 @@ pub(crate) struct MediaStore {
     showing: Vec<MediaKey>,
     queue: VecDeque<Job>,
     in_flight: HashSet<(MediaKey, Fetch)>,
+    /// Estimated bytes reserved for in-flight animation decodes, reconciled on `landed`/`dropped`.
+    in_flight_anim_bytes: HashMap<MediaKey, u64>,
     tick: u64,
     last_version: u64,
 }
@@ -102,10 +116,14 @@ impl MediaStore {
                 used: tick,
                 animated_bytes: 0,
                 asked_px: 0.0,
+                asked_anim_px: 0.0,
                 animation_failed: false,
+                still_idle_since_s: None,
+                anim_idle_since_s: None,
             });
             progress.used = tick;
             progress.want = want;
+            progress.still_idle_since_s = None;
             // A larger Image size, window or scale: the picture is asked for at the new size,
             // the one it has drawing until then.
             if progress.still == Still::Settled && want.box_px > progress.asked_px * REDECODE_GROWTH
@@ -123,6 +141,7 @@ impl MediaStore {
                     key: want.key,
                     fetch,
                     box_pt: want.box_pt,
+                    box_px: want.box_px,
                 });
             }
         }
@@ -148,8 +167,9 @@ impl MediaStore {
         self.next_jobs()
     }
 
-    /// Asks for the animation of each showing GIF that has none yet, is wanted, and has not
-    /// failed: whichever of its row and its place came first.
+    /// Asks for the animation of each showing GIF that has none yet (or whose box grew past
+    /// [`REDECODE_GROWTH`]), is wanted, and has not failed: whichever of its row and its place
+    /// came first.
     fn queue_animations(&mut self) {
         for key in self.showing.clone() {
             let Some(progress) = self.progress.get(&key) else {
@@ -160,16 +180,20 @@ impl MediaStore {
                 .drawn
                 .get(&key)
                 .is_some_and(|drawn| drawn.animated.is_some());
+            let grew = has_animation
+                && progress.asked_anim_px > 0.0
+                && progress.want.box_px > progress.asked_anim_px * REDECODE_GROWTH;
             let asked = self.in_flight.contains(&(key, Fetch::Animation))
                 || self
                     .queue
                     .iter()
                     .any(|job| job.key == key && job.fetch == Fetch::Animation);
-            if !has_animation && !asked && !progress.animation_failed {
+            if (!has_animation || grew) && !asked && !progress.animation_failed {
                 self.queue.push_back(Job {
                     key,
                     fetch: Fetch::Animation,
-                    box_pt: 0.0,
+                    box_pt: progress.want.box_pt,
+                    box_px: progress.want.box_px,
                 });
             }
         }
@@ -180,6 +204,9 @@ impl MediaStore {
     pub(crate) fn dropped(&mut self, jobs: &[Job]) {
         for job in jobs {
             self.in_flight.remove(&(job.key, job.fetch));
+            if job.fetch == Fetch::Animation {
+                self.in_flight_anim_bytes.remove(&job.key);
+            }
             if let Some(progress) = self.progress.get_mut(&job.key)
                 && job.fetch != Fetch::Animation
                 && progress.still != Still::Settled
@@ -189,8 +216,52 @@ impl MediaStore {
         }
     }
 
+    /// In-flight jobs whose row or GIF is no longer wanted/showing and can be cancelled early.
+    pub(crate) fn obsolete_in_flight(&self) -> Vec<(MediaKey, Fetch)> {
+        self.in_flight
+            .iter()
+            .copied()
+            .filter(|(key, fetch)| match fetch {
+                Fetch::Animation => !self.showing.contains(key),
+                Fetch::Thumbnail | Fetch::Original => !self.wanted.contains(key),
+            })
+            .collect()
+    }
+
+    /// Releases a cancelled in-flight job so its slot and budget reservation are freed immediately.
+    /// If the row or GIF became wanted/showing again before cancellation completed, it is
+    /// re-enqueued immediately so it never gets stuck unloaded.
+    pub(crate) fn cancelled(&mut self, job: Job) -> Vec<Job> {
+        self.in_flight.remove(&(job.key, job.fetch));
+        if job.fetch == Fetch::Animation {
+            self.in_flight_anim_bytes.remove(&job.key);
+            if self.showing.contains(&job.key) {
+                self.queue_animations();
+            }
+        } else if let Some(progress) = self.progress.get_mut(&job.key)
+            && progress.still != Still::Settled
+        {
+            progress.still = Still::Unasked;
+            if self.wanted.contains(&job.key) {
+                progress.asked_px = progress.want.box_px;
+                progress.still = first_step(&progress.want);
+                let fetch = match progress.still {
+                    Still::Original => Fetch::Original,
+                    _ => Fetch::Thumbnail,
+                };
+                self.queue.push_back(Job {
+                    key: job.key,
+                    fetch,
+                    box_pt: progress.want.box_pt,
+                    box_px: progress.want.box_px,
+                });
+            }
+        }
+        self.next_jobs()
+    }
+
     /// Fetch `job` ended with `image` (none when it failed); `animated_bytes` is an animation's
-    /// decoded size. Returns the fetches to run next.
+    /// live decoded size as reported by Rune. Returns the fetches to run next.
     pub(crate) fn landed(
         &mut self,
         job: Job,
@@ -198,6 +269,9 @@ impl MediaStore {
         animated_bytes: u64,
     ) -> Vec<Job> {
         self.in_flight.remove(&(job.key, job.fetch));
+        if job.fetch == Fetch::Animation {
+            self.in_flight_anim_bytes.remove(&job.key);
+        }
         let Some(progress) = self.progress.get_mut(&job.key) else {
             // Pruned meanwhile: nothing draws it.
             return self.next_jobs();
@@ -213,6 +287,7 @@ impl MediaStore {
                         key: job.key,
                         fetch: Fetch::Original,
                         box_pt: progress.want.box_pt,
+                        box_px: progress.want.box_px,
                     });
                 } else {
                     progress.still = Still::Settled;
@@ -220,6 +295,7 @@ impl MediaStore {
             }
             Fetch::Original => progress.still = Still::Settled,
             Fetch::Animation => {
+                progress.asked_anim_px = job.box_px;
                 progress.animated_bytes = animated_bytes;
                 progress.animation_failed = failed;
             }
@@ -240,6 +316,7 @@ impl MediaStore {
         if let Some(follow) = follow {
             self.queue.push_back(follow);
         }
+        self.queue_animations();
         self.settle_animating();
         self.prune();
         self.next_jobs()
@@ -266,11 +343,13 @@ impl MediaStore {
         self.want(wants)
     }
 
-    /// The fetches to start now: queued ones still wanted, up to [`MAX_IN_FLIGHT`].
+    /// The fetches to start now: queued ones still wanted, up to [`MAX_IN_FLIGHT`], admitting
+    /// animations only while estimated active + in-flight bytes fit within the animating budget.
     fn next_jobs(&mut self) -> Vec<Job> {
         let mut jobs = Vec::new();
         let mut kept = VecDeque::new();
-        while let Some(job) = self.queue.pop_front() {
+        let mut reserved_anim = self.active_and_reserved_anim_bytes();
+        while let Some(mut job) = self.queue.pop_front() {
             let still_wanted = match job.fetch {
                 Fetch::Animation => self.showing.contains(&job.key),
                 Fetch::Thumbnail | Fetch::Original => self.wanted.contains(&job.key),
@@ -297,6 +376,26 @@ impl MediaStore {
                 kept.push_back(job);
                 continue;
             }
+            if let Some(progress) = self.progress.get(&job.key) {
+                job.box_pt = progress.want.box_pt;
+                job.box_px = progress.want.box_px;
+            }
+            if job.fetch == Fetch::Animation {
+                if self.budgets.animating_bytes == 0 {
+                    // Animation budget disabled: do not waste CPU/RAM decoding an animation.
+                    continue;
+                }
+                let estimate = self.estimated_anim_bytes(job.key);
+                if reserved_anim > 0
+                    && reserved_anim.saturating_add(estimate) > self.budgets.animating_bytes
+                {
+                    // Budget currently full: defer without launching transient over-budget decodes.
+                    kept.push_back(job);
+                    continue;
+                }
+                reserved_anim = reserved_anim.saturating_add(estimate);
+                self.in_flight_anim_bytes.insert(job.key, estimate);
+            }
             jobs.push(job);
         }
         self.queue = kept;
@@ -304,6 +403,90 @@ impl MediaStore {
             self.in_flight.insert((job.key, job.fetch));
         }
         jobs
+    }
+
+    /// Current decoded bytes of `key`'s retained animation, reading Rune's live figure for real
+    /// animated images (so streaming buffers are reflected dynamically) and falling back to the
+    /// landed byte count otherwise.
+    pub(super) fn live_animated_bytes(&self, key: MediaKey) -> u64 {
+        if let Some(image) = self
+            .view
+            .drawn
+            .get(&key)
+            .and_then(|drawn| drawn.animated.as_ref())
+            && image.is_animated()
+        {
+            return decoded_bytes(image);
+        }
+        self.progress
+            .get(&key)
+            .map_or(0, |progress| progress.animated_bytes)
+    }
+
+    /// The Rune image `key` animates with, when it has one. Keys showing the same content (the
+    /// same bytes at the same box) share one content-addressed image, so budgets count each
+    /// image once.
+    pub(super) fn animated_image_id(&self, key: MediaKey) -> Option<ImageId> {
+        self.view
+            .drawn
+            .get(&key)
+            .and_then(|drawn| drawn.animated.as_ref())
+            .map(Image::id)
+    }
+
+    /// `key`'s live animated bytes, or none when its image is already in `counted`.
+    pub(super) fn uncounted_animated_bytes(
+        &self,
+        key: MediaKey,
+        counted: &HashSet<ImageId>,
+    ) -> u64 {
+        if self
+            .animated_image_id(key)
+            .is_some_and(|id| counted.contains(&id))
+        {
+            return 0;
+        }
+        self.live_animated_bytes(key)
+    }
+
+    /// Live animating bytes, each image once, plus bytes reserved for in-flight animation
+    /// decodes.
+    fn active_and_reserved_anim_bytes(&self) -> u64 {
+        let mut counted = HashSet::new();
+        let active = self.view.animating.iter().fold(0u64, |acc, key| {
+            let bytes = self.uncounted_animated_bytes(*key, &counted);
+            counted.extend(self.animated_image_id(*key));
+            acc.saturating_add(bytes)
+        });
+        let in_flight = self
+            .in_flight_anim_bytes
+            .values()
+            .copied()
+            .fold(0u64, u64::saturating_add);
+        active.saturating_add(in_flight)
+    }
+
+    /// The admission estimate for `key`'s animation before it decodes, from its drawn box
+    /// size, at most [`PRE_DECODE_ANIM_CAP_BYTES`].
+    fn estimated_anim_bytes(&self, key: MediaKey) -> u64 {
+        let px = self
+            .progress
+            .get(&key)
+            .map_or(0.0, |progress| progress.want.box_px);
+        if !px.is_finite() || px <= 0.0 {
+            return PRE_DECODE_ANIM_CAP_BYTES.min(self.budgets.animating_bytes);
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "box_px is positive and bounded by window size"
+        )]
+        let side = u64::from((px.ceil().min(4096.0)) as u32);
+        // Frame 0 with its mips (about 4/3 of a frame) and one more frame being shown.
+        let one_frame_with_mips = side.saturating_mul(side).saturating_mul(16) / 3;
+        one_frame_with_mips
+            .saturating_mul(2)
+            .clamp(1, PRE_DECODE_ANIM_CAP_BYTES)
     }
 }
 

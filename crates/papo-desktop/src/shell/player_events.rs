@@ -23,6 +23,8 @@ impl Shell {
                 false
             }
             WebEvent::Unavailable(_) => {
+                // Every player, an unanswered ask included, goes back to its poster; the next
+                // press on play opens the page in the browser (`play_player`).
                 self.players.web = Web::Unavailable;
                 let commands = self.players.store.release_all();
                 self.run_player_commands(commands);
