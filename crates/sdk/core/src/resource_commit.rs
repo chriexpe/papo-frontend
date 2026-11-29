@@ -287,6 +287,24 @@ fn save_account_names(session: &Arc<SessionInner>, connection: &ResourceConnecti
         let Some((username, display_name)) = names else {
             return;
         };
+        // A session's first snapshot reads as a rename, and sign-in has just saved the same
+        // names: only a change is written and published.
+        let held = client
+            .inner
+            .registry
+            .accounts(session.account.server())
+            .await
+            .ok()
+            .and_then(|accounts| {
+                accounts
+                    .into_iter()
+                    .find(|saved| saved.id == session.account)
+            });
+        if held
+            .is_some_and(|saved| saved.username == username && saved.display_name == display_name)
+        {
+            return;
+        }
         let saved = client
             .inner
             .registry
