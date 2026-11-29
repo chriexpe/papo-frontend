@@ -53,7 +53,7 @@ fn the_strip_shows_as_the_channel_opens_and_goes_after_six_seconds() {
     assert!(rt.find(STRIP_KEY).is_some());
     assert!(tree(&rt).contains("Daily chat, be kind"));
     rt.update(|shell, tx| {
-        shell.poll_description(tx.clock() + 6.5);
+        shell.poll_description(tx.clock() + 6.5, tx);
     });
     rt.frame(FRAME_S);
     assert!(rt.find(STRIP_KEY).is_none(), "the pill ends after the name");
@@ -149,7 +149,7 @@ fn once_the_strip_has_gone_the_window_rests() {
     let mut rt = on_general(Some(&long));
     opened(&mut rt);
     rt.update(|shell, tx| {
-        shell.poll_description(tx.clock() + 6.5);
+        shell.poll_description(tx.clock() + 6.5, tx);
     });
     assert!(
         (0..120).any(|_| !rt.frame(FRAME_S)),
