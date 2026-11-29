@@ -7,6 +7,7 @@
 //! The neutrals take the user's background colour (`background`); grain is
 //! drawn over the surfaces, not mixed into them.
 
+use rune::color::srgb_decode;
 use rune::{Color, oklch};
 
 use super::CodeInk;
@@ -415,4 +416,10 @@ pub(crate) fn contrast(a: Color, b: Color) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     let (light, dark) = if la > lb { (la, lb) } else { (lb, la) };
     (light + 0.05) / (dark + 0.05)
+}
+
+/// A colour given as 8-bit sRGB channels (a server's `#RRGGBB`).
+pub(crate) fn srgb8(channels: [u8; 3]) -> Color {
+    let [r, g, b] = channels.map(|channel| srgb_decode(f32::from(channel) / 255.0));
+    Color { r, g, b, a: 1.0 }
 }

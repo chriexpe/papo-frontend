@@ -51,7 +51,7 @@ pub(super) fn without_avatars(
         // on the column.
         let hidden = || {
             // Only a placeholder: it opens no card.
-            with_badge(name_text(&parts.name, &look), parts.author, &look)
+            with_badge(name_text(&parts.name, None, &look), parts.author, &look)
                 .opacity(0.0)
                 .a11y_hidden()
         };
