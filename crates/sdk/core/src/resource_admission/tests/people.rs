@@ -48,6 +48,28 @@ fn a_members_roles_keep_the_backend_order() {
 }
 
 #[test]
+fn a_blank_nickname_is_admitted_as_none() {
+    let log = Diagnostics::default();
+    let mut blank = member(7, &[]);
+    blank.nickname = "".into();
+    let mut spaces = member(8, &[]);
+    spaces.nickname = "  ".into();
+    let mut named = member(9, &[]);
+    named.nickname = "Lia".into();
+    let users = roster(&log, vec![member(OWN, &[]), blank, spaces, named]).unwrap();
+    let nickname = |n: u128| {
+        users
+            .iter()
+            .find(|user| user.id == Uuid::from_u128(n))
+            .map(|user| user.nickname.clone())
+            .unwrap()
+    };
+    assert_eq!(nickname(7), papo_api::NullableText::Null);
+    assert_eq!(nickname(8), papo_api::NullableText::Null);
+    assert_eq!(nickname(9), papo_api::NullableText::Value("Lia".into()));
+}
+
+#[test]
 fn a_partial_roster_is_never_admitted() {
     let log = Diagnostics::default();
     let admission = Admission::for_test(Uuid::from_u128(OWN), &log);

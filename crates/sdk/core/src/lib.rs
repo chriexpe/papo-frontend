@@ -14,6 +14,7 @@ pub use background::{
     InteractiveSyncGuard,
 };
 mod calls;
+mod nickname;
 pub use calls::{
     AudioRoute, CallAttemptId, CallConfig, CallEndReason, CallError, CallHandle, CallParticipant,
     CallPhase, CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CaptureState,
@@ -28,6 +29,7 @@ pub use calls::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use calls::{FakeMediaFactory, FakeMediaLeaseHandle, FakeStartBehavior, FakeVideoDestination};
+pub use nickname::is_stated as nickname_is_stated;
 mod client;
 mod client_error;
 mod client_handle;

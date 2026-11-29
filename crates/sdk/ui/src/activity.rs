@@ -157,6 +157,15 @@ impl ActivityService {
     }
 }
 
+/// A typist's nickname: the live one wins, and a blank live one says it was just removed, so
+/// the snapshot's older one is not used either; without a live one, the snapshot's.
+fn typist_nickname(live: Option<&str>, member: Option<&papo_sdk::UserRecord>) -> Option<String> {
+    match live {
+        Some(live) => papo_sdk::nickname_is_stated(live).then(|| live.to_owned()),
+        None => member.and_then(|member| member.nickname.clone()),
+    }
+}
+
 fn project(
     session: &Session,
     activity: &ActivitySnapshot,
@@ -196,13 +205,40 @@ fn project(
             .or_default()
             .push(TypingItem {
                 user: entry.user,
-                nickname: presence
-                    .and_then(|presence| presence.nickname.clone())
-                    .or_else(|| member.and_then(|member| member.nickname.clone())),
+                nickname: typist_nickname(
+                    presence.and_then(|presence| presence.nickname.as_deref()),
+                    member,
+                ),
                 phrase: presence
                     .and_then(|presence| presence.typing_phrase.clone())
                     .or_else(|| member.and_then(|member| member.typing.clone())),
             });
     }
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typist_nickname;
+    use papo_sdk::{UserRecord, Uuid};
+
+    fn lia() -> UserRecord {
+        UserRecord {
+            id: Uuid::from_u128(1),
+            username: Some("lia".into()),
+            nickname: Some("Lia".into()),
+            banned: None,
+            typing: None,
+            status_message: None,
+            created_at: None,
+            roles: None,
+        }
+    }
+
+    #[test]
+    fn a_blank_live_nickname_removes_the_known_one() {
+        assert_eq!(typist_nickname(Some(""), Some(&lia())), None);
+        assert_eq!(typist_nickname(Some("Li"), Some(&lia())), Some("Li".into()));
+        assert_eq!(typist_nickname(None, Some(&lia())), Some("Lia".into()));
+    }
 }

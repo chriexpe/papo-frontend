@@ -263,6 +263,7 @@ async fn save_account(
         .identity
         .nickname
         .clone()
+        .filter(|nickname| crate::nickname::is_stated(nickname))
         .or_else(|| Some(username.clone()));
     if let Some(saved) = saved {
         registry
