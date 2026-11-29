@@ -71,6 +71,9 @@ impl MediaStore {
         user: crate::Uuid,
     ) -> Result<(), MediaError> {
         let _gate = self.gate.lock().await;
+        self.flights.end(account, |flying| {
+            matches!(flying, MediaSource::UserAvatar { user: flying, .. } if *flying == user)
+        });
         let account = account_key(account);
         loop {
             let account = account.clone();
@@ -139,6 +142,8 @@ impl MediaStore {
         generation: crate::Generation,
         source: &MediaSource,
     ) -> Result<(), MediaError> {
+        self.flights
+            .end(session.account(), |flying| flying == source);
         let account = account_key(session.account());
         let source = source_key(source)?;
         let session = session.clone();
@@ -173,6 +178,13 @@ impl MediaStore {
             MediaSource::Thumbnail(id) => sources.push(MediaSource::Attachment(*id)),
             _ => {}
         }
+        self.flights.end(session.account(), |flying| {
+            let whole = match flying {
+                MediaSource::Range { source, .. } => source.as_ref(),
+                flying => flying,
+            };
+            sources.contains(whole)
+        });
         let account = account_key(session.account());
         for source in sources {
             let source = source_key(&source)?;

@@ -6,6 +6,7 @@ use crate::AccountId;
 impl MediaStore {
     pub(crate) async fn clear_refs(&self, account: AccountId) -> Result<(), MediaError> {
         let gate = std::sync::Arc::new(std::sync::Arc::clone(&self.gate).lock_owned().await);
+        self.flights.end(account, |_| true);
         let account = account_key(account);
         loop {
             let account = account.clone();

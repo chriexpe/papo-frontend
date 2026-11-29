@@ -69,7 +69,7 @@ impl crate::wire::Problem {
 }
 
 /// Failures retain typed status/problem data, but never format server-controlled data.
-#[derive(thiserror::Error)]
+#[derive(Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     /// The supplied base URL violates the HTTP transport contract.

@@ -40,7 +40,7 @@ fn held_old_denial_cannot_revoke_media_fetched_after_reconnect() -> Result {
         held.release();
         assert!(matches!(
             pending.await?,
-            Err(MediaError::Session(papo_sdk::ClientError::Superseded))
+            Err(MediaError::Session(error)) if matches!(*error, papo_sdk::ClientError::Superseded)
         ));
         assert_eq!(session.media().cached(source).await?.value.bytes[0], 9);
         Ok::<_, Box<dyn std::error::Error>>(())
