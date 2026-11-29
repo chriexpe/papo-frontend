@@ -1,7 +1,9 @@
 //! Start at login from the shell's side (`docs/design.md` §8, General ›
 //! System): the row's value, and flipping it through `autostart` (the
 //! Background portal inside Flatpak, the XDG autostart entry outside),
-//! the row keeping what holds until the answer comes.
+//! the row showing what was asked until the answer comes. While the portal
+//! asks the person the row says it waits; when they say no it says so
+//! until the next change.
 //!
 //! Inside Flatpak the portal's answer is kept with the General settings
 //! (`at_login_granted`), since the sandbox can't read the entry the portal
@@ -12,6 +14,7 @@ use rune::Tx;
 
 use super::Shell;
 use crate::autostart::{self, Place};
+use crate::settings::rows::AtLoginNote;
 use crate::settings::{RowId, Target};
 
 /// Start at login as the shell holds it.
@@ -21,9 +24,12 @@ pub(crate) struct AtLogin {
     place: Option<Place>,
     /// Outside Flatpak, whether the entry starts Papo, as last read.
     entry_enabled: bool,
-    /// A change is on its way, whatever the row shows: flips wait for its
-    /// answer.
-    changing: bool,
+    /// The value a change on its way asked for: the row shows it, and
+    /// flips wait for the answer.
+    asking: Option<bool>,
+    /// The person declined the portal's request to turn it on; cleared by
+    /// the next change.
+    declined: bool,
 }
 
 impl Shell {
@@ -38,16 +44,34 @@ impl Shell {
         self.at_login = AtLogin {
             place,
             entry_enabled,
-            changing: false,
+            asking: None,
+            declined: false,
         };
     }
 
     /// Start at login's row value; none where it can't be set.
     pub(crate) fn start_at_login(&self) -> Option<bool> {
-        match self.at_login.place.as_ref()? {
+        let place = self.at_login.place.as_ref()?;
+        if let Some(asked) = self.at_login.asking {
+            return Some(asked);
+        }
+        match place {
             Place::Portal => Some(self.general.settings().at_login_granted),
             Place::Entry(_) => Some(self.at_login.entry_enabled),
         }
+    }
+
+    /// The line under Start at login's row: the portal is asking the
+    /// person to allow it, or they said no. Turning it off asks nothing, and
+    /// an entry's write answers at once, so neither has a line.
+    pub(crate) fn start_at_login_note(&self) -> Option<AtLoginNote> {
+        if self.at_login.place != Some(Place::Portal) {
+            return None;
+        }
+        if self.at_login.asking == Some(true) {
+            return Some(AtLoginNote::Waiting);
+        }
+        self.at_login.declined.then_some(AtLoginNote::Declined)
     }
 
     /// Start at login flipped to `on`; the row shows what holds once the
@@ -58,9 +82,10 @@ impl Shell {
         let Some(place) = self.at_login.place.clone() else {
             return;
         };
-        if self.at_login.changing {
+        if self.at_login.asking.is_some() {
             return;
         }
+        self.at_login.declined = false;
         let Some(sdk) = &self.sdk else {
             // Nothing to run it on: the row says it did not change.
             if let Some(panel) = self.settings.as_mut() {
@@ -68,7 +93,7 @@ impl Shell {
             }
             return;
         };
-        self.at_login.changing = true;
+        self.at_login.asking = Some(on);
         let updates = sdk.updates();
         sdk.run(move |_client| async move {
             let done = autostart::set(&place, on).await;
@@ -84,7 +109,11 @@ impl Shell {
 
     /// The change to `asked` landed with what holds now, or failed (none).
     fn start_at_login_set(&mut self, asked: bool, holds: Option<bool>, tx: &mut Tx) {
-        self.at_login.changing = false;
+        self.at_login.asking = None;
+        // Only the portal can answer a request to turn it on with off: the
+        // person said no.
+        self.at_login.declined =
+            self.at_login.place == Some(Place::Portal) && asked && holds == Some(false);
         if let Some(panel) = self.settings.as_mut() {
             panel.saved(
                 RowId::StartAtLogin,
@@ -114,8 +143,30 @@ impl Shell {
         self.at_login = AtLogin {
             entry_enabled: autostart::entry_enabled(&path),
             place: Some(Place::Entry(path)),
-            changing: false,
+            asking: None,
+            declined: false,
         };
+    }
+
+    /// Start at login through the portal for a headless test, a request to
+    /// set it `on` on its way, as `set_start_at_login` leaves it.
+    #[cfg(test)]
+    pub(crate) fn start_at_login_asking_portal(&mut self, on: bool) {
+        self.at_login = AtLogin {
+            place: Some(Place::Portal),
+            entry_enabled: false,
+            asking: Some(on),
+            declined: false,
+        };
+    }
+
+    /// The portal's answer for a headless test: what holds now.
+    #[cfg(test)]
+    pub(crate) fn start_at_login_portal_answered(&mut self, holds: bool, tx: &mut Tx) {
+        let Some(asked) = self.at_login.asking else {
+            return;
+        };
+        self.start_at_login_set(asked, Some(holds), tx);
     }
 
     /// The change for a headless test, without the SDK runtime: as it lands.

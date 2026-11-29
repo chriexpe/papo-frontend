@@ -144,6 +144,63 @@ fn a_start_at_login_that_cannot_change_says_so_under_its_row() {
 }
 
 #[test]
+fn while_the_portal_asks_the_switch_shows_on_and_the_row_says_it_waits() {
+    let mut rt = with_tray(true);
+    rt.update(|shell, _tx| shell.start_at_login_asking_portal(true));
+    let asking = system_rows(&mut rt);
+    assert!(
+        asking.contains("Waiting for the system to allow it…"),
+        "{asking}"
+    );
+    assert!(
+        !asking.contains("Start in the tray"),
+        "not before the system allows it: {asking}"
+    );
+    rt.update(|shell, tx| shell.start_at_login_portal_answered(true, tx));
+    rt.frame(FRAME_S);
+    let granted = tree(&rt);
+    assert!(!granted.contains("Waiting for the system"), "{granted}");
+    assert!(!granted.contains("didn't allow"), "{granted}");
+    assert!(granted.contains("Start in the tray"), "{granted}");
+}
+
+#[test]
+fn turning_it_off_through_the_portal_shows_no_waiting_line() {
+    let mut rt = with_tray(true);
+    rt.update(|shell, _tx| shell.start_at_login_asking_portal(false));
+    let asking = system_rows(&mut rt);
+    assert!(!asking.contains("Waiting for the system"), "{asking}");
+    rt.update(|shell, tx| shell.start_at_login_portal_answered(false, tx));
+    rt.frame(FRAME_S);
+    let off = tree(&rt);
+    assert!(!off.contains("didn't allow"), "{off}");
+}
+
+#[test]
+fn a_declined_portal_request_turns_the_switch_back_off_and_says_so_until_the_next_change() {
+    let mut rt = with_tray(true);
+    rt.update(|shell, _tx| shell.start_at_login_asking_portal(true));
+    system_rows(&mut rt);
+    rt.update(|shell, tx| shell.start_at_login_portal_answered(false, tx));
+    rt.frame(FRAME_S);
+    let declined = tree(&rt);
+    assert!(
+        declined.contains("The system didn't allow it."),
+        "{declined}"
+    );
+    assert!(
+        !declined.contains("settings-retry"),
+        "no Try again: {declined}"
+    );
+    assert!(!declined.contains("Start in the tray"), "off: {declined}");
+    // Headless, the next flip fails at once; it still clears the line.
+    click(&mut rt, &RowId::StartAtLogin.key());
+    rt.frame(FRAME_S);
+    let next = tree(&rt);
+    assert!(!next.contains("didn't allow"), "{next}");
+}
+
+#[test]
 fn a_quit_saves_the_window_once_even_when_its_close_runs_after() {
     use crate::window_size::Sample;
     let mut rt = with_tray(true);

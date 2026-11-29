@@ -38,6 +38,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
         system: super::rows::SystemFacts {
             tray_shown: true,
             start_at_login: Some(false),
+            at_login_note: None,
         },
     }
 }
