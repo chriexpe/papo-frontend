@@ -155,8 +155,12 @@ struct Download {
 
 impl Download {
     async fn run(mut self, first: MediaBody, stop: CancellationToken) {
+        // A stopping session waits for this task, so it never outlasts the session's root,
+        // however long a paused reader leaves it waiting.
+        let root = self.session.inner.root.clone();
         let pumped = tokio::select! {
             biased;
+            () = root.cancelled() => Some(Err(MediaError::TaskStopped)),
             () = stop.cancelled() => None,
             pumped = self.pump(first) => Some(pumped),
         };
@@ -212,11 +216,15 @@ impl Download {
                 }
             };
             at = if body.status() == 206 {
-                let (start, ..) = body
+                let (start, _, total) = body
                     .content_range()
                     .and_then(crate::media::ranges::parse_content_range)
                     .ok_or(MediaError::InvalidData)?;
-                if start != from {
+                // Each range is of the same file: its start as asked, its total as first stated.
+                let other_file = total
+                    .zip(self.length_bytes)
+                    .is_some_and(|(total, length)| total != length);
+                if start != from || other_file {
                     return Err(MediaError::InvalidData);
                 }
                 from

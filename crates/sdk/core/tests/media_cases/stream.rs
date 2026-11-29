@@ -294,3 +294,31 @@ fn a_stream_a_denial_overtook_keeps_nothing() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn signing_out_does_not_wait_on_a_stream_its_reader_paused() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, _) = accounts(&f).await?;
+        let id = Uuid::from_u128(2907);
+        // Past the read-ahead, so the download pauses for the reader.
+        serve(&f, &session, id, video(20 * 1024 * 1024), true).await?;
+        let stream = session
+            .media()
+            .stream(MediaSource::Attachment(id))
+            .await?
+            .value;
+        stream.read(0, 1024).await?;
+        // The stream stays open, its reader paused, while the account signs out.
+        f.client()
+            .handle()
+            .remove_account(session.account())
+            .await?;
+        assert!(
+            stream.read(19 * 1024 * 1024, 1024).await.is_err(),
+            "a read waiting on the stopped download ends"
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

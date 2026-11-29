@@ -108,7 +108,7 @@ impl MediaStream {
     /// Returns the download's failure, or unavailable when it ended before these bytes.
     pub async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, MediaError> {
         let asked_end = offset.saturating_add(length as u64);
-        let end = self
+        let mut end = self
             .shared
             .total_bytes
             .map_or(asked_end, |total| asked_end.min(total));
@@ -127,12 +127,17 @@ impl MediaStream {
                 } else if let Some(failure) = &state.failed {
                     return Err(failure.clone());
                 } else if state.ended {
-                    // A file of no stated length ends where its bytes did.
+                    // A file of no stated length ends where its bytes did: a read past that
+                    // end is empty, and one across it gets the bytes up to it.
                     let written_to = state.coverage.end_of(0).unwrap_or(0);
-                    if self.shared.total_bytes.is_none() && offset >= written_to {
+                    if self.shared.total_bytes.is_some() {
+                        return Err(MediaError::Unavailable);
+                    }
+                    if offset >= written_to {
                         return Ok(Vec::new());
                     }
-                    return Err(MediaError::Unavailable);
+                    end = written_to;
+                    Some(state.path.clone())
                 } else {
                     None
                 };
@@ -287,4 +292,31 @@ fn shared(total_bytes: Option<u64>, partial: staging::Partial) -> (Arc<Shared>, 
         wanted: watch::channel(Wanted::default()).0,
     });
     (shared, CancellationToken::new())
+}
+
+#[cfg(test)]
+mod tests {
+    //! How a read meets the end of a file of no stated length.
+    use super::*;
+
+    #[tokio::test]
+    async fn a_read_across_the_end_of_a_file_of_no_stated_length_gets_its_last_bytes() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let root = crate::DataRoot::new(directory.path());
+        let partial = staging::Partial::create(&root, b"seed").expect("a partial file");
+        let (shared, _stop) = shared(None, partial);
+        let path = shared.lock().path.clone();
+        staging::write_at(&path, 0, b"0123456789").expect("written");
+        {
+            let mut state = shared.lock();
+            state.coverage.insert(0, 10);
+            state.ended = true;
+        }
+        let stream = MediaStream {
+            shared,
+            _stop: None,
+        };
+        assert_eq!(stream.read(6, 8).await.expect("the last bytes"), b"6789");
+        assert_eq!(stream.read(10, 8).await.expect("past the end"), b"");
+    }
 }
