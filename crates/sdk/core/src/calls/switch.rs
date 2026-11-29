@@ -97,6 +97,10 @@ async fn switch(
     }
     // Verify the target before tearing down an existing call.
     let target = validate_target(client, account, channel)?;
+    // A caller gone by now must not cost the current call: check before ending it.
+    if cancel.is_cancelled() {
+        return Err(CallError::Closed);
+    }
 
     if let Some(current) = client.inner.call_lease.active()
         && current.account != account
