@@ -338,129 +338,115 @@ pub(crate) async fn run<S: 'static>(
         sessions.borrow_and_update();
         // Rebuilt on every pass; dropping the old set stops its waits.
         let mut resource_changes = JoinSet::new();
-        let resources = read_resources(&client, &snapshot, &mut icons, &mut resource_changes);
+        let mut icon_changes = JoinSet::new();
+        let resources = read_resources(
+            &client,
+            &snapshot,
+            &mut icons,
+            &mut resource_changes,
+            &mut icon_changes,
+        );
         let list = project(&snapshot, &resources, &server_badges);
         if posted.as_ref() != Some(&list) {
             posted = Some(list.clone());
             updates.send_tx(move |state, tx| apply(state, list, tx));
         }
-        let woken = tokio::select! {
-            changed = registry.changed() => if changed.is_err() { return } else { Wake::Change },
-            changed = sessions.changed() => if changed.is_err() { return } else { Wake::Change },
+        tokio::select! {
+            changed = registry.changed() => if changed.is_err() { return },
+            changed = sessions.changed() => if changed.is_err() { return },
             // One badge change wakes both this stream and the shown
             // account's badge watch: two passes, the second one complete. The
             // stream keeps its pending read across select! rounds.
             update = badge_changes.next() => match update {
-                Some(update) => {
-                    server_badges = update.snapshot;
-                    Wake::Change
-                }
+                Some(update) => server_badges = update.snapshot,
                 // The client closed: the subscription ends with it.
                 None => return,
             },
-            Some(_) = resource_changes.join_next(), if !resource_changes.is_empty() => Wake::Change,
-            Some(fetched) = icons.fetches.join_next(), if !icons.fetches.is_empty() => {
-                if let Ok(fetch) = fetched {
-                    icons.fetch_ended(fetch);
-                }
-                Wake::IconFetched
+            Some(_) = resource_changes.join_next(), if !resource_changes.is_empty() => {}
+            Some(Ok(account)) = icon_changes.join_next(), if !icon_changes.is_empty() => {
+                icons.changed(account);
             }
-        };
-        if woken == Wake::Change {
-            icons.ask_unanswered_again();
+            Some(read) = icons.reads.join_next(), if !icons.reads.is_empty() => {
+                if let Ok(read) = read {
+                    icons.read_ended(read);
+                }
+            }
         }
     }
 }
 
-/// What woke the watch.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Wake {
-    /// The registry, the sessions, a badge or an account's resources.
-    Change,
-    /// An icon fetch ended. It changes nothing to ask again for: a fetch
-    /// that fails at once would otherwise ask, and fail, in a busy loop.
-    IconFetched,
-}
-
-/// Each shown account's server icon, fetched through its media store once
-/// per run, refreshing its cached copy so a changed icon shows on the next
-/// start. A fetch that gets no answer is asked again on the next change.
+/// Each shown account's server icon as the SDK holds it (the connection's server read keeps
+/// it): read once, then again each time the SDK says one of the account's changing pictures
+/// changed, so a new or removed icon shows at once.
 #[derive(Default)]
 struct Icons {
-    /// Accounts whose icon was asked for, fetched or not.
-    asked: HashSet<AccountId>,
-    /// Accounts whose fetch got no answer: asked again on the next change.
-    unanswered: HashSet<AccountId>,
-    fetched: HashMap<AccountId, Arc<[u8]>>,
-    /// Fetches still running; kept across passes.
-    fetches: JoinSet<IconFetch>,
+    /// Accounts whose held icon was read, or is being read.
+    read: HashSet<AccountId>,
+    held: HashMap<AccountId, Arc<[u8]>>,
+    /// Reads still running; kept across passes.
+    reads: JoinSet<IconRead>,
 }
 
-/// One fetch's outcome.
-struct IconFetch {
+/// One read's outcome: the icon, or none when the SDK holds none.
+struct IconRead {
     account: AccountId,
     bytes: Option<Arc<[u8]>>,
-    /// Whether the media store answered at all; without an answer the icon
-    /// is asked for again.
-    answered: bool,
 }
 
 impl Icons {
-    fn fetch_ended(&mut self, fetch: IconFetch) {
-        match fetch.bytes {
-            Some(bytes) => {
-                self.fetched.insert(fetch.account, bytes);
-            }
-            // No answer (signed out, offline): asked again on the next change.
-            None if !fetch.answered => {
-                self.unanswered.insert(fetch.account);
-            }
-            None => {}
-        }
+    fn read_ended(&mut self, read: IconRead) {
+        match read.bytes {
+            Some(bytes) => self.held.insert(read.account, bytes),
+            None => self.held.remove(&read.account),
+        };
     }
 
-    /// Something changed: the icons that got no answer are asked again.
-    fn ask_unanswered_again(&mut self) {
-        for account in self.unanswered.drain() {
-            self.asked.remove(&account);
-        }
+    /// `account`'s pictures changed: its icon is read again.
+    fn changed(&mut self, account: AccountId) {
+        self.read.remove(&account);
     }
 
-    /// The icon fetched for `account`, asking for it the first time.
-    fn for_account(&mut self, account: AccountId, session: &Session) -> Option<Arc<[u8]>> {
-        if self.asked.insert(account) {
-            let media = session.media();
-            self.fetches.spawn(async move {
-                let fetched = media
+    /// The icon held for `account`, reading it the first time and after a change; a wait for
+    /// the account's next picture change is queued in `changes`.
+    fn for_account(
+        &mut self,
+        account: AccountId,
+        session: &Session,
+        changes: &mut JoinSet<AccountId>,
+    ) -> Option<Arc<[u8]>> {
+        let media = session.media();
+        let mut pictures = media.changes();
+        pictures.borrow_and_update();
+        changes.spawn(async move {
+            if pictures.changed().await.is_err() {
+                // A closed session never changes again; the session change wakes the loop.
+                std::future::pending::<()>().await;
+            }
+            account
+        });
+        if self.read.insert(account) {
+            self.reads.spawn(async move {
+                let bytes = media
                     .fetch(MediaSource::ServerIcon)
                     .await
-                    .inspect_err(|error| log::debug!("no server icon: {error}"));
-                let answered = fetched.is_ok();
-                let bytes = fetched
                     .ok()
                     .map(|data| data.value.bytes)
                     .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_ICON_BYTES);
-                if let Some(bytes) = &bytes {
-                    log::debug!("fetched a server icon of {} bytes", bytes.len());
-                }
-                IconFetch {
-                    account,
-                    bytes,
-                    answered,
-                }
+                IconRead { account, bytes }
             });
         }
-        self.fetched.get(&account).cloned()
+        self.held.get(&account).cloned()
     }
 }
 
 /// Reads the resources of each server's shown account, and queues a wait for
-/// their next change in `changes`.
+/// their next change in `changes` (their pictures' in `icon_changes`).
 fn read_resources(
     client: &ClientHandle,
     registry: &RegistrySnapshot,
     icons: &mut Icons,
     changes: &mut JoinSet<()>,
+    icon_changes: &mut JoinSet<AccountId>,
 ) -> HashMap<AccountId, ServerResources> {
     let mut found = HashMap::new();
     for saved in &registry.servers {
@@ -477,7 +463,7 @@ fn read_resources(
         // recounts for this one, as the aggregate already treats it.
         let current = (badges.version != 0 && badges.generation == session.generation())
             .then_some(badges.as_ref());
-        let icon = icons.for_account(account.id, &session);
+        let icon = icons.for_account(account.id, &session, icon_changes);
         let mut read = resources(&snapshot, current, icon);
         read.own = OwnProfile::of(&snapshot, account.id.user());
         found.insert(account.id, read);

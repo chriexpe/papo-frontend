@@ -139,7 +139,14 @@ impl Shell {
                 let box_pt = width.max(height);
                 let want = Want {
                     key,
-                    thumbnail_px: None,
+                    thumbnail: false,
+                    drawn: papo_sdk_ui::MediaBox {
+                        width_pt: width,
+                        height_pt: height,
+                        fit: papo_sdk_ui::MediaFit::Fill,
+                    },
+                    scale,
+                    hidden: false,
                     box_pt,
                     box_px: box_pt * scale,
                     gif: true,

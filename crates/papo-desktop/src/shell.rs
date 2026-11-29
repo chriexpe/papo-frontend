@@ -526,6 +526,7 @@ mod jump_view;
 mod last_place;
 mod link_cards;
 mod media_copy;
+mod media_jobs;
 mod media_menu;
 mod media_presses;
 mod media_reads;

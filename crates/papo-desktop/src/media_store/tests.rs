@@ -15,14 +15,43 @@ fn key(n: u128) -> MediaKey {
     )
 }
 
-fn want(n: u128, thumbnail_px: Option<(u32, u32)>) -> Want {
+/// What a row drawing picture `n` wants, with or without a server thumbnail. It draws in a box
+/// so small that any thumbnail is sharp there; [`drawn_at`] gives it a real one.
+fn want(n: u128, thumbnail: bool) -> Want {
     Want {
         key: key(n),
-        thumbnail_px,
+        thumbnail,
+        drawn: papo_sdk_ui::MediaBox {
+            width_pt: 2.0,
+            height_pt: 2.0,
+            fit: papo_sdk_ui::MediaFit::Letterbox,
+        },
+        scale: 1.0,
+        hidden: false,
         box_pt: 448.0,
         box_px: 896.0,
         gif: false,
     }
+}
+
+/// `want` drawn in a `width_pt` × `height_pt` box with `fit` at 2×.
+fn drawn_at(want: Want, width_pt: f32, height_pt: f32, fit: papo_sdk_ui::MediaFit) -> Want {
+    Want {
+        drawn: papo_sdk_ui::MediaBox {
+            width_pt,
+            height_pt,
+            fit,
+        },
+        scale: 2.0,
+        ..want
+    }
+}
+
+/// A decoded picture `width` × `height` pixels.
+fn sized(images: &rune::ImageCache, width: u32, height: u32) -> Image {
+    let image = images.rgba(width, height, vec![9; (width * height * 4) as usize]);
+    let _ = image.wait();
+    image
 }
 
 fn images() -> rune::ImageCache {
@@ -46,9 +75,11 @@ fn fetches(jobs: &[Job]) -> Vec<(u128, Fetch)> {
 #[test]
 fn a_thumbnail_as_large_as_the_box_is_enough() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, Some((1024, 664)))]);
+    let boxed = drawn_at(want(1, true), 448.0, 336.0, papo_sdk_ui::MediaFit::Fill);
+    let jobs = store.want([boxed]);
     assert_eq!(fetches(&jobs), [(1, Fetch::Thumbnail)]);
-    let jobs = store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
+    // 1024 × 768 covers 896 × 672 device pixels.
+    let jobs = store.landed(jobs[0], Some(sized(&images(), 1024, 768)), 0);
     assert!(jobs.is_empty(), "no original");
     assert!(
         store
@@ -61,7 +92,8 @@ fn a_thumbnail_as_large_as_the_box_is_enough() {
 #[test]
 fn a_small_thumbnail_shows_while_the_original_loads() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, Some((512, 384)))]);
+    let boxed = drawn_at(want(1, true), 448.0, 336.0, papo_sdk_ui::MediaFit::Fill);
+    let jobs = store.want([boxed]);
     let jobs = store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
     assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
     let before = store.view().get(key(1)).map(|drawn| drawn.version);
@@ -74,36 +106,103 @@ fn a_small_thumbnail_shows_while_the_original_loads() {
 }
 
 #[test]
+fn a_cropped_panorama_needs_its_original_where_a_letterbox_would_not() {
+    let mut store = MediaStore::default();
+    // A 1024 × 256 thumbnail in a 199 pt square cell at 2×: cropped, its height falls short.
+    let cell = drawn_at(want(1, true), 199.0, 199.0, papo_sdk_ui::MediaFit::Fill);
+    let jobs = store.want([cell]);
+    let jobs = store.landed(jobs[0], Some(sized(&images(), 1024, 256)), 0);
+    assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
+    // Letterboxed, the same thumbnail meets the width.
+    let boxed = drawn_at(
+        want(2, true),
+        199.0,
+        199.0,
+        papo_sdk_ui::MediaFit::Letterbox,
+    );
+    let jobs = store.want([cell, boxed]);
+    let thumbnail = jobs
+        .into_iter()
+        .find(|job| job.key == key(2))
+        .expect("asked");
+    let jobs = store.landed(thumbnail, Some(sized(&images(), 1024, 256)), 0);
+    assert!(jobs.iter().all(|job| job.key != key(2)), "no original");
+}
+
+#[test]
+fn a_hidden_picture_keeps_its_thumbnail_however_small() {
+    let mut store = MediaStore::default();
+    let hidden = Want {
+        hidden: true,
+        ..drawn_at(want(1, true), 448.0, 336.0, papo_sdk_ui::MediaFit::Fill)
+    };
+    let jobs = store.want([hidden]);
+    let jobs = store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
+    assert!(jobs.is_empty(), "it draws blurred: no original");
+}
+
+#[test]
 fn without_a_thumbnail_the_original_is_fetched() {
     let mut store = MediaStore::default();
     assert_eq!(
-        fetches(&store.want([want(1, None)])),
+        fetches(&store.want([want(1, false)])),
         [(1, Fetch::Original)]
     );
 }
 
 #[test]
-fn two_fetches_run_at_once_and_rows_that_left_are_dropped() {
+fn four_reads_run_at_once_and_rows_that_left_are_dropped() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None), want(2, None), want(3, None)]);
-    assert_eq!(fetches(&jobs), [(1, Fetch::Original), (2, Fetch::Original)]);
-    // Row 3 scrolled away before its fetch started; row 4 came.
-    assert!(store.want([want(4, None)]).is_empty(), "both slots busy");
+    let jobs = store.want((1..=5).map(|n| want(n, false)));
+    assert_eq!(
+        fetches(&jobs),
+        (1..=4).map(|n| (n, Fetch::Original)).collect::<Vec<_>>()
+    );
+    // Row 5 scrolled away before its read started; row 6 came.
+    let mut shown: Vec<Want> = (1..=4).map(|n| want(n, false)).collect();
+    shown.push(want(6, false));
+    assert!(store.want(shown).is_empty(), "every slot busy");
     let next = store.landed(jobs[0], Some(picture(&images(), 2, 1)), 0);
-    assert_eq!(fetches(&next), [(4, Fetch::Original)]);
-    // Row 3 returns: asked again.
+    assert_eq!(fetches(&next), [(6, Fetch::Original)]);
+    // Row 5 returns: asked again once a slot frees.
     let next = store.landed(jobs[1], Some(picture(&images(), 2, 1)), 0);
     assert_eq!(next, Vec::<Job>::new());
     assert_eq!(
-        fetches(&store.want([want(3, None), want(4, None)])),
-        [(3, Fetch::Original)]
+        fetches(&store.want([want(5, false), want(6, false)])),
+        [(5, Fetch::Original)]
     );
+}
+
+#[test]
+fn a_picture_the_sdk_does_not_hold_downloads_without_a_slot() {
+    let mut store = MediaStore::default();
+    let reads = store.want((1..=4).map(|n| want(n, false)));
+    // None of the four is held: each turns into a download, freeing its slot.
+    let mut downloads = Vec::new();
+    for read in &reads {
+        let jobs = store.missed(*read);
+        assert_eq!(jobs[0].phase, Phase::Download);
+        downloads.push(jobs[0]);
+    }
+    // A held picture asked now reads at once, behind no download.
+    let mut shown: Vec<Want> = (1..=4).map(|n| want(n, false)).collect();
+    shown.push(want(5, false));
+    let jobs = store.want(shown);
+    assert_eq!(fetches(&jobs), [(5, Fetch::Original)]);
+    assert_eq!(jobs[0].phase, Phase::Read);
+    // A download that lands is read next, in a slot.
+    let jobs = store.downloaded(downloads[0]);
+    assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
+    assert_eq!(jobs[0].phase, Phase::Read);
+    // A download whose row left is not read: nothing starts for it.
+    assert_eq!(store.want([want(5, false)]), Vec::<Job>::new());
+    assert_eq!(store.downloaded(downloads[1]), Vec::<Job>::new());
 }
 
 #[test]
 fn a_failed_original_fails_and_retry_asks_again() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None)]);
+    let jobs = store.want([want(1, false)]);
     assert_eq!(store.landed(jobs[0], None, 0), Vec::<Job>::new());
     assert!(store.view().get(key(1)).is_some_and(|drawn| drawn.failed));
     let jobs = store.retry(key(1));
@@ -114,7 +213,7 @@ fn a_failed_original_fails_and_retry_asks_again() {
 #[test]
 fn a_failed_thumbnail_falls_back_on_the_original() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, Some((1024, 664)))]);
+    let jobs = store.want([want(1, true)]);
     let jobs = store.landed(jobs[0], None, 0);
     assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
     assert!(store.view().get(key(1)).is_some_and(|drawn| !drawn.failed));
@@ -123,7 +222,7 @@ fn a_failed_thumbnail_falls_back_on_the_original() {
 #[test]
 fn a_gif_animates_while_it_shows_and_stays_warm_after() {
     let mut store = MediaStore::default();
-    let mut gif = want(1, Some((512, 384)));
+    let mut gif = want(1, true);
     gif.gif = true;
     let jobs = store.want([gif]);
     store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
@@ -159,7 +258,7 @@ fn two_gifs_showing_one_image_count_it_once() {
     let gifs: Vec<Want> = (1..=2)
         .map(|n| Want {
             gif: true,
-            ..want(n, Some((1024, 1024)))
+            ..want(n, true)
         })
         .collect();
     for job in store.want(gifs) {
@@ -190,7 +289,7 @@ fn animations_past_the_budget_show_still() {
         .map(|n| Want {
             gif: true,
             // A thumbnail as large as the box: no original competes for the fetches.
-            ..want(n, Some((1024, 1024)))
+            ..want(n, true)
         })
         .collect();
     for job in store.want(gifs.clone()) {
@@ -222,11 +321,11 @@ fn stills_no_view_draws_are_let_go_past_the_budget_oldest_first() {
         animating_bytes: 0,
     });
     for n in 1..=3 {
-        for job in store.want([want(n, None)]) {
+        for job in store.want([want(n, false)]) {
             store.landed(job, Some(picture(&images(), 8, 1)), 0);
         }
     }
-    store.want([want(4, None)]);
+    store.want([want(4, false)]);
     let view = store.view();
     assert!(view.get(key(1)).is_none(), "the oldest is let go");
     assert!(view.get(key(2)).is_some() && view.get(key(3)).is_some());
@@ -235,9 +334,9 @@ fn stills_no_view_draws_are_let_go_past_the_budget_oldest_first() {
 #[test]
 fn a_much_larger_box_asks_for_the_picture_again() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None)]);
+    let jobs = store.want([want(1, false)]);
     store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
-    let mut larger = want(1, None);
+    let mut larger = want(1, false);
     larger.box_px = 1_400.0;
     assert_eq!(fetches(&store.want([larger])), [(1, Fetch::Original)]);
     // The old picture draws until the new one lands.
@@ -260,7 +359,7 @@ fn a_gif_shown_before_its_row_is_wanted_still_animates() {
     );
     let gif = Want {
         gif: true,
-        ..want(1, Some((1024, 1024)))
+        ..want(1, true)
     };
     let jobs = store.want([gif]);
     assert!(
@@ -273,17 +372,17 @@ fn a_gif_shown_before_its_row_is_wanted_still_animates() {
 #[test]
 fn a_fetch_running_is_not_started_twice_and_unstarted_ones_free_their_slots() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None), want(2, None)]);
+    let jobs = store.want([want(1, false), want(2, false)]);
     // Both leave view while fetching, come back: nothing starts again.
-    store.want([want(3, None)]);
+    store.want([want(3, false)]);
     assert!(
-        store.want([want(1, None), want(2, None)]).is_empty(),
+        store.want([want(1, false), want(2, false)]).is_empty(),
         "already running"
     );
     // The SDK was not there: the slots are free again.
     store.dropped(&jobs);
     assert_eq!(
-        fetches(&store.want([want(1, None), want(2, None)])),
+        fetches(&store.want([want(1, false), want(2, false)])),
         [(1, Fetch::Original), (2, Fetch::Original)]
     );
 }
@@ -293,7 +392,7 @@ fn a_failed_animation_is_not_asked_again() {
     let mut store = MediaStore::default();
     let gif = Want {
         gif: true,
-        ..want(1, Some((1024, 1024)))
+        ..want(1, true)
     };
     for job in store.want([gif]) {
         store.landed(job, Some(picture(&images(), 2, 1)), 0);
@@ -311,9 +410,9 @@ fn a_failed_animation_is_not_asked_again() {
 #[test]
 fn a_refetch_that_fails_keeps_the_picture_it_had() {
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None)]);
+    let jobs = store.want([want(1, false)]);
     store.landed(jobs[0], Some(picture(&images(), 4, 1)), 0);
-    let mut larger = want(1, None);
+    let mut larger = want(1, false);
     larger.box_px = 1_400.0;
     let refetch = store.want([larger]);
     store.landed(refetch[0], None, 0);
@@ -331,7 +430,7 @@ fn a_refetch_that_fails_keeps_the_picture_it_had() {
 #[test]
 fn animations_request_their_box_size_and_redecode_on_growth() {
     let mut store = MediaStore::default();
-    let mut gif = want(1, Some((1024, 1024)));
+    let mut gif = want(1, true);
     gif.gif = true;
     gif.box_pt = 110.0;
     gif.box_px = 220.0;
@@ -369,7 +468,7 @@ fn pre_decode_admission_defers_over_budget_animations_and_cancels_obsolete_jobs(
             gif: true,
             box_pt: 20.0,
             box_px: 20.0,
-            ..want(n, Some((1024, 1024)))
+            ..want(n, true)
         })
         .collect();
     for job in store.want(gifs) {
@@ -390,7 +489,7 @@ fn warm_animations_and_stills_expire_after_their_idle_ttls() {
     let mut store = MediaStore::default();
     let gif = Want {
         gif: true,
-        ..want(1, Some((1024, 1024)))
+        ..want(1, true)
     };
     for job in store.want([gif]) {
         store.landed(job, Some(picture(&images(), 4, 1)), 0);
@@ -435,12 +534,12 @@ fn warm_animations_and_stills_expire_after_their_idle_ttls() {
 fn cancelled_job_re_enqueues_if_row_or_gif_became_wanted_again() {
     // 1. Still scrolled out, cancelled while returning to view -> re-enqueued immediately.
     let mut store = MediaStore::default();
-    let jobs = store.want([want(1, None)]);
+    let jobs = store.want([want(1, false)]);
     assert_eq!(fetches(&jobs), [(1, Fetch::Original)]);
     store.want([]);
     assert_eq!(store.obsolete_in_flight(), vec![(key(1), Fetch::Original)]);
     // Row scrolls back in before the cancellation update lands on the shell thread.
-    assert!(store.want([want(1, None)]).is_empty(), "still in flight");
+    assert!(store.want([want(1, false)]).is_empty(), "still in flight");
     let restarted = store.cancelled(jobs[0]);
     assert_eq!(
         fetches(&restarted),
@@ -450,7 +549,7 @@ fn cancelled_job_re_enqueues_if_row_or_gif_became_wanted_again() {
 
     // 2. Same race for a GIF animation.
     let mut store = MediaStore::default();
-    let mut gif = want(2, Some((1024, 1024)));
+    let mut gif = want(2, true);
     gif.gif = true;
     for job in store.want([gif]) {
         store.landed(job, Some(picture(&images(), 4, 1)), 0);
@@ -471,7 +570,7 @@ fn cancelled_job_re_enqueues_if_row_or_gif_became_wanted_again() {
 #[test]
 fn animation_growth_during_in_flight_decode_still_triggers_redecode() {
     let mut store = MediaStore::default();
-    let mut gif = want(1, Some((1024, 1024)));
+    let mut gif = want(1, true);
     gif.gif = true;
     gif.box_pt = 100.0;
     gif.box_px = 100.0;
@@ -501,7 +600,7 @@ fn re_entering_animating_resets_warm_animation_idle_timer() {
     let mut store = MediaStore::default();
     let gif = Want {
         gif: true,
-        ..want(1, Some((1024, 1024)))
+        ..want(1, true)
     };
     for job in store.want([gif]) {
         store.landed(job, Some(picture(&images(), 4, 1)), 0);

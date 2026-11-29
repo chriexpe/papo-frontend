@@ -24,7 +24,8 @@ mod media_box;
 pub use media_box::{
     ALBUM_CELLS, ALBUM_GAP_PT, AlbumCell, AlbumLayout, CUSTOM_HEIGHT_PT, CUSTOM_STEP_PT,
     CUSTOM_WIDTH_PT, DIALOG_HEIGHT_SHARE, EMBED_CUSTOM_HEIGHT_PT, EmbedSizeSetting,
-    HOST_HEIGHT_SHARE, MediaBounds, MediaBox, MediaFit, MediaSize, MediaSizeSetting, media_box,
+    HOST_HEIGHT_SHARE, MediaBounds, MediaBox, MediaFit, MediaSize, MediaSizeSetting, aspect_of,
+    media_box, needed_long_px, sharp_enough,
 };
 mod message_actions;
 pub mod message_content;

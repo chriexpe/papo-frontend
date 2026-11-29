@@ -128,7 +128,10 @@ fn pictures_of_previews(
                 Want {
                     key,
                     // The relayed picture is the only one: no thumbnail before it.
-                    thumbnail_px: None,
+                    thumbnail: false,
+                    drawn: picture,
+                    scale: boxes.scale,
+                    hidden: false,
                     box_pt,
                     box_px: box_pt * boxes.scale,
                     gif,

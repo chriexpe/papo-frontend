@@ -1,19 +1,22 @@
 //! People's profile photos and banners (`docs/design.md` §8, §10): read
-//! through the SDK for the Profile page and the profile cards. The photo
-//! comes inline with the profile (`inline_avatar`), the banner through the
-//! media cache.
+//! through the SDK for the Profile page and the profile cards. The photo is
+//! the person's avatar in the SDK's media store, the banner the media the
+//! person's profile names.
 //!
-//! Each person is read once, again after a while (so another person's new
-//! picture shows), at once after your own change, and on the next ask after
-//! a read failed. A read that lands after a newer one is dropped. Changing
+//! What the SDK holds shows at once; the first ask for a person in a run then
+//! reads their profile, whose answer the SDK keeps (photo included), and
+//! shows the pictures again. Your own change reads again whatever stands, and
+//! a change the SDK announces to an account's pictures re-reads the held ones
+//! of everyone read, downloading a photo the change dropped. A read that
+//! started before a newer one is dropped when it lands. Changing
 //! your own is `own_pictures`'; the rows are `settings::picture_row`'s, the
 //! cards `profile_card`'s.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use papo_sdk::{AccountId, MediaSource, Session, Uuid, inline_avatar};
+use papo_sdk::{AccountId, MediaSource, Session, Uuid};
 use rune::{Image, ImageCache};
 
 use super::Shell;
@@ -25,8 +28,6 @@ use crate::sdk_bridge::Updates;
 const AVATAR_DECODE_PT: f32 = 160.0;
 /// The width a banner is decoded to fit, in points: the card's width.
 const BANNER_DECODE_PT: f32 = 600.0;
-/// How long a read stands before the next ask reads again.
-const REFRESH_AFTER: Duration = Duration::from_mins(10);
 
 /// One person's pictures, as read.
 #[derive(Clone, Default)]
@@ -38,20 +39,17 @@ pub(crate) struct Pictures {
 /// Whose pictures: a person, as one account sees them.
 type Person = (AccountId, Uuid);
 
-/// One person's pictures and when they were read.
-struct Read {
-    pictures: Pictures,
-    at: Instant,
-}
-
 /// The pictures read this run, by account and person.
 #[derive(Default)]
 pub(crate) struct ProfilePictures {
-    read: HashMap<Person, Read>,
-    /// People with a read running.
-    running: HashSet<Person>,
-    /// The last request handed out; requests count up.
-    last_request: u64,
+    read: HashMap<Person, Pictures>,
+    /// People whose profile was read, or is being read, this run.
+    asked: HashSet<Person>,
+    /// Accounts whose picture changes are watched.
+    watched: HashSet<AccountId>,
+    /// The last request handed out; requests count up, in the order reads
+    /// start, on the UI thread or the SDK's runtime.
+    last_request: Arc<AtomicU64>,
     /// The request each person's shown pictures came from.
     shown_from: HashMap<Person, u64>,
 }
@@ -59,95 +57,161 @@ pub(crate) struct ProfilePictures {
 impl ProfilePictures {
     /// `user`'s pictures as seen from `account`, once read.
     pub(crate) fn get(&self, account: AccountId, user: Uuid) -> Option<&Pictures> {
-        self.read.get(&(account, user)).map(|read| &read.pictures)
+        self.read.get(&(account, user))
     }
 
     /// `user`'s pictures as `account` sees them, read: what the headless
     /// tests draw without an SDK.
     #[cfg(test)]
     pub(crate) fn read_for_test(&mut self, account: AccountId, user: Uuid, pictures: Pictures) {
-        let request = self.request((account, user));
-        self.landed((account, user), request, Some(pictures), Instant::now());
+        let request = self.request();
+        self.landed((account, user), request, pictures);
     }
 
-    /// The request for a read of `person` asked at `now`, unless one runs or
-    /// the last is recent.
-    fn ask(&mut self, person: Person, now: Instant) -> Option<u64> {
-        let recent = self
-            .read
-            .get(&person)
-            .is_some_and(|read| now.saturating_duration_since(read.at) < REFRESH_AFTER);
-        if recent || self.running.contains(&person) {
-            return None;
-        }
-        Some(self.request(person))
+    /// The request for the first read of `person` this run, unless one ran.
+    fn ask(&mut self, person: Person) -> Option<u64> {
+        self.asked.insert(person).then(|| self.request())
     }
 
-    /// The request for a read of `person` that goes whatever stands: after
-    /// your own change.
-    fn request(&mut self, person: Person) -> u64 {
-        self.running.insert(person);
-        self.last_request += 1;
-        self.last_request
+    /// The next request.
+    fn request(&self) -> u64 {
+        next_request(&self.last_request)
     }
 
-    /// Read `request` of `person` landed at `now`: its pictures, or none when
-    /// the read failed (the next ask reads again). Returns whether what
-    /// shows changed; a read older than the shown one changes nothing.
-    fn landed(
-        &mut self,
-        person: Person,
-        request: u64,
-        pictures: Option<Pictures>,
-        now: Instant,
-    ) -> bool {
-        self.running.remove(&person);
+    /// Read `request` of `person` landed with `pictures`. Returns whether
+    /// what shows changed; a read older than the shown one changes nothing.
+    fn landed(&mut self, person: Person, request: u64, pictures: Pictures) -> bool {
         let newer = self
             .shown_from
             .get(&person)
             .is_none_or(|shown| request > *shown);
-        let Some(pictures) = pictures.filter(|_| newer) else {
+        if !newer {
             return false;
-        };
+        }
         self.shown_from.insert(person, request);
-        self.read.insert(person, Read { pictures, at: now });
+        self.read.insert(person, pictures);
         true
     }
+
+    /// The profile read of `person` failed: the next ask reads again.
+    fn failed(&mut self, person: Person) {
+        self.asked.remove(&person);
+    }
+
+    /// The people `account` has read pictures of.
+    fn read_by(&self, account: AccountId) -> Vec<Uuid> {
+        self.read
+            .keys()
+            .filter(|(by, _)| *by == account)
+            .map(|(_, user)| *user)
+            .collect()
+    }
+}
+
+/// The next request from `last`.
+fn next_request(last: &AtomicU64) -> u64 {
+    last.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// How a read gets the photo.
+#[derive(Clone, Copy)]
+enum Photo {
+    /// Only what the SDK holds: what shows at once.
+    Held,
+    /// What it holds, or downloaded when it holds none: after the profile
+    /// read, or a change that dropped the old photo.
+    Fetched,
 }
 
 /// A read of one person's pictures, ready to run off the UI thread.
 pub(super) struct PictureRead {
     person: Person,
     request: u64,
+    /// Where later reads of this one take their requests.
+    requests: Arc<AtomicU64>,
     updates: Updates<Shell>,
     images: Arc<ImageCache>,
     scale: f32,
 }
 
 impl PictureRead {
-    /// Reads the pictures and shows them.
+    /// Shows the pictures the SDK holds, then reads the profile (the SDK keeps
+    /// its answer) and shows them again.
     pub(super) async fn run(self, session: &Session) {
-        let PictureRead {
-            person,
-            request,
-            updates,
-            images,
-            scale,
-        } = self;
-        let pictures = read_pictures(session, person.1, &images, scale).await;
-        updates.send(move |shell| {
-            shell
-                .profile_pictures
-                .landed(person, request, pictures, Instant::now())
-        });
+        let held = self.held(session, Photo::Held).await;
+        let (person, request) = (self.person, self.request);
+        self.updates
+            .send(move |shell| shell.profile_pictures.landed(person, request, held));
+        let read = session.profiles(&[person.1]).await;
+        if let Err(error) = &read {
+            log::debug!("a profile was not read for its pictures: {error}");
+            self.updates.send(move |shell| {
+                shell.profile_pictures.failed(person);
+                false
+            });
+            return;
+        }
+        // Taken as this read starts: a change's read that starts after it
+        // outranks it, wherever either lands first.
+        let request = next_request(&self.requests);
+        let fresh = self.held(session, Photo::Fetched).await;
+        self.updates
+            .send(move |shell| shell.profile_pictures.landed(person, request, fresh));
+    }
+
+    /// Shows the pictures after a change to the account's pictures: the photo
+    /// downloaded when the change dropped the one held.
+    async fn run_changed(self, session: &Session) {
+        let held = self.held(session, Photo::Fetched).await;
+        let (person, request) = (self.person, self.request);
+        self.updates
+            .send(move |shell| shell.profile_pictures.landed(person, request, held));
+    }
+
+    /// The person's photo, got as `photo` says, and banner, decoded.
+    async fn held(&self, session: &Session, photo: Photo) -> Pictures {
+        let user = self.person.1;
+        let media = session.media();
+        let source = MediaSource::UserAvatar { user };
+        let read = match photo {
+            Photo::Held => media.cached(source).await,
+            Photo::Fetched => media.fetch(source).await,
+        };
+        let avatar = match read {
+            Ok(avatar) => Some(self.decode(avatar.value.bytes, AVATAR_DECODE_PT).await),
+            Err(_) => None,
+        };
+        let banner_media = session
+            .subscribe_resources()
+            .borrow()
+            .profiles
+            .get(user)
+            .and_then(|profile| profile.banner_media.clone())
+            .filter(|media| !media.is_empty());
+        let banner = match banner_media {
+            Some(banner) => match media.fetch(MediaSource::Blob(banner)).await {
+                Ok(banner) => Some(self.decode(banner.value.bytes, BANNER_DECODE_PT).await),
+                Err(error) => {
+                    log::debug!("a profile's banner was not fetched: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+        Pictures { avatar, banner }
+    }
+
+    async fn decode(&self, bytes: Arc<[u8]>, size_pt: f32) -> Image {
+        decoded(self.images.load_scaled(bytes, size_pt, self.scale)).await
     }
 }
 
 impl Shell {
-    /// `user`'s pictures are drawn from `account`: read unless a recent read
-    /// stands or one runs.
+    /// `user`'s pictures are drawn from `account`: what the SDK holds shows, and
+    /// the first ask this run reads the profile.
     pub(crate) fn want_pictures(&mut self, account: AccountId, user: Uuid) {
-        let Some(request) = self.profile_pictures.ask((account, user), Instant::now()) else {
+        self.watch_pictures(account);
+        let Some(request) = self.profile_pictures.ask((account, user)) else {
             return;
         };
         let (Some(sdk), Some(read)) = (
@@ -167,66 +231,69 @@ impl Shell {
     /// change of yours lands.
     pub(super) fn own_picture_read(&mut self, account: AccountId) -> Option<PictureRead> {
         let person = (account, account.user());
-        let request = self.profile_pictures.request(person);
+        self.profile_pictures.asked.insert(person);
+        let request = self.profile_pictures.request();
         self.picture_read(person, request)
+    }
+
+    /// Watches `account`'s picture changes, once: each re-reads the held
+    /// pictures of everyone read.
+    fn watch_pictures(&mut self, account: AccountId) {
+        if !self.profile_pictures.watched.insert(account) {
+            return;
+        }
+        let Some(sdk) = self.sdk.clone() else {
+            return;
+        };
+        let updates = sdk.updates();
+        sdk.run(move |client| async move {
+            let Ok(session) = client.session(account) else {
+                return;
+            };
+            let mut changes = session.media().changes();
+            changes.borrow_and_update();
+            while changes.changed().await.is_ok() {
+                updates.send(move |shell| {
+                    shell.pictures_changed(account);
+                    false
+                });
+            }
+        });
+    }
+
+    /// `account`'s pictures changed: the held ones of everyone read are read again.
+    fn pictures_changed(&mut self, account: AccountId) {
+        let Some(sdk) = self.sdk.clone() else {
+            return;
+        };
+        let reads: Vec<PictureRead> = self
+            .profile_pictures
+            .read_by(account)
+            .into_iter()
+            .filter_map(|user| {
+                let request = self.profile_pictures.request();
+                self.picture_read((account, user), request)
+            })
+            .collect();
+        sdk.run(move |client| async move {
+            if let Ok(session) = client.session(account) {
+                for read in reads {
+                    read.run_changed(&session).await;
+                }
+            }
+        });
     }
 
     fn picture_read(&self, person: Person, request: u64) -> Option<PictureRead> {
         Some(PictureRead {
             person,
             request,
+            requests: Arc::clone(&self.profile_pictures.last_request),
             updates: self.sdk.as_ref()?.updates(),
             images: Arc::clone(self.images.as_ref()?),
             scale: self.scale,
         })
     }
-}
-
-/// `user`'s photo and banner, read through the SDK: the photo inline in
-/// the profile, the banner from the media. None when the read failed; a
-/// picture the profile doesn't have is none inside.
-async fn read_pictures(
-    session: &Session,
-    user: Uuid,
-    images: &Arc<ImageCache>,
-    scale: f32,
-) -> Option<Pictures> {
-    let profiles = match session.profiles(&[user]).await {
-        Ok(profiles) => profiles.value,
-        Err(error) => {
-            log::debug!("a profile was not read for its pictures: {error}");
-            return None;
-        }
-    };
-    let profile = profiles.into_iter().find(|profile| {
-        profile
-            .id
-            .as_deref()
-            .and_then(|id| Uuid::parse_str(id).ok())
-            == Some(user)
-    })?;
-    let avatar = match inline_avatar(&profile) {
-        Ok(Some(bytes)) => Some(decoded(images.load_scaled(bytes, AVATAR_DECODE_PT, scale)).await),
-        Ok(None) => None,
-        Err(error) => {
-            log::debug!("a profile's photo was not usable: {error}");
-            None
-        }
-    };
-    let banner = match profile.banner_media.filter(|media| !media.is_empty()) {
-        Some(media) => match session.media().fetch(MediaSource::Blob(media)).await {
-            Ok(media) => {
-                let banner = images.load_scaled(media.value.bytes, BANNER_DECODE_PT, scale);
-                Some(decoded(banner).await)
-            }
-            Err(error) => {
-                log::debug!("a profile's banner was not fetched: {error}");
-                return None;
-            }
-        },
-        None => None,
-    };
-    Some(Pictures { avatar, banner })
 }
 
 #[cfg(test)]
@@ -246,32 +313,51 @@ mod tests {
     }
 
     #[test]
-    fn a_person_is_read_once_then_again_after_a_while() {
+    fn a_person_is_read_once_a_run() {
         let mut store = ProfilePictures::default();
-        let start = Instant::now();
-        let first = store.ask(person(), start).expect("a first read");
-        assert_eq!(store.ask(person(), start), None, "one at a time");
-        assert!(store.landed(person(), first, Some(Pictures::default()), start));
-        assert_eq!(store.ask(person(), start + Duration::from_secs(60)), None);
-        assert!(store.ask(person(), start + REFRESH_AFTER).is_some());
+        let first = store.ask(person()).expect("a first read");
+        assert_eq!(store.ask(person()), None, "once a run");
+        assert!(store.landed(person(), first, Pictures::default()));
+        assert_eq!(store.ask(person()), None);
     }
 
     #[test]
-    fn a_failed_read_is_tried_again_at_the_next_ask() {
+    fn a_failed_profile_read_is_tried_again_at_the_next_ask() {
         let mut store = ProfilePictures::default();
-        let start = Instant::now();
-        let first = store.ask(person(), start).expect("a first read");
-        assert!(!store.landed(person(), first, None, start));
-        assert!(store.ask(person(), start).is_some());
+        store.ask(person()).expect("a first read");
+        store.failed(person());
+        assert!(store.ask(person()).is_some());
     }
 
     #[test]
     fn a_read_landing_after_a_newer_one_is_dropped() {
         let mut store = ProfilePictures::default();
-        let start = Instant::now();
-        let old = store.ask(person(), start).expect("a first read");
-        let after_change = store.request(person());
-        assert!(store.landed(person(), after_change, Some(Pictures::default()), start));
-        assert!(!store.landed(person(), old, Some(Pictures::default()), start));
+        let old = store.ask(person()).expect("a first read");
+        let after_change = store.request();
+        assert!(store.landed(person(), after_change, Pictures::default()));
+        assert!(!store.landed(person(), old, Pictures::default()));
+    }
+
+    #[test]
+    fn a_change_read_started_after_the_profile_read_outranks_it_however_they_land() {
+        let mut store = ProfilePictures::default();
+        let first = store.ask(person()).expect("a first read");
+        store.landed(person(), first, Pictures::default());
+        // The read after the profile answer starts, then a change's read.
+        let after_profile = next_request(&store.last_request);
+        let after_change = store.request();
+        assert!(store.landed(person(), after_change, Pictures::default()));
+        assert!(
+            !store.landed(person(), after_profile, Pictures::default()),
+            "the older read lands last and is dropped"
+        );
+    }
+
+    #[test]
+    fn the_people_an_account_read_are_known() {
+        let mut store = ProfilePictures::default();
+        let request = store.ask(person()).expect("a first read");
+        store.landed(person(), request, Pictures::default());
+        assert_eq!(store.read_by(person().0), [person().1]);
     }
 }

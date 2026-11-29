@@ -265,44 +265,44 @@ fn a_server_takes_the_aggregate_of_the_account_its_rows_show() {
 }
 
 #[test]
-fn an_icon_fetch_without_an_answer_is_asked_again_only_after_a_change() {
+fn an_icon_is_read_again_only_when_the_accounts_pictures_change() {
     let account = AccountId::new(
         server("https://papo.example.invalid").address.id(),
         Uuid::nil(),
     );
     let mut icons = Icons::default();
-    icons.asked.insert(account);
-    icons.fetch_ended(IconFetch {
+    icons.read.insert(account);
+    icons.read_ended(IconRead {
         account,
-        bytes: None,
-        answered: false,
+        bytes: Some(Arc::from(&b"icon"[..])),
     });
-    // The fetch's own end wakes the watch; that is not a change, and asking
-    // again then is what spun.
+    // A read's own end wakes the watch; reading again then is what once spun.
     assert!(
-        icons.asked.contains(&account),
-        "not asked again on its own end"
+        icons.read.contains(&account),
+        "not read again on its own end"
     );
-    icons.ask_unanswered_again();
-    assert!(
-        !icons.asked.contains(&account),
-        "asked again after a change"
+    assert_eq!(
+        icons.held.get(&account).map(|bytes| &bytes[..]),
+        Some(&b"icon"[..])
     );
+    icons.changed(account);
+    assert!(!icons.read.contains(&account), "read again after a change");
 }
 
 #[test]
-fn an_answered_fetch_without_an_icon_is_not_asked_again() {
+fn a_read_finding_no_icon_lets_the_held_one_go() {
     let account = AccountId::new(
         server("https://papo.example.invalid").address.id(),
         Uuid::nil(),
     );
     let mut icons = Icons::default();
-    icons.asked.insert(account);
-    icons.fetch_ended(IconFetch {
+    icons.held.insert(account, Arc::from(&b"icon"[..]));
+    icons.read_ended(IconRead {
         account,
         bytes: None,
-        answered: true,
     });
-    icons.ask_unanswered_again();
-    assert!(icons.asked.contains(&account));
+    assert!(
+        !icons.held.contains_key(&account),
+        "the server removed its icon"
+    );
 }

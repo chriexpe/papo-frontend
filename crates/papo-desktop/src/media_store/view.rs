@@ -116,11 +116,18 @@ pub(crate) fn attachment_id(attachment: &papo_sdk::Attachment) -> Option<Uuid> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Want {
     pub(crate) key: MediaKey,
-    /// The server's thumbnail's size in pixels, when it has one.
-    pub(crate) thumbnail_px: Option<(u32, u32)>,
-    /// The box's longer side in points: pictures are decoded to fit it.
+    /// The server has a thumbnail of it: that comes first, and the original only when the
+    /// thumbnail is not sharp in `drawn`.
+    pub(crate) thumbnail: bool,
+    /// The box it draws in, in points, and how it sits there.
+    pub(crate) drawn: papo_sdk_ui::MediaBox,
+    /// Device pixels per point where it draws.
+    pub(crate) scale: f32,
+    /// It draws blurred until revealed: its thumbnail is enough.
+    pub(crate) hidden: bool,
+    /// The long side it is decoded to, in points: what `drawn` needs at its shape.
     pub(crate) box_pt: f32,
-    /// The box's longer side in device pixels: a thumbnail at least this long is enough.
+    /// The same in device pixels.
     pub(crate) box_px: f32,
     /// A GIF: it animates from its original.
     pub(crate) gif: bool,
@@ -137,11 +144,21 @@ pub(crate) enum Fetch {
     Animation,
 }
 
+/// Where a job is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// It holds a decode slot: it reads the SDK's held copy and decodes it.
+    Read,
+    /// The SDK held no copy: it downloads one, holding no slot and no bytes, then reads again.
+    Download,
+}
+
 /// A fetch to start.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Job {
     pub(crate) key: MediaKey,
     pub(crate) fetch: Fetch,
+    pub(crate) phase: Phase,
     /// The box's longer side in points for scaled still and animation decodes.
     pub(crate) box_pt: f32,
     /// The box's longer side in device pixels at dispatch time, recorded when the job lands.

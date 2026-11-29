@@ -16,7 +16,9 @@ use papo_sdk::Attachment;
 use crate::attachment_kind::AttachmentKind;
 
 mod album;
+mod sharpness;
 pub use album::{ALBUM_CELLS, ALBUM_GAP_PT, AlbumCell, AlbumLayout};
+pub use sharpness::{aspect_of, needed_long_px, sharp_enough};
 
 /// The long edge, in pixels, under which the server never shrinks a picture for its thumbnail:
 /// it rounds a thumbnail's long edge down to a multiple of this, and leaves a smaller picture
