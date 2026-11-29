@@ -11,7 +11,7 @@ use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Mutex, broadcast, mpsc, oneshot},
+    sync::{Mutex, broadcast, mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
 
@@ -65,6 +65,8 @@ pub struct TestServer {
     disconnects: broadcast::Sender<()>,
     /// Closes REST connections still open (not upgraded gateway sockets).
     rest_closes: broadcast::Sender<()>,
+    /// REST connections serving now: one closed by `rest_closes` counts until its client hung up.
+    rest_open: watch::Sender<usize>,
     stop_accept: Mutex<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<(), Error>>>,
@@ -123,6 +125,7 @@ impl TestServer {
         let (stop_accept, accept_stopped) = oneshot::channel();
         let (disconnects, _) = broadcast::channel(1);
         let (rest_closes, _) = broadcast::channel(1);
+        let rest_open = watch::Sender::new(0);
         let task = tokio::spawn(serve(
             listener,
             Arc::new(config),
@@ -131,11 +134,13 @@ impl TestServer {
             accept_stopped,
             disconnects.clone(),
             rest_closes.clone(),
+            rest_open.clone(),
         ));
         Ok(Self {
             address,
             disconnects,
             rest_closes,
+            rest_open,
             stop_accept: Mutex::new(Some(stop_accept)),
             stop: Some(stop),
             task: Some(task),
@@ -178,8 +183,8 @@ impl TestServer {
 
     /// Stops accepting new TCP connections while keeping existing gateway sockets open, so new
     /// REST dials fail with OS connection refusal (`NotDispatched`) without advancing session epoch.
-    /// Kept-alive REST connections close too: a client reusing its pool dials again, and is
-    /// refused.
+    /// Kept-alive REST connections close too, and this returns once each one's client hung up:
+    /// the client's pool no longer holds them, so its next request dials again, and is refused.
     pub async fn stop_accepting(&self) {
         let sender = self.stop_accept.lock().await.take();
         if let Some(sender) = sender {
@@ -189,6 +194,7 @@ impl TestServer {
             }
         }
         let _ = self.rest_closes.send(());
+        let _ = self.rest_open.subscribe().wait_for(|open| *open == 0).await;
     }
 
     /// Issues a one-use reset capability for a registered fixture user; never logs the token.
@@ -274,6 +280,7 @@ async fn serve(
     mut stop_accept: oneshot::Receiver<oneshot::Sender<()>>,
     disconnects: broadcast::Sender<()>,
     rest_closes: broadcast::Sender<()>,
+    rest_open: watch::Sender<usize>,
 ) -> Result<(), Error> {
     let mut listener = Some(listener);
     let mut connections = JoinSet::new();
@@ -297,7 +304,8 @@ async fn serve(
                     let mut counted = state.lock().await;
                     counted.accepted_connections = counted.accepted_connections.saturating_add(1);
                 }
-                connections.spawn(connection(stream, Arc::clone(&config), Arc::clone(&state), disconnects.subscribe(), rest_closes.subscribe()));
+                let open = RestOpen::enter(&rest_open);
+                connections.spawn(connection(stream, Arc::clone(&config), Arc::clone(&state), disconnects.subscribe(), rest_closes.subscribe(), open));
             }
             result = connections.join_next(), if !connections.is_empty() => {
                 if result.is_some_and(|result| result.is_err()) { return Err(Error::Task); }
@@ -319,7 +327,13 @@ async fn connection(
     state: Arc<Mutex<State>>,
     disconnects: broadcast::Receiver<()>,
     mut rest_closes: broadcast::Receiver<()>,
+    open: RestOpen,
 ) {
+    // A second handle on the socket keeps it open once hyper's is dropped, for a close that
+    // waits on the client.
+    let Ok((stream, held)) = with_second_handle(stream) else {
+        return;
+    };
     let (upgrades, mut upgrade) = mpsc::channel(1);
     let service_config = Arc::clone(&config);
     let gateway_state = Arc::clone(&state);
@@ -338,8 +352,13 @@ async fn connection(
     // connection closes when `stop_accepting` asks (a gateway socket has upgraded by then).
     let served = tokio::select! {
         served = serving => served,
-        _ = rest_closes.recv() => return,
+        _ = rest_closes.recv() => {
+            close_after_client(held).await;
+            return;
+        }
     };
+    drop(held);
+    drop(open);
     if served.is_err() {
         return;
     }
@@ -391,3 +410,35 @@ pub(crate) fn take_step(state: &mut State, method: &str, path: &str) -> Option<R
 
 #[cfg(test)]
 mod tests;
+
+/// One REST connection counted as serving until dropped.
+struct RestOpen(watch::Sender<usize>);
+
+impl RestOpen {
+    fn enter(open: &watch::Sender<usize>) -> Self {
+        open.send_modify(|count| *count += 1);
+        Self(open.clone())
+    }
+}
+
+impl Drop for RestOpen {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count = count.saturating_sub(1));
+    }
+}
+
+/// `stream`, and a second handle on its socket.
+fn with_second_handle(stream: TcpStream) -> std::io::Result<(TcpStream, TcpStream)> {
+    let stream = stream.into_std()?;
+    let second = stream.try_clone()?;
+    Ok((TcpStream::from_std(stream)?, TcpStream::from_std(second)?))
+}
+
+/// Ends a connection hyper no longer serves: no more bytes to the client, then waits for the
+/// client to hang up its end (its pool has then let the connection go).
+async fn close_after_client(mut held: TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let _ = held.shutdown().await;
+    let mut sink = [0_u8; 1024];
+    while matches!(held.read(&mut sink).await, Ok(read) if read > 0) {}
+}
