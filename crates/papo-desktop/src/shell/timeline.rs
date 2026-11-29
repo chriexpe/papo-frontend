@@ -347,7 +347,7 @@ impl Shell {
             self.search_now();
         }
         let flash_ended = self.poll_flash(clock_s);
-        let description_ended = self.poll_description(clock_s);
+        let description_ended = self.poll_description(clock_s, tx);
         let notice_ended = self.poll_notice(clock_s);
         let pill_ended = self.poll_saved_pill(clock_s);
         let ring_shown = self.poll_viewer_ring(clock_s);

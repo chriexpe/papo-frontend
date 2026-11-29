@@ -82,15 +82,21 @@ impl Shell {
     }
 
     /// The window's poll: the strip's six seconds ending. True when it
-    /// went.
-    pub(super) fn poll_description(&mut self, clock_s: f64) -> bool {
+    /// went. It shrinks back as it grew: a commit no input caused lands at
+    /// once in Rune, so the strip's going asks for its motion (Reduce
+    /// motion still holds it to Rune's crossfade).
+    pub(super) fn poll_description(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
         if self
             .description
             .until_s
             .is_some_and(|until_s| until_s <= clock_s)
         {
             self.description.until_s = None;
-            return !self.description.hovered;
+            let went = !self.description.hovered;
+            if went {
+                tx.animated();
+            }
+            return went;
         }
         false
     }
