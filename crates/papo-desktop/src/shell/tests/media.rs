@@ -234,7 +234,14 @@ fn with_album_pictures() -> Runtime<Shell> {
             );
             let want = crate::media_store::Want {
                 key,
-                thumbnail_px: Some((1024, 768)),
+                thumbnail: true,
+                drawn: papo_sdk_ui::MediaBox {
+                    width_pt: 32.0,
+                    height_pt: 24.0,
+                    fit: papo_sdk_ui::MediaFit::Fill,
+                },
+                scale: 1.0,
+                hidden: false,
                 box_pt: 448.0,
                 box_px: 448.0,
                 gif: false,

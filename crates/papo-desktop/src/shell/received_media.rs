@@ -1,23 +1,23 @@
 //! The shell's side of received media (`docs/design.md` §14.4, `docs/papo-desktop.md` §5):
 //! which attachments the shown timeline draws (its visible rows and a few beside them), their
 //! fetches through the SDK's cache and their decodes off the UI thread, which GIFs show enough
-//! to animate, and the sizes of attachments this device sent. What is kept is `media_store`'s;
-//! presses are `media_presses`'.
+//! to animate, and the sizes of attachments this device sent. Running the reads and downloads
+//! is `media_jobs`'; what is kept is `media_store`'s; presses are `media_presses`'.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use papo_sdk::{AccountId, Attachment, MediaSource, OperationKind, OutgoingSnapshot, Uuid};
+use papo_sdk::{AccountId, Attachment, OperationKind, OutgoingSnapshot, Uuid};
 use papo_sdk_ui::{
     AttachmentKind, HOST_HEIGHT_SHARE, MediaBounds, MediaSize, TimelineItem, media_box,
 };
 use rune::Tx;
+use tokio::sync::watch;
 
 use super::Shell;
 use crate::design::{Lead, Look, MESSAGE_ROW_INSET, TIMELINE_INSET};
-use crate::media_store::{Fetch, Job, MediaKey, MediaOf, Want};
+use crate::media_store::{Fetch, MediaKey, Want};
 use crate::message_media::received::{MediaAt, MediaStyle, attachment_id, is_hidden, split};
 
 /// Rows beyond the visible ones, on each side, whose media load ahead of being seen.
@@ -35,8 +35,9 @@ pub(crate) struct GifPlaces {
     hovered: Option<MediaKey>,
     /// The system's reduced motion, as the view last saw it.
     reduced_motion: bool,
-    /// Cooperative cancellation flags for currently running received-media jobs.
-    cancels: HashMap<(MediaKey, Fetch), Arc<AtomicBool>>,
+    /// Cancels each running received-media read or download: a read stops decoding, a download
+    /// drops its SDK request (the SDK stops downloading once no request waits on it).
+    pub(super) cancels: HashMap<(MediaKey, Fetch), watch::Sender<bool>>,
     /// Next window-clock wake scheduled for warm cache expiry.
     next_warm_expiry_s: Option<f64>,
     /// Set when media visibility or landed items change so `poll_media` re-scans once.
@@ -230,7 +231,7 @@ impl Shell {
     }
 
     /// Marks the warm received-media expiry schedule dirty so `poll_media` re-scans once.
-    fn mark_warm_dirty(&mut self) {
+    pub(super) fn mark_warm_dirty(&mut self) {
         self.gif_places.next_warm_expiry_s = None;
         self.gif_places.warm_dirty = true;
     }
@@ -240,8 +241,8 @@ impl Shell {
     fn cancel_obsolete_media_jobs(&mut self) {
         let obsolete = self.media.obsolete_in_flight();
         for key in obsolete {
-            if let Some(flag) = self.gif_places.cancels.remove(&key) {
-                flag.store(true, Ordering::Release);
+            if let Some(cancel) = self.gif_places.cancels.remove(&key) {
+                cancel.send_replace(true);
             }
         }
     }
@@ -275,108 +276,6 @@ impl Shell {
         for (want, source) in self.gif_tiles_wanted() {
             self.relayed.insert(want.key, source);
             wants.push(want);
-        }
-    }
-
-    /// Starts `jobs`: each fetches through the SDK's cache and decodes off the UI thread, then
-    /// lands in the store, which may ask for more.
-    pub(super) fn run_media_jobs(&mut self, jobs: Vec<Job>) {
-        let (Some(sdk), Some(images)) = (self.sdk.clone(), self.images.clone()) else {
-            self.media.dropped(&jobs);
-            return;
-        };
-        for job in jobs {
-            let images = Arc::clone(&images);
-            let scale = self.scale;
-            let updates = sdk.updates();
-            // An embed's picture is fetched from the exact source its preview names, a GIPHY
-            // tile's from its address.
-            let source = match (job.key.of, job.fetch) {
-                (MediaOf::Attachment, Fetch::Thumbnail) => MediaSource::Thumbnail(job.key.id),
-                (MediaOf::Attachment, Fetch::Original | Fetch::Animation) => {
-                    MediaSource::Attachment(job.key.id)
-                }
-                (MediaOf::EmbedPicture { .. } | MediaOf::External { .. }, _) => {
-                    let Some(source) = self.relayed.get(&job.key) else {
-                        self.media.dropped(&[job]);
-                        continue;
-                    };
-                    source.clone()
-                }
-                // A clip's frames are the video store's.
-                (MediaOf::EmbedClip, _) => {
-                    self.media.dropped(&[job]);
-                    continue;
-                }
-            };
-            let cancel = Arc::new(AtomicBool::new(false));
-            self.gif_places
-                .cancels
-                .insert((job.key, job.fetch), Arc::clone(&cancel));
-            sdk.run(move |client| async move {
-                if cancel.load(Ordering::Acquire) {
-                    updates.send(move |shell| {
-                        let jobs = shell.media.cancelled(job);
-                        shell.run_media_jobs(jobs);
-                        false
-                    });
-                    return;
-                }
-                let fetched = match client.session(job.key.account) {
-                    Ok(session) => session.media().fetch(source).await.ok(),
-                    Err(_) => None,
-                };
-                if cancel.load(Ordering::Acquire) {
-                    updates.send(move |shell| {
-                        let jobs = shell.media.cancelled(job);
-                        shell.run_media_jobs(jobs);
-                        false
-                    });
-                    return;
-                }
-                let outcome = match fetched {
-                    None => Some((None, 0)),
-                    Some(data) => {
-                        let bytes = data.value.bytes;
-                        let image = match job.fetch {
-                            Fetch::Animation => {
-                                images.load_scaled_animated(bytes, job.box_pt, scale)
-                            }
-                            Fetch::Thumbnail | Fetch::Original => {
-                                images.load_scaled(bytes, job.box_pt, scale)
-                            }
-                        };
-                        decoded_cancellable(image, &cancel).await.map(|image| {
-                            match job.fetch {
-                                Fetch::Animation if image.is_animated() => {
-                                    let animated = crate::media_store::decoded_bytes(&image);
-                                    (Some(image), animated)
-                                }
-                                // Rune fell back to a single still frame (or failed): keep the
-                                // still rather than retaining a duplicate still as `animated`.
-                                Fetch::Animation => (None, 0),
-                                Fetch::Thumbnail | Fetch::Original => (Some(image), 0),
-                            }
-                        })
-                    }
-                };
-                updates.send(move |shell| {
-                    shell.gif_places.cancels.remove(&(job.key, job.fetch));
-                    shell.mark_warm_dirty();
-                    match outcome {
-                        None => {
-                            let jobs = shell.media.cancelled(job);
-                            shell.run_media_jobs(jobs);
-                            false
-                        }
-                        Some((image, animated_bytes)) => {
-                            let jobs = shell.media.landed(job, image, animated_bytes);
-                            shell.run_media_jobs(jobs);
-                            true
-                        }
-                    }
-                });
-            });
         }
     }
 
@@ -478,21 +377,6 @@ impl Shell {
     }
 }
 
-/// Waits for `image` to finish decoding unless `cancel` is signalled first, dropping the handle
-/// immediately on cancellation so Rune's decoder workers abort obsolete work cooperatively.
-async fn decoded_cancellable(image: rune::Image, cancel: &AtomicBool) -> Option<rune::Image> {
-    if cancel.load(Ordering::Acquire) {
-        return None;
-    }
-    while !image.is_ready() {
-        if cancel.load(Ordering::Acquire) {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(8)).await;
-    }
-    (!cancel.load(Ordering::Acquire)).then_some(image)
-}
-
 /// Where `open`'s visible rows are in its items now: around the rows visible at the last
 /// report, found by ID, since a page arriving above moves every index without a new report;
 /// the reported range before any row is known.
@@ -546,8 +430,9 @@ pub(super) fn shown_share(rect: [f32; 4], top_pt: f32, bottom_pt: f32) -> f32 {
     (shown / height).clamp(0.0, 1.0)
 }
 
-/// What a message's pictures want: each one's thumbnail, box and kind. Only the cells an album
-/// draws are wanted.
+/// What a message's pictures want: whether each has a thumbnail, the box it draws in (its album
+/// cell, cropped to fill, or its own box) and its kind. Only the cells an album draws are
+/// wanted, each decoded at the long side its box needs at its shape.
 fn pictures_wanted(
     account: AccountId,
     attachments: &[Attachment],
@@ -559,41 +444,41 @@ fn pictures_wanted(
     let (pictures, _) = split(attachments);
     let album = papo_sdk_ui::AlbumLayout::for_count(pictures.len());
     let shown = album.map_or(pictures.len(), papo_sdk_ui::AlbumLayout::shown);
-    // Every cell is decoded for the album's box: cells are cropped from it.
-    let album_box = album.map(|layout| layout.album_box(bounds));
+    let cells = album.map(|layout| layout.cells(layout.album_box(bounds)));
     pictures
         .iter()
         .take(shown)
-        .filter_map(|index| {
+        .enumerate()
+        .filter_map(|(place, index)| {
             let attachment = &attachments[*index];
             let id = attachment_id(attachment)?;
             let size = own_sizes
                 .get(&id)
                 .copied()
                 .unwrap_or_else(|| MediaSize::of(attachment));
-            let boxed = album_box.unwrap_or_else(|| media_box(size, bounds));
-            let box_pt = boxed.width_pt.max(boxed.height_pt);
-            let thumbnail_px = attachment
-                .thumbnail_id
-                .as_ref()
-                .and_then(|_| {
-                    let pixels = |value: Option<i64>| value.and_then(|v| u32::try_from(v).ok());
-                    pixels(attachment.thumbnail_width).zip(pixels(attachment.thumbnail_height))
-                })
-                .filter(|(width, height)| *width > 0 && *height > 0);
-            // A hidden picture draws blurred: its thumbnail is enough until it is revealed.
-            let hidden = is_hidden(account, attachment, revealed);
-            let thumbnail_long_px = thumbnail_px.map(|(width, height)| width.max(height));
-            #[expect(clippy::cast_precision_loss, reason = "a thumbnail's side, up to 1024")]
-            let wanted_px = match thumbnail_long_px {
-                Some(long_px) if hidden => (box_pt * scale).min(long_px as f32),
-                _ => box_pt * scale,
+            let drawn = match cells.as_ref().and_then(|cells| cells.get(place)) {
+                Some(cell) => papo_sdk_ui::MediaBox {
+                    width_pt: cell.width_pt,
+                    height_pt: cell.height_pt,
+                    fit: papo_sdk_ui::MediaFit::Fill,
+                },
+                None => media_box(size, bounds),
             };
+            let box_px = papo_sdk_ui::needed_long_px(
+                drawn.width_pt,
+                drawn.height_pt,
+                drawn.fit,
+                papo_sdk_ui::aspect_of(size),
+                scale,
+            );
             Some(Want {
                 key: MediaKey::attachment(account, id),
-                thumbnail_px,
-                box_pt,
-                box_px: wanted_px,
+                thumbnail: attachment.thumbnail_id.is_some(),
+                drawn,
+                scale,
+                hidden: is_hidden(account, attachment, revealed),
+                box_pt: box_px / scale,
+                box_px,
                 gif: AttachmentKind::of(attachment) == AttachmentKind::Gif,
             })
         })

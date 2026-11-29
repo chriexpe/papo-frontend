@@ -1,12 +1,13 @@
 //! Received media as it loads (`docs/design.md` §14.4, `docs/papo-desktop.md` §5): for each
 //! attachment a view draws, its still picture (the server's thumbnail, then the original when
-//! the thumbnail is smaller than the drawn size), a GIF's animation while it shows, and what is
-//! kept warm once it no longer shows, bounded in decoded bytes.
+//! the decoded thumbnail is not sharp in the box it draws in), a GIF's animation while it shows,
+//! and what is kept warm once it no longer shows, bounded in decoded bytes.
 //!
-//! Pure: it decides which fetches to start and keeps what landed. The bytes are the SDK's cache
-//! (`MediaService::fetch`), the fetching and decoding run off the UI thread in
-//! `shell::received_media`, and the drawing is `message_media`'s. Views read [`MediaView`], a
-//! cheap snapshot. The budgets and what stays warm are `budgets`'.
+//! Pure: it decides which reads and downloads to start and keeps what landed. Reading the SDK's
+//! held copy and decoding it take one of [`DECODE_SLOTS`]; a download takes none (the SDK admits
+//! downloads), and its picture is read again once the SDK holds it. The work runs off the UI
+//! thread in `shell::received_media`, and the drawing is `message_media`'s. Views read
+//! [`MediaView`], a cheap snapshot. The budgets and what stays warm are `budgets`'.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -17,22 +18,21 @@ mod budgets;
 mod view;
 pub(crate) use budgets::Budgets;
 pub(crate) use view::{
-    Fetch, Job, MediaKey, MediaOf, MediaView, Want, attachment_id, decoded_bytes,
+    Fetch, Job, MediaKey, MediaOf, MediaView, Phase, Want, attachment_id, decoded_bytes,
 };
 
-/// Fetches running at once. The SDK admits two media fetches per profile; more would only
-/// queue there, where a fetch for a row already scrolled away can't be dropped.
-const MAX_IN_FLIGHT: usize = 2;
+/// Pictures read and decoding at once: the encoded bytes held between the SDK's read and
+/// Rune's decoders, which run at most four at a time, so more would only wait there holding
+/// their bytes. Downloads are the SDK's to admit and hold no slot.
+const DECODE_SLOTS: usize = 4;
 
 /// How far an attachment's still has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Still {
     /// Nothing asked yet.
     Unasked,
-    /// The thumbnail is coming and the original will follow.
-    ThumbnailThenOriginal,
-    /// The thumbnail is coming and is enough.
-    ThumbnailOnly,
+    /// The thumbnail is coming; once decoded it says whether the original follows.
+    Thumbnail,
     /// The original is coming (after a thumbnail, or without one).
     Original,
     /// Done, or failed.
@@ -79,8 +79,12 @@ pub(crate) struct MediaStore {
     wanted: HashSet<MediaKey>,
     /// GIFs the views would animate now (at least half visible, or hovered with the setting off).
     showing: Vec<MediaKey>,
+    /// Reads waiting for a decode slot.
     queue: VecDeque<Job>,
+    /// Reads holding a decode slot.
     in_flight: HashSet<(MediaKey, Fetch)>,
+    /// Downloads the SDK is making, holding no slot; their pictures are read once they land.
+    downloading: HashSet<(MediaKey, Fetch)>,
     /// Estimated bytes reserved for in-flight animation decodes, reconciled on `landed`/`dropped`.
     in_flight_anim_bytes: HashMap<MediaKey, u64>,
     tick: u64,
@@ -133,16 +137,8 @@ impl MediaStore {
             if progress.still == Still::Unasked {
                 progress.asked_px = want.box_px;
                 progress.still = first_step(&want);
-                let fetch = match progress.still {
-                    Still::Original => Fetch::Original,
-                    _ => Fetch::Thumbnail,
-                };
-                self.queue.push_back(Job {
-                    key: want.key,
-                    fetch,
-                    box_pt: want.box_pt,
-                    box_px: want.box_px,
-                });
+                self.queue
+                    .push_back(read(&want, first_fetch(progress.still)));
             }
         }
         self.queue_animations();
@@ -183,18 +179,13 @@ impl MediaStore {
             let grew = has_animation
                 && progress.asked_anim_px > 0.0
                 && progress.want.box_px > progress.asked_anim_px * REDECODE_GROWTH;
-            let asked = self.in_flight.contains(&(key, Fetch::Animation))
+            let asked = self.running(key, Fetch::Animation)
                 || self
                     .queue
                     .iter()
                     .any(|job| job.key == key && job.fetch == Fetch::Animation);
             if (!has_animation || grew) && !asked && !progress.animation_failed {
-                self.queue.push_back(Job {
-                    key,
-                    fetch: Fetch::Animation,
-                    box_pt: progress.want.box_pt,
-                    box_px: progress.want.box_px,
-                });
+                self.queue.push_back(read(&progress.want, Fetch::Animation));
             }
         }
     }
@@ -204,6 +195,7 @@ impl MediaStore {
     pub(crate) fn dropped(&mut self, jobs: &[Job]) {
         for job in jobs {
             self.in_flight.remove(&(job.key, job.fetch));
+            self.downloading.remove(&(job.key, job.fetch));
             if job.fetch == Fetch::Animation {
                 self.in_flight_anim_bytes.remove(&job.key);
             }
@@ -220,6 +212,7 @@ impl MediaStore {
     pub(crate) fn obsolete_in_flight(&self) -> Vec<(MediaKey, Fetch)> {
         self.in_flight
             .iter()
+            .chain(&self.downloading)
             .copied()
             .filter(|(key, fetch)| match fetch {
                 Fetch::Animation => !self.showing.contains(key),
@@ -233,6 +226,7 @@ impl MediaStore {
     /// re-enqueued immediately so it never gets stuck unloaded.
     pub(crate) fn cancelled(&mut self, job: Job) -> Vec<Job> {
         self.in_flight.remove(&(job.key, job.fetch));
+        self.downloading.remove(&(job.key, job.fetch));
         if job.fetch == Fetch::Animation {
             self.in_flight_anim_bytes.remove(&job.key);
             if self.showing.contains(&job.key) {
@@ -245,16 +239,8 @@ impl MediaStore {
             if self.wanted.contains(&job.key) {
                 progress.asked_px = progress.want.box_px;
                 progress.still = first_step(&progress.want);
-                let fetch = match progress.still {
-                    Still::Original => Fetch::Original,
-                    _ => Fetch::Thumbnail,
-                };
-                self.queue.push_back(Job {
-                    key: job.key,
-                    fetch,
-                    box_pt: progress.want.box_pt,
-                    box_px: progress.want.box_px,
-                });
+                self.queue
+                    .push_back(read(&progress.want, first_fetch(progress.still)));
             }
         }
         self.next_jobs()
@@ -269,6 +255,7 @@ impl MediaStore {
         animated_bytes: u64,
     ) -> Vec<Job> {
         self.in_flight.remove(&(job.key, job.fetch));
+        self.downloading.remove(&(job.key, job.fetch));
         if job.fetch == Fetch::Animation {
             self.in_flight_anim_bytes.remove(&job.key);
         }
@@ -280,15 +267,15 @@ impl MediaStore {
         let mut follow = None;
         match job.fetch {
             Fetch::Thumbnail => {
-                if failed || progress.still == Still::ThumbnailThenOriginal {
-                    // A failed thumbnail falls back on the original.
+                // A failed thumbnail falls back on the original; one that is not sharp where it
+                // draws is followed by it, unless the picture is hidden (it draws blurred).
+                let sharp = image
+                    .as_ref()
+                    .and_then(Image::size)
+                    .is_some_and(|[width, height]| sharp_in(&progress.want, width, height));
+                if failed || !(sharp || progress.want.hidden) {
                     progress.still = Still::Original;
-                    follow = Some(Job {
-                        key: job.key,
-                        fetch: Fetch::Original,
-                        box_pt: progress.want.box_pt,
-                        box_px: progress.want.box_px,
-                    });
+                    follow = Some(read(&progress.want, Fetch::Original));
                 } else {
                     progress.still = Still::Settled;
                 }
@@ -322,6 +309,34 @@ impl MediaStore {
         self.next_jobs()
     }
 
+    /// Read `job` found no copy held by the SDK: its slot is free, and it downloads instead.
+    /// Returns the download, then the reads that take its slot.
+    pub(crate) fn missed(&mut self, mut job: Job) -> Vec<Job> {
+        self.in_flight.remove(&(job.key, job.fetch));
+        if job.fetch == Fetch::Animation {
+            self.in_flight_anim_bytes.remove(&job.key);
+        }
+        job.phase = Phase::Download;
+        self.downloading.insert((job.key, job.fetch));
+        let mut jobs = vec![job];
+        jobs.extend(self.next_jobs());
+        jobs
+    }
+
+    /// Download `job` landed in the SDK: its picture is read next, ahead of the reads queued
+    /// since, when it is still wanted. Returns the reads to start.
+    pub(crate) fn downloaded(&mut self, mut job: Job) -> Vec<Job> {
+        self.downloading.remove(&(job.key, job.fetch));
+        job.phase = Phase::Read;
+        self.queue.push_front(job);
+        self.next_jobs()
+    }
+
+    /// Whether `fetch` of `key` reads or downloads now.
+    fn running(&self, key: MediaKey, fetch: Fetch) -> bool {
+        self.in_flight.contains(&(key, fetch)) || self.downloading.contains(&(key, fetch))
+    }
+
     /// Retry on a picture that failed: it is asked for again.
     pub(crate) fn retry(&mut self, key: MediaKey) -> Vec<Job> {
         let Some(progress) = self.progress.get_mut(&key) else {
@@ -343,7 +358,7 @@ impl MediaStore {
         self.want(wants)
     }
 
-    /// The fetches to start now: queued ones still wanted, up to [`MAX_IN_FLIGHT`], admitting
+    /// The reads to start now: queued ones still wanted, up to [`DECODE_SLOTS`], admitting
     /// animations only while estimated active + in-flight bytes fit within the animating budget.
     fn next_jobs(&mut self) -> Vec<Job> {
         let mut jobs = Vec::new();
@@ -365,14 +380,14 @@ impl MediaStore {
                 continue;
             }
             // The same fetch already runs (it was asked again after being let go): it lands.
-            if self.in_flight.contains(&(job.key, job.fetch))
+            if self.running(job.key, job.fetch)
                 || jobs
                     .iter()
                     .any(|other: &Job| other.key == job.key && other.fetch == job.fetch)
             {
                 continue;
             }
-            if self.in_flight.len() + jobs.len() >= MAX_IN_FLIGHT {
+            if self.in_flight.len() + jobs.len() >= DECODE_SLOTS {
                 kept.push_back(job);
                 continue;
             }
@@ -490,21 +505,43 @@ impl MediaStore {
     }
 }
 
-/// The first fetch for `want`: its thumbnail when it has one (then the original when the
-/// thumbnail is smaller than the drawn size), else the original.
+/// The first fetch for `want`: its thumbnail when it has one, else the original.
 fn first_step(want: &Want) -> Still {
-    match want.thumbnail_px {
-        None => Still::Original,
-        Some((width, height)) => {
-            #[expect(clippy::cast_precision_loss, reason = "thumbnail sides are small")]
-            let thumbnail_px = width.max(height) as f32;
-            if thumbnail_px >= want.box_px {
-                Still::ThumbnailOnly
-            } else {
-                Still::ThumbnailThenOriginal
-            }
-        }
+    if want.thumbnail {
+        Still::Thumbnail
+    } else {
+        Still::Original
     }
+}
+
+/// The fetch a still at `still` asks for.
+fn first_fetch(still: Still) -> Fetch {
+    match still {
+        Still::Original => Fetch::Original,
+        _ => Fetch::Thumbnail,
+    }
+}
+
+/// A read of `fetch` for `want`, at its decode size.
+fn read(want: &Want, fetch: Fetch) -> Job {
+    Job {
+        key: want.key,
+        fetch,
+        phase: Phase::Read,
+        box_pt: want.box_pt,
+        box_px: want.box_px,
+    }
+}
+
+/// Whether a picture decoded to `width` × `height` pixels is sharp where `want` draws it.
+fn sharp_in(want: &Want, width: u32, height: u32) -> bool {
+    papo_sdk_ui::sharp_enough(
+        (width, height),
+        want.drawn.width_pt,
+        want.drawn.height_pt,
+        want.drawn.fit,
+        want.scale,
+    )
 }
 
 #[cfg(test)]
