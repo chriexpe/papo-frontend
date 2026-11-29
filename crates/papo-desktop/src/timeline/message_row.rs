@@ -40,7 +40,7 @@ use super::row_media::{
     Body, ReceivedSignature, glides, media_of, previews_grow, previews_of, received_of, signature,
     unsent_of,
 };
-use super::row_parts::{Highlight, Origin, Parts, RowMessage, parts};
+use super::row_parts::{AuthorKind, Highlight, Origin, Parts, RowMessage, parts};
 use super::rows::{author_key, avatar_key, echo_key, message_key, message_part_key};
 use super::send_mark::send_mark;
 use super::view::{Style, TimelineHost};
@@ -280,7 +280,13 @@ fn build(
     } else {
         spacing.between_groups_pt
     };
-    let name = || name_press(name_text(&parts.name, &look), author_key(id));
+    let name = || {
+        with_badge(
+            name_press(name_text(&parts.name, &look), author_key(id)),
+            parts.author,
+            &look,
+        )
+    };
     // The mark, when there is one, stands where the time would; with Show
     // times off there is only the mark.
     let time = |mark: Option<El>| {
@@ -400,6 +406,18 @@ pub(super) fn name_text(name: &str, look: &Look) -> El {
         .key("name")
         .font(look.font(TYPE_BODY_STRONG))
         .color(look.palette.text_primary)
+}
+
+/// `name`, followed by the APP badge when its author is an app or bridged.
+pub(super) fn with_badge(name: El, author: AuthorKind, look: &Look) -> El {
+    if author == AuthorKind::Person {
+        return name;
+    }
+    row()
+        .gap(look.space(MESSAGE_HEADER_GAP))
+        .items_center()
+        .child(name)
+        .child(crate::app_badge::app_badge(look))
 }
 
 /// The first letter of `name` on a rounded square, [`AVATAR_TOP`] below the

@@ -10,7 +10,7 @@
 
 use rune::{El, col, row};
 
-use super::message_row::name_text;
+use super::message_row::{name_text, with_badge};
 use super::row_media::Body;
 use super::row_parts::Parts;
 use super::view::Style;
@@ -51,7 +51,9 @@ pub(super) fn without_avatars(
         // on the column.
         let hidden = || {
             // Only a placeholder: it opens no card.
-            name_text(&parts.name, &look).opacity(0.0).a11y_hidden()
+            with_badge(name_text(&parts.name, &look), parts.author, &look)
+                .opacity(0.0)
+                .a11y_hidden()
         };
         let name = if parts.continued {
             hidden()

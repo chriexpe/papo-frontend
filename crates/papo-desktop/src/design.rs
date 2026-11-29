@@ -84,6 +84,8 @@ pub(crate) const TYPE_BADGE: Font = {
 };
 /// `type.caption` at weight 500: a group label in the channel list.
 pub(crate) const TYPE_CAPTION_MEDIUM: Font = type_scaled(11.0 / 13.0, WEIGHT_MEDIUM);
+/// `type.caption` at weight 600: the APP badge after an app's name.
+pub(crate) const TYPE_CAPTION_STRONG: Font = type_scaled(11.0 / 13.0, WEIGHT_SEMIBOLD);
 /// `type.body` at weight 500: the selected channel, the account's name.
 pub(crate) const TYPE_BODY_MEDIUM: Font = type_scaled(1.0, WEIGHT_MEDIUM);
 /// `type.display` at weight 600: a screen's title, a large server initial.

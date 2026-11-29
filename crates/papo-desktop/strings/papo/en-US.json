@@ -253,6 +253,7 @@
   "typing.three": "{{first}}, {{second}} and {{third}} are typing…",
   "typing.many": "Several people are typing…",
   "card.label": "{{name}}'s profile",
+  "members.app": "APP",
   "card.roles": "Roles",
   "card.about": "About",
   "card.member_since": "Member since {{date}}",

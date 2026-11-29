@@ -1,7 +1,7 @@
 //! The strings of people (`docs/design.md` §10): presence and how a person
 //! is spoken with it, direct messages, and who is typing. The catalog
 //! entries are
-//! `presence.*`, `direct.*` and `typing.*`.
+//! `presence.*`, `direct.*`, `typing.*` and the APP badge's `members.app`.
 
 use std::ops::Range;
 
@@ -183,4 +183,9 @@ pub(crate) fn direct_find_none() -> &'static str {
 /// The New message picker's list, spoken.
 pub(crate) fn direct_find_list() -> &'static str {
     text!("direct.find_list")
+}
+
+/// The badge after an app's or a bridged author's name.
+pub(crate) fn app_badge() -> &'static str {
+    text!("members.app")
 }

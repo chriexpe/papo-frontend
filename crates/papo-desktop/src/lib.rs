@@ -10,6 +10,7 @@
 mod account_switch;
 mod account_watch;
 mod allocator;
+mod app_badge;
 mod appearance;
 mod attaching;
 mod audio_store;
