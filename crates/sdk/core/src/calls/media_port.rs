@@ -47,11 +47,13 @@ impl fmt::Debug for IceServerConfig {
     }
 }
 
-/// Initial capture settings handed to `MediaEngineFactory::start`.
+/// Initial capture and output settings handed to `MediaEngineFactory::start`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InitialMediaSettings {
-    /// Initial microphone mute state (defaults to `true`).
+    /// Initial microphone mute state (defaults to `true`): a muted microphone is not open.
     pub muted: bool,
+    /// Initial call output mute (sound off). Only the call's own sound; defaults to `false`.
+    pub sound_off: bool,
     /// Initial camera state (defaults to `false`).
     pub camera_on: bool,
     /// Initial camera facing direction.
@@ -62,6 +64,7 @@ impl Default for InitialMediaSettings {
     fn default() -> Self {
         Self {
             muted: true,
+            sound_off: false,
             camera_on: false,
             camera_facing: CameraFacing::Front,
         }

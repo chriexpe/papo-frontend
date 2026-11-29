@@ -11,7 +11,7 @@ use super::{
         MediaReportKind, MediaTransportState, MediaWarning, VideoDestination, VideoDestinationId,
     },
     model::{
-        AudioTarget, CallConfig, CallEndReason, CallError, CallPhase, CallWarning,
+        AudioTarget, CallConfig, CallEndReason, CallError, CallPhase, CallSettings, CallWarning,
         PlaybackSettings, SpeakingState, VideoCodec, VideoKind, VideoTarget,
     },
     startup::{IceFetchFuture, IceFetcher},
@@ -35,7 +35,7 @@ use std::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-fn id(n: u128) -> Uuid {
+pub(super) fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
@@ -49,18 +49,18 @@ enum FakeIceStep {
     Gated(oneshot::Receiver<Result<Vec<IceServerConfig>, ClientError>>),
 }
 
-struct FakeIceFetcher {
+pub(super) struct FakeIceFetcher {
     steps: Mutex<VecDeque<FakeIceStep>>,
 }
 
 impl FakeIceFetcher {
-    fn immediate() -> Arc<Self> {
+    pub(super) fn immediate() -> Arc<Self> {
         Arc::new(Self {
             steps: Mutex::new(VecDeque::new()),
         })
     }
 
-    fn with_gate() -> (
+    pub(super) fn with_gate() -> (
         Arc<Self>,
         oneshot::Sender<Result<Vec<IceServerConfig>, ClientError>>,
     ) {
@@ -171,16 +171,20 @@ fn voice_resources(
     Arc::new(snapshot)
 }
 
-struct Harness {
+pub(super) struct Harness {
     calls: Arc<SessionCalls>,
     fifo: VoiceCommandReceiver,
-    media: FakeMediaFactory,
+    pub(super) media: FakeMediaFactory,
     root: CancellationToken,
     gen_id: Generation,
 }
 
 impl Harness {
-    fn new(user: Uuid, role: Uuid, channels: Vec<(Uuid, ChannelKind, bool, bool)>) -> Self {
+    pub(super) fn new(
+        user: Uuid,
+        role: Uuid,
+        channels: Vec<(Uuid, ChannelKind, bool, bool)>,
+    ) -> Self {
         Self::with_config(user, role, channels, CallConfig::default())
     }
 
@@ -211,9 +215,19 @@ impl Harness {
     }
 
     fn join_with(&self, channel: Uuid, ice: Arc<dyn IceFetcher>) -> Result<CallHandle, CallError> {
+        self.join_arriving(channel, CallSettings::default(), ice)
+    }
+
+    pub(super) fn join_arriving(
+        &self,
+        channel: Uuid,
+        settings: CallSettings,
+        ice: Arc<dyn IceFetcher>,
+    ) -> Result<CallHandle, CallError> {
         let factory: Arc<dyn MediaEngineFactory> = Arc::new(self.media.clone());
         let (attempt, cell) = self.calls.join(
             channel,
+            settings,
             Some(factory),
             ice,
             &tokio::runtime::Handle::current(),
@@ -228,7 +242,7 @@ impl Harness {
         ))
     }
 
-    fn deliver(&self, event: KnownEvent) {
+    pub(super) fn deliver(&self, event: KnownEvent) {
         self.calls.on_gateway_event(
             self.gen_id,
             &Event::Known(event),
@@ -236,7 +250,7 @@ impl Harness {
         );
     }
 
-    async fn next_sent_command(&mut self) -> Command {
+    pub(super) async fn next_sent_command(&mut self) -> Command {
         loop {
             let item: QueuedVoiceCommand = self.fifo.recv().await.expect("voice fifo closed");
             if self.calls.should_send(&item, self.gen_id) {
@@ -245,7 +259,7 @@ impl Harness {
         }
     }
 
-    fn drain_sent_commands(&mut self) -> Vec<Command> {
+    pub(super) fn drain_sent_commands(&mut self) -> Vec<Command> {
         let mut out = Vec::new();
         while let Some(item) = self.fifo.try_recv() {
             if self.calls.should_send(&item, self.gen_id) {
@@ -620,7 +634,7 @@ async fn back_to_back_rejoin_same_and_different_channel_ignores_old_peer_events(
         active_speakers: vec![me.to_string()],
     })));
     assert_eq!(call_a.snapshot().phase, CallPhase::Joined);
-    assert!(call_a.snapshot().settings.muted);
+    assert!(call_a.snapshot().settings.audio.mic_muted());
     assert!(!call_a.snapshot().settings.camera_on);
 
     // Back-to-back A -> A on the same socket.
@@ -729,6 +743,7 @@ async fn voice_permissions_unknown_revoke_regrant_and_missing_factory() {
     // Missing media factory returns MediaUnavailable while rooms remain observable.
     let missing = h.calls.join(
         c1,
+        CallSettings::default(),
         None,
         FakeIceFetcher::immediate(),
         &tokio::runtime::Handle::current(),
@@ -1084,11 +1099,11 @@ async fn video_bindings_interest_and_local_playback() {
 
     // Audio focus loss mutes; regain never unmutes.
     call1.set_muted(false).unwrap();
-    assert!(!call1.snapshot().settings.muted);
+    assert!(!call1.snapshot().settings.audio.mic_muted());
     call1.on_audio_focus_lost().unwrap();
-    assert!(call1.snapshot().settings.muted);
+    assert!(call1.snapshot().settings.audio.mic_muted());
     call1.on_audio_focus_regained().unwrap();
-    assert!(call1.snapshot().settings.muted);
+    assert!(call1.snapshot().settings.audio.mic_muted());
 
     call1.leave();
     assert!(dest_ana.is_revoked());
@@ -1113,7 +1128,7 @@ async fn stale_handle_is_inert_after_rejoin() {
     call1.leave();
     assert_eq!(call1.on_audio_focus_lost(), Err(CallError::Ended));
     assert_eq!(call1.on_host_terminated(), Err(CallError::Ended));
-    assert!(!call2.snapshot().settings.muted);
+    assert!(!call2.snapshot().settings.audio.mic_muted());
     assert!(!call2.snapshot().settings.camera_on);
     assert!(call2.snapshot().phase.is_active());
 }
@@ -1185,11 +1200,9 @@ async fn deferred_video_unbind_cannot_send_to_replacement_lease() {
         [MediaCommand::SetMuted { muted: false }]
     ));
     assert!(
-        h.calls
-            .active_cell
-            .borrow()
-            .as_ref()
-            .is_some_and(|snap| { snap.attempt == new.attempt() && !snap.settings.muted })
+        h.calls.active_cell.borrow().as_ref().is_some_and(|snap| {
+            snap.attempt == new.attempt() && !snap.settings.audio.mic_muted()
+        })
     );
 }
 

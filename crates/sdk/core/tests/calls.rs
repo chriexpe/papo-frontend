@@ -1,6 +1,7 @@
 //! Loopback integration tests for session-owned call control, client lease and candidate flood fairness.
 #![cfg(feature = "test-support")]
 
+use papo_sdk::CallSettings;
 use std::{error::Error, sync::Arc, time::Duration};
 
 use papo_api::{
@@ -189,10 +190,10 @@ fn join_reattach_back_to_back_rejoin_and_delayed_old_leave() -> Result {
         wait_for_channel(&session, ch_b).await?;
 
         // Join A and verify reattach via Calls::active().
-        let call_a = session.calls().join(ch_a)?;
+        let call_a = session.calls().join(ch_a, CallSettings::default())?;
         let snap_a = wait_phase(&call_a, |p| p == CallPhase::Joined).await?;
         assert_eq!(snap_a.video_codec, Some(VideoCodec::H264));
-        assert!(snap_a.settings.muted);
+        assert!(snap_a.settings.audio.mic_muted());
         assert!(!snap_a.settings.camera_on);
         let reattached = session.calls().active().ok_or("active")?;
         assert_eq!(reattached.attempt(), call_a.attempt());
@@ -207,7 +208,7 @@ fn join_reattach_back_to_back_rejoin_and_delayed_old_leave() -> Result {
             .await;
 
         // Back-to-back A -> B on the SAME socket generation (no socket rotation!).
-        let call_b = session.calls().join(ch_b)?;
+        let call_b = session.calls().join(ch_b, CallSettings::default())?;
         let snap_b = wait_phase(&call_b, |p| p == CallPhase::Joined).await?;
         assert_eq!(snap_b.channel, ch_b);
         assert_eq!(snap_b.generation, gen1);
@@ -226,7 +227,7 @@ fn join_reattach_back_to_back_rejoin_and_delayed_old_leave() -> Result {
         h.server()
             .push_voice_fault(VoiceFault::DelayNextVoiceLeave)
             .await;
-        let call_b2 = session.calls().join(ch_b)?;
+        let call_b2 = session.calls().join(ch_b, CallSettings::default())?;
         let snap_b2 = wait_phase(&call_b2, |p| p == CallPhase::Joined).await?;
         assert_eq!(snap_b2.generation, gen1);
         assert_ne!(snap_b.peer_id, snap_b2.peer_id);
@@ -327,7 +328,7 @@ fn cross_account_switch_busy_lease_and_viewed_account_independence() -> Result {
         wait_for_channel(&s1, ch).await?;
         wait_for_channel(&s2, ch).await?;
 
-        let call1 = s1.calls().join(ch)?;
+        let call1 = s1.calls().join(ch, CallSettings::default())?;
         wait_phase(&call1, |p| p == CallPhase::Joined).await?;
 
         // Switching the viewed active account does NOT transfer or end the call.
@@ -337,15 +338,21 @@ fn cross_account_switch_busy_lease_and_viewed_account_independence() -> Result {
         assert_eq!(call1.snapshot().phase, CallPhase::Joined);
 
         // Direct join on account 2 is rejected with Busy while account 1 holds the lease.
-        assert!(matches!(s2.calls().join(ch), Err(CallError::Busy)));
+        assert!(matches!(
+            s2.calls().join(ch, CallSettings::default()),
+            Err(CallError::Busy)
+        ));
 
         // Hold account 1's drain briefly to prove switch_call waits for drain before starting s2.
         let lease1 = media.latest_lease().ok_or("lease1")?;
         lease1.set_auto_drain(false);
         let switch_client = client.clone();
         let s2_account = s2.account();
-        let switch_task =
-            tokio::spawn(async move { switch_client.switch_call(s2_account, ch).await });
+        let switch_task = tokio::spawn(async move {
+            switch_client
+                .switch_call(s2_account, ch, CallSettings::default())
+                .await
+        });
         while !lease1.is_stopped() {
             tokio::task::yield_now().await;
         }
@@ -390,7 +397,7 @@ fn reconnect_logout_and_removal_end_calls_without_autojoin() -> Result {
         wait_for_channel(&session, ch).await?;
 
         // 1. Gateway drop ends call with ConnectionLost and reconnect never auto-rejoins.
-        let call1 = session.calls().join(ch)?;
+        let call1 = session.calls().join(ch, CallSettings::default())?;
         wait_phase(&call1, |p| p == CallPhase::Joined).await?;
         h.server().disconnect_gateways();
         wait_phase(&call1, |p| {
@@ -408,7 +415,7 @@ fn reconnect_logout_and_removal_end_calls_without_autojoin() -> Result {
         assert!(session.calls().active().is_none());
 
         // 2. Logout ends active call with LoggedOut.
-        let call2 = session.calls().join(ch)?;
+        let call2 = session.calls().join(ch, CallSettings::default())?;
         wait_phase(&call2, |p| p == CallPhase::Joined).await?;
         session.auth().logout().await?;
         assert_eq!(
@@ -420,7 +427,7 @@ fn reconnect_logout_and_removal_end_calls_without_autojoin() -> Result {
         let session2 = login(&auth, "lifecycle-user").await?;
         online(&session2).await?;
         wait_for_channel(&session2, ch).await?;
-        let call3 = session2.calls().join(ch)?;
+        let call3 = session2.calls().join(ch, CallSettings::default())?;
         wait_phase(&call3, |p| p == CallPhase::Joined).await?;
         client.remove_account(session2.account()).await?;
         assert_eq!(
@@ -463,11 +470,11 @@ fn rejoin_after_timed_out_join_with_successful_server_leave() -> Result {
         h.server()
             .push_voice_fault(VoiceFault::DropNextVoiceJoined)
             .await;
-        let old = session.calls().join(channel)?;
+        let old = session.calls().join(channel, CallSettings::default())?;
         let ended = wait_phase(&old, |phase| matches!(phase, CallPhase::Ended(_))).await?;
         assert_eq!(ended.phase, CallPhase::Ended(CallEndReason::JoinTimeout));
 
-        let replacement = session.calls().join(channel)?;
+        let replacement = session.calls().join(channel, CallSettings::default())?;
         let joined = wait_phase(&replacement, |phase| {
             matches!(phase, CallPhase::Joined | CallPhase::Ended(_))
         })
@@ -528,7 +535,7 @@ fn chat_and_heartbeat_keep_flowing_under_candidate_flood() -> Result {
         wait_for_channel(&session, text_ch).await?;
         wait_for_channel(&session, voice_ch).await?;
 
-        let call = session.calls().join(voice_ch)?;
+        let call = session.calls().join(voice_ch, CallSettings::default())?;
         wait_phase(&call, |p| p == CallPhase::Joined).await?;
         let lease = media.latest_lease().ok_or("lease")?;
 
@@ -711,7 +718,7 @@ fn missing_factory_still_watches_admitted_cold_presence_and_filters_denied_chann
             rooms_rx.changed().await?;
         }
         assert!(matches!(
-            session.calls().join(allowed_ch),
+            session.calls().join(allowed_ch, CallSettings::default()),
             Err(CallError::MediaUnavailable)
         ));
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -751,7 +758,7 @@ async fn first_account_in_a_held_call(
         .parse()?;
     wait_for_channel(&first, channel).await?;
     wait_for_channel(&second, channel).await?;
-    let call = first.calls().join(channel)?;
+    let call = first.calls().join(channel, CallSettings::default())?;
     wait_phase(&call, |phase| phase == CallPhase::Joined).await?;
     let lease = media.latest_lease().ok_or("first lease")?;
     lease.set_auto_drain(false);
@@ -804,8 +811,9 @@ fn switch_call_runs_from_a_thread_without_tokio_through_the_drain() -> Result {
         h.run(first_account_in_a_held_call(&h, &media, "external"))??;
 
     let client = h.client().handle();
-    let external =
-        std::thread::spawn(move || block_on_non_tokio(client.switch_call(second, channel)));
+    let external = std::thread::spawn(move || {
+        block_on_non_tokio(client.switch_call(second, channel, CallSettings::default()))
+    });
     spin_until("the first call to stop", || first_lease.is_stopped())?;
     first_lease.emit(MediaReportKind::Drained);
     let call = external
@@ -827,7 +835,7 @@ fn a_switch_dropped_during_the_drain_never_joins_the_next_call() -> Result {
 
     let client = h.client().handle();
     let mut cx = Context::from_waker(Waker::noop());
-    let mut switch = Box::pin(client.switch_call(second, channel));
+    let mut switch = Box::pin(client.switch_call(second, channel, CallSettings::default()));
     assert!(matches!(switch.as_mut().poll(&mut cx), Poll::Pending));
     spin_until("the first call to stop", || first_lease.is_stopped())?;
     drop(switch);
@@ -851,7 +859,7 @@ fn a_switch_dropped_after_it_joined_leaves_the_call_nobody_received() -> Result 
 
     let client = h.client().handle();
     let mut cx = Context::from_waker(Waker::noop());
-    let mut switch = Box::pin(client.switch_call(second, channel));
+    let mut switch = Box::pin(client.switch_call(second, channel, CallSettings::default()));
     assert!(matches!(switch.as_mut().poll(&mut cx), Poll::Pending));
     // The dispatched switch drains the first call and joins the second on its own; the caller
     // is never polled again, so the joined handle is never received. (The drop lands after the

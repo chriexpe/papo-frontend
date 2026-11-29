@@ -12,6 +12,7 @@ pub(crate) mod gateway_events;
 pub(crate) mod handle;
 pub(crate) mod lease;
 pub(crate) mod lifecycle;
+pub(crate) mod local_audio;
 pub(crate) mod media_messages;
 pub(crate) mod media_port;
 pub(crate) mod media_reports;
@@ -30,6 +31,8 @@ mod finding_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
+mod local_audio_tests;
+#[cfg(test)]
 mod reducer_tests;
 #[cfg(test)]
 mod regression_tests;
@@ -47,9 +50,9 @@ pub use media_port::{
 };
 pub use model::{
     AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError, CallParticipant,
-    CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing, MAX_PLAYBACK_GAIN_PERCENT,
-    ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState, VideoBinding,
-    VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
+    CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing, LocalAudio,
+    MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
+    SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
 
 #[cfg(any(test, feature = "test-support"))]

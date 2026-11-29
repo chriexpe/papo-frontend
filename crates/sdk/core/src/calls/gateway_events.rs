@@ -166,7 +166,7 @@ impl SessionCalls {
             active.join_state = JoinDispatchState::Acknowledged;
             active.peer_id = Some(admission.peer_id);
             active.video_codec = Some(admission.video_codec);
-            if !active.settings.muted {
+            if !active.settings.audio.mic_muted() {
                 initial_wire.push(QueuedVoiceCommand {
                     generation: active.generation,
                     attempt: active.attempt,

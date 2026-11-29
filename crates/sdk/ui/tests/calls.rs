@@ -1,5 +1,6 @@
 //! Public-API loopback tests for `CallService` in `papo-sdk-ui`.
 
+use papo_sdk::CallSettings;
 use std::{error::Error, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
@@ -167,7 +168,7 @@ async fn assert_call_service_projection(
     peer_id: Uuid,
 ) -> Result {
     let mut sub = service.subscribe();
-    let call = service.join(voice_ch)?;
+    let call = service.join(voice_ch, CallSettings::default())?;
 
     let mut call_rx = call.subscribe();
     while call_rx.borrow_and_update().phase != CallPhase::Joined {

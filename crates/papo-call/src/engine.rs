@@ -89,8 +89,8 @@ impl Engine {
         let sink = devices
             .speaker()
             .ok_or(MediaStartError::DeviceUnavailable)?;
-        let audio =
-            ReceiveAudio::new(&graph, sink).map_err(|_| MediaStartError::DeviceUnavailable)?;
+        let audio = ReceiveAudio::new(&graph, sink, settings.sound_off)
+            .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
@@ -239,6 +239,7 @@ impl Engine {
                     index: sdp_mline_index,
                 })?;
             }
+            MediaCommand::SetSoundOff { off } => self.audio.set_sound_off(off),
             MediaCommand::SetMuted { muted } => {
                 self.settings.muted = muted;
                 self.mic_capture(&mut reports);

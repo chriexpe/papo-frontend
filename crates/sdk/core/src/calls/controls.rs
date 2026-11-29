@@ -7,9 +7,10 @@ use std::sync::Arc;
 use super::{
     coordinator::{CoordinatorState, SessionCalls, SideEffects},
     fifo::QueuedVoiceCommand,
+    local_audio,
     media_port::{MediaCommand, VideoDestination},
     model::{
-        AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing,
+        AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing, LocalAudio,
         PlaybackSettings, VideoKind, VideoTarget,
     },
 };
@@ -43,7 +44,50 @@ fn control_attempt(
     result
 }
 
-/// Updates mute intent on the active attempt and notifies media + server in lock order.
+/// Moves the active attempt to `next` microphone-and-sound state, in lock order.
+///
+/// The server hears about the microphone (`voice_mute`; sound off is local), the media lease
+/// about the microphone and the call's sound. The media commands are ordered so the microphone
+/// is never live while sound is off. `resend_mic` repeats the microphone even when unchanged,
+/// as the microphone control always has.
+fn apply_local_audio(
+    this: &Arc<SessionCalls>,
+    guard: &mut CoordinatorState,
+    effects: &mut SideEffects,
+    next: LocalAudio,
+    resend_mic: bool,
+) -> Result<(), CallError> {
+    let active = guard.active.as_mut().ok_or(CallError::Ended)?;
+    let previous = active.settings.audio;
+    active.settings.audio = next;
+    let mic_sent = resend_mic || previous.mic_muted() != next.mic_muted();
+    let wire =
+        (mic_sent && matches!(active.phase, CallPhase::Joined | CallPhase::Connected)).then(|| {
+            QueuedVoiceCommand {
+                generation: active.generation,
+                attempt: active.attempt,
+                command: Command::VoiceMute {
+                    channel_id: active.channel.to_string(),
+                    muted: next.mic_muted(),
+                },
+                allow_after_end: false,
+            }
+        });
+    if let Some(item) = wire
+        && !this.enqueue_wire_locked(guard, item, effects)
+    {
+        return Err(CallError::Ended);
+    }
+    for command in
+        local_audio::media_commands(previous.mic_muted(), previous.sound_off(), next, resend_mic)
+    {
+        SessionCalls::enqueue_media_locked(guard, command, effects);
+    }
+    this.publish_active_locked(guard);
+    Ok(())
+}
+
+/// Turns the microphone on or off. On while sound is off brings sound back too.
 pub(crate) fn set_muted(
     calls: &Arc<SessionCalls>,
     attempt: CallAttemptId,
@@ -51,27 +95,31 @@ pub(crate) fn set_muted(
     runtime: &tokio::runtime::Handle,
 ) -> Result<(), CallError> {
     control_attempt(calls, attempt, runtime, |this, guard, effects| {
-        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
-        active.settings.muted = muted;
-        let wire = matches!(active.phase, CallPhase::Joined | CallPhase::Connected).then(|| {
-            QueuedVoiceCommand {
-                generation: active.generation,
-                attempt: active.attempt,
-                command: Command::VoiceMute {
-                    channel_id: active.channel.to_string(),
-                    muted,
-                },
-                allow_after_end: false,
-            }
-        });
-        if let Some(item) = wire
-            && !this.enqueue_wire_locked(guard, item, effects)
-        {
-            return Err(CallError::Ended);
-        }
-        SessionCalls::enqueue_media_locked(guard, MediaCommand::SetMuted { muted }, effects);
-        this.publish_active_locked(guard);
-        Ok(())
+        let current = guard
+            .active
+            .as_ref()
+            .ok_or(CallError::Ended)?
+            .settings
+            .audio;
+        apply_local_audio(this, guard, effects, current.with_mic(!muted), true)
+    })
+}
+
+/// Turns the call's sound off (with the microphone) or back on (restoring the microphone).
+pub(crate) fn set_sound_off(
+    calls: &Arc<SessionCalls>,
+    attempt: CallAttemptId,
+    off: bool,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), CallError> {
+    control_attempt(calls, attempt, runtime, |this, guard, effects| {
+        let current = guard
+            .active
+            .as_ref()
+            .ok_or(CallError::Ended)?
+            .settings
+            .audio;
+        apply_local_audio(this, guard, effects, current.with_sound(!off), false)
     })
 }
 
@@ -237,37 +285,8 @@ pub(crate) fn on_audio_focus_lost(
     control_attempt(calls, attempt, runtime, |this, guard, effects| {
         let active = guard.active.as_mut().ok_or(CallError::Ended)?;
         active.host_audio_focus = false;
-        let mut wire = None;
-        let mut needs_mute_cmd = false;
-        if !active.settings.muted {
-            active.settings.muted = true;
-            needs_mute_cmd = true;
-            if matches!(active.phase, CallPhase::Joined | CallPhase::Connected) {
-                wire = Some(QueuedVoiceCommand {
-                    generation: active.generation,
-                    attempt: active.attempt,
-                    command: Command::VoiceMute {
-                        channel_id: active.channel.to_string(),
-                        muted: true,
-                    },
-                    allow_after_end: false,
-                });
-            }
-        }
-        if let Some(item) = wire
-            && !this.enqueue_wire_locked(guard, item, effects)
-        {
-            return Err(CallError::Ended);
-        }
-        if needs_mute_cmd {
-            SessionCalls::enqueue_media_locked(
-                guard,
-                MediaCommand::SetMuted { muted: true },
-                effects,
-            );
-        }
-        this.publish_active_locked(guard);
-        Ok(())
+        let current = active.settings.audio;
+        apply_local_audio(this, guard, effects, current.with_mic(false), false)
     })
 }
 

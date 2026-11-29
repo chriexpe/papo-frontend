@@ -105,6 +105,11 @@ pub enum MediaCommand {
         /// Whether local microphone should be muted.
         muted: bool,
     },
+    /// Mute or unmute the call's received sound (sound off). Other sounds are unaffected.
+    SetSoundOff {
+        /// Whether the call's output is muted.
+        off: bool,
+    },
     /// Update desired camera publication state.
     SetCamera {
         /// Whether local camera should publish.
@@ -165,6 +170,7 @@ impl fmt::Debug for MediaCommand {
                 .field("sdp_mline_index", sdp_mline_index)
                 .finish(),
             Self::SetMuted { muted } => f.debug_struct("SetMuted").field("muted", muted).finish(),
+            Self::SetSoundOff { off } => f.debug_struct("SetSoundOff").field("off", off).finish(),
             Self::SetCamera { on } => f.debug_struct("SetCamera").field("on", on).finish(),
             Self::SetCameraFacing { facing } => f
                 .debug_struct("SetCameraFacing")
