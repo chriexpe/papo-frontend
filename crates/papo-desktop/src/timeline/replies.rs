@@ -72,11 +72,7 @@ fn message_text(
     let line = snippet_line(&snippet(message, content), resources);
     OriginalText::Message {
         id,
-        author: message
-            .author_id
-            .as_deref()
-            .and_then(|author| Uuid::parse_str(author).ok())
-            .filter(|_| message.webhook_id.is_none() && message.external_author.is_none()),
+        author: crate::avatar_photos::photo_author(message),
         name: author_name(message, resources),
         snippet: line.text,
         emoji: line.emoji,

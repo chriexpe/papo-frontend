@@ -44,6 +44,10 @@ pub(super) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
         room: shell.viewer_room,
         ring: open.ring && !open.full.as_ref().is_some_and(rune::Image::is_ready),
         saved_pill: shell.saves.pill().map(|pill| pill.name.as_str()),
+        author_photo: shell
+            .avatar_photos()
+            .get(open.at.account, open.author_user)
+            .cloned(),
         hidden: shell.viewer_hidden(),
         matched: (item.index == open.at.index).then(|| viewer_match_id(open.at)),
         video: shell

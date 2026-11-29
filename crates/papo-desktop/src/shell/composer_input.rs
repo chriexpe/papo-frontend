@@ -213,6 +213,16 @@ impl Shell {
                 Rows::Emoji(emoji_search(&emoji.text, custom, EMOJI_SUGGESTIONS))
             }
         };
+        if let Rows::People(people) = &rows {
+            let users: Vec<_> = people
+                .iter()
+                .filter_map(|person| match person.target {
+                    papo_sdk::MentionTarget::User(user) => Some(user),
+                    papo_sdk::MentionTarget::Everyone => None,
+                })
+                .collect();
+            self.want_avatars(key.account, users);
+        }
         self.composer.show_picker(key, query, rows);
     }
 }

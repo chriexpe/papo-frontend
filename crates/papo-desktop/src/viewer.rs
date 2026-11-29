@@ -66,6 +66,8 @@ pub(crate) struct Viewer {
     pub(crate) ring: bool,
     /// The author and when, as the pill says them.
     pub(crate) author: String,
+    /// The person whose photo the pill's avatar shows.
+    pub(crate) author_user: Option<papo_sdk::Uuid>,
     pub(crate) when: String,
     /// The window went full screen from the viewer.
     pub(crate) full_screen: bool,
@@ -91,6 +93,7 @@ impl Viewer {
             asked_s: None,
             ring: false,
             author,
+            author_user: None,
             when,
             full_screen: false,
             failed: false,

@@ -5,7 +5,7 @@
 //!
 //! Owns the nav's look; the pages' summaries are `rows`'.
 
-use rune::{El, col, el, icon, row, text, text_input};
+use rune::{El, Image, col, el, icon, row, text, text_input};
 
 use super::rows::account::AccountFacts;
 use super::rows::{self, Context, page_title};
@@ -19,7 +19,7 @@ use crate::design::{
     SPACE_MD, SPACE_SM, SPACE_XS, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION_MEDIUM, TYPE_SMALL,
 };
 use crate::icons::{BELL, CHAT, GLOBE, PALETTE, PULSE, SEARCH, SHIELD, X};
-use crate::person_avatar::person_avatar;
+use crate::person_avatar::photo_avatar;
 use crate::shell::Shell;
 use crate::strings;
 
@@ -50,6 +50,9 @@ pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) ->
         nav = nav
             .child(subject_tile(
                 account,
+                context
+                    .pictures
+                    .and_then(|pictures| pictures.avatar.as_ref()),
                 current == Some(PageId::Profile),
                 look,
             ))
@@ -82,7 +85,7 @@ fn group_label(name: &str, look: &Look) -> El {
 
 /// The subject's tile: the account's avatar with presence, its name and
 /// Profile's line; it opens Profile.
-fn subject_tile(account: &AccountFacts, current: bool, look: &Look) -> El {
+fn subject_tile(account: &AccountFacts, photo: Option<&Image>, current: bool, look: &Look) -> El {
     let name = papo_sdk_ui::display_name(account.own.nickname.as_deref(), Some(&account.handle))
         .unwrap_or(&account.handle)
         .to_owned();
@@ -92,8 +95,9 @@ fn subject_tile(account: &AccountFacts, current: bool, look: &Look) -> El {
         &name,
         summary,
         current,
-        person_avatar(
+        photo_avatar(
             &name,
+            photo,
             AVATAR_ROW,
             account.presence,
             look.palette.surface_tile,

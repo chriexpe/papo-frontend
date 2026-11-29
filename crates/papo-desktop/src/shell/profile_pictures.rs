@@ -237,8 +237,8 @@ impl Shell {
     }
 
     /// Watches `account`'s picture changes, once: each re-reads the held
-    /// pictures of everyone read.
-    fn watch_pictures(&mut self, account: AccountId) {
+    /// pictures of everyone read, and the avatars' photos.
+    pub(super) fn watch_pictures(&mut self, account: AccountId) {
         if !self.profile_pictures.watched.insert(account) {
             return;
         }
@@ -263,6 +263,7 @@ impl Shell {
 
     /// `account`'s pictures changed: the held ones of everyone read are read again.
     fn pictures_changed(&mut self, account: AccountId) {
+        self.avatars_changed(account);
         let Some(sdk) = self.sdk.clone() else {
             return;
         };

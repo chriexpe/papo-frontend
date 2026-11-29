@@ -14,6 +14,7 @@ use crate::sign_in::{AlreadyAdded, Discovery, Event, Probe, SavedAccounts};
 mod accounts;
 mod app_keys;
 mod audio;
+mod avatars;
 mod channel_keys;
 mod composer;
 mod description;

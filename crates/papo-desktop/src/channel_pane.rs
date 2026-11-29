@@ -14,6 +14,7 @@ use papo_sdk::ServerId;
 use rune::{Color, El, Icon, Image, ScrollSpec, TextStyle, col, el, icon, row, text};
 
 use crate::account_switch;
+use crate::avatar_photos::AvatarPhotos;
 use crate::badges::{Badge, mention_pill};
 use crate::design::{
     CHANNEL_ROW_HEIGHT_PT, FOCUS_RING_PT, Look, PANE_PILL_HEIGHT, RADIUS_CONTROL, ROW_ICON_PT,
@@ -39,7 +40,9 @@ pub(crate) const SERVER_BODY_KEY: &str = "server-body";
 mod pills;
 
 use pills::{Grown, accounts_badge, server_row};
-pub(crate) use pills::{account_pill, avatar, chrome, pill_button_radius, pill_row, switch_button};
+pub(crate) use pills::{
+    account_pill, avatar, chrome, own_photo, pill_button_radius, pill_row, switch_button,
+};
 
 /// The element key of a channel's row.
 pub(crate) fn channel_key(channel: &str) -> String {
@@ -50,6 +53,7 @@ pub(crate) fn channel_key(channel: &str) -> String {
 pub(crate) fn view(
     nav: &Navigation,
     icons: &HashMap<ServerId, Image>,
+    photos: &AvatarPhotos,
     card: &CardFacts,
     look: &Look,
 ) -> El {
@@ -86,7 +90,7 @@ pub(crate) fn view(
     let (head, grown) = match grown_into {
         Grown::Accounts => (
             spacer(),
-            Some(account_switch::grown(server, server_row, look)),
+            Some(account_switch::grown(server, server_row, photos, look)),
         ),
         Grown::Card => (
             spacer(),
@@ -98,7 +102,7 @@ pub(crate) fn view(
         .child(head)
         .child(channels(server, nav.selected_channel(), look));
     if let Some(account) = &server.account {
-        pane = pane.child(account_pill(account, None, look));
+        pane = pane.child(account_pill(account, photos, None, look));
     }
     // Last, so it draws over the channels and the account pill.
     if let Some(grown) = grown {

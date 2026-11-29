@@ -86,6 +86,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                         picker,
                         composer::COMPOSER_PILL_KEY,
                         &rows,
+                        (key.account, &shell.avatar_photos()),
                         &look,
                         cx,
                     ));
@@ -296,6 +297,7 @@ fn timeline_style(
             .filter(|_| shell.viewer.is_none())
             .map(|pill| pill.name.clone()),
         emoji: shell.emoji_images.looks(),
+        avatars: shell.avatar_photos(),
     }
 }
 
@@ -416,7 +418,13 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         .child(if shell.nav.direct_shown() {
             direct_pane::view(shell, look)
         } else {
-            channel_pane::view(&shell.nav, &shell.icons, &shell.card_facts(), look)
+            channel_pane::view(
+                &shell.nav,
+                &shell.icons,
+                &shell.avatar_photos(),
+                &shell.card_facts(),
+                look,
+            )
         })
         .child(edge())
         .child(conversation)

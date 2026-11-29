@@ -156,35 +156,11 @@ impl Shell {
                 shown.extend(pins.iter().map(|pin| (Arc::clone(&pin.message), true)));
             }
         }
-        if let Some(search) = self
-            .search
-            .as_ref()
-            .filter(|search| Some(search.account) == account)
-        {
-            // Only the results on screen: the panel keeps up to 32 whole messages.
-            let on_screen: Vec<Uuid> = match &search.found {
-                super::search::Found::Ready(results) => {
-                    let range = search.hydrated.visible();
-                    results
-                        .items()
-                        .iter()
-                        .skip(range.start)
-                        .take(range.len())
-                        .map(|item| item.id())
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
-            shown.extend(
-                search
-                    .hydrated
-                    .messages(on_screen)
-                    .map(|message| (Arc::clone(message), true)),
-            );
-        }
+        shown.extend(self.search_results_on_screen(account));
         let mut wants = Vec::new();
         let mut videos = Vec::new();
         if let Some(account) = account {
+            self.want_shown_avatars(account, &shown);
             for (message, still) in &shown {
                 let attachments = message.attachments.as_deref().unwrap_or_default();
                 audio.extend(super::audio::audio_wanted(account, attachments));
@@ -380,6 +356,68 @@ impl Shell {
 /// Where `open`'s visible rows are in its items now: around the rows visible at the last
 /// report, found by ID, since a page arriving above moves every index without a new report;
 /// the reported range before any row is known.
+impl Shell {
+    /// The whole messages of `account`'s search results on screen, which show their videos'
+    /// first frame only. Only those: the panel keeps up to 32 whole messages.
+    fn search_results_on_screen(
+        &self,
+        account: Option<AccountId>,
+    ) -> Vec<(Arc<papo_sdk::Message>, bool)> {
+        let Some(search) = self
+            .search
+            .as_ref()
+            .filter(|search| Some(search.account) == account)
+        else {
+            return Vec::new();
+        };
+        let on_screen: Vec<Uuid> = match &search.found {
+            super::search::Found::Ready(results) => {
+                let range = search.hydrated.visible();
+                results
+                    .items()
+                    .iter()
+                    .skip(range.start)
+                    .take(range.len())
+                    .map(|item| item.id())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        search
+            .hydrated
+            .messages(on_screen)
+            .map(|message| (Arc::clone(message), true))
+            .collect()
+    }
+
+    /// The avatars `shown` messages draw, and the near rows' reply lines, as `account` sees
+    /// them; yours too, for what you send.
+    fn want_shown_avatars(&mut self, account: AccountId, shown: &[(Arc<papo_sdk::Message>, bool)]) {
+        let mut originals = Vec::new();
+        if let Some(open) = self.tabs.shown() {
+            let visible = visible_span(open);
+            let from = visible.start.saturating_sub(NEAR_ROWS);
+            let to = (visible.end + NEAR_ROWS).min(open.items.len());
+            for item in open.items.iter().skip(from).take(to.saturating_sub(from)) {
+                if let TimelineItem::Message {
+                    reply: Some(papo_sdk_ui::ReplyOriginal::Held { message, .. }),
+                    ..
+                } = item.as_ref()
+                {
+                    originals.push(Arc::clone(message));
+                }
+            }
+        }
+        let authors = shown
+            .iter()
+            .map(|(message, _)| message)
+            .chain(&originals)
+            .filter_map(|message| crate::avatar_photos::photo_author(message));
+        let authors: HashSet<Uuid> = authors.chain([account.user()]).collect();
+        self.want_avatars(account, authors);
+    }
+}
+
 pub(super) fn visible_span(open: &crate::timeline::OpenTimeline) -> std::ops::Range<usize> {
     let ids = open.tracker.visible_ids();
     let places: Vec<usize> = open

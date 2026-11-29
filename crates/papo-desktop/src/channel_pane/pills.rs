@@ -5,7 +5,9 @@
 //! Owns the pills' rows and buttons; what grows from them is
 //! `server_card`'s and `account_switch`'s.
 
-use rune::{El, Icon, Image, col, el, icon, row, text};
+use rune::{El, Icon, Image, Pixels, col, el, icon, row, text};
+
+use crate::avatar_photos::{AvatarPhoto, AvatarPhotos};
 
 use crate::badges::{Badge, mention_pill};
 use crate::design::{
@@ -71,7 +73,7 @@ pub(super) fn server_row(
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .radius(pill_button_radius(look))
         .on_press_tx(Shell::toggle_card)
-        .child(avatar(&server.name, image, look))
+        .child(avatar(&server.name, image.map(Image::pixels), look))
         .child(names);
     pill_row(look)
         .child(body)
@@ -171,7 +173,12 @@ pub(crate) fn pill_button_radius(look: &Look) -> f32 {
 /// The account pill: the account's avatar, name and handle, then
 /// `trailing` (Direct's ⇄) and ⚙, which opens the settings panel
 /// (`docs/design.md` §8).
-pub(crate) fn account_pill(account: &AccountEntry, trailing: Option<El>, look: &Look) -> El {
+pub(crate) fn account_pill(
+    account: &AccountEntry,
+    photos: &AvatarPhotos,
+    trailing: Option<El>,
+    look: &Look,
+) -> El {
     let settings = pill_button(crate::settings::SETTINGS_BUTTON_KEY, &GEAR, look)
         .label(strings::settings_title())
         .on_press_tx(|shell: &mut Shell, tx| shell.toggle_settings(tx));
@@ -193,12 +200,22 @@ pub(crate) fn account_pill(account: &AccountEntry, trailing: Option<El>, look: &
     chrome(
         pill_row(look)
             .key("account")
-            .child(avatar(&account.name, None, look))
+            .child(avatar(&account.name, own_photo(account, photos), look))
             .child(names)
             .children(trailing)
             .child(settings),
         look,
     )
+}
+
+/// The photo `account`'s own avatar shows, once read.
+pub(crate) fn own_photo<'a>(
+    account: &AccountEntry,
+    photos: &'a AvatarPhotos,
+) -> Option<&'a Pixels> {
+    photos
+        .get(account.id, Some(account.id.user()))
+        .map(AvatarPhoto::pixels)
 }
 
 /// A pill's row: both pills are one height (`docs/design.md` §8).
@@ -216,14 +233,14 @@ pub(crate) fn chrome(content: El, look: &Look) -> El {
     content.radius(look.radius(RADIUS_PILL)).pill_surface(look)
 }
 
-/// An image, or the first letter of `name` on a neutral tile.
-pub(crate) fn avatar(name: &str, image: Option<&Image>, look: &Look) -> El {
+/// A picture, or the first letter of `name` on a neutral tile.
+pub(crate) fn avatar(name: &str, image: Option<&Pixels>, look: &Look) -> El {
     let tile = el()
         .size(PILL_AVATAR_PT, PILL_AVATAR_PT)
         .radius(look.radius(RADIUS_CONTROL))
         .a11y_hidden();
     match image {
-        Some(image) => tile.pixels(image.pixels()),
+        Some(image) => tile.pixels(image),
         None => tile.center().fill(look.palette.surface_hover).child(
             text(initial(name))
                 .font(look.font(TYPE_CAPTION_MEDIUM))

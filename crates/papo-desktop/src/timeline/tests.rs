@@ -62,6 +62,8 @@ struct Host {
     reacting: Reacting,
     /// What received media draw with.
     media: crate::message_media::received::MediaStyle,
+    /// The photos avatars show.
+    avatars: crate::avatar_photos::AvatarPhotos,
 }
 
 impl crate::message_media::received::MediaHost for Host {
@@ -342,6 +344,7 @@ fn host_view(host: &Host, _cx: &mut Cx<Host>) -> El {
         media: host.media.clone(),
         saved_pill: None,
         emoji: crate::emoji_images::EmojiLooks::default(),
+        avatars: host.avatars.clone(),
     };
     col().w_full().h_full().child(view(host, style))
 }
@@ -405,6 +408,7 @@ fn runtime_with(
             f32::INFINITY,
             400.0,
         )),
+        avatars: crate::avatar_photos::AvatarPhotos::default(),
     };
     let env = Env {
         system_dark: true,

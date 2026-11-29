@@ -45,6 +45,7 @@ use super::rows::{author_key, avatar_key, echo_key, message_key, message_part_ke
 use super::send_mark::send_mark;
 use super::view::{Style, TimelineHost};
 use super::{OpenTimeline, TimelineKey};
+use crate::avatar_photos::{AvatarPhoto, photo_or_letter};
 use crate::design::{
     AVATAR_TOP, DELETING_OPACITY, Density, FOCUS_RING_PT, HIGHLIGHT_ROW_RADIUS, Lead, Look,
     MESSAGE_BLOCK_GAP, MESSAGE_HEADER_GAP, MESSAGE_ROW_INSET, RADIUS_AVATAR, TYPE_BODY_STRONG,
@@ -317,7 +318,7 @@ fn build(
                         .child(name())
                         .children(time(mark)),
                 );
-                avatar(&parts.name, size_pt, &look, |tile| {
+                avatar(&parts.name, parts.photo.as_ref(), size_pt, &look, |tile| {
                     name_press(tile, avatar_key(id))
                 })
             };
@@ -426,28 +427,38 @@ pub(super) fn with_badge(name: El, author: AuthorKind, look: &Look) -> El {
         .child(crate::app_badge::app_badge(look))
 }
 
-/// The first letter of `name` on a rounded square, [`AVATAR_TOP`] below the
+/// `photo`, or the first letter of `name`, on a rounded square, [`AVATAR_TOP`] below the
 /// top of its lead box (`docs/design.md` §5, Distances are measured to what
 /// is seen). The box holds the offset and the avatar, so a row too short
 /// for them grows rather than let the avatar reach past its background
 /// (Christian, 2026-11-23: at 12 pt Comfortable it reached 4.6 pt past).
-pub(super) fn avatar(name: &str, size_pt: f32, look: &Look, press: impl FnOnce(El) -> El) -> El {
+pub(super) fn avatar(
+    name: &str,
+    photo: Option<&AvatarPhoto>,
+    size_pt: f32,
+    look: &Look,
+    press: impl FnOnce(El) -> El,
+) -> El {
+    let radius_pt = look.radius(RADIUS_AVATAR);
+    let tile = el()
+        .key("avatar")
+        .absolute(0.0, look.text_multiple(AVATAR_TOP))
+        .size(size_pt, size_pt)
+        .radius(radius_pt)
+        .fill(look.palette.surface_hover);
     el().key("lead")
         .size(size_pt, size_pt + look.text_multiple(AVATAR_TOP))
         .a11y_hidden()
-        .child(press(
-            el().key("avatar")
-                .absolute(0.0, look.text_multiple(AVATAR_TOP))
-                .size(size_pt, size_pt)
-                .radius(look.radius(RADIUS_AVATAR))
-                .center()
-                .fill(look.palette.surface_hover)
-                .child(
-                    text(initial(name))
-                        .font(look.font(TYPE_CAPTION_MEDIUM))
-                        .color(look.palette.text_secondary),
-                ),
-        ))
+        .child(press(photo_or_letter(
+            tile,
+            photo.map(AvatarPhoto::pixels),
+            radius_pt,
+            || {
+                text(initial(name))
+                    .font(look.font(TYPE_CAPTION_MEDIUM))
+                    .color(look.palette.text_secondary)
+            },
+        )))
 }
 
 /// The author's name: a member's nickname or username, a bridged author's

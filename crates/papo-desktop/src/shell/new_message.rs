@@ -143,6 +143,12 @@ impl Shell {
         };
         picker.found = found;
         picker.highlight = picker.highlight.min(picker.found.len().saturating_sub(1));
+        let people: Vec<_> = picker
+            .found
+            .iter()
+            .map(|candidate| (candidate.account, candidate.user))
+            .collect();
+        self.want_avatars_of(people);
         true
     }
 

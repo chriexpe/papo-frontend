@@ -15,6 +15,7 @@ mod appearance;
 mod attaching;
 mod audio_store;
 mod autostart;
+mod avatar_photos;
 mod badges;
 mod channel_pane;
 mod checkbox;

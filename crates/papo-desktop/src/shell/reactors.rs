@@ -71,12 +71,16 @@ impl Shell {
         let Some(open) = self.tabs.open_mut(key) else {
             return false;
         };
-        let people: Vec<Uuid> = page
+        let reactors: Vec<Uuid> = page
             .iter()
             .flat_map(|page| &page.groups)
             .flat_map(|group| group.users.iter().flatten())
             .filter_map(|user| user.user_id.as_deref())
             .filter_map(|user| Uuid::parse_str(user).ok())
+            .collect();
+        let people: Vec<Uuid> = reactors
+            .iter()
+            .copied()
             .filter(|user| {
                 open.resources
                     .as_ref()
@@ -86,6 +90,10 @@ impl Shell {
         if !open.reactors.arrived(id, ticket, page) {
             return false;
         }
+        self.want_avatars(key.account, reactors);
+        let Some(open) = self.tabs.open_mut(key) else {
+            return true;
+        };
         let unknown = open.reactors.unasked(people);
         if !unknown.is_empty()
             && let Some(sdk) = &self.sdk

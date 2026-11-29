@@ -14,8 +14,9 @@
 use papo_sdk::AccountId;
 use rune::{El, col, el, icon, row, text};
 
+use crate::avatar_photos::AvatarPhotos;
 use crate::badges::Badge;
-use crate::channel_pane::{account_pill, avatar, row_badge, switch_button};
+use crate::channel_pane::{account_pill, avatar, own_photo, row_badge, switch_button};
 use crate::design::{
     FOCUS_RING_PT, Look, PANE_EDGE_PT, PANE_PILL_HEIGHT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD,
     SPACE_SM, Surfaces, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_CAPTION_MEDIUM,
@@ -44,12 +45,12 @@ pub(crate) fn account_key(account: AccountId) -> String {
 /// accounts and Add account. Pinned over the top of the channel pane, so it
 /// covers the pill and grows over the channels. Escape or a click outside
 /// closes it.
-pub(crate) fn grown(server: &ServerEntry, pill_row: El, look: &Look) -> El {
+pub(crate) fn grown(server: &ServerEntry, pill_row: El, photos: &AvatarPhotos, look: &Look) -> El {
     let shown = server.account.as_ref().map(|account| account.id);
     let rows = server
         .accounts
         .iter()
-        .map(|account| account_row(account, Some(account.id) == shown, None, look));
+        .map(|account| account_row(account, photos, Some(account.id) == shown, None, look));
     // Written in capitals, as the catalog writes the rest of the caption.
     let title = strings::accounts_on(&server.name.to_uppercase());
     let accounts = col()
@@ -107,7 +108,13 @@ pub(crate) fn divider(look: &Look) -> El {
 
 /// One account: its avatar, name and handle, its `badge` when given, ticked
 /// when it is the one its server shows.
-fn account_row(account: &AccountEntry, shown: bool, badge: Option<Badge>, look: &Look) -> El {
+fn account_row(
+    account: &AccountEntry,
+    photos: &AvatarPhotos,
+    shown: bool,
+    badge: Option<Badge>,
+    look: &Look,
+) -> El {
     let id = account.id;
     let names = col()
         .grow(1.0)
@@ -132,7 +139,7 @@ fn account_row(account: &AccountEntry, shown: bool, badge: Option<Badge>, look: 
         .checked(shown)
         .focus_selected(shown)
         .on_press_tx(move |shell: &mut Shell, tx| shell.pick_account(id, tx))
-        .child(avatar(&account.name, None, look))
+        .child(avatar(&account.name, own_photo(account, photos), look))
         .child(names)
         .children(badge.and_then(|badge| row_badge(badge, look)));
     if shown {
@@ -181,6 +188,7 @@ pub(crate) fn choice(key: String, look: &Look) -> El {
 pub(crate) fn direct_pill(
     account: &AccountEntry,
     servers: &ServerList,
+    photos: &AvatarPhotos,
     open: bool,
     look: &Look,
 ) -> El {
@@ -192,14 +200,14 @@ pub(crate) fn direct_pill(
         Shell::toggle_direct_accounts,
         look,
     );
-    account_pill(account, Some(switch), look)
+    account_pill(account, photos, Some(switch), look)
 }
 
 /// Every server's accounts, grown upward from Direct's account pill over
 /// the bottom of the pane: a section per server, each account with its
 /// unread badge and the shown one ticked. Escape or a click outside
 /// closes it.
-pub(crate) fn direct_grown(servers: &ServerList, look: &Look) -> El {
+pub(crate) fn direct_grown(servers: &ServerList, photos: &AvatarPhotos, look: &Look) -> El {
     let mut list = col().w_full();
     for (index, server) in servers.servers.iter().enumerate() {
         if server.accounts.is_empty() {
@@ -212,7 +220,7 @@ pub(crate) fn direct_grown(servers: &ServerList, look: &Look) -> El {
         let title = strings::accounts_on(&server.name.to_uppercase());
         let rows = server.accounts.iter().map(|account| {
             let badge = servers.account_badges.get(&account.id).copied();
-            account_row(account, Some(account.id) == shown, badge, look)
+            account_row(account, photos, Some(account.id) == shown, badge, look)
         });
         list = list.child(
             section(look)

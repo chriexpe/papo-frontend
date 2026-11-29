@@ -79,7 +79,9 @@ impl Shell {
         // The picture's place is known in the commit that opens the viewer, before the room
         // reports its layout, so the growth aims at where the picture comes to rest.
         self.viewer_room = self.expected_viewer_room();
-        self.viewer = Some(Viewer::new(at, items, author, when));
+        let mut viewer = Viewer::new(at, items, author, when);
+        viewer.author_user = crate::avatar_photos::photo_author(&message);
+        self.viewer = Some(viewer);
         self.load_viewer_picture(tx);
         self.follow_viewer_video(tx);
         tx.focus(VIEWER_KEY, true);
