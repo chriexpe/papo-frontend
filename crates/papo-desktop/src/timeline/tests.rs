@@ -491,6 +491,7 @@ mod content;
 mod controls;
 mod echoes;
 mod hover_bar;
+mod names;
 mod previews;
 mod reactions;
 mod reading;

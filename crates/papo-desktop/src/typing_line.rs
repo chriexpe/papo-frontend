@@ -75,12 +75,16 @@ pub(crate) fn view(
 /// A typist's name: their live or known nickname, else their username.
 fn name(typist: &TypingItem, resources: Option<&ResourceSnapshot>) -> String {
     let user = resources.and_then(|resources| resources.users.get(typist.user));
+    // An empty nickname counts as none, live or known.
+    let known = user.and_then(|user| {
+        papo_sdk_ui::display_name(user.nickname.as_deref(), user.username.as_deref())
+    });
     typist
         .nickname
-        .clone()
-        .or_else(|| user.and_then(|user| user.nickname.clone()))
-        .or_else(|| user.and_then(|user| user.username.clone()))
-        .unwrap_or_else(|| strings::someone().to_owned())
+        .as_deref()
+        .filter(|nickname| !nickname.is_empty())
+        .or(known)
+        .map_or_else(|| strings::someone().to_owned(), str::to_owned)
 }
 
 /// Three dots, each pulsing a third of a period after the one before.

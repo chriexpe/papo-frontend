@@ -272,7 +272,9 @@ pub(super) fn mention_name(
         MentionTarget::Everyone => Some("@everyone".to_owned()),
         MentionTarget::User(id) => {
             let user = resources?.users.get(id)?;
-            let name = user.nickname.as_ref().or(user.username.as_ref())?;
+            // An empty nickname counts as none.
+            let name =
+                papo_sdk_ui::display_name(user.nickname.as_deref(), user.username.as_deref())?;
             Some(format!("@{name}"))
         }
     }
