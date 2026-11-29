@@ -70,8 +70,19 @@ pub struct MediaResponse {
     pub headers: header::HeaderMap,
 }
 
-/// An attachment's original as it arrives, for a caller that writes it out piece by piece instead
-/// of holding it whole.
+/// A backend representation [`RestClient::media_body`] reads.
+#[derive(Clone, Copy, Debug)]
+pub enum BodyRoute<'a> {
+    /// A content-addressed media blob, by its id.
+    Blob(&'a str),
+    /// An attachment's original.
+    Attachment(Uuid),
+    /// An embed's relayed video.
+    EmbedVideo(Uuid),
+}
+
+/// A representation as it arrives (an attachment's original, or a range of a video), for a caller
+/// that writes it out piece by piece instead of holding it whole.
 pub struct MediaBody {
     response: reqwest::Response,
     limit_bytes: u64,
@@ -83,6 +94,30 @@ impl MediaBody {
     #[must_use]
     pub fn length_bytes(&self) -> Option<u64> {
         self.response.content_length()
+    }
+
+    /// The answer's status: 200 for the whole object, 206 for a range.
+    #[must_use]
+    pub fn status(&self) -> u16 {
+        self.response.status().as_u16()
+    }
+
+    /// The answer's `Content-Range`, when it states one.
+    #[must_use]
+    pub fn content_range(&self) -> Option<&str> {
+        self.response
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+    }
+
+    /// The answer's `Content-Type`, when it states one.
+    #[must_use]
+    pub fn content_type(&self) -> Option<&str> {
+        self.response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
     }
 
     /// The next piece of the body, or `None` at its end.
@@ -149,10 +184,44 @@ impl RestClient {
         id: Uuid,
         limit_bytes: u64,
     ) -> Result<MediaBody, MediaError> {
-        let request = self.route_request(&routes::GET_ATTACHMENTS_FILE_ID, &[id.to_string()])?;
-        let response = self.response(request).await?;
+        let body = self
+            .media_body(BodyRoute::Attachment(id), None, limit_bytes)
+            .await?;
         // No range was asked for: anything but the whole object is not the original.
-        if response.status() != reqwest::StatusCode::OK {
+        if body.status() != 200 {
+            return Err(Error::Decode.into());
+        }
+        Ok(body)
+    }
+
+    /// Opens a backend representation for reading piece by piece, the bytes `range` asks for
+    /// (the whole object without one). The answer is the whole object (200), which a server
+    /// that ignores ranges also sends, or the range (206); the caller checks which against its
+    /// `Content-Range`. A body announced or growing past `limit_bytes` is refused.
+    ///
+    /// # Errors
+    /// Returns invalid input, transport failure, backend rejection, any other status, or
+    /// [`MediaError::TooLarge`].
+    pub async fn media_body(
+        &self,
+        route: BodyRoute<'_>,
+        range: Option<ByteRange>,
+        limit_bytes: u64,
+    ) -> Result<MediaBody, MediaError> {
+        let (route, value) = match route {
+            BodyRoute::Blob(id) => {
+                validate_media_id(id)?;
+                (&routes::GET_MEDIA_SHA_HASH, id.to_owned())
+            }
+            BodyRoute::Attachment(id) => (&routes::GET_ATTACHMENTS_FILE_ID, id.to_string()),
+            BodyRoute::EmbedVideo(id) => (&routes::GET_EMBEDS_EMBED_ID_VIDEO, id.to_string()),
+        };
+        let mut request = self.route_request(route, &[value])?;
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range.header_value()?);
+        }
+        let response = self.response(request).await?;
+        if !matches!(response.status().as_u16(), 200 | 206) {
             return Err(Error::Decode.into());
         }
         if response

@@ -94,6 +94,7 @@ async fn measure(client: &Client, server: &TestServer) -> Result {
                 etag: None,
                 status: 200,
                 content_range: None,
+                ranges: false,
             })
             .await?;
         sessions[index % 2].media().fetch(source.clone()).await?;

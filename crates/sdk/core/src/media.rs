@@ -18,6 +18,7 @@ mod refreshes;
 mod save;
 mod save_names;
 mod service;
+mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +34,7 @@ pub use emojis::{EmojiMetadata, EmojiPage};
 pub use ranges::MediaRange;
 pub use save::{MediaSave, SaveFailure, SaveProgress, SaveState, SaveTarget};
 pub use service::MediaService;
+pub use stream::MediaStream;
 
 /// A remote representation. A local digest is deliberately not a retrieval capability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +208,8 @@ pub(crate) struct MediaStore {
     #[cfg(test)]
     read_probe: Arc<std::sync::Mutex<Option<files::ReadProbe>>>,
     pins: pins::ReadPins,
+    /// Content files checked against their digest this launch, as they were then.
+    verified: stream::Verified,
     collection: Arc<std::sync::Mutex<collection::Scan>>,
     /// The credential-free HTTP client for provider media and catalogs, built once so its
     /// connections are reused.
@@ -228,6 +232,7 @@ impl MediaStore {
             #[cfg(test)]
             read_probe: Arc::default(),
             pins: pins::ReadPins::default(),
+            verified: stream::Verified::default(),
             collection: Arc::default(),
             anonymous: Arc::default(),
         })

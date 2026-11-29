@@ -68,24 +68,12 @@ pub(super) fn normalize(
     if response.status != 206 {
         return Err(MediaError::InvalidData);
     }
-    let header = response
+    let (start, end, total) = response
         .headers
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|h| h.to_str().ok())
+        .and_then(parse_content_range)
         .ok_or(MediaError::InvalidData)?;
-    let (span, total) = header
-        .strip_prefix("bytes ")
-        .and_then(|h| h.split_once('/'))
-        .ok_or(MediaError::InvalidData)?;
-    let (start, end) = span.split_once('-').ok_or(MediaError::InvalidData)?;
-    let parse = |text: &str| text.parse::<u64>().map_err(|_| MediaError::InvalidData);
-    let start = parse(start)?;
-    let end = parse(end)?;
-    let total = if total == "*" {
-        None
-    } else {
-        Some(parse(total)?)
-    };
     if start != *start_bytes
         || end < start
         || end > *end_bytes
@@ -101,6 +89,19 @@ pub(super) fn normalize(
         end_bytes: end,
         total_bytes: total,
     }))
+}
+
+/// A `Content-Range` of `bytes start-end/total` (total `*` when unknown): its first and last
+/// byte and the total; none when malformed or when the end comes before the start.
+pub(super) fn parse_content_range(header: &str) -> Option<(u64, u64, Option<u64>)> {
+    let (span, total) = header.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = span.split_once('-')?;
+    let (start, end) = (start.parse::<u64>().ok()?, end.parse::<u64>().ok()?);
+    let total = match total {
+        "*" => None,
+        total => Some(total.parse::<u64>().ok()?),
+    };
+    (start <= end).then_some((start, end, total))
 }
 
 #[cfg(test)]
