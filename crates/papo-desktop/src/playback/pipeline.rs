@@ -14,7 +14,7 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
 use super::frames::FrameRelay;
-use super::source::byte_source;
+use super::source::{ByteSource, byte_source};
 use super::{FrameSink, PlaybackFailure, fitted_frame};
 
 /// The most threads a software decoder runs (libav's default is one per core).
@@ -99,7 +99,7 @@ pub(super) fn frame_caps(frame_px: Option<[u32; 2]>) -> gst::Caps {
 /// # Errors
 /// An element GStreamer lacks (its base plugins missing).
 pub(super) fn build(
-    bytes: Arc<[u8]>,
+    bytes: Arc<dyn ByteSource>,
     mode: Mode,
     box_px: Option<[u32; 2]>,
     sink: Option<Arc<dyn FrameSink>>,

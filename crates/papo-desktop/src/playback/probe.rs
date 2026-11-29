@@ -17,7 +17,10 @@ use super::{MediaInfo, PlaybackFailure, Probe};
 const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 
 /// Probes `bytes`, its first frame fitted into `poster_px`.
-pub(super) fn probe(bytes: Arc<[u8]>, poster_px: [u32; 2]) -> Result<Probe, PlaybackFailure> {
+pub(super) fn probe(
+    bytes: Arc<dyn super::ByteSource>,
+    poster_px: [u32; 2],
+) -> Result<Probe, PlaybackFailure> {
     init()?;
     let graph = pipeline::build(bytes, Mode::Probe, Some(poster_px), None)?;
     let outcome = preroll(&graph);

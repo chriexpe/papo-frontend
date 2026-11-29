@@ -170,7 +170,7 @@ impl Shell {
             };
             let player = bytes
                 .clone()
-                .map(|bytes| engine.open(bytes, setup, None, changed));
+                .map(|bytes| engine.open(crate::playback::in_memory(bytes), setup, None, changed));
             if let (Some(bytes), Some(fill)) = (bytes, fill) {
                 super::audio_reads::fill_waveform(&engine, bytes, fill, &updates);
             }

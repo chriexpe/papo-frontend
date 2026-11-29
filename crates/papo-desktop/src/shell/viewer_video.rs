@@ -135,16 +135,7 @@ impl Shell {
         });
         let updates = sdk.updates();
         sdk.run(move |client| async move {
-            let bytes = match client.session(key.account) {
-                Ok(session) => {
-                    let media = session.media();
-                    match media.cached(source.clone()).await {
-                        Ok(data) => Some(data.value.bytes),
-                        Err(_) => media.fetch(source).await.ok().map(|data| data.value.bytes),
-                    }
-                }
-                Err(_) => None,
-            };
+            let bytes = super::video_bytes::streamed(&client, key.account, source).await;
             let changed_updates = updates.clone();
             let changed: crate::playback::Changed = Arc::new(move || {
                 changed_updates.send(move |shell| shell.viewer_video_changed(serial));

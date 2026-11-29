@@ -10,6 +10,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 
 use super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
+use super::source::ByteSource;
 use super::{
     Changed, Engine, FrameSink, PlaybackFailure, Player, PlayerSetup, PlayerState, PlayerStatus,
     Probe, SeekMode, fitted_frame,
@@ -22,13 +23,17 @@ const WAKE: &str = "papo-wake";
 pub(super) struct GstEngine;
 
 impl Engine for GstEngine {
-    fn probe(&self, bytes: Arc<[u8]>, poster_px: [u32; 2]) -> Result<Probe, PlaybackFailure> {
+    fn probe(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        poster_px: [u32; 2],
+    ) -> Result<Probe, PlaybackFailure> {
         super::probe::probe(bytes, poster_px)
     }
 
     fn open(
         &self,
-        bytes: Arc<[u8]>,
+        bytes: Arc<dyn ByteSource>,
         setup: PlayerSetup,
         sink: Option<Arc<dyn FrameSink>>,
         changed: Changed,
@@ -238,7 +243,7 @@ struct Steering {
 }
 
 impl Worker {
-    fn run(self, bytes: Arc<[u8]>, sink: Option<Arc<dyn FrameSink>>) {
+    fn run(self, bytes: Arc<dyn ByteSource>, sink: Option<Arc<dyn FrameSink>>) {
         let built =
             init().and_then(|()| pipeline::build(bytes, Mode::Play, self.setup.frame_px, sink));
         let graph = match built {

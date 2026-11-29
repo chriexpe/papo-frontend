@@ -202,24 +202,16 @@ impl Shell {
             let updates = sdk.updates();
             sdk.run(move |client| async move {
                 let read = async move {
-                    let fetched = match client.session(job.key.account) {
-                        Ok(session) => match job.key.whole_source() {
-                            Some(source) => session
-                                .media()
-                                .fetch(source)
-                                .await
-                                .inspect_err(|error| {
-                                    log::debug!("a video was not fetched: {error}");
-                                })
-                                .ok(),
-                            None => None,
-                        },
-                        Err(_) => None,
+                    // Streamed by ranges: a probe reads only what the demuxer asks for.
+                    let opened = match job.key.whole_source() {
+                        Some(source) => {
+                            super::video_bytes::streamed(&client, job.key.account, source).await
+                        }
+                        None => None,
                     };
-                    match fetched {
+                    match opened {
                         None => Err(crate::playback::PlaybackFailure::Broken),
-                        Some(data) => {
-                            let bytes = data.value.bytes;
+                        Some(bytes) => {
                             tokio::task::spawn_blocking(move || engine.probe(bytes, job.box_px))
                                 .await
                                 .unwrap_or(Err(crate::playback::PlaybackFailure::Unavailable))
@@ -319,16 +311,7 @@ impl Shell {
         self.videos.opening_box.insert(key, frame_px);
         let updates = sdk.updates();
         sdk.run(move |client| async move {
-            let bytes = match client.session(key.account) {
-                Ok(session) => {
-                    let media = session.media();
-                    match media.cached(source.clone()).await {
-                        Ok(data) => Some(data.value.bytes),
-                        Err(_) => media.fetch(source).await.ok().map(|data| data.value.bytes),
-                    }
-                }
-                Err(_) => None,
-            };
+            let bytes = super::video_bytes::streamed(&client, key.account, source).await;
             let changed_updates = updates.clone();
             let changed: crate::playback::Changed = Arc::new(move || {
                 changed_updates.send(move |shell| shell.video_changed(key, serial));
@@ -741,7 +724,7 @@ pub(super) async fn read_local_video(
     let _turn = ONE_AT_A_TIME.acquire().await.ok()?;
     let bytes =
         super::staged_files::read_staged(session, staged, papo_sdk::MAX_ATTACHMENT_BYTES).await?;
-    let bytes: Arc<[u8]> = Arc::from(bytes);
+    let bytes = crate::playback::in_memory(Arc::from(bytes));
     let probe = tokio::task::spawn_blocking(move || engine.probe(bytes, box_px))
         .await
         .ok()?

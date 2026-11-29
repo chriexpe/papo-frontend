@@ -21,6 +21,7 @@ mod peaks;
 mod pipeline;
 mod probe;
 mod source;
+pub(crate) use source::{ByteSource, in_memory};
 #[cfg(test)]
 mod tests;
 
@@ -147,17 +148,21 @@ pub(crate) trait Player: Send {
 /// What plays media: GStreamer in the app, a fake in tests.
 pub(crate) trait Engine: Send + Sync + 'static {
     /// Reads `bytes` (blocking: call it off the UI thread): length, size, sound, and the first
-    /// frame scaled to fit `poster_px`.
+    /// frame scaled to fit `poster_px`. It reads only what the demuxer asks for.
     ///
     /// # Errors
     /// The media can't play here, and why.
-    fn probe(&self, bytes: Arc<[u8]>, poster_px: [u32; 2]) -> Result<Probe, PlaybackFailure>;
+    fn probe(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        poster_px: [u32; 2],
+    ) -> Result<Probe, PlaybackFailure>;
 
     /// Starts a player of `bytes` as `setup` says, its frames to `sink`; without one it plays
     /// the sound only.
     fn open(
         &self,
-        bytes: Arc<[u8]>,
+        bytes: Arc<dyn ByteSource>,
         setup: PlayerSetup,
         sink: Option<Arc<dyn FrameSink>>,
         changed: Changed,
