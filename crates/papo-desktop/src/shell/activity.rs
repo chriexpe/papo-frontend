@@ -103,6 +103,9 @@ impl Shell {
                         Some(crate::diagnostics::Link::Online { .. })
                     );
                 self.activity.entry(account).or_default().link = Some(link);
+                if came_back {
+                    self.avatars_reconnected(account);
+                }
                 // Emoji whose fetch failed while offline are asked for again.
                 if came_back && self.emoji_images.reconnected(account) {
                     self.want_emoji();

@@ -28,6 +28,9 @@ pub(crate) struct AvatarReads {
     photos: AvatarPhotos,
     /// People whose photo was read, or is being read, this run.
     asked: HashSet<Person>,
+    /// People whose first read failed: read again when their account comes back online. The
+    /// backend saying a person has no photo fails it too, so that is once a connection.
+    failed: HashSet<Person>,
     /// The request each person's shown photo, or its absence, came from.
     shown_from: HashMap<Person, u64>,
     /// The last request handed out; requests count up as reads start, on the UI thread.
@@ -116,16 +119,23 @@ impl AvatarRead {
                 read => read,
             },
         };
+        let (person, request) = (self.person, self.request);
         let photo = match read {
             Ok(read) => self.decode(read.value).await,
             // Nothing on the disk after a change: what shows still stands.
             Err(_) if matches!(self.how, Read::Again { had_photo: false }) => return,
             Err(error) => {
                 log::debug!("an avatar was not read: {error}");
-                None
+                let first = matches!(self.how, Read::First);
+                self.updates.send(move |shell| {
+                    if first {
+                        shell.avatar_reads.failed.insert(person);
+                    }
+                    shell.avatar_reads.landed(person, request, None)
+                });
+                return;
             }
         };
-        let (person, request) = (self.person, self.request);
         self.updates
             .send(move |shell| shell.avatar_reads.landed(person, request, photo));
     }
@@ -166,6 +176,10 @@ impl Shell {
         account: AccountId,
         users: impl IntoIterator<Item = Uuid>,
     ) {
+        // Without them nothing can read: no one is marked asked.
+        if self.sdk.is_none() || self.images.is_none() {
+            return;
+        }
         let reads: Vec<AvatarRead> = users
             .into_iter()
             .filter_map(|user| {
@@ -189,6 +203,22 @@ impl Shell {
         for (account, users) in by_account {
             self.want_avatars(account, users);
         }
+    }
+
+    /// `account` came back online: the people whose first read failed are read again.
+    pub(super) fn avatars_reconnected(&mut self, account: AccountId) {
+        let mut again = Vec::new();
+        self.avatar_reads.failed.retain(|&(by, user)| {
+            let theirs = by == account;
+            if theirs {
+                again.push(user);
+            }
+            !theirs
+        });
+        for user in &again {
+            self.avatar_reads.asked.remove(&(account, *user));
+        }
+        self.want_avatars(account, again);
     }
 
     /// `account`'s pictures changed: the photos of everyone read are read again.
