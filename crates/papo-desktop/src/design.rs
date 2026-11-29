@@ -136,6 +136,7 @@ mod floors;
 mod look;
 mod reading;
 mod replies;
+mod role_ink;
 pub(crate) mod settings;
 mod sizes;
 mod surfaces;
@@ -154,7 +155,7 @@ pub(crate) use background::{
 pub(crate) use cards::*;
 pub(crate) use code_ink::CodeInk;
 pub(crate) use colour::{
-    MENTION_HIGHLIGHT_HUE_DEGREES, Palette, REPLY_HIGHLIGHT_HUE_DEGREES, contrast,
+    MENTION_HIGHLIGHT_HUE_DEGREES, Palette, REPLY_HIGHLIGHT_HUE_DEGREES, contrast, srgb8,
 };
 pub(crate) use content::*;
 pub(crate) use density::*;
@@ -163,6 +164,7 @@ pub(crate) use floors::card_rule;
 pub(crate) use look::{Glass, Look, LookSpec, Scale};
 pub(crate) use reading::*;
 pub(crate) use replies::*;
+pub(crate) use role_ink::{role_chip_fill, role_ink};
 pub(crate) use sizes::*;
 pub(crate) use surfaces::{GLASS_MARK, GlassData, Surfaces};
 pub(crate) use theme::Theme;

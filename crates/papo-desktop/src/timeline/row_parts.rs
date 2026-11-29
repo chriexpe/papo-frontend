@@ -15,7 +15,7 @@ use super::content::mention_names;
 use super::echoes::SendState;
 use super::grouping::continues;
 use super::hover_bar::{BAR_REACTIONS, Bar};
-use super::message_row::{author_name, created_us};
+use super::message_row::{author_colour, author_name, created_us};
 use super::reactions::Chip;
 use super::reactors::ReactorList;
 use super::reading::Boundary;
@@ -64,6 +64,9 @@ pub(super) struct Parts<'a> {
     pub(super) name: String,
     /// Whether the APP badge follows the name.
     pub(super) author: AuthorKind,
+    /// The colour of the author's role their name takes (§4, Role colours), as 8-bit sRGB;
+    /// none for an author without a coloured role, or one bridged from elsewhere.
+    pub(super) name_colour: Option<[u8; 3]>,
     pub(super) time: String,
     /// The message's source, which its content is parsed from: the content
     /// changes with it.
@@ -192,6 +195,7 @@ pub(super) fn parts<'a>(
     let parts = Parts {
         name: author_name(message, open.resources.as_deref()),
         author: AuthorKind::of(message),
+        name_colour: author_colour(message, open.resources.as_deref()),
         time: at_us.map_or_else(String::new, |at_us| style.time.time_label(at_us)),
         // An edit in flight's text stands for it: the row is redrawn when
         // it changes.

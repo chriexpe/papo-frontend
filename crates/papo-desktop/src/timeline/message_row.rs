@@ -48,7 +48,7 @@ use super::{OpenTimeline, TimelineKey};
 use crate::design::{
     AVATAR_TOP, DELETING_OPACITY, Density, FOCUS_RING_PT, HIGHLIGHT_ROW_RADIUS, Lead, Look,
     MESSAGE_BLOCK_GAP, MESSAGE_HEADER_GAP, MESSAGE_ROW_INSET, RADIUS_AVATAR, TYPE_BODY_STRONG,
-    TYPE_CAPTION, TYPE_CAPTION_MEDIUM,
+    TYPE_CAPTION, TYPE_CAPTION_MEDIUM, role_ink,
 };
 use crate::rail::initial;
 use crate::strings;
@@ -282,7 +282,10 @@ fn build(
     };
     let name = || {
         with_badge(
-            name_press(name_text(&parts.name, &look), author_key(id)),
+            name_press(
+                name_text(&parts.name, parts.name_colour, &look),
+                author_key(id),
+            ),
             parts.author,
             &look,
         )
@@ -401,11 +404,14 @@ fn author_press<S: TimelineHost>(
 }
 
 /// The author's name at the head of a group.
-pub(super) fn name_text(name: &str, look: &Look) -> El {
+pub(super) fn name_text(name: &str, colour: Option<[u8; 3]>, look: &Look) -> El {
+    let ink = colour.map_or(look.palette.text_primary, |colour| {
+        role_ink(colour, &look.palette)
+    });
     text(name.to_owned())
         .key("name")
         .font(look.font(TYPE_BODY_STRONG))
-        .color(look.palette.text_primary)
+        .color(ink)
 }
 
 /// `name`, followed by the APP badge when its author is an app or bridged.
@@ -464,6 +470,19 @@ pub(crate) fn author_name(message: &Message, resources: Option<&ResourceSnapshot
             papo_sdk_ui::display_name(user.nickname.as_deref(), user.username.as_deref())
         })
         .map_or_else(|| strings::someone().to_owned(), str::to_owned)
+}
+
+/// The colour of the role the author's name takes (§4, Role colours), as 8-bit sRGB: the SDK's
+/// choice among their roles. None for a bridged author, whose roles are not this server's.
+pub(crate) fn author_colour(
+    message: &Message,
+    resources: Option<&ResourceSnapshot>,
+) -> Option<[u8; 3]> {
+    if message.external_author.is_some() {
+        return None;
+    }
+    let id = Uuid::parse_str(message.author_id.as_deref()?).ok()?;
+    papo_sdk_ui::person(resources?, id).name_colour()
 }
 
 /// When the message was created, in Unix microseconds.

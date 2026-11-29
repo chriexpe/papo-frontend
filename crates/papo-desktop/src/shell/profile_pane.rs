@@ -89,7 +89,7 @@ pub(super) fn pane(shell: &Shell, look: &Look) -> Option<El> {
             .fill(look.palette.surface_sidebar)
             .role("complementary")
             .label(strings::direct_profile())
-            .children(header(&facts, false, look))
+            .children(header(&facts, false, look.palette.surface_sidebar, look))
             .children(sections(&facts, Order::Pane, look))
             .child(block_button(key, picked.user, blocked, look)),
     )

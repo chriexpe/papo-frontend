@@ -8,7 +8,6 @@ use papo_sdk::Message;
 use papo_sdk_ui::{
     AttachmentKind, CardVideo, LinkCard, LinkPreview, MediaBounds, MediaFit, card_box, media_box,
 };
-use rune::color::srgb_decode;
 use rune::{Color, El, Link, LinkPaint, Span, col, el, icon, rich, row, text};
 
 use super::player::{self, PlayerBox};
@@ -21,7 +20,7 @@ use crate::design::{
     CARD_FIELD_VALUE_LINES, CARD_FIELDS_PER_ROW, CARD_RULE_PT, FOCUS_RING_PT, LINK_UNDERLINE_ALPHA,
     Look, MESSAGE_BLOCK_GAP, PROVIDER_PLAY_HOVER_ALPHA, RADIUS_CARD, TYPE_BODY_STRONG,
     TYPE_CAPTION, TYPE_CAPTION_MEDIUM, TYPE_SMALL, VIDEO_PLAY_ALPHA, VIDEO_PLAY_ICON_PT,
-    VIDEO_PLAY_PT, card_rule,
+    VIDEO_PLAY_PT, card_rule, srgb8,
 };
 use crate::icons::PLAY;
 use crate::message_media::received::{MediaAt, MediaStyle, MediaSurface, Shown, picture_cell};
@@ -97,7 +96,7 @@ fn card_view<S: TimelineHost>(
     };
     let message = at.message;
     let rule = card.colour.map_or(look.palette.line_strong, |channels| {
-        card_rule(srgb(channels), &look.palette)
+        card_rule(srgb8(channels), &look.palette)
     });
     let mut parts = col()
         .grow(1.0)
@@ -183,12 +182,6 @@ fn card_view<S: TimelineHost>(
         });
     }
     built
-}
-
-/// An embed's 8-bit sRGB colour as Rune's linear colour.
-fn srgb(channels: [u8; 3]) -> Color {
-    let [r, g, b] = channels.map(|channel| srgb_decode(f32::from(channel) / 255.0));
-    Color { r, g, b, a: 1.0 }
 }
 
 /// The title, which is the link: underlined at 40 % under the pointer or the keyboard, opened

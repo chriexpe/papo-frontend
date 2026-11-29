@@ -25,15 +25,7 @@ const LIGHTNESS_STEP: f32 = 0.002;
 const RULE_LIGHTNESS_STEP: f32 = 0.01;
 /// How much chroma a tinted surface gives up per step.
 const CHROMA_STEP: f32 = 0.001;
-/// The contrast a role-coloured name keeps on `surface.sidebar` and
-/// `surface.hover`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the members pane and profile card (D5b) colour names by role"
-    )
-)]
+/// The contrast a role-coloured name keeps on every surface it sits on.
 const ROLE_NAME_FLOOR: f32 = 4.5;
 
 /// The text a highlight must keep readable.
@@ -187,18 +179,12 @@ pub(super) fn highlight(theme: Theme, hue_degrees: f32, text: &Text) -> Color {
     })
 }
 
-/// A name in its highest coloured role's colour `role` (§4, Role colours):
-/// the role's hue and chroma, its lightness moved toward the text until it
-/// keeps 4.5:1 on `surface.sidebar` and `surface.hover`. A role colour that
-/// already does keeps its lightness. Each step searches the gamut, so a
-/// caller keeps the result per role and theme rather than asking in a view.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the members pane and profile card (D5b) colour names by role"
-    )
-)]
+/// A name in its role's colour `role` (§4, Role colours): the role's hue
+/// and chroma, its lightness moved toward the text until it keeps 4.5:1 on
+/// every surface a name sits on: `surface.sidebar` and `surface.hover` (the
+/// members pane), the message list, and a row's selected and mention
+/// highlights. A role colour that already does keeps its lightness. Each
+/// step searches the gamut, so views read it through `role_ink`'s memo.
 pub(crate) fn role_name(role: Color, palette: &Palette) -> Color {
     let (lightness, chroma, hue_degrees) = lch(role);
     let text_is_lighter =
@@ -208,10 +194,44 @@ pub(crate) fn role_name(role: Color, palette: &Palette) -> Color {
     } else {
         -LIGHTNESS_STEP
     };
+    let surfaces = role_name_surfaces(palette);
     reach_floor(lightness, chroma, hue_degrees, step, |name| {
-        contrast(name, palette.surface_sidebar) >= ROLE_NAME_FLOOR
-            && contrast(name, palette.surface_hover) >= ROLE_NAME_FLOOR
+        surfaces
+            .iter()
+            .all(|surface| contrast(name, *surface) >= ROLE_NAME_FLOOR)
     })
+}
+
+/// A chip naming a role, filled with the role's colour `role` (Christian,
+/// 2026-11-28): its hue and as much of its chroma as sRGB shows, starting at
+/// the card's lightness (`surface.pill`) and moving away from the text until
+/// every text floor holds on it, as a highlight does.
+pub(crate) fn role_chip(role: Color, palette: &Palette) -> Color {
+    let (_, chroma, hue_degrees) = lch(role);
+    let start = lch(palette.surface_pill).0;
+    let text = Text {
+        primary: palette.text_primary,
+        secondary: palette.text_secondary,
+        muted: palette.text_muted,
+        link: palette.link,
+    };
+    let dark = palette.text_primary.to_oklab()[0] > palette.surface_pill.to_oklab()[0];
+    readable_background(
+        oklch(start, in_gamut(start, chroma, hue_degrees), hue_degrees),
+        dark,
+        &text,
+    )
+}
+
+/// Every surface a role-coloured name sits on.
+pub(crate) fn role_name_surfaces(palette: &Palette) -> [Color; 5] {
+    [
+        palette.surface_sidebar,
+        palette.surface_hover,
+        palette.surface_content,
+        palette.surface_selected,
+        palette.highlight_mention,
+    ]
 }
 
 /// A link card's rule in its embed's colour `colour` (§15.1): its hue and chroma, its lightness

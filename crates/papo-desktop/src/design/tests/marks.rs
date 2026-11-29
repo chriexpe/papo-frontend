@@ -123,9 +123,20 @@ fn presence_colours_keep_their_authored_lightness_and_hue() {
 }
 
 #[test]
-fn a_role_coloured_name_reads_on_the_sidebar_and_a_hovered_row() {
-    for theme in THEMES {
-        let palette = Palette::new(theme);
+fn a_role_coloured_name_reads_on_every_surface_a_name_sits_on() {
+    // The mention highlight a name may sit on follows the user's hue.
+    let palettes = THEMES.into_iter().flat_map(|theme| {
+        [MENTION_HIGHLIGHT_HUE_DEGREES, 0.0, 140.0, 196.0, 300.0].map(move |mention_hue| {
+            let palette = Palette::with(
+                theme,
+                Accent::default(),
+                &Background::default(),
+                mention_hue,
+            );
+            ((theme, mention_hue), palette)
+        })
+    });
+    for (theme, palette) in palettes {
         for hue in (0..360).step_by(5) {
             #[expect(clippy::cast_precision_loss, reason = "whole degrees below 360")]
             let hue = hue as f32;
@@ -133,14 +144,12 @@ fn a_role_coloured_name_reads_on_the_sidebar_and_a_hovered_row() {
                 for lightness in [0.1, 0.5, 0.9] {
                     let role = rune::oklch(lightness, chroma, hue);
                     let name = floors::role_name(role, &palette);
-                    for (surface, on) in [
-                        (palette.surface_sidebar, "sidebar"),
-                        (palette.surface_hover, "hover"),
-                    ] {
-                        let ratio = contrast(name, surface);
+                    for (at, surface) in floors::role_name_surfaces(&palette).iter().enumerate() {
+                        let ratio = contrast(name, *surface);
                         assert!(
                             ratio >= 4.5,
-                            "{theme:?} role L {lightness} C {chroma} h {hue} on {on}: {ratio:.2}:1"
+                            "{theme:?} role L {lightness} C {chroma} h {hue} on surface {at}: \
+                             {ratio:.2}:1"
                         );
                     }
                 }
