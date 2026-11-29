@@ -30,7 +30,10 @@ pub(super) async fn open(
     flight: Flight,
 ) -> Result<MediaStream, MediaError> {
     let rest = crate::scoped_request::authenticated(session, epoch).await?;
-    let first = request(session, epoch, &rest, source, 0).await?;
+    let first = match request(session, epoch, &rest, source, 0).await {
+        Ok(first) => first,
+        Err(error) => return Err(denial(session, epoch, source, Some(flight), error).await),
+    };
     let (total_bytes, whole) = match first.status() {
         206 => {
             let (start, _, total) = first
@@ -88,7 +91,8 @@ fn route(source: &MediaSource) -> Result<BodyRoute<'_>, MediaError> {
     }
 }
 
-/// Asks for `source`'s bytes from `from` on. A denial revokes what this account holds of it.
+/// Asks for `source`'s bytes from `from` on. A denial is the caller's to act on, with its
+/// flight (`service::deny`).
 async fn request(
     session: &Session,
     epoch: &Epoch,
@@ -105,17 +109,24 @@ async fn request(
             answered.map_err(|_| crate::ClientError::Timeout)?
         }
     };
-    let error = match answered {
-        Ok(body) => return Ok(body),
-        Err(error) => MediaError::Transport(error),
-    };
-    if denied(&error) {
-        let store = &session.client.inner.media;
-        if let Err(failure) = store.revoke_denied(session, epoch.generation, source).await {
-            crate::media::report_disk_fault(&session.client, &failure);
-        }
+    answered.map_err(MediaError::Transport)
+}
+
+/// A denial's error, after revoking what this account holds of `source` if `flight` is still
+/// the registered one, as a download's denial does.
+async fn denial(
+    session: &Session,
+    epoch: &Epoch,
+    source: &MediaSource,
+    flight: Option<Flight>,
+    error: MediaError,
+) -> MediaError {
+    if denied(&error)
+        && let Some(flight) = flight
+    {
+        crate::media::service::deny(session, epoch, source, flight, error.clone()).await;
     }
-    Err(error)
+    error
 }
 
 /// How a download's requests ended.
@@ -192,7 +203,14 @@ impl Download {
                 Some(from) => from,
                 None => self.next_wanted(&mut wanted).await?,
             };
-            body = request(&self.session, &self.epoch, &self.rest, &self.source, from).await?;
+            body = match request(&self.session, &self.epoch, &self.rest, &self.source, from).await {
+                Ok(body) => body,
+                Err(error) => {
+                    let flight = self.flight.take();
+                    let session = &self.session;
+                    return Err(denial(session, &self.epoch, &self.source, flight, error).await);
+                }
+            };
             at = if body.status() == 206 {
                 let (start, ..) = body
                     .content_range()
