@@ -108,7 +108,7 @@ pub(crate) const POPUP_SHADOW_PT: (f32, f32) = (24.0, 70.0);
 /// A close cross inside its button, in points square.
 pub(crate) const CROSS_PT: f32 = 16.0;
 /// A keyboard focus ring: its width and its gap from the control, in points.
-pub(crate) const FOCUS_RING_PT: (f32, f32) = (2.0, 2.0);
+pub(crate) const FOCUS_RING_PT: (f32, f32) = (1.5, 2.0);
 /// `radius.avatar`: a message avatar's corner radius (a rounded square), in
 /// points.
 pub(crate) const RADIUS_AVATAR: Radius = Radius(11.0);

@@ -119,7 +119,7 @@ fn search(picker: &GifPicker, look: &Look, padding: f32) -> El {
             .role("button")
             .label(strings::picker_clear())
             .on_press_tx(|shell: &mut Shell, tx| shell.gif_search_cleared(tx))
-            .hover(look.on_pill(look.palette.surface_hover))
+            .hover(look.on_pill(look.palette.surface_pill_hover))
             .child(icon(&X, 14.0).color(look.palette.text_secondary))
     });
     let mark = row()
@@ -250,7 +250,7 @@ fn chip(
         .focusable(true)
         .focus_selected(chosen)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .on_press_tx(move |shell: &mut Shell, tx| shell.gif_chip_pressed(shelf.clone(), tx))
         .children(glyph.map(|glyph| icon(glyph, 14.0).color(ink)))
         .child(

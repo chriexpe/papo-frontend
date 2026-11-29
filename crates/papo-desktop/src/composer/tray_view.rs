@@ -295,7 +295,7 @@ fn remove_button(tile: &Tile, current: bool, look: &Look) -> El {
         .radius(TILE_REMOVE_PT / 2.0)
         .fill(look.palette.surface_pill)
         .border(PILL_OUTLINE_PT, look.palette.line_pill)
-        .hover(look.palette.surface_hover)
+        .hover(look.palette.surface_pill_hover)
         .role("button")
         .label(strings::tray_remove(&tile.name))
         .on_press_tx(move |shell: &mut Shell, tx| {

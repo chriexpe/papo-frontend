@@ -98,7 +98,7 @@ pub(super) fn pins_button(open: bool, look: &Look) -> El {
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .on_press_tx(|shell: &mut Shell, tx| shell.pins_pressed(false, tx))
         .child(icon(&crate::icons::PIN, PILL_ICON_PT).color(tone))
 }

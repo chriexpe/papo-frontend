@@ -74,6 +74,10 @@ const ACCENT_SOFT_SHARE: (f32, f32) = (0.20, 0.12);
 /// The accent's share of `surface.selected`, mixed in OKLab: 10 % on dark
 /// themes, 9 % on light ones (§4), a target `floors` gives way from.
 const SELECTED_SHARE: (f32, f32) = (0.10, 0.09);
+/// The accent's share of `surface.pill.selected`, mixed into the pill in
+/// OKLab: 14 % on dark themes, 12 % on light ones (Christian, 2026-11-28:
+/// a little stronger than the pane's selected row).
+const PILL_SELECTED_SHARE: (f32, f32) = (0.14, 0.12);
 /// A link's target OKLCH lightness on dark and light themes; `floors`
 /// moves it where a surface it sits on needs more (Teal and Green, which
 /// read brighter, come out darker on light themes).
@@ -126,6 +130,14 @@ pub(crate) struct Palette {
     pub(crate) surface_panel: Color,
     /// A row under the pointer.
     pub(crate) surface_hover: Color,
+    /// A row or button under the pointer or the keyboard on a pill, a menu
+    /// or a panel grown from one: a visible step from `surface.pill` (the
+    /// pane's `surface.hover` sits within 0.005 of Graphite's pill).
+    pub(crate) surface_pill_hover: Color,
+    /// The chosen or opened row in a list on a pill (the @ and : pickers,
+    /// Ctrl+K, search suggestions and hits, New message, pins) and an open
+    /// pill button: the accent mixed into the pill.
+    pub(crate) surface_pill_selected: Color,
     /// The selected channel: the accent mixed into the sidebar.
     pub(crate) surface_selected: Color,
     /// The message list.
@@ -175,7 +187,8 @@ pub(crate) struct Palette {
     /// `highlight.mention`: the background of a message that mentions you,
     /// with no bar beside it (§4, Highlights: the rule at the mention hue).
     pub(crate) highlight_mention: Color,
-    /// Keyboard focus: a 2 pt solid ring in the accent.
+    /// Keyboard focus: a 1.5 pt solid ring, the accent eased toward the
+    /// surfaces as far as 3:1 allows (`floors::focus_ring`).
     pub(crate) focus_ring: Color,
     /// Presence marks (§10, Presence): Available, Away, Busy (the badge
     /// red) and Offline (`text.muted`). Drawn from D5b (members pane,
@@ -251,21 +264,15 @@ impl Palette {
         let code = surface(lightness.surface_code);
         let pill = surface(lightness.surface_pill);
         let hover = surface(lightness.surface_hover);
-        let selected_base = match theme {
-            Theme::Oled => neutral(OLED_SELECTED_BASE_LIGHTNESS),
-            _ => sidebar,
-        };
-        let selected = floors::readable_background(
-            mix_oklab(selected_base, accent, pick(SELECTED_SHARE)),
-            dark,
-            &text,
-        );
+        let pill_hover = surface(lightness.surface_pill_hover);
+        let selected = selected_row(theme, sidebar, background, accent, &text);
         let (surface_tile, surface_panel) = if dark {
             (pill, sidebar)
         } else {
             let tile = mix_linear(pill, text.primary, LIGHT_TILE_SHARE);
             (floors::readable_background(tile, dark, &text), pill)
         };
+        let pill_selected = pill_selected(pill, pill_hover, accent, dark, &text);
         let accent_soft = mix_oklab(content, accent, pick(ACCENT_SOFT_SHARE));
         text.link = floors::link(
             pick(LINK_LIGHTNESS),
@@ -274,7 +281,7 @@ impl Palette {
             dark,
             &[content, pill, hover, sidebar, code, selected, accent_soft],
         );
-        Palette {
+        let mut palette = Palette {
             surface_rail: rail_fill.first(),
             surface_sidebar: sidebar,
             rail_fill,
@@ -282,6 +289,8 @@ impl Palette {
             surface_tile,
             surface_panel,
             surface_hover: hover,
+            surface_pill_hover: pill_hover,
+            surface_pill_selected: pill_selected,
             surface_selected: selected,
             surface_content: content,
             surface_pill: pill,
@@ -304,7 +313,7 @@ impl Palette {
             mention_on: Color::WHITE,
             accent_soft,
             highlight_mention: highlight(theme, mention_hue_degrees, &text),
-            focus_ring: accent,
+            focus_ring: accent, // fitted below, on the surfaces it is drawn on
             presence_online: PRESENCE_ONLINE.on(dark),
             presence_away: PRESENCE_AWAY.on(dark),
             presence_busy: mention,
@@ -313,8 +322,58 @@ impl Palette {
             code: CodeInk::new(dark, code, accent_choice),
             scrim: Color::BLACK.alpha(SCRIM_ALPHA),
             popup_shadow: Color::BLACK.alpha(POPUP_SHADOW_ALPHA),
-        }
+        };
+        palette.focus_ring = floors::focus_ring(&palette);
+        palette
     }
+}
+
+/// `surface.selected`: the accent mixed into the sidebar (OLED's from a
+/// lifted black, so it shows on the black sidebar), held to the text floors.
+fn selected_row(
+    theme: Theme,
+    sidebar: Color,
+    background: &Background,
+    accent: Color,
+    text: &Text,
+) -> Color {
+    let dark = theme.is_dark();
+    let base = match theme {
+        Theme::Oled => background.neutral(OLED_SELECTED_BASE_LIGHTNESS, false),
+        _ => sidebar,
+    };
+    let share = if dark {
+        SELECTED_SHARE.0
+    } else {
+        SELECTED_SHARE.1
+    };
+    floors::readable_background(mix_oklab(base, accent, share), dark, text)
+}
+
+/// `surface.pill.selected`: the pill hover's step with the accent's tint.
+/// A mix alone keeps the pill's lightness on a dark theme's pill, which
+/// already sits at the text's ceiling, so only its hue would show.
+fn pill_selected(pill: Color, pill_hover: Color, accent: Color, dark: bool, text: &Text) -> Color {
+    let share = if dark {
+        PILL_SELECTED_SHARE.0
+    } else {
+        PILL_SELECTED_SHARE.1
+    };
+    let tint = mix_oklab(pill, accent, share);
+    floors::readable_background(at_lightness_of(tint, pill_hover), dark, text)
+}
+
+/// `tint`'s hue and chroma at `step`'s lightness (the chroma as far as sRGB
+/// shows it there).
+fn at_lightness_of(tint: Color, step: Color) -> Color {
+    let [_, a, b, _] = tint.to_oklab();
+    let (chroma, hue_degrees) = (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0));
+    let lightness = step.to_oklab()[0];
+    oklch(
+        lightness,
+        in_gamut(lightness, chroma, hue_degrees),
+        hue_degrees,
+    )
 }
 
 /// `share` of the way from `base` to `tint`, in `OKLab`, so the mix keeps

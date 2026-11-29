@@ -245,11 +245,11 @@ fn row_frame(choice: Choice, label: String, selected: bool, look: &Look) -> El {
         .role("option")
         .label(label)
         .on_press_tx(move |shell: &mut Shell, tx| shell.suggestion_picked(&choice, tx));
-    // `surface.hover` is too close to the pill's own surface to show.
+    // The chosen row in the pill's selected tone, the one under the pointer in its hover tone.
     if selected {
-        line.fill(look.on_pill(look.palette.surface_selected))
+        line.fill(look.on_pill(look.palette.surface_pill_selected))
     } else {
-        line
+        line.hover(look.on_pill(look.palette.surface_pill_hover))
     }
 }
 
