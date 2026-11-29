@@ -74,7 +74,10 @@ pub fn sharp_enough(
     if width == 0 || height == 0 {
         return false;
     }
-    #[expect(clippy::cast_precision_loss, reason = "picture sides are far below 2^24")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "picture sides are far below 2^24"
+    )]
     let (width, height) = (width as f32 + 1.0, height as f32 + 1.0);
     let covers_width = width >= width_pt * scale;
     let covers_height = height >= height_pt * scale;
