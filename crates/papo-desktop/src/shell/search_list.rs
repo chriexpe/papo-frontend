@@ -101,11 +101,11 @@ fn option_row(index: usize, label: String, chosen: bool, look: &Look) -> El {
         .role("option")
         .label(label)
         .focus_selected(chosen);
-    // `surface.hover` is too close to the pill's own surface to show.
+    // The chosen row in the pill's selected tone, the one under the pointer in its hover tone.
     if chosen {
-        line.fill(look.on_pill(look.palette.surface_selected))
+        line.fill(look.on_pill(look.palette.surface_pill_selected))
     } else {
-        line
+        line.hover(look.on_pill(look.palette.surface_pill_hover))
     }
 }
 

@@ -223,7 +223,7 @@ fn cell(at: usize, section: Section, choice: &EmojiChoice, keyboard: bool, draw:
         }
     };
     let label = super::spoken(choice, &draw.server, draw.language);
-    let tint = look.on_pill(look.palette.surface_hover);
+    let tint = look.on_pill(look.palette.surface_pill_hover);
     let mut cell = row()
         .key(choice.key(section))
         .size(draw.side_pt, draw.side_pt)

@@ -64,7 +64,7 @@ pub(crate) fn star<S: 'static>(
         // Not a Tab stop (S and Ctrl+D are the keyboard's way), and a press leaves the keyboard
         // where it was: the picker's search keeps its typing.
         .preserve_focus_on_press(true)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .hover_group()
         .on_press_tx(press)
         .child(icon(shape, STAR_PT).color(ink).group_color(hover_ink));

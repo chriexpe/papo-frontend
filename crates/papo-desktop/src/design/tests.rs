@@ -67,6 +67,8 @@ fn text_meets_its_contrast_floor_on_every_surface_it_sits_on() {
             (palette.surface_rail, "rail"),
             (palette.surface_hover, "hover"),
             (palette.surface_selected, "selected"),
+            (palette.surface_pill_hover, "pill hover"),
+            (palette.surface_pill_selected, "pill selected"),
             (palette.surface_code, "code"),
             (palette.highlight_mention, "mention highlight"),
             (palette.surface_tile, "settings tile"),
@@ -175,6 +177,37 @@ fn the_selected_row_shows_against_its_pane_on_every_theme() {
     for (case, palette) in sweep() {
         let ratio = contrast(palette.surface_selected, palette.surface_sidebar);
         assert!(ratio >= 1.05, "{case:?} selected on sidebar: {ratio:.3}:1");
+    }
+}
+
+#[test]
+fn a_link_reads_on_a_pill_rows_hover_and_chosen_tones() {
+    for (case, palette) in sweep() {
+        for (tone, name) in [
+            (palette.surface_pill_hover, "hover"),
+            (palette.surface_pill_selected, "selected"),
+        ] {
+            let ratio = contrast(palette.link, tone);
+            assert!(ratio >= 4.5, "{case:?} link on pill {name}: {ratio:.2}:1");
+        }
+    }
+}
+
+#[test]
+fn a_pill_rows_hover_and_chosen_tones_show_against_the_pill() {
+    // The pane's hover tone was 1.02:1 against Graphite's pill: no hover
+    // showed on menus, pickers or pins (D9d).
+    for (case, palette) in sweep() {
+        for (tone, name) in [
+            (palette.surface_pill_hover, "hover"),
+            (palette.surface_pill_selected, "selected"),
+        ] {
+            let ratio = contrast(tone, palette.surface_pill);
+            assert!(
+                ratio >= 1.08,
+                "{case:?} pill {name} on the pill: {ratio:.3}:1"
+            );
+        }
     }
 }
 

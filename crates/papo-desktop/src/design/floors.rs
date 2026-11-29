@@ -106,6 +106,60 @@ pub(super) fn link(
     })
 }
 
+/// The contrast the focus ring keeps on every surface it is drawn on.
+const FOCUS_RING_FLOOR: f32 = 3.0;
+
+/// The focus ring (§4, Christian 2026-11-28: quieter than the accent): the
+/// accent's hue and chroma, its lightness eased toward the surfaces a ring
+/// is drawn on until one more step would fall under 3:1 on one of them. An
+/// accent already under 3:1 somewhere first moves away from them until it
+/// holds.
+pub(super) fn focus_ring(palette: &Palette) -> Color {
+    let accent = palette.accent;
+    let surfaces = focus_ring_surfaces(palette);
+    let dark = palette.text_primary.to_oklab()[0] > palette.surface_content.to_oklab()[0];
+    let (lightness, chroma, hue_degrees) = lch(accent);
+    let holds = |ring: Color| {
+        surfaces
+            .iter()
+            .all(|surface| contrast(ring, *surface) >= FOCUS_RING_FLOOR)
+    };
+    // Away from the surfaces: lighter on dark themes, darker on light ones.
+    let away = if dark {
+        LIGHTNESS_STEP
+    } else {
+        -LIGHTNESS_STEP
+    };
+    let mut ring = reach_floor(lightness, chroma, hue_degrees, away, holds);
+    let mut lightness = lch(ring).0;
+    loop {
+        let next = lightness - away;
+        if !(0.0..=1.0).contains(&next) {
+            return ring;
+        }
+        let candidate = oklch(next, in_gamut(next, chroma, hue_degrees), hue_degrees);
+        if !holds(candidate) {
+            return ring;
+        }
+        ring = candidate;
+        lightness = next;
+    }
+}
+
+/// Every surface a focus ring is drawn on.
+pub(super) fn focus_ring_surfaces(palette: &Palette) -> [Color; 8] {
+    [
+        palette.surface_content,
+        palette.surface_pill,
+        palette.surface_sidebar,
+        palette.surface_rail,
+        palette.surface_hover,
+        palette.surface_selected,
+        palette.surface_pill_hover,
+        palette.surface_pill_selected,
+    ]
+}
+
 /// `colour`'s OKLCH lightness, chroma and hue in degrees.
 fn lch(colour: Color) -> (f32, f32, f32) {
     let [lightness, a, b, _] = colour.to_oklab();

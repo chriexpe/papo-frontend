@@ -42,7 +42,7 @@ pub(super) fn new_message_button(open: bool, look: &Look) -> El {
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .on_press_tx(Shell::new_message_pressed)
         .child(icon(&NEW_MESSAGE, PILL_ICON_PT).color(tone))
 }
@@ -143,7 +143,7 @@ fn candidate_row(shell: &Shell, index: usize, look: &Look) -> El {
         .and_then(|people| people.presence_mark(candidate.user));
     let server = server_name(shell, candidate);
     let surface = if chosen {
-        look.palette.surface_selected
+        look.palette.surface_pill_selected
     } else {
         look.palette.surface_pill
     };
@@ -209,11 +209,11 @@ fn candidate_row(shell: &Shell, index: usize, look: &Look) -> El {
                         .truncate(),
                 ),
         );
-    // `surface.hover` is too close to the pill's own surface to show.
+    // The chosen row in the pill's selected tone, the one under the pointer in its hover tone.
     if chosen {
-        line.fill(look.on_pill(look.palette.surface_selected))
+        line.fill(look.on_pill(look.palette.surface_pill_selected))
     } else {
-        line
+        line.hover(look.on_pill(look.palette.surface_pill_hover))
     }
 }
 

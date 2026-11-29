@@ -337,7 +337,7 @@ fn tab_button(
         .focusable(true)
         .focus_selected(open)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .hover_group()
         .on_press_tx(press)
         .child(icon(glyph, PILL_ICON_PT).color(ink).group_color(hover_ink))

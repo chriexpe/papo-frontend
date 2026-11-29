@@ -45,7 +45,7 @@ pub(super) fn header(look: &Look) -> El {
         .label(strings::reactions_back())
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .on_press_tx(|shell: &mut Shell, tx| shell.reactions_back(tx))
         .child(icon(&crate::icons::ARROW_LEFT, ROW_ICON_PT).color(look.palette.text_secondary));
     row()
@@ -128,7 +128,7 @@ fn tab(
             look.space(SPACE_SM),
         ))
         .fill(fill)
-        .hover(look.on_pill(look.palette.surface_hover))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
         .role("tab")
         .label(spoken.unwrap_or_else(|| words.clone()))
         .focusable(true)
@@ -164,7 +164,7 @@ pub(super) fn reactor_row(
         .role("listitem")
         .label(name.to_owned())
         .focusable(true)
-        .focus_highlight(look.on_pill(look.palette.surface_hover))
+        .focus_highlight(look.on_pill(look.palette.surface_pill_hover))
         .on_press_tx(move |shell: &mut Shell, tx| shell.reactor_pressed(user, tx))
         .on_key(move |shell: &mut Shell, event: &KeyEvent, tx| {
             if event.key != Key::Enter {

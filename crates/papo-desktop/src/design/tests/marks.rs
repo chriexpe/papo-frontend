@@ -72,6 +72,30 @@ fn presence_search_and_focus_colours_hold_three_to_one_where_they_sit() {
 }
 
 #[test]
+fn the_focus_ring_is_quieter_than_the_accent_and_still_holds_three_to_one() {
+    for (theme, palette) in sweep() {
+        let surfaces = floors::focus_ring_surfaces(&palette);
+        let tightest = surfaces
+            .iter()
+            .map(|surface| contrast(palette.focus_ring, *surface))
+            .fold(f32::MAX, f32::min);
+        assert!(tightest >= 3.0, "{theme:?} focus.ring: {tightest:.2}:1");
+        let accent = surfaces
+            .iter()
+            .map(|surface| contrast(palette.accent, *surface))
+            .fold(f32::MAX, f32::min);
+        assert!(
+            tightest <= accent.max(3.0) + 1e-3,
+            "{theme:?} the ring is no louder than the accent: {tightest:.2} vs {accent:.2}"
+        );
+        assert!(
+            tightest < 3.2,
+            "{theme:?} the ring eases to its floor: {tightest:.2}:1"
+        );
+    }
+}
+
+#[test]
 fn presence_colours_keep_their_authored_lightness_and_hue() {
     // Rune clamps a colour sRGB cannot show, which could move its
     // lightness; only the chroma may give way.

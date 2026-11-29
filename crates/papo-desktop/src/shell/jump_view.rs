@@ -132,7 +132,7 @@ fn target_row(shell: &Shell, target: &JumpTarget, chosen: bool, look: &Look) -> 
     let server_name = server.map(|server| server.name.clone()).unwrap_or_default();
     let badge = badge_of(shell, target);
     let surface = if chosen {
-        look.palette.surface_selected
+        look.palette.surface_pill_selected
     } else {
         look.palette.surface_content
     };
@@ -209,9 +209,9 @@ fn target_row(shell: &Shell, target: &JumpTarget, chosen: bool, look: &Look) -> 
         )
         .children(row_badge(badge, look));
     if chosen {
-        line.fill(look.on_pill(look.palette.surface_selected))
+        line.fill(look.on_pill(look.palette.surface_pill_selected))
     } else {
-        line.hover(look.on_pill(look.palette.surface_hover))
+        line.hover(look.on_pill(look.palette.surface_pill_hover))
     }
 }
 

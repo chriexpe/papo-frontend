@@ -157,9 +157,9 @@ fn hit_row(shell: &Shell, index: usize, style: &Style) -> El {
             )
             .child(shown);
         line = if marked {
-            line.fill(look.on_pill(look.palette.surface_selected))
+            line.fill(look.on_pill(look.palette.surface_pill_selected))
         } else {
-            line.hover(look.on_pill(look.palette.surface_hover))
+            line.hover(look.on_pill(look.palette.surface_pill_hover))
         };
         col()
             .w_full()
