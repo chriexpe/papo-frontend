@@ -7,6 +7,8 @@ mod embed_picture;
 #[path = "media_cases/emoji_catalog.rs"]
 mod emoji_catalog;
 mod fixture;
+#[path = "media_cases/flights.rs"]
+mod flights;
 #[path = "media_cases/lifecycle.rs"]
 mod lifecycle;
 #[path = "media_cases/save.rs"]

@@ -425,15 +425,20 @@ fn failure_of(error: &MediaError) -> SaveFailure {
             SaveFailure::TooLarge
         }
         // The account or client went, or changed under the save.
-        MediaError::TaskStopped
-        | MediaError::Session(
-            ClientError::Closed
-            | ClientError::Superseded
-            | ClientError::SignedOut
-            | ClientError::Identity
-            | ClientError::Executor
-            | ClientError::RuntimeContext,
-        ) => SaveFailure::Cancelled,
+        MediaError::TaskStopped => SaveFailure::Cancelled,
+        MediaError::Session(error)
+            if matches!(
+                **error,
+                ClientError::Closed
+                    | ClientError::Superseded
+                    | ClientError::SignedOut
+                    | ClientError::Identity
+                    | ClientError::Executor
+                    | ClientError::RuntimeContext
+            ) =>
+        {
+            SaveFailure::Cancelled
+        }
         // Offline, a server error, a damaged answer or cached copy: try again later.
         _ => SaveFailure::Unreachable,
     }

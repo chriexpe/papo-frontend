@@ -7,6 +7,7 @@ mod download;
 mod emojis;
 mod eviction;
 mod files;
+mod flights;
 mod index;
 mod pins;
 #[cfg(test)]
@@ -100,8 +101,9 @@ pub struct MediaData {
     pub range: Option<MediaRange>,
 }
 
-/// Sanitized media errors; response text, paths, URLs and credentials are excluded.
-#[derive(Debug, thiserror::Error)]
+/// Sanitized media errors; response text, paths, URLs and credentials are excluded. Cloneable:
+/// every request that waited on one download gets that download's failure.
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum MediaError {
     /// No reference for this account/representation exists locally.
@@ -125,9 +127,15 @@ pub enum MediaError {
     /// Shared rebuildable storage failure.
     #[error(transparent)]
     Storage(#[from] WorkerError),
-    /// Session lifecycle or authentication failure.
+    /// Session lifecycle or authentication failure, shared by the requests that waited on it.
     #[error(transparent)]
-    Session(#[from] ClientError),
+    Session(Arc<ClientError>),
+}
+
+impl From<ClientError> for MediaError {
+    fn from(error: ClientError) -> Self {
+        Self::Session(Arc::new(error))
+    }
 }
 
 impl From<rusqlite::Error> for MediaError {
@@ -149,6 +157,7 @@ pub(crate) struct MediaStore {
     gate: Arc<Mutex<()>>,
     lease: Arc<crate::data_root::ProfileLease>,
     fetches: Arc<tokio::sync::Semaphore>,
+    flights: flights::Flights,
     reads: Arc<tokio::sync::Semaphore>,
     #[cfg(test)]
     read_probe: Arc<std::sync::Mutex<Option<files::ReadProbe>>>,
@@ -166,6 +175,7 @@ impl MediaStore {
             gate: Arc::default(),
             lease: Arc::clone(&storage.registry().lease),
             fetches: Arc::new(tokio::sync::Semaphore::new(2)),
+            flights: flights::Flights::default(),
             reads: Arc::new(tokio::sync::Semaphore::new(2)),
             #[cfg(test)]
             read_probe: Arc::default(),

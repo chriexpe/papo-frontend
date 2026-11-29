@@ -42,7 +42,7 @@ impl ByteRange {
 }
 
 /// Download failures, excluding server-provided text from their formatted representation.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum MediaError {
     /// The media identifier is not the backend's 64-character hexadecimal identifier.

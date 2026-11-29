@@ -3,6 +3,7 @@
 use super::{
     MediaData, MediaError, MediaSource,
     download::{denied, download},
+    flights::{self, Flight, Joined},
     index::Reference,
 };
 use crate::{Generated, Session, generation::Epoch};
@@ -46,6 +47,11 @@ impl MediaService {
 
     /// Returns a scoped cached representation or fetches it. `refresh` revalidates mutable avatars;
     /// revision changes use a different key and always fetch unconditionally.
+    ///
+    /// The disk answers first: a held representation never waits for a fetch slot. A missing one
+    /// joins the download already running for it, or starts one, which alone takes a slot.
+    /// Dropping the returned future stops this request waiting at once; the download stops once
+    /// no request waits on it.
     /// # Errors
     /// Returns lifecycle, backend/provider, size, filesystem or rebuildable storage failures.
     pub async fn fetch(
@@ -53,90 +59,62 @@ impl MediaService {
         source: MediaSource,
         refresh: bool,
     ) -> Result<Generated<MediaData>, MediaError> {
+        let caller = tokio_util::sync::CancellationToken::new();
+        let _dropped = caller.clone().drop_guard();
         self.run(move |session, epoch| async move {
             let store = &session.client.inner.media;
-            let admission = Arc::clone(&store.fetches)
-                .acquire_owned()
-                .await
-                .map_err(|_| MediaError::TaskStopped)?;
-            let previous = match store
-                .cached_reference(&session, &epoch, &source, true)
-                .await?
-            {
-                Some((reference, value)) => {
-                    if !refresh {
+            let mut refresh = refresh;
+            loop {
+                let previous = match store
+                    .cached_reference(&session, &epoch, &source, true)
+                    .await?
+                {
+                    Some((_, value)) if !refresh => {
                         return Ok(Generated {
                             generation: epoch.generation,
                             value,
                         });
                     }
-                    Some(reference)
+                    Some((reference, _)) => Some(reference),
+                    None => None,
+                };
+                if previous.is_none() && matches!(source, MediaSource::Emoji { .. }) {
+                    return missing_emoji(&session, &epoch, &source).await;
                 }
-                None => None,
-            };
-            if previous.is_none() && matches!(source, MediaSource::Emoji { .. }) {
-                // Listing for the image waits on no fetch slot.
-                drop(admission);
-                return missing_emoji(&session, &epoch, &source).await;
-            }
-            let mut response = match download(&session, &epoch, &source, previous.as_ref()).await {
-                Ok(response) => response,
-                Err(error) => {
-                    if denied(&error) {
-                        store
-                            .revoke_denied(&session, epoch.generation, &source)
-                            .await?;
+                let waiting =
+                    match store
+                        .flights
+                        .join(session.account(), epoch.generation, &source)?
+                    {
+                        Joined::Waiting(waiting) => waiting,
+                        Joined::Started(flight, waiting) => {
+                            let token = session.inner.tasks.token();
+                            let (session, epoch, source) =
+                                (session.clone(), epoch.clone(), source.clone());
+                            tokio::spawn(async move {
+                                let _token = token;
+                                fly(&session, &epoch, &source, previous, flight).await;
+                            });
+                            waiting
+                        }
+                    };
+                let landed = tokio::select! {
+                    biased;
+                    () = caller.cancelled() => return Err(MediaError::TaskStopped),
+                    landed = flights::landed(waiting) => landed,
+                };
+                match landed {
+                    Some(outcome) => {
+                        return outcome.map(|value| Generated {
+                            generation: epoch.generation,
+                            value,
+                        });
                     }
-                    return Err(error);
+                    // Invalidated or let go before it landed: whatever the disk holds now is
+                    // newer than what this request was refreshing.
+                    None => refresh = false,
                 }
-            };
-            session.inner.epochs.validate(epoch.generation)?;
-            if response.status == 304 {
-                let (_, value) = store
-                    .cached_reference(&session, &epoch, &source, false)
-                    .await?
-                    .ok_or(MediaError::Unavailable)?;
-                return Ok(Generated {
-                    generation: epoch.generation,
-                    value,
-                });
             }
-            let _gate = Arc::clone(&store.gate).lock_owned().await;
-            session.inner.epochs.validate(epoch.generation)?;
-            let range = super::ranges::normalize(&source, &mut response)?;
-            let bytes: Arc<[u8]> = response.bytes.into();
-            let digest = store.install(Arc::clone(&bytes)).await?;
-            let text = |name| {
-                response
-                    .headers
-                    .get(name)
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned)
-            };
-            let content_type = text(reqwest::header::CONTENT_TYPE);
-            store
-                .grant(
-                    session.clone(),
-                    epoch.generation,
-                    source,
-                    Reference {
-                        digest,
-                        content_type: content_type.clone(),
-                        etag: text(reqwest::header::ETAG),
-                        modified: text(reqwest::header::LAST_MODIFIED),
-                        range,
-                    },
-                )
-                .await?;
-            session.inner.epochs.validate(epoch.generation)?;
-            Ok(Generated {
-                generation: epoch.generation,
-                value: MediaData {
-                    bytes,
-                    content_type,
-                    range,
-                },
-            })
         })
         .await
     }
@@ -197,6 +175,110 @@ impl MediaService {
             })
             .await?
     }
+}
+
+/// Downloads `source` for `flight` and lands the outcome. It waits for a fetch slot and
+/// downloads only while a request waits on it; once the bytes are in, they are stored and
+/// landed under the media gate, if the flight is still registered then.
+async fn fly(
+    session: &Session,
+    epoch: &Epoch,
+    source: &MediaSource,
+    previous: Option<Reference>,
+    flight: Flight,
+) {
+    let store = &session.client.inner.media;
+    let admission = tokio::select! {
+        biased;
+        () = flight.unwanted() => return,
+        admission = Arc::clone(&store.fetches).acquire_owned() => admission,
+    };
+    // The slot is held until the bytes are stored, so the downloaded bodies waiting for the
+    // media gate stay as few as the slots.
+    let Ok(_admission) = admission else {
+        return flight.land(Err(MediaError::TaskStopped));
+    };
+    let downloaded = tokio::select! {
+        biased;
+        () = flight.unwanted() => return,
+        downloaded = download(session, epoch, source, previous.as_ref()) => downloaded,
+    };
+    let response = match downloaded {
+        Ok(response) => response,
+        Err(error) => {
+            let denial = denied(&error);
+            flight.land(Err(error));
+            // Revoked after landing, so the denial reaches the waiters instead of a retry.
+            // A revocation a newer connection superseded is no disk fault.
+            if denial
+                && let Err(failure) = store.revoke_denied(session, epoch.generation, source).await
+                && !matches!(failure, MediaError::Session(_))
+            {
+                session
+                    .client
+                    .inner
+                    .disk_status
+                    .send_replace(crate::DiskStatus::Fault(crate::DiskFault::Media));
+            }
+            return;
+        }
+    };
+    if response.status == 304 {
+        let held = store
+            .cached_reference(session, epoch, source, false)
+            .await
+            .and_then(|held| held.map(|(_, value)| value).ok_or(MediaError::Unavailable));
+        return flight.land(held);
+    }
+    let _gate = Arc::clone(&store.gate).lock_owned().await;
+    if !flight.is_current() {
+        return;
+    }
+    let stored = store_download(session, epoch, source.clone(), response).await;
+    flight.land(stored);
+}
+
+/// Installs a downloaded representation and grants it to the account. Call it under the media
+/// gate.
+async fn store_download(
+    session: &Session,
+    epoch: &Epoch,
+    source: MediaSource,
+    mut response: papo_api::media::MediaResponse,
+) -> Result<MediaData, MediaError> {
+    let store = &session.client.inner.media;
+    session.inner.epochs.validate(epoch.generation)?;
+    let range = super::ranges::normalize(&source, &mut response)?;
+    let bytes: Arc<[u8]> = response.bytes.into();
+    let digest = store.install(Arc::clone(&bytes)).await?;
+    let text = |name| {
+        response
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let content_type = text(reqwest::header::CONTENT_TYPE);
+    store
+        .grant(
+            session.clone(),
+            epoch.generation,
+            source,
+            Reference {
+                digest,
+                content_type: content_type.clone(),
+                etag: text(reqwest::header::ETAG),
+                modified: text(reqwest::header::LAST_MODIFIED),
+                range,
+            },
+        )
+        .await?;
+    session.inner.epochs.validate(epoch.generation)?;
+    Ok(MediaData {
+        bytes,
+        content_type,
+        range,
+    })
 }
 
 /// An emoji image the store lacks: it has no route of its own, only the server's list carries

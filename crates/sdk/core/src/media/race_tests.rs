@@ -108,12 +108,12 @@ fn denial_queued_on_media_gate_cannot_revoke_a_reconnected_generations_grant() {
             drop(gate);
             assert!(matches!(
                 denied.await,
-                Err(MediaError::Session(ClientError::Superseded))
+                Err(MediaError::Session(error)) if matches!(*error, ClientError::Superseded)
             ));
             // A callback already admitted before reconnect must also reject on the writer thread.
             assert!(matches!(
                 store.revoke_family(&session, old.generation, &source).await,
-                Err(MediaError::Session(ClientError::Superseded))
+                Err(MediaError::Session(error)) if matches!(*error, ClientError::Superseded)
             ));
             assert_eq!(
                 session
