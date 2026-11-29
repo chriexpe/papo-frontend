@@ -21,7 +21,7 @@ impl Shell {
             let Ok(session) = client.session(at.account) else {
                 return;
             };
-            let Ok(data) = session.media().fetch(source, false).await else {
+            let Ok(data) = session.media().fetch(source).await else {
                 return;
             };
             let png = tokio::task::spawn_blocking(move || png_of(&data.value.bytes))

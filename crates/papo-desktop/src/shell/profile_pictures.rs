@@ -214,7 +214,7 @@ async fn read_pictures(
         }
     };
     let banner = match profile.banner_media.filter(|media| !media.is_empty()) {
-        Some(media) => match session.media().fetch(MediaSource::Blob(media), false).await {
+        Some(media) => match session.media().fetch(MediaSource::Blob(media)).await {
             Ok(media) => {
                 let banner = images.load_scaled(media.value.bytes, BANNER_DECODE_PT, scale);
                 Some(decoded(banner).await)

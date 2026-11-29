@@ -29,8 +29,6 @@ fn digest_deduplication_never_manufactures_another_accounts_reference() {
         let reference = index::Reference {
             digest,
             content_type: None,
-            etag: None,
-            modified: None,
             range: None,
         };
         let metadata = serde_json::to_vec(&reference).unwrap();
@@ -133,8 +131,6 @@ fn corrupted_reference_metadata_cannot_redirect_a_granted_digest() {
         let metadata = serde_json::to_vec(&index::Reference {
             digest: foreign,
             content_type: None,
-            etag: None,
-            modified: None,
             range: None,
         })
         .unwrap();
@@ -184,8 +180,6 @@ fn global_media_eviction_uses_last_access_and_retires_all_shared_refs() {
                             serde_json::to_vec(&index::Reference {
                                 digest: second,
                                 content_type: None,
-                                etag: None,
-                                modified: None,
                                 range: None
                             })
                             .unwrap()

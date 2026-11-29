@@ -67,6 +67,7 @@ impl Session {
         };
         let mut profiles = Vec::new();
         for ids in users.chunks(50) {
+            let batch_start = profiles.len();
             let guard = resource_commit::reserve(&self.inner).await;
             if !self.inner.resources.borrow().has_display_baseline {
                 connection
@@ -103,6 +104,10 @@ impl Session {
                     ..Default::default()
                 })
             })();
+            if fetched.is_ok() {
+                // Still under the resource serial, so ordered against an avatar change event.
+                self.keep_avatars(epoch, &profiles[batch_start..]).await;
+            }
             resource_commit::commit(&self.inner, &connection, guard, stamp, fetched)
                 .await?
                 .require_current()?;
@@ -111,5 +116,24 @@ impl Session {
             generation: epoch.generation,
             value: profiles,
         })
+    }
+}
+
+impl Session {
+    /// Stores the avatar each admitted profile carries, or removes one it says is gone. A media
+    /// failure is a disk fault; the profiles are read all the same.
+    async fn keep_avatars(&self, epoch: &Epoch, profiles: &[UserProfile]) {
+        let media = &self.client.inner.media;
+        for profile in profiles {
+            let Some(user) = profile.id.as_deref().and_then(|id| id.parse().ok()) else {
+                continue;
+            };
+            if let Err(error) = media
+                .keep_avatar(self, epoch.generation, user, profile)
+                .await
+            {
+                crate::media::report_disk_fault(&self.client, &error);
+            }
+        }
     }
 }

@@ -11,17 +11,13 @@ fn held_old_denial_cannot_revoke_media_fetched_after_reconnect() -> Result {
         let source = MediaSource::Attachment(id);
         let path = format!("/attachments/{id}");
         let users = BTreeSet::from([session.account().user().to_string()]);
-        f.server()
-            .set_encoded_media(encoded(path.clone(), users.clone()))
-            .await?;
-        session.media().fetch(source.clone(), false).await?;
         let mut rejected = encoded(path.clone(), users.clone());
         rejected.status = 403;
         f.server().set_encoded_media(rejected).await?;
         let mut held = f.server().hold_next_rest("GET", &path).await?;
         let media = session.media();
         let request_source = source.clone();
-        let pending = tokio::spawn(async move { media.fetch(request_source, true).await });
+        let pending = tokio::spawn(async move { media.fetch(request_source).await });
         held.wait_started().await?;
         session.reconnect()?;
         fixture::online(&session).await?;
@@ -29,12 +25,7 @@ fn held_old_denial_cannot_revoke_media_fetched_after_reconnect() -> Result {
         authorized.bytes = vec![9; 8193];
         f.server().set_encoded_media(authorized).await?;
         assert_eq!(
-            session
-                .media()
-                .fetch(source.clone(), true)
-                .await?
-                .value
-                .bytes[0],
+            session.media().fetch(source.clone()).await?.value.bytes[0],
             9
         );
         held.release();

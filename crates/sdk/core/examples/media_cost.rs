@@ -96,10 +96,7 @@ async fn measure(client: &Client, server: &TestServer) -> Result {
                 content_range: None,
             })
             .await?;
-        sessions[index % 2]
-            .media()
-            .fetch(source.clone(), false)
-            .await?;
+        sessions[index % 2].media().fetch(source.clone()).await?;
         sources.push(source);
     }
     for parallel in [false, true] {

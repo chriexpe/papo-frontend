@@ -432,7 +432,7 @@ impl Icons {
             let media = session.media();
             self.fetches.spawn(async move {
                 let fetched = media
-                    .fetch(MediaSource::ServerIcon, true)
+                    .fetch(MediaSource::ServerIcon)
                     .await
                     .inspect_err(|error| log::debug!("no server icon: {error}"));
                 let answered = fetched.is_ok();

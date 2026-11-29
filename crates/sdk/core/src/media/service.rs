@@ -26,7 +26,9 @@ impl Session {
 }
 
 impl MediaService {
-    /// Reads only this account's previously authorized reference, without network access.
+    /// Reads only this account's previously authorized reference, without waiting on the
+    /// network. An avatar read this way is still refetched once per launch in the background,
+    /// as [`MediaService::fetch`] does.
     /// # Errors
     /// Returns unavailable, damaged content/index, or revoked/stale session failures.
     pub async fn cached(&self, source: MediaSource) -> Result<Generated<MediaData>, MediaError> {
@@ -37,6 +39,7 @@ impl MediaService {
                 .await?
                 .ok_or(MediaError::Unavailable)?;
             session.inner.epochs.validate(epoch.generation)?;
+            refresh_once(&session, &epoch, &source)?;
             Ok(Generated {
                 generation: epoch.generation,
                 value,
@@ -45,78 +48,62 @@ impl MediaService {
         .await
     }
 
-    /// Returns a scoped cached representation or fetches it. `refresh` revalidates mutable avatars;
-    /// revision changes use a different key and always fetch unconditionally.
+    /// Returns a scoped cached representation or fetches it.
     ///
     /// The disk answers first: a held representation never waits for a fetch slot. A missing one
     /// joins the download already running for it, or starts one, which alone takes a slot.
     /// Dropping the returned future stops this request waiting at once; the download stops once
-    /// no request waits on it.
+    /// no request waits on it. An avatar is refetched once per launch in the background; the
+    /// server icon is never downloaded (the server's metadata read keeps it).
     /// # Errors
     /// Returns lifecycle, backend/provider, size, filesystem or rebuildable storage failures.
-    pub async fn fetch(
-        &self,
-        source: MediaSource,
-        refresh: bool,
-    ) -> Result<Generated<MediaData>, MediaError> {
+    pub async fn fetch(&self, source: MediaSource) -> Result<Generated<MediaData>, MediaError> {
         let caller = tokio_util::sync::CancellationToken::new();
         let _dropped = caller.clone().drop_guard();
         self.run(move |session, epoch| async move {
             let store = &session.client.inner.media;
-            let mut refresh = refresh;
             loop {
-                let previous = match store
+                if let Some((_, value)) = store
                     .cached_reference(&session, &epoch, &source, true)
                     .await?
                 {
-                    Some((_, value)) if !refresh => {
-                        return Ok(Generated {
-                            generation: epoch.generation,
-                            value,
-                        });
-                    }
-                    Some((reference, _)) => Some(reference),
-                    None => None,
-                };
-                if previous.is_none() && matches!(source, MediaSource::Emoji { .. }) {
-                    return missing_emoji(&session, &epoch, &source).await;
+                    refresh_once(&session, &epoch, &source)?;
+                    return Ok(Generated {
+                        generation: epoch.generation,
+                        value,
+                    });
                 }
-                let waiting =
-                    match store
-                        .flights
-                        .join(session.account(), epoch.generation, &source)?
-                    {
-                        Joined::Waiting(waiting) => waiting,
-                        Joined::Started(flight, waiting) => {
-                            let token = session.inner.tasks.token();
-                            let (session, epoch, source) =
-                                (session.clone(), epoch.clone(), source.clone());
-                            tokio::spawn(async move {
-                                let _token = token;
-                                fly(&session, &epoch, &source, previous, flight).await;
-                            });
-                            waiting
-                        }
-                    };
+                match source {
+                    MediaSource::Emoji { .. } => {
+                        return missing_emoji(&session, &epoch, &source).await;
+                    }
+                    MediaSource::ServerIcon => return Err(MediaError::Unavailable),
+                    _ => {}
+                }
+                let waiting = join(&session, &epoch, &source)?;
                 let landed = tokio::select! {
                     biased;
                     () = caller.cancelled() => return Err(MediaError::TaskStopped),
                     landed = flights::landed(waiting) => landed,
                 };
-                match landed {
-                    Some(outcome) => {
-                        return outcome.map(|value| Generated {
-                            generation: epoch.generation,
-                            value,
-                        });
-                    }
-                    // Invalidated or let go before it landed: whatever the disk holds now is
-                    // newer than what this request was refreshing.
-                    None => refresh = false,
+                // None: invalidated or let go before it landed, so the disk is looked at again.
+                if let Some(outcome) = landed {
+                    return outcome.map(|value| Generated {
+                        generation: epoch.generation,
+                        value,
+                    });
                 }
             }
         })
         .await
+    }
+
+    /// Wakes when one of this account's changing pictures (the server icon, a person's or a
+    /// webhook's avatar) now reads differently: it appeared, changed or is gone. Whoever shows
+    /// one, or shows it missing, reads it again. The same picture fetched again wakes nothing.
+    #[must_use]
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.session.inner.media_changes.subscribe()
     }
 
     /// Collects unreferenced encoded files after the 24-hour recovery grace period.
@@ -177,16 +164,59 @@ impl MediaService {
     }
 }
 
-/// Downloads `source` for `flight` and lands the outcome. It waits for a fetch slot and
-/// downloads only while a request waits on it; once the bytes are in, they are stored and
-/// landed under the media gate, if the flight is still registered then.
-async fn fly(
+/// A place in the flight for `source`, starting it (and its download) when none runs.
+fn join(
     session: &Session,
     epoch: &Epoch,
     source: &MediaSource,
-    previous: Option<Reference>,
-    flight: Flight,
-) {
+) -> Result<tokio::sync::watch::Receiver<flights::Landing>, MediaError> {
+    let store = &session.client.inner.media;
+    Ok(
+        match store
+            .flights
+            .join(session.account(), epoch.generation, source)?
+        {
+            Joined::Waiting(waiting) => waiting,
+            Joined::Started(flight, waiting) => {
+                // A download of a changing picture is this launch's fetch of it.
+                store
+                    .refreshes
+                    .claim(session.account(), epoch.generation, source);
+                let token = session.inner.tasks.token();
+                let (session, epoch, source) = (session.clone(), epoch.clone(), source.clone());
+                tokio::spawn(async move {
+                    let _token = token;
+                    fly(&session, &epoch, &source, flight).await;
+                });
+                waiting
+            }
+        },
+    )
+}
+
+/// After a read of a held avatar: the first read this launch refetches it in the background,
+/// waiting on its flight so the download goes on without a reader.
+fn refresh_once(session: &Session, epoch: &Epoch, source: &MediaSource) -> Result<(), MediaError> {
+    let store = &session.client.inner.media;
+    if !store
+        .refreshes
+        .claim(session.account(), epoch.generation, source)
+    {
+        return Ok(());
+    }
+    let waiting = join(session, epoch, source)?;
+    let token = session.inner.tasks.token();
+    tokio::spawn(async move {
+        let _token = token;
+        flights::landed(waiting).await;
+    });
+    Ok(())
+}
+
+/// Downloads `source` for `flight` and lands the outcome. It waits for a fetch slot and
+/// downloads only while a request waits on it; once the bytes are in, they are stored and
+/// landed under the media gate, if the flight is still registered then.
+async fn fly(session: &Session, epoch: &Epoch, source: &MediaSource, flight: Flight) {
     let store = &session.client.inner.media;
     let admission = tokio::select! {
         biased;
@@ -201,40 +231,38 @@ async fn fly(
     let downloaded = tokio::select! {
         biased;
         () = flight.unwanted() => return,
-        downloaded = download(session, epoch, source, previous.as_ref()) => downloaded,
+        downloaded = download(session, epoch, source) => downloaded,
     };
     let response = match downloaded {
         Ok(response) => response,
         Err(error) => {
             let denial = denied(&error);
+            if !denial {
+                // A failed refetch keeps the held picture; the next connection tries again.
+                store
+                    .refreshes
+                    .failed(session.account(), epoch.generation, source);
+            }
             flight.land(Err(error));
             // Revoked after landing, so the denial reaches the waiters instead of a retry.
-            // A revocation a newer connection superseded is no disk fault.
             if denial
                 && let Err(failure) = store.revoke_denied(session, epoch.generation, source).await
-                && !matches!(failure, MediaError::Session(_))
             {
-                session
-                    .client
-                    .inner
-                    .disk_status
-                    .send_replace(crate::DiskStatus::Fault(crate::DiskFault::Media));
+                super::report_disk_fault(&session.client, &failure);
             }
             return;
         }
     };
-    if response.status == 304 {
-        let held = store
-            .cached_reference(session, epoch, source, false)
-            .await
-            .and_then(|held| held.map(|(_, value)| value).ok_or(MediaError::Unavailable));
-        return flight.land(held);
-    }
     let _gate = Arc::clone(&store.gate).lock_owned().await;
     if !flight.is_current() {
         return;
     }
     let stored = store_download(session, epoch, source.clone(), response).await;
+    if stored.is_err() {
+        store
+            .refreshes
+            .failed(session.account(), epoch.generation, source);
+    }
     flight.land(stored);
 }
 
@@ -267,8 +295,6 @@ async fn store_download(
             Reference {
                 digest,
                 content_type: content_type.clone(),
-                etag: text(reqwest::header::ETAG),
-                modified: text(reqwest::header::LAST_MODIFIED),
                 range,
             },
         )

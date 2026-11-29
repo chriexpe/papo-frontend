@@ -92,10 +92,7 @@ fn a_held_original_is_copied_from_the_cache_without_a_request() -> Result {
         let (session, _) = accounts(&f).await?;
         let id = Uuid::from_u128(2801);
         serve(&f, &session, id, 200).await?;
-        session
-            .media()
-            .fetch(MediaSource::Attachment(id), false)
-            .await?;
+        session.media().fetch(MediaSource::Attachment(id)).await?;
         f.server().take_media_observations().await;
         let saved = session
             .media()

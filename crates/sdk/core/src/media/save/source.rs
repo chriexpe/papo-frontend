@@ -75,11 +75,9 @@ pub(super) async fn open_source(
             .map_err(MediaError::Transport)
         }
         // A relayed picture is a few megabytes in one answer, under its own limit.
-        Saving::EmbedImage { .. } => {
-            crate::media::download::download(session, epoch, &source, None)
-                .await
-                .map(|response| Source::Cached(response.bytes.into()))
-        }
+        Saving::EmbedImage { .. } => crate::media::download::download(session, epoch, &source)
+            .await
+            .map(|response| Source::Cached(response.bytes.into())),
     };
     match opened {
         Ok(opened) => Ok(opened),

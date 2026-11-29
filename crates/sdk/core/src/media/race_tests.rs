@@ -56,8 +56,6 @@ async fn grant(session: &Session, source: MediaSource, bytes: &[u8]) -> [u8; 32]
             index::Reference {
                 digest,
                 content_type: None,
-                etag: None,
-                modified: None,
                 range: None,
             },
         )
@@ -98,8 +96,6 @@ fn denial_queued_on_media_gate_cannot_revoke_a_reconnected_generations_grant() {
                     index::Reference {
                         digest,
                         content_type: None,
-                        etag: None,
-                        modified: None,
                         range: None,
                     },
                 )

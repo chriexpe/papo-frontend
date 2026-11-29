@@ -117,7 +117,9 @@ async fn fetch(
     let mut mutation = AdmittedMutation::default();
     match refresh {
         Refresh::None | Refresh::Pins(_) | Refresh::Policy | Refresh::DeletedMessage { .. } => {}
-        Refresh::Server => reconcile_fetch::server(connection, admission, &mut mutation).await?,
+        Refresh::Server => {
+            reconcile_fetch::server(connection, admission, observation, &mut mutation).await?;
+        }
         Refresh::Channels | Refresh::ChannelSettings(_) => {
             reconcile_fetch::channels(connection, admission, &mut mutation).await?;
             if let Refresh::ChannelSettings(required) = refresh

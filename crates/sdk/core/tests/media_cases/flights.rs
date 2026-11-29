@@ -39,24 +39,19 @@ fn a_held_picture_answers_while_downloads_fill_every_slot() -> Result {
         let (session, _) = accounts(&f).await?;
         let sources = attachments(&f, &session, 2800, 3).await?;
         let on_disk = sources[2].clone();
-        session.media().fetch(on_disk.clone(), false).await?;
+        session.media().fetch(on_disk.clone()).await?;
         let mut holds = Vec::new();
         let mut pending = Vec::new();
         for source in &sources[..2] {
             let mut hold = f.server().hold_next_rest("GET", &path_of(source)).await?;
             let media = session.media();
             let source = source.clone();
-            pending.push(tokio::spawn(
-                async move { media.fetch(source, false).await },
-            ));
+            pending.push(tokio::spawn(async move { media.fetch(source).await }));
             hold.wait_started().await?;
             holds.push(hold);
         }
-        let answered = tokio::time::timeout(
-            Duration::from_secs(5),
-            session.media().fetch(on_disk, false),
-        )
-        .await;
+        let answered =
+            tokio::time::timeout(Duration::from_secs(5), session.media().fetch(on_disk)).await;
         assert!(
             answered.is_ok_and(|fetched| fetched.is_ok()),
             "a held picture never waits for a fetch slot"
@@ -82,9 +77,7 @@ fn requests_for_one_picture_share_one_download() -> Result {
         for _ in 0..3 {
             let media = session.media();
             let source = source.clone();
-            pending.push(tokio::spawn(
-                async move { media.fetch(source, false).await },
-            ));
+            pending.push(tokio::spawn(async move { media.fetch(source).await }));
         }
         // Whenever the other two ask, they join the flight or find its bytes on disk.
         hold.wait_started().await?;
@@ -108,7 +101,7 @@ fn a_download_a_denial_overtook_stores_nothing() -> Result {
         let mut hold = f.server().hold_next_rest("GET", &path).await?;
         let media = session.media();
         let request = whole.clone();
-        let pending = tokio::spawn(async move { media.fetch(request, false).await });
+        let pending = tokio::spawn(async move { media.fetch(request).await });
         hold.wait_started().await?;
         let mut denied = encoded(path, BTreeSet::new());
         denied.status = 403;
@@ -118,7 +111,7 @@ fn a_download_a_denial_overtook_stores_nothing() -> Result {
             start_bytes: 2,
             end_bytes: 4,
         };
-        assert!(session.media().fetch(range, false).await.is_err());
+        assert!(session.media().fetch(range).await.is_err());
         hold.release();
         assert!(
             pending.await?.is_err(),
@@ -145,9 +138,7 @@ fn a_download_no_request_waits_on_is_never_sent() -> Result {
             let mut hold = f.server().hold_next_rest("GET", &path_of(source)).await?;
             let media = session.media();
             let source = source.clone();
-            busy.push(tokio::spawn(
-                async move { media.fetch(source, false).await },
-            ));
+            busy.push(tokio::spawn(async move { media.fetch(source).await }));
             hold.wait_started().await?;
             holds.push(hold);
         }
@@ -155,17 +146,17 @@ fn a_download_no_request_waits_on_is_never_sent() -> Result {
         let gone = {
             let media = session.media();
             let source = sources[2].clone();
-            tokio::spawn(async move { media.fetch(source, false).await })
+            tokio::spawn(async move { media.fetch(source).await })
         };
         let shared_gone = {
             let media = session.media();
             let source = sources[3].clone();
-            tokio::spawn(async move { media.fetch(source, false).await })
+            tokio::spawn(async move { media.fetch(source).await })
         };
         let shared_kept = {
             let media = session.media();
             let source = sources[3].clone();
-            tokio::spawn(async move { media.fetch(source, false).await })
+            tokio::spawn(async move { media.fetch(source).await })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
         gone.abort();

@@ -89,8 +89,6 @@ impl MediaService {
                         Reference {
                             digest,
                             content_type: Some(format!("image/{format}")),
-                            etag: None,
-                            modified: None,
                             range: None,
                         },
                     )

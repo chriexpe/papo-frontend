@@ -30,6 +30,19 @@ impl FetchStamp {
 }
 
 impl Observation<'_> {
+    /// The account session this observation belongs to, as a handle on `client`.
+    pub(crate) fn session(&self, client: &crate::ClientHandle) -> crate::Session {
+        crate::Session {
+            inner: Arc::clone(self.session),
+            client: client.clone(),
+        }
+    }
+
+    /// The connection generation the observation was taken at.
+    pub(crate) fn generation(&self) -> crate::Generation {
+        self.stamp.generation
+    }
+
     pub(crate) async fn before_rest(
         &mut self,
         group: CacheResource,

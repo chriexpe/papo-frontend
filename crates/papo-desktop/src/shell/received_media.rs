@@ -323,7 +323,7 @@ impl Shell {
                     return;
                 }
                 let fetched = match client.session(job.key.account) {
-                    Ok(session) => session.media().fetch(source, false).await.ok(),
+                    Ok(session) => session.media().fetch(source).await.ok(),
                     Err(_) => None,
                 };
                 if cancel.load(Ordering::Acquire) {

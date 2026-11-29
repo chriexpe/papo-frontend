@@ -19,7 +19,7 @@ pub(crate) async fn fetch(
         complete: true,
         ..Default::default()
     };
-    server(connection, admission, &mut mutation).await?;
+    server(connection, admission, observation, &mut mutation).await?;
     observation
         .before_rest(CacheResource::Server, &mutation)
         .await?;
@@ -39,9 +39,12 @@ pub(crate) async fn fetch(
     Ok(mutation)
 }
 
+/// Reads the server's metadata. An admitted answer also carries the icon, which the media store
+/// keeps from here; a media failure is a disk fault, never a failed read.
 pub(crate) async fn server(
     connection: &ResourceConnection,
     admission: Admission<'_>,
+    observation: &Observation<'_>,
     mutation: &mut AdmittedMutation,
 ) -> Result<(), ScopedFailure> {
     let wire = connection
@@ -50,7 +53,23 @@ pub(crate) async fn server(
         .request(connection.rest.server())
         .await
         .map_err(|error| ScopedFailure::for_group(CacheResource::Server, error))?;
+    let (blob, format) = (wire.icon_blob.clone(), wire.icon_format.clone());
     mutation.server = Some(admission.server(wire)?);
+    let session = observation.session(&connection.client);
+    if let Err(error) = connection
+        .client
+        .inner
+        .media
+        .keep_server_icon(
+            &session,
+            observation.generation(),
+            blob.as_deref(),
+            format.as_deref(),
+        )
+        .await
+    {
+        crate::media::report_disk_fault(&connection.client, &error);
+    }
     Ok(())
 }
 

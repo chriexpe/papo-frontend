@@ -62,11 +62,7 @@ impl AudioSource {
                 if cached_first && let Ok(data) = media.cached(source.clone()).await {
                     return Some(data.value.bytes);
                 }
-                media
-                    .fetch(source, false)
-                    .await
-                    .ok()
-                    .map(|data| data.value.bytes)
+                media.fetch(source).await.ok().map(|data| data.value.bytes)
             }
             AudioSource::Staged { account, staged } => {
                 let session = client.session(account).ok()?;

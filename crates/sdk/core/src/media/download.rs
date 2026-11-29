@@ -1,13 +1,12 @@
 //! Bounded backend and anonymous network fetching; account references and file installation live elsewhere.
 
-use super::{MediaError, MediaSource, index::Reference};
+use super::{MediaError, MediaSource};
 use crate::{Session, generation::Epoch};
 
 pub(super) async fn download(
     session: &Session,
     epoch: &Epoch,
     source: &MediaSource,
-    previous: Option<&Reference>,
 ) -> Result<papo_api::media::MediaResponse, MediaError> {
     if let MediaSource::External(url) = source {
         return external(url, &epoch.cancel).await;
@@ -31,38 +30,17 @@ pub(super) async fn download(
                     _ => return Err(MediaError::InvalidData),
                 }
             }
-            MediaSource::ServerIcon => {
-                use base64::Engine;
-                let server = rest.server().await.map_err(crate::ClientError::from)?;
-                let raw = server.icon_blob.ok_or(MediaError::Unavailable)?;
-                if raw.len() > 100 * 1024 * 1024 {
-                    return Err(MediaError::TooLarge);
-                }
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(raw)
-                    .map_err(|_| MediaError::InvalidData)?;
-                papo_api::media::MediaResponse {
-                    status: 200,
-                    bytes,
-                    headers: reqwest::header::HeaderMap::new(),
-                }
-            }
             MediaSource::Blob(id) => rest.media_bytes(id, None).await?,
             MediaSource::Attachment(id) => rest.attachment_bytes(*id, None).await?,
             MediaSource::Thumbnail(id) => rest.attachment_thumbnail_bytes(*id).await?,
             MediaSource::EmbedVideo(id) => rest.embed_video_bytes(*id, None).await?,
             MediaSource::EmbedImage { embed, .. } => embed_image(&rest, *embed).await?,
-            MediaSource::UserAvatar { user: id, .. }
-            | MediaSource::WebhookAvatar { webhook: id, .. } => {
-                rest.conditional_avatar_bytes(
-                    *id,
-                    matches!(source, MediaSource::WebhookAvatar { .. }),
-                    previous.and_then(|r| r.etag.as_deref()),
-                    previous.and_then(|r| r.modified.as_deref()),
-                )
-                .await?
+            MediaSource::UserAvatar { user: id } | MediaSource::WebhookAvatar { webhook: id } => {
+                rest.avatar_bytes(*id, matches!(source, MediaSource::WebhookAvatar { .. }))
+                    .await?
             }
-            MediaSource::External(_) | MediaSource::Emoji { .. } => {
+            // The server's metadata read keeps the icon; an emoji comes with its server's list.
+            MediaSource::ServerIcon | MediaSource::External(_) | MediaSource::Emoji { .. } => {
                 return Err(MediaError::Unavailable);
             }
         };

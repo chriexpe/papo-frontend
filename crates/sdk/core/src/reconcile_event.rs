@@ -64,19 +64,15 @@ pub(crate) async fn fetch(
         }
         KnownEvent::AvatarUpdate(event) => {
             let user = admission.event_user(&event.user_id)?;
-            if connection
+            let session = observation.session(&connection.client);
+            if let Err(error) = connection
                 .client
                 .inner
                 .media
-                .invalidate_avatar(connection.cache.account_id(), user)
+                .invalidate_avatar(&session, user)
                 .await
-                .is_err()
             {
-                connection
-                    .client
-                    .inner
-                    .disk_status
-                    .send_replace(crate::DiskStatus::Fault(crate::DiskFault::Media));
+                crate::media::report_disk_fault(&connection.client, &error);
             }
             reconcile_fetch::summaries(connection, admission, &[user], &mut mutation).await?;
             mutation.invalidate_profiles.push(user);

@@ -113,7 +113,7 @@ fn a_missing_image_lists_again_and_then_draws() -> Result {
         session.media().clear_cache().await?;
         let source = catalog.emojis[1].source();
         assert!(session.media().cached(source.clone()).await.is_err());
-        let fetched = session.media().fetch(source, false).await?;
+        let fetched = session.media().fetch(source).await?;
         assert_eq!(&*fetched.value.bytes, image(1).as_slice());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -135,10 +135,10 @@ fn a_missing_image_lists_at_most_once_in_the_interval_and_an_unknown_one_never()
             id: Uuid::from_u128(0xDEAD),
             revision: "2026-01-01T00:00:00Z".into(),
         };
-        assert!(session.media().fetch(gone, false).await.is_err());
+        assert!(session.media().fetch(gone).await.is_err());
         assert_eq!(f.server().emoji_pages_served().await, pages);
         session.media().clear_cache().await?;
-        assert!(session.media().fetch(known.clone(), false).await.is_ok());
+        assert!(session.media().fetch(known.clone()).await.is_ok());
         assert_eq!(
             f.server().emoji_pages_served().await,
             pages + 1,
@@ -146,7 +146,7 @@ fn a_missing_image_lists_at_most_once_in_the_interval_and_an_unknown_one_never()
         );
         // Within the interval a second miss doesn't list again.
         session.media().clear_cache().await?;
-        assert!(session.media().fetch(known, false).await.is_err());
+        assert!(session.media().fetch(known).await.is_err());
         assert_eq!(f.server().emoji_pages_served().await, pages + 1);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
