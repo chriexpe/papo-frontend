@@ -69,8 +69,9 @@ jobs:
         shell: bash
         run: bash scripts/papo-sdk-check.sh
       # The budget fixtures cost minutes and exercise history, storage, reconcile, reading,
-      # media and the timeline projections; a pull request runs them only when it touches
-      # those. main and release tags always run them.
+      # media, observables, permissions and the timeline projections, and the manifests that
+      # build them; a pull request runs them only when it touches those. main and release
+      # tags always run them.
       - name: Decide whether the history and residency budgets apply
         id: budgets
         if: matrix.os == 'ubuntu-24.04'
@@ -82,7 +83,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          relevant='^(Cargo\.lock|\.github/workflows/papo-sdk\.yml|crates/sdk/api/src/|crates/sdk/test-server/|crates/sdk/core/examples/|crates/sdk/ui/examples/|crates/sdk/core/src/(history|account_cache|storage|storage_worker|disk_budget|reconcile|reading|read_points|catch_up|resources|resource_admission|resource_commit|session|connection|media|images)|crates/sdk/ui/src/(timeline|content_cache|message_content|channel_reading|list_diff|list_subscription))'
+          relevant='^(Cargo\.(lock|toml)|crates/sdk/[a-z-]+/Cargo\.toml|\.github/workflows/papo-sdk\.yml|crates/sdk/api/src/|crates/sdk/test-server/|crates/sdk/core/examples/|crates/sdk/ui/examples/|crates/sdk/core/src/(history|account_cache|storage|storage_worker|disk_budget|reconcile|reading|read_points|catch_up|resources|resource_admission|resource_commit|session|connection|media|images|observable|permissions)|crates/sdk/ui/src/(timeline|content_cache|message_content|channel_reading|list_diff|list_subscription))'
           files=$(gh pr view "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --json files --jq '.files[].path')
           if grep -qE "$relevant" <<< "$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
