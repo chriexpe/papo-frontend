@@ -156,10 +156,13 @@ fn a_seek_asks_from_there_once_and_written_bytes_are_not_asked_again() -> Result
             .collect();
         assert_eq!(asked[0], "bytes=0-");
         assert_eq!(asked[1], format!("bytes={far}-"));
-        assert!(
-            asked.len() <= 3,
-            "at most one more request, for the part between: {asked:?}"
-        );
+        // Then the part between, from where playback went back to, and, when the request at
+        // the seek was left before the end, the rest past what it wrote, each from a new start.
+        assert!(asked.len() <= 4, "{asked:?}");
+        let mut starts = asked.clone();
+        starts.sort();
+        starts.dedup();
+        assert_eq!(starts.len(), asked.len(), "no start asked twice: {asked:?}");
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
