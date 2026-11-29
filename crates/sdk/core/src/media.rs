@@ -149,6 +149,10 @@ pub(crate) struct MediaStore {
     gate: Arc<Mutex<()>>,
     lease: Arc<crate::data_root::ProfileLease>,
     fetches: Arc<tokio::sync::Semaphore>,
+    /// Admission for refreshes of what is already shown (`fetch(_, true)`): never a picture's
+    /// fetch slot, so a refresh never delays a download a view waits for. Four, so one
+    /// unreachable server's icon does not hold up every other account's refresh.
+    refreshes: Arc<tokio::sync::Semaphore>,
     reads: Arc<tokio::sync::Semaphore>,
     #[cfg(test)]
     read_probe: Arc<std::sync::Mutex<Option<files::ReadProbe>>>,
@@ -157,6 +161,22 @@ pub(crate) struct MediaStore {
 }
 
 impl MediaStore {
+    /// The admission a network fetch waits for: a refresh's own, else one of the fetch slots.
+    pub(crate) async fn admit(
+        &self,
+        refresh: bool,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, MediaError> {
+        let slots = if refresh {
+            &self.refreshes
+        } else {
+            &self.fetches
+        };
+        Arc::clone(slots)
+            .acquire_owned()
+            .await
+            .map_err(|_| MediaError::TaskStopped)
+    }
+
     pub(crate) fn new(storage: &crate::Storage) -> Result<Self, StorageError> {
         let writer =
             storage.register_rebuildable(storage.root().media_index(), index::initialize)?;
@@ -166,6 +186,7 @@ impl MediaStore {
             gate: Arc::default(),
             lease: Arc::clone(&storage.registry().lease),
             fetches: Arc::new(tokio::sync::Semaphore::new(2)),
+            refreshes: Arc::new(tokio::sync::Semaphore::new(4)),
             reads: Arc::new(tokio::sync::Semaphore::new(2)),
             #[cfg(test)]
             read_probe: Arc::default(),

@@ -44,8 +44,11 @@ impl MediaService {
         .await
     }
 
-    /// Returns a scoped cached representation or fetches it. `refresh` revalidates mutable avatars;
-    /// revision changes use a different key and always fetch unconditionally.
+    /// Returns a scoped cached representation or fetches it. Disk first: without `refresh`, a
+    /// representation this account already holds answers at once and takes no fetch slot; only
+    /// a download does. `refresh` revalidates what is already shown (a server icon, a mutable
+    /// avatar) on its own admission, never a picture's fetch slot; revision changes use a
+    /// different key and always fetch unconditionally.
     /// # Errors
     /// Returns lifecycle, backend/provider, size, filesystem or rebuildable storage failures.
     pub async fn fetch(
@@ -55,10 +58,24 @@ impl MediaService {
     ) -> Result<Generated<MediaData>, MediaError> {
         self.run(move |session, epoch| async move {
             let store = &session.client.inner.media;
-            let admission = Arc::clone(&store.fetches)
-                .acquire_owned()
-                .await
-                .map_err(|_| MediaError::TaskStopped)?;
+            // Disk first: a held representation never waits behind a download.
+            if !refresh
+                && let Some((_, value)) = store
+                    .cached_reference(&session, &epoch, &source, true)
+                    .await?
+            {
+                return Ok(Generated {
+                    generation: epoch.generation,
+                    value,
+                });
+            }
+            // An emoji is never downloaded on its own: its image comes with the catalog's listing.
+            if !refresh && matches!(source, MediaSource::Emoji { .. }) {
+                return missing_emoji(&session, &epoch, &source).await;
+            }
+            let admission = store.admit(refresh).await?;
+            // Read again under the admission: a fetch of the same source may have landed while
+            // this one waited.
             let previous = match store
                 .cached_reference(&session, &epoch, &source, true)
                 .await?

@@ -9,6 +9,8 @@ mod emoji_catalog;
 mod fixture;
 #[path = "media_cases/lifecycle.rs"]
 mod lifecycle;
+#[path = "media_cases/read_policy.rs"]
+mod read_policy;
 #[path = "media_cases/save.rs"]
 mod save;
 use fixture::{Fixture, Result, login, register};
