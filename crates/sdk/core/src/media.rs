@@ -9,10 +9,12 @@ mod eviction;
 mod files;
 mod flights;
 mod index;
+mod inline_pictures;
 mod pins;
 #[cfg(test)]
 mod race_tests;
 mod ranges;
+mod refreshes;
 mod save;
 mod save_names;
 mod service;
@@ -39,7 +41,10 @@ pub use service::MediaService;
 pub enum MediaSource {
     /// Opaque backend media identifier, distinct from the local SHA-256 digest.
     Blob(String),
-    /// Inline server icon returned by authenticated server metadata.
+    /// The server's icon. It comes inside the server's metadata, which every connection reads,
+    /// so that read keeps it (and removes it when the server has none); it is never downloaded
+    /// on its own, so an icon lost here (evicted, damaged, cache cleared) returns with the next
+    /// connection. [`MediaService::changes`] says when it changed.
     ServerIcon,
     /// Original attachment, authorized by its message's channel.
     Attachment(crate::Uuid),
@@ -58,26 +63,25 @@ pub enum MediaSource {
     },
     /// A bounded encoded range of a blob, original attachment or relayed video; partial refs never grant full access.
     Range {
-        /// Original representation; nested ranges and mutable avatars are refused.
+        /// Original representation; nested ranges, avatars and the server icon are refused.
         source: Box<MediaSource>,
         /// First requested byte, inclusive.
         start_bytes: u64,
         /// Last requested byte, inclusive.
         end_bytes: u64,
     },
-    /// Anonymous public avatar, keyed by an explicit revision supplied by the resource owner.
+    /// A person's public avatar: one representation per person, which the SDK keeps fresh (it
+    /// answers from disk, refetches once per launch, and takes the picture a profile read
+    /// carries). [`MediaService::changes`] says when it changed.
     UserAvatar {
         /// Backend user UUID.
         user: crate::Uuid,
-        /// Resource revision; a changed value forces an unconditional fetch.
-        revision: String,
     },
-    /// Anonymous public webhook avatar, with an explicit revision.
+    /// A webhook's public avatar, kept fresh like [`MediaSource::UserAvatar`]. The backend
+    /// announces no change to it, so only the launch's refetch finds one.
     WebhookAvatar {
         /// Backend webhook UUID.
         webhook: crate::Uuid,
-        /// Resource revision, independent of last-modified timestamp precision.
-        revision: String,
     },
     /// Anonymous HTTPS media. Never uses the Papo transport or its cookie jar.
     External(String),
@@ -138,6 +142,46 @@ impl From<ClientError> for MediaError {
     }
 }
 
+impl MediaSource {
+    /// Whether this picture can read differently under the same key: the server icon and
+    /// avatars. [`MediaService::changes`] announces their changes.
+    pub(crate) fn changes_in_place(&self) -> bool {
+        matches!(
+            self,
+            MediaSource::ServerIcon
+                | MediaSource::UserAvatar { .. }
+                | MediaSource::WebhookAvatar { .. }
+        )
+    }
+}
+
+impl MediaError {
+    /// Whether this failure is the disk's (a media file or the media index), not the session's,
+    /// the network's or shutdown's.
+    pub(crate) fn is_disk_fault(&self) -> bool {
+        match self {
+            Self::Filesystem => true,
+            Self::Storage(error) => !matches!(
+                error,
+                WorkerError::AdmissionClosed
+                    | WorkerError::DatabaseClosed
+                    | WorkerError::ShutdownDeadline
+            ),
+            _ => false,
+        }
+    }
+}
+
+/// Reports `error` as a media disk fault when it is one; other failures pass without a word.
+pub(crate) fn report_disk_fault(client: &crate::ClientHandle, error: &MediaError) {
+    if error.is_disk_fault() {
+        client
+            .inner
+            .disk_status
+            .send_replace(crate::DiskStatus::Fault(crate::DiskFault::Media));
+    }
+}
+
 impl From<rusqlite::Error> for MediaError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Storage(error.into())
@@ -158,6 +202,7 @@ pub(crate) struct MediaStore {
     lease: Arc<crate::data_root::ProfileLease>,
     fetches: Arc<tokio::sync::Semaphore>,
     flights: flights::Flights,
+    refreshes: refreshes::Refreshes,
     reads: Arc<tokio::sync::Semaphore>,
     #[cfg(test)]
     read_probe: Arc<std::sync::Mutex<Option<files::ReadProbe>>>,
@@ -176,6 +221,7 @@ impl MediaStore {
             lease: Arc::clone(&storage.registry().lease),
             fetches: Arc::new(tokio::sync::Semaphore::new(2)),
             flights: flights::Flights::default(),
+            refreshes: refreshes::Refreshes::default(),
             reads: Arc::new(tokio::sync::Semaphore::new(2)),
             #[cfg(test)]
             read_probe: Arc::default(),

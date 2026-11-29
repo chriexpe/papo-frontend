@@ -1,7 +1,9 @@
-//! Public account media isolation, conditional recovery, provider credential separation,
+//! Public account media isolation, provider credential separation, avatars and the server icon,
 //! relayed embed pictures and saving attachments over loopback.
 
 #![cfg(feature = "test-support")]
+#[path = "media_cases/avatars.rs"]
+mod avatars;
 #[path = "media_cases/embed_picture.rs"]
 mod embed_picture;
 #[path = "media_cases/emoji_catalog.rs"]
@@ -13,6 +15,8 @@ mod flights;
 mod lifecycle;
 #[path = "media_cases/save.rs"]
 mod save;
+#[path = "media_cases/server_icon.rs"]
+mod server_icon;
 use fixture::{Fixture, Result, login, register};
 use papo_sdk::{MediaError, MediaSource, Session, UnixMicros, Uuid};
 use papo_test_server::{Config, EncodedMedia};
@@ -164,11 +168,11 @@ fn downloads_and_profiles_reuse_the_connections_verified_client() -> Result {
         let before = f.server().whoami_requests().await;
         session
             .media()
-            .fetch(MediaSource::Attachment(first), false)
+            .fetch(MediaSource::Attachment(first))
             .await?;
         session
             .media()
-            .fetch(MediaSource::Attachment(second), false)
+            .fetch(MediaSource::Attachment(second))
             .await?;
         session.profiles(&[session.account().user()]).await?;
         assert_eq!(
@@ -202,30 +206,27 @@ fn partial_and_ignored_ranges_never_create_full_object_cache_grants() -> Result 
         entry.status = 206;
         entry.content_range = Some("bytes 2-4/10".into());
         f.server().set_encoded_media(entry).await?;
-        let selected = session.media().fetch(range.clone(), false).await?.value;
+        let selected = session.media().fetch(range.clone()).await?.value;
         assert_eq!(selected.bytes.len(), 3);
         assert_eq!(selected.range.unwrap().total_bytes, Some(10));
         assert!(matches!(
             session.media().cached(whole.clone()).await,
             Err(MediaError::Unavailable)
         ));
-        assert!(session.media().fetch(whole.clone(), false).await.is_err());
+        assert!(session.media().fetch(whole.clone()).await.is_err());
         f.server()
             .set_encoded_media(encoded(
                 path,
                 BTreeSet::from([session.account().user().to_string()]),
             ))
             .await?;
-        assert_eq!(
-            session.media().fetch(range, false).await?.value.bytes.len(),
-            3
-        );
+        assert_eq!(session.media().fetch(range).await?.value.bytes.len(), 3);
         let other = MediaSource::Range {
             source: Box::new(whole.clone()),
             start_bytes: 100,
             end_bytes: 199,
         };
-        let fallback = session.media().fetch(other, false).await?.value;
+        let fallback = session.media().fetch(other).await?.value;
         assert_eq!(fallback.bytes.len(), 100);
         assert_eq!(fallback.range.unwrap().start_bytes, 100);
         assert!(matches!(
@@ -250,18 +251,18 @@ fn authorization_denial_retires_full_and_range_siblings() -> Result {
             end_bytes: 4,
         };
         let path = format!("/attachments/{id}");
-        for denied_source in [whole.clone(), range.clone()] {
+        // A denial seen through either form retires the other, already held.
+        for (held, denied_source) in [(range.clone(), whole.clone()), (whole.clone(), range)] {
             let authorized = BTreeSet::from([session.account().user().to_string()]);
             f.server()
                 .set_encoded_media(encoded(path.clone(), authorized))
                 .await?;
-            session.media().fetch(whole.clone(), false).await?;
-            session.media().fetch(range.clone(), false).await?;
+            session.media().fetch(held.clone()).await?;
             let mut denied = encoded(path.clone(), BTreeSet::new());
             denied.status = 403;
             f.server().set_encoded_media(denied).await?;
-            assert!(session.media().fetch(denied_source, true).await.is_err());
-            for sibling in [whole.clone(), range.clone()] {
+            assert!(session.media().fetch(denied_source.clone()).await.is_err());
+            for sibling in [held, denied_source] {
                 assert!(matches!(
                     session.media().cached(sibling).await,
                     Err(MediaError::Unavailable)
@@ -290,7 +291,7 @@ fn account_removal_finishes_while_its_media_response_is_held_and_late_bytes_cann
             .await?;
         let mut hold = f.server().hold_next_rest("GET", &path).await?;
         let media = session.media();
-        let pending = tokio::spawn(async move { media.fetch(source, false).await });
+        let pending = tokio::spawn(async move { media.fetch(source).await });
         hold.wait_started().await?;
         f.client()
             .handle()
@@ -323,13 +324,13 @@ fn scoped_refs_deduplicate_but_cannot_be_borrowed_and_removal_preserves_the_othe
                 BTreeSet::from([first.account().user().to_string()]),
             ))
             .await?;
-        let downloaded = first.media().fetch(source.clone(), false).await?;
+        let downloaded = first.media().fetch(source.clone()).await?;
         let before = f.client().handle().disk_usage().await?;
         assert!(matches!(
             second.media().cached(source.clone()).await,
             Err(MediaError::Unavailable)
         ));
-        assert!(second.media().fetch(source.clone(), false).await.is_err());
+        assert!(second.media().fetch(source.clone()).await.is_err());
         f.server()
             .set_encoded_media(encoded(
                 path,
@@ -340,12 +341,7 @@ fn scoped_refs_deduplicate_but_cannot_be_borrowed_and_removal_preserves_the_othe
             ))
             .await?;
         assert_eq!(
-            second
-                .media()
-                .fetch(source.clone(), false)
-                .await?
-                .value
-                .bytes,
+            second.media().fetch(source.clone()).await?.value.bytes,
             downloaded.value.bytes
         );
         assert_eq!(
@@ -379,7 +375,7 @@ fn lost_or_corrupt_index_requires_a_new_authenticated_fetch_before_content_can_b
                     BTreeSet::from([session.account().user().to_string()]),
                 ))
                 .await?;
-            session.media().fetch(source.clone(), false).await?;
+            session.media().fetch(source.clone()).await?;
             Ok::<_, Box<dyn std::error::Error>>((session.account(), source))
         })??;
         f.close_client()?;
@@ -399,82 +395,10 @@ fn lost_or_corrupt_index_requires_a_new_authenticated_fetch_before_content_can_b
             ));
             session.media().collect_orphans().await?;
             assert!(f.client().handle().disk_usage().await?.media_bytes > 0);
-            assert_eq!(
-                session
-                    .media()
-                    .fetch(source, false)
-                    .await?
-                    .value
-                    .bytes
-                    .len(),
-                8193
-            );
+            assert_eq!(session.media().fetch(source).await?.value.bytes.len(), 8193);
             Ok::<_, Box<dyn std::error::Error>>(())
         })??;
         f.finish()?;
     }
     Ok(())
-}
-
-#[test]
-fn conditional_avatar_refresh_repairs_missing_content_and_denial_retires_the_reference() -> Result {
-    let f = Fixture::new(Config::default())?;
-    f.run(async {
-        let (session, _) = accounts(&f).await?;
-        let user = session.account().user();
-        let avatar = MediaSource::UserAvatar {
-            user,
-            revision: "fixture-v1".into(),
-        };
-        let path = format!("/users/{user}/avatar");
-        let mut entry = encoded(path.clone(), BTreeSet::new());
-        entry.etag = Some("fixture-etag".into());
-        f.server().set_encoded_media(entry).await?;
-        session.media().fetch(avatar.clone(), false).await?;
-        session.media().fetch(avatar.clone(), true).await?;
-        let observations = f.server().take_media_observations().await;
-        assert!(
-            observations
-                .iter()
-                .all(|request| !request.cookie && !request.authorization)
-        );
-        assert!(observations.last().unwrap().conditional);
-        let media = f.profile.path().join("media");
-        for prefix in std::fs::read_dir(&media)? {
-            let prefix = prefix?;
-            if prefix.file_type()?.is_dir() {
-                for file in std::fs::read_dir(prefix.path())? {
-                    std::fs::write(file?.path(), b"damaged")?;
-                }
-            }
-        }
-        assert_eq!(
-            session
-                .media()
-                .fetch(avatar.clone(), true)
-                .await?
-                .value
-                .bytes
-                .len(),
-            8193
-        );
-        assert!(
-            !f.server()
-                .take_media_observations()
-                .await
-                .last()
-                .unwrap()
-                .conditional
-        );
-        let mut entry = encoded(path, BTreeSet::new());
-        entry.status = 404;
-        f.server().set_encoded_media(entry).await?;
-        assert!(session.media().fetch(avatar.clone(), true).await.is_err());
-        assert!(matches!(
-            session.media().cached(avatar).await,
-            Err(MediaError::Unavailable)
-        ));
-        Ok::<_, Box<dyn std::error::Error>>(())
-    })??;
-    f.finish()
 }

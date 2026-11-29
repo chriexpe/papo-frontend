@@ -147,7 +147,7 @@ impl ServerDiscovery {
 }
 
 /// The icon, strictly standard base64 as the backend encodes bytes; anything else is dropped.
-fn icon(blob: Option<String>, format: Option<String>) -> Option<ServerIcon> {
+pub(crate) fn icon(blob: Option<String>, format: Option<String>) -> Option<ServerIcon> {
     let blob = blob.filter(|blob| !blob.is_empty())?;
     if blob.len() > MAX_ICON_BASE64_CHARS {
         return None;

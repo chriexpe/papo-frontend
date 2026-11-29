@@ -135,7 +135,7 @@ impl Shell {
         let updates = sdk.updates();
         sdk.run(move |client| async move {
             let fetched = match client.session(key.account) {
-                Ok(session) => session.media().fetch(source, false).await.ok(),
+                Ok(session) => session.media().fetch(source).await.ok(),
                 Err(_) => None,
             };
             let image = match fetched {

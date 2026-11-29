@@ -210,7 +210,7 @@ impl Shell {
             let updates = sdk.updates();
             sdk.run(move |client| async move {
                 let fetched = match client.session(job.key.account) {
-                    Ok(session) => session.media().fetch(job.source.clone(), false).await.ok(),
+                    Ok(session) => session.media().fetch(job.source.clone()).await.ok(),
                     Err(_) => None,
                 };
                 let image = match fetched {

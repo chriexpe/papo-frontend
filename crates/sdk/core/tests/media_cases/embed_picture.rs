@@ -52,7 +52,7 @@ fn an_embed_picture_comes_from_the_relay_and_never_from_the_site() -> Result {
             embed: id,
             revision: "2026-11-25T10:00:00Z".into(),
         };
-        let picture = session.media().fetch(source.clone(), false).await?.value;
+        let picture = session.media().fetch(source.clone()).await?.value;
         assert_eq!(&*picture.bytes, b"relayed picture");
         assert_eq!(picture.content_type.as_deref(), Some("image/webp"));
         let cached = session.media().cached(source).await?.value;
@@ -81,7 +81,7 @@ fn a_new_revision_fetches_again_and_an_embed_without_a_picture_is_unavailable() 
             embed: id,
             revision: "first".into(),
         };
-        session.media().fetch(first.clone(), false).await?;
+        session.media().fetch(first.clone()).await?;
         f.server()
             .set_encoded_media(answer(&path, users.clone(), &relayed(site, b"second"))?)
             .await?;
@@ -89,12 +89,9 @@ fn a_new_revision_fetches_again_and_an_embed_without_a_picture_is_unavailable() 
             embed: id,
             revision: "second".into(),
         };
-        let refetched = session.media().fetch(second, false).await?.value;
+        let refetched = session.media().fetch(second).await?.value;
         assert_eq!(&*refetched.bytes, b"second");
-        assert_eq!(
-            &*session.media().fetch(first, false).await?.value.bytes,
-            b"first"
-        );
+        assert_eq!(&*session.media().fetch(first).await?.value.bytes, b"first");
         let mut bare = relayed(site, b"");
         bare.as_object_mut().map(|embed| embed.remove("image_data"));
         f.server()
@@ -105,7 +102,7 @@ fn a_new_revision_fetches_again_and_an_embed_without_a_picture_is_unavailable() 
             revision: "third".into(),
         };
         assert!(matches!(
-            session.media().fetch(third, false).await,
+            session.media().fetch(third).await,
             Err(MediaError::Unavailable)
         ));
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -114,27 +111,22 @@ fn a_new_revision_fetches_again_and_an_embed_without_a_picture_is_unavailable() 
 }
 
 #[test]
-fn a_denied_embed_retires_its_cached_picture() -> Result {
+fn a_denied_embed_picture_is_not_kept() -> Result {
     let f = Fixture::new(Config::default())?;
     f.run(async {
         let (session, other) = accounts(&f).await?;
         let id = Uuid::from_u128(2802);
         let path = format!("/embeds/{id}");
         let body = relayed("https://site.invalid", b"picture");
-        let mine = BTreeSet::from([session.account().user().to_string()]);
+        let theirs = BTreeSet::from([other.account().user().to_string()]);
         f.server()
-            .set_encoded_media(answer(&path, mine, &body)?)
+            .set_encoded_media(answer(&path, theirs, &body)?)
             .await?;
         let source = MediaSource::EmbedImage {
             embed: id,
             revision: "only".into(),
         };
-        session.media().fetch(source.clone(), false).await?;
-        let theirs = BTreeSet::from([other.account().user().to_string()]);
-        f.server()
-            .set_encoded_media(answer(&path, theirs, &body)?)
-            .await?;
-        assert!(session.media().fetch(source.clone(), true).await.is_err());
+        assert!(session.media().fetch(source.clone()).await.is_err());
         assert!(matches!(
             session.media().cached(source).await,
             Err(MediaError::Unavailable)
@@ -176,13 +168,10 @@ fn an_embed_picture_saves_through_the_relay_then_from_the_cache() -> Result {
         assert_eq!(f.server().take_media_observations().await.len(), 1);
         session
             .media()
-            .fetch(
-                MediaSource::EmbedImage {
-                    embed: id,
-                    revision: revision.clone(),
-                },
-                false,
-            )
+            .fetch(MediaSource::EmbedImage {
+                embed: id,
+                revision: revision.clone(),
+            })
             .await?;
         assert_eq!(
             f.server().take_media_observations().await.len(),

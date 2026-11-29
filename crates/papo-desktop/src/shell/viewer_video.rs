@@ -140,11 +140,7 @@ impl Shell {
                     let media = session.media();
                     match media.cached(source.clone()).await {
                         Ok(data) => Some(data.value.bytes),
-                        Err(_) => media
-                            .fetch(source, false)
-                            .await
-                            .ok()
-                            .map(|data| data.value.bytes),
+                        Err(_) => media.fetch(source).await.ok().map(|data| data.value.bytes),
                     }
                 }
                 Err(_) => None,

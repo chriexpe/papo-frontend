@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Reference {
     pub digest: [u8; 32],
     pub content_type: Option<String>,
-    pub etag: Option<String>,
-    pub modified: Option<String>,
     #[serde(default)]
     pub range: Option<super::MediaRange>,
 }
@@ -65,37 +63,17 @@ pub(super) fn source_key(source: &MediaSource) -> Result<Vec<u8>, MediaError> {
 }
 
 impl MediaStore {
+    /// `user` changed their avatar (the gateway said so): the held one is let go, and whoever
+    /// shows it reads it again.
     pub(crate) async fn invalidate_avatar(
         &self,
-        account: AccountId,
+        session: &Session,
         user: crate::Uuid,
     ) -> Result<(), MediaError> {
         let _gate = self.gate.lock().await;
-        self.flights.end(account, |flying| {
-            matches!(flying, MediaSource::UserAvatar { user: flying, .. } if *flying == user)
-        });
-        let account = account_key(account);
-        loop {
-            let account = account.clone();
-            let changed: usize = self
-                .writer
-                .cache_write(move |tx| -> Result<_, MediaError> {
-                    Ok(tx.execute(
-                        "DELETE
-                     FROM refs
-                     WHERE rowid IN (SELECT rowid
-                     FROM refs
-                     WHERE account=?1
-                     AND json_extract(source,'$.UserAvatar.user')=?2
-                     LIMIT 100)",
-                        params![account, user.to_string()],
-                    )?)
-                })
-                .await?;
-            if changed == 0 {
-                return Ok(());
-            }
-        }
+        // A removal grants nothing, so a newer connection does not undo it.
+        self.remove_reference(session, None, &MediaSource::UserAvatar { user })
+            .await
     }
     pub(crate) async fn opened(
         &self,
@@ -136,32 +114,52 @@ impl MediaStore {
             })
             .await
     }
+    /// Removes `source`'s reference for this account, at `generation`. Call it under the media
+    /// gate.
     pub(super) async fn revoke_current(
         &self,
         session: &Session,
         generation: crate::Generation,
         source: &MediaSource,
     ) -> Result<(), MediaError> {
+        self.remove_reference(session, Some(generation), source)
+            .await
+    }
+
+    /// Removes `source`'s reference for this account, fenced by `generation` when given; whoever
+    /// shows it hears of it in the same write.
+    async fn remove_reference(
+        &self,
+        session: &Session,
+        generation: Option<crate::Generation>,
+        source: &MediaSource,
+    ) -> Result<(), MediaError> {
         self.flights
             .end(session.account(), |flying| flying == source);
         let account = account_key(session.account());
-        let source = source_key(source)?;
-        let session = session.clone();
+        let key = source_key(source)?;
+        let owner = session.clone();
+        let listeners = announcer(session, source);
         self.writer
             .cache_write(move |tx| {
-                session
-                    .inner
-                    .epochs
-                    .apply(generation, || -> Result<(), MediaError> {
-                        tx.execute(
-                            "DELETE FROM refs WHERE account=?1 AND source=?2",
-                            params![account, source],
-                        )?;
-                        Ok(())
-                    })?
+                let remove = || -> Result<(), MediaError> {
+                    let removed = tx.execute(
+                        "DELETE FROM refs WHERE account=?1 AND source=?2",
+                        params![account, key],
+                    )?;
+                    if removed > 0 {
+                        ring(listeners.as_ref());
+                    }
+                    Ok(())
+                };
+                match generation {
+                    Some(generation) => owner.inner.epochs.apply(generation, remove)?,
+                    None => remove(),
+                }
             })
             .await
     }
+
     pub(super) async fn revoke_family(
         &self,
         session: &Session,
@@ -186,12 +184,14 @@ impl MediaStore {
             sources.contains(whole)
         });
         let account = account_key(session.account());
-        for source in sources {
-            let source = source_key(&source)?;
+        for source in &sources {
+            let listeners = announcer(session, source);
+            let source = source_key(source)?;
             loop {
                 let account = account.clone();
                 let source = source.clone();
                 let session = session.clone();
+                let listeners = listeners.clone();
                 let changed = self
                     .writer
                     .cache_write(move |tx| -> Result<_, MediaError> {
@@ -199,14 +199,18 @@ impl MediaStore {
                             .inner
                             .epochs
                             .apply(generation, || -> Result<_, MediaError> {
-                                Ok(tx.execute(
+                                let changed = tx.execute(
                                     "DELETE FROM refs WHERE rowid IN (
                                 SELECT rowid FROM refs WHERE account=?1
                                 AND (source=?2 OR
                                      json_extract(source,'$.Range.source')=CAST(?2 AS TEXT))
                                 LIMIT 100)",
                                     params![account, source],
-                                )?)
+                                )?;
+                                if changed > 0 {
+                                    ring(listeners.as_ref());
+                                }
+                                Ok(changed)
                             })?
                     })
                     .await?;
@@ -260,6 +264,7 @@ impl MediaStore {
         reference: Reference,
     ) -> Result<(), MediaError> {
         let account = account_key(session.account());
+        let listeners = announcer(&session, &source);
         let source = source_key(&source)?;
         let metadata = serde_json::to_vec(&reference).map_err(|_| MediaError::InvalidData)?;
         self.writer
@@ -280,6 +285,18 @@ impl MediaStore {
                      DO UPDATE SET last_used=excluded.last_used",
                             params![reference.digest.as_slice(), order],
                         )?;
+                        let previous: Option<Vec<u8>> = tx
+                            .query_row(
+                                "SELECT digest FROM refs WHERE account=?1 AND source=?2",
+                                params![account, source],
+                                |row| row.get(0),
+                            )
+                            .optional()?;
+                        // The same bytes again leave the reference (and a read checking it) as
+                        // they were, and change nothing anyone shows.
+                        if previous.as_deref() == Some(reference.digest.as_slice()) {
+                            return Ok(());
+                        }
                         tx.execute(
                             "INSERT INTO refs(account,source,digest,metadata)
                      VALUES(?1,?2,?3,?4)
@@ -287,6 +304,7 @@ impl MediaStore {
                      DO UPDATE SET digest=excluded.digest,metadata=excluded.metadata",
                             params![account, source, reference.digest.as_slice(), metadata],
                         )?;
+                        ring(listeners.as_ref());
                         Ok(())
                     })?
             })
@@ -306,5 +324,21 @@ impl MediaStore {
                 Ok(())
             })
             .await
+    }
+}
+
+/// Who hears that `source` reads differently: `session`'s changes, for a picture that changes
+/// under one key ([`MediaSource::changes_in_place`]).
+fn announcer(session: &Session, source: &MediaSource) -> Option<tokio::sync::watch::Sender<u64>> {
+    source
+        .changes_in_place()
+        .then(|| session.inner.media_changes.clone())
+}
+
+/// Tells whoever listens; called inside the write that made the change, so no cancellation falls
+/// between the two.
+fn ring(listeners: Option<&tokio::sync::watch::Sender<u64>>) {
+    if let Some(listeners) = listeners {
+        listeners.send_modify(|count| *count = count.wrapping_add(1));
     }
 }

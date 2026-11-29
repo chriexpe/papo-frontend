@@ -206,7 +206,7 @@ impl Shell {
                         Ok(session) => match job.key.whole_source() {
                             Some(source) => session
                                 .media()
-                                .fetch(source, false)
+                                .fetch(source)
                                 .await
                                 .inspect_err(|error| {
                                     log::debug!("a video was not fetched: {error}");
@@ -324,11 +324,7 @@ impl Shell {
                     let media = session.media();
                     match media.cached(source.clone()).await {
                         Ok(data) => Some(data.value.bytes),
-                        Err(_) => media
-                            .fetch(source, false)
-                            .await
-                            .ok()
-                            .map(|data| data.value.bytes),
+                        Err(_) => media.fetch(source).await.ok().map(|data| data.value.bytes),
                     }
                 }
                 Err(_) => None,

@@ -282,42 +282,28 @@ pub(crate) async fn bounded_body(
 }
 
 impl RestClient {
-    /// Conditionally fetch an anonymous mutable avatar. A 304 has no body; callers retain their scoped representation.
+    /// Fetches a public user or webhook avatar, with no credential. Unconditional: the backend's
+    /// only validator is the stored file's time, which a content-addressed file keeps from its
+    /// first upload, so a conditional request could keep an older picture.
     /// # Errors
     /// Returns transport/backend rejection or a bounded-body failure. No session cookies are attached.
-    pub async fn conditional_avatar_bytes(
-        &self,
-        id: Uuid,
-        webhook: bool,
-        etag: Option<&str>,
-        modified: Option<&str>,
-    ) -> Result<MediaResponse, MediaError> {
+    pub async fn avatar_bytes(&self, id: Uuid, webhook: bool) -> Result<MediaResponse, MediaError> {
         let route = if webhook {
             &routes::GET_WEBHOOKS_WEBHOOK_ID_AVATAR
         } else {
             &routes::GET_USERS_USER_ID_AVATAR
         };
-        let mut request = self.anonymous_route_request(route, &[id.to_string()])?;
-        if let Some(value) = etag {
-            request = request.header(header::IF_NONE_MATCH, value);
-        }
-        if let Some(value) = modified {
-            request = request.header(header::IF_MODIFIED_SINCE, value);
-        }
+        let request = self.anonymous_route_request(route, &[id.to_string()])?;
         let response = request.send().await.map_err(|_| Error::Transport)?;
         let status = response.status();
-        if !status.is_success() && status != reqwest::StatusCode::NOT_MODIFIED {
+        if !status.is_success() {
             return Err(Error::Http {
                 status: status.as_u16(),
             }
             .into());
         }
         let headers = representation_headers(response.headers());
-        let bytes = if status == reqwest::StatusCode::NOT_MODIFIED {
-            Vec::new()
-        } else {
-            bounded_body(response, 100 * 1024 * 1024).await?
-        };
+        let bytes = bounded_body(response, 100 * 1024 * 1024).await?;
         Ok(MediaResponse {
             status: status.as_u16(),
             bytes,
