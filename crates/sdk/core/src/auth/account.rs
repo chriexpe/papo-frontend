@@ -36,6 +36,16 @@ impl AuthService {
                         &epoch.cancel,
                     )
                     .await?;
+                // Requests until the reconnect use the rotated cookie: the client shared per
+                // connection is this one, verified just now.
+                let mut verified = session.inner.verified_rest.lock().await;
+                if verified
+                    .as_ref()
+                    .is_some_and(|(generation, _)| *generation == epoch.generation)
+                {
+                    *verified = Some((epoch.generation, rest.clone()));
+                }
+                drop(verified);
                 this.publish(Some(epoch), AuthState::Ready)
             }
             .await;

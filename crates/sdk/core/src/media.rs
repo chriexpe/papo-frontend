@@ -29,7 +29,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-pub(crate) use download::anonymous_client;
 pub use emojis::{EmojiMetadata, EmojiPage};
 pub use ranges::MediaRange;
 pub use save::{MediaSave, SaveFailure, SaveProgress, SaveState, SaveTarget};
@@ -208,6 +207,9 @@ pub(crate) struct MediaStore {
     read_probe: Arc<std::sync::Mutex<Option<files::ReadProbe>>>,
     pins: pins::ReadPins,
     collection: Arc<std::sync::Mutex<collection::Scan>>,
+    /// The credential-free HTTP client for provider media and catalogs, built once so its
+    /// connections are reused.
+    anonymous: Arc<std::sync::Mutex<Option<reqwest::Client>>>,
 }
 
 impl MediaStore {
@@ -227,6 +229,30 @@ impl MediaStore {
             read_probe: Arc::default(),
             pins: pins::ReadPins::default(),
             collection: Arc::default(),
+            anonymous: Arc::default(),
         })
+    }
+
+    /// The client for anonymous HTTPS (provider media, the GIF catalog): no cookies, no
+    /// redirects, no retries, 30 s per request. One per media store, so each provider host
+    /// costs one connection setup, not one per request.
+    /// # Errors
+    /// Returns invalid data when the TLS backend cannot build a client.
+    pub(crate) fn anonymous_client(&self) -> Result<reqwest::Client, MediaError> {
+        let mut held = self
+            .anonymous
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(client) = held.as_ref() {
+            return Ok(client.clone());
+        }
+        let client = reqwest::Client::builder()
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|_| MediaError::InvalidData)?;
+        *held = Some(client.clone());
+        Ok(client)
     }
 }

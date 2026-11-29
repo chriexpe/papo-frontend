@@ -150,7 +150,7 @@ fn encoded(path: String, users: BTreeSet<String>) -> EncodedMedia {
 }
 
 #[test]
-fn downloads_and_profiles_reuse_the_connections_verified_client() -> Result {
+fn downloads_profiles_and_avatars_reuse_the_connections_verified_client() -> Result {
     let f = Fixture::new(Config::default())?;
     f.run(async {
         let (session, _) = accounts(&f).await?;
@@ -165,7 +165,14 @@ fn downloads_and_profiles_reuse_the_connections_verified_client() -> Result {
                 ))
                 .await?;
         }
+        let people = [session.account().user(), Uuid::from_u128(2492)];
+        for person in people {
+            let mut avatar = encoded(format!("/users/{person}/avatar"), BTreeSet::new());
+            avatar.bytes = vec![3; 16];
+            f.server().set_encoded_media(avatar).await?;
+        }
         let before = f.server().whoami_requests().await;
+        let connections = f.server().accepted_connections().await;
         session
             .media()
             .fetch(MediaSource::Attachment(first))
@@ -175,10 +182,22 @@ fn downloads_and_profiles_reuse_the_connections_verified_client() -> Result {
             .fetch(MediaSource::Attachment(second))
             .await?;
         session.profiles(&[session.account().user()]).await?;
+        for user in people {
+            session
+                .media()
+                .fetch(MediaSource::UserAvatar { user })
+                .await?;
+        }
         assert_eq!(
             f.server().whoami_requests().await,
             before,
             "the connection already verified who this client is"
+        );
+        // The credential-free side (the avatars) has a pool of its own: one connection for both.
+        assert_eq!(
+            f.server().accepted_connections().await,
+            connections + 1,
+            "one client, so its pooled connections serve every request"
         );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;

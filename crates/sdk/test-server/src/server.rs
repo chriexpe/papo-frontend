@@ -31,6 +31,8 @@ pub(crate) struct State {
     pub(crate) member_requests: crate::MemberRequestCounts,
     /// `GET /auth/whoami` requests since this fixture started.
     pub(crate) whoami_requests: u64,
+    /// TCP connections accepted since this fixture started.
+    pub(crate) accepted_connections: u64,
     pub(crate) read_requests: Arc<crate::read_requests::ReadRequests>,
     pub(crate) read_acknowledged_at: String,
     pub(crate) holds: Vec<PendingHold>,
@@ -94,6 +96,7 @@ impl TestServer {
             history,
             member_requests: crate::MemberRequestCounts::default(),
             whoami_requests: 0,
+            accepted_connections: 0,
             read_requests: Arc::default(),
             read_acknowledged_at: crate::resources::CREATED_AT.into(),
             holds: Vec::new(),
@@ -281,6 +284,10 @@ async fn serve(
                 }
             }, if listener.is_some() && connections.len() < MAX_CONNECTIONS => {
                 let (stream, _) = accepted.map_err(|_| Error::Listener)?;
+                {
+                    let mut counted = state.lock().await;
+                    counted.accepted_connections = counted.accepted_connections.saturating_add(1);
+                }
                 connections.spawn(connection(stream, Arc::clone(&config), Arc::clone(&state), disconnects.subscribe()));
             }
             result = connections.join_next(), if !connections.is_empty() => {

@@ -152,7 +152,7 @@ impl ExpressionService {
     /// # Errors
     /// Returns unavailable, rate limited, invalid response or stale account generation.
     pub async fn trending_searches(&self) -> Result<Generated<Vec<String>>, ExpressionError> {
-        self.provider(|config| async move { fetch_searches(&config).await })
+        self.provider(|config, client| async move { fetch_searches(&config, &client).await })
             .await
     }
     async fn catalog(
@@ -168,15 +168,17 @@ impl ExpressionService {
         if offset > max_offset {
             return Err(ExpressionError::InvalidData);
         }
-        self.provider(move |config| async move { fetch(&config, query.as_deref(), offset).await })
-            .await
+        self.provider(move |config, client| async move {
+            fetch(&config, &client, query.as_deref(), offset).await
+        })
+        .await
     }
     /// Runs `request` against the configured provider on this account's executor, superseded
     /// with its connection generation.
     async fn provider<T, F, Fut>(&self, request: F) -> Result<Generated<T>, ExpressionError>
     where
         T: Send + 'static,
-        F: FnOnce(GiphyConfig) -> Fut + Send + 'static,
+        F: FnOnce(GiphyConfig, reqwest::Client) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<T, ExpressionError>> + Send,
     {
         let session = self.session.clone();
@@ -187,6 +189,12 @@ impl ExpressionService {
             .giphy
             .clone()
             .ok_or(ExpressionError::Unavailable)?;
+        let client = session
+            .client
+            .inner
+            .media
+            .anonymous_client()
+            .map_err(|_| ExpressionError::Unavailable)?;
         let token = session.inner.tasks.token();
         self.session
             .client
@@ -194,7 +202,7 @@ impl ExpressionService {
                 let _token = token;
                 let epoch = session.inner.epochs.current();
                 session.inner.epochs.validate(epoch.generation)?;
-                let work = request(config);
+                let work = request(config, client);
                 let result = tokio::select! {
                     biased;
                     () = epoch.cancel.cancelled() => Err(crate::ClientError::Superseded.into()),
@@ -212,6 +220,7 @@ impl ExpressionService {
 
 async fn fetch(
     config: &GiphyConfig,
+    client: &reqwest::Client,
     query: Option<&str>,
     offset: u32,
 ) -> Result<CatalogPage, ExpressionError> {
@@ -222,7 +231,6 @@ async fn fetch(
     };
     #[cfg(feature = "test-support")]
     let endpoint = config.endpoint.as_deref().unwrap_or(endpoint);
-    let client = crate::media::anonymous_client().map_err(|_| ExpressionError::Unavailable)?;
     let mut request = client.get(endpoint).query(&[
         ("api_key", config.key.as_str()),
         ("limit", &PAGE_LEN.to_string()),
@@ -239,13 +247,15 @@ async fn fetch(
     parse(&read_body(request).await?, offset, max_offset)
 }
 
-async fn fetch_searches(config: &GiphyConfig) -> Result<Vec<String>, ExpressionError> {
+async fn fetch_searches(
+    config: &GiphyConfig,
+    client: &reqwest::Client,
+) -> Result<Vec<String>, ExpressionError> {
     let endpoint = "https://api.giphy.com/v1/trending/searches";
     #[cfg(feature = "test-support")]
     let endpoint = config
         .searches_endpoint()
         .unwrap_or_else(|| endpoint.to_owned());
-    let client = crate::media::anonymous_client().map_err(|_| ExpressionError::Unavailable)?;
     let request = client
         .get(endpoint)
         .query(&[("api_key", config.key.as_str())]);
