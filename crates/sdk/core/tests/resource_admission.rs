@@ -13,6 +13,8 @@ mod defects;
 mod fixture;
 #[path = "resource_admission_cases/held_refusal.rs"]
 mod held_refusal;
+#[path = "resource_admission_cases/presence_nickname.rs"]
+mod presence_nickname;
 #[path = "resource_admission_cases/rejection.rs"]
 mod rejection;
 #[path = "resource_admission_cases/writer_recovery.rs"]

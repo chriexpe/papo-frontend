@@ -460,8 +460,10 @@ pub(crate) fn author_name(message: &Message, resources: Option<&ResourceSnapshot
         .zip(resources)
         .and_then(|(id, resources)| resources.users.get(id));
     member
-        .and_then(|user| user.nickname.clone().or_else(|| user.username.clone()))
-        .unwrap_or_else(|| strings::someone().to_owned())
+        .and_then(|user| {
+            papo_sdk_ui::display_name(user.nickname.as_deref(), user.username.as_deref())
+        })
+        .map_or_else(|| strings::someone().to_owned(), str::to_owned)
 }
 
 /// When the message was created, in Unix microseconds.

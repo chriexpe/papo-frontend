@@ -46,9 +46,6 @@ pub struct Presence {
     pub status_message: Option<String>,
     /// Optional typing phrase delivered in a live presence update.
     pub typing_phrase: Option<String>,
-    /// Optional nickname delivered in a live presence update, as sent: a blank one says the
-    /// person removed theirs ([`crate::nickname_is_stated`]).
-    pub nickname: Option<String>,
 }
 
 /// A typing start expires ten seconds after receipt unless refreshed or explicitly stopped.
@@ -104,7 +101,6 @@ impl ActivitySnapshot {
                                 status: PresenceStatus::from_wire(&member.status),
                                 status_message: member.status_message.clone(),
                                 typing_phrase: None,
-                                nickname: None,
                             },
                         ))
                     })
@@ -121,7 +117,6 @@ impl ActivitySnapshot {
                         status: PresenceStatus::from_wire(&event.status),
                         status_message: event.status_message.clone(),
                         typing_phrase: event.typing.clone(),
-                        nickname: event.nickname.clone(),
                     },
                 );
                 if event.status == "offline" {

@@ -36,11 +36,12 @@ pub struct MentionSuggestion {
     pub username: Option<String>,
 }
 
-/// What a person is called: the nickname, else the username; an empty one counts as none.
+/// What a person is called: the nickname, else the username; a blank nickname counts as none,
+/// as the SDK admits it.
 #[must_use]
 pub fn display_name<'a>(nickname: Option<&'a str>, username: Option<&'a str>) -> Option<&'a str> {
     nickname
-        .filter(|name| !name.is_empty())
+        .filter(|name| papo_sdk::nickname_is_stated(name))
         .or(username.filter(|name| !name.is_empty()))
 }
 

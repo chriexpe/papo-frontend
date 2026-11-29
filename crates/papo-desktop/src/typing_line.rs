@@ -9,7 +9,7 @@
 //! the wording `strings::typing_line`'s.
 
 use papo_sdk::ResourceSnapshot;
-use papo_sdk_ui::TypingItem;
+use papo_sdk_ui::{TypingItem, display_name};
 use rune::{El, LoopSpec, Span, el, rich, row};
 
 use crate::design::{
@@ -72,15 +72,13 @@ pub(crate) fn view(
     )
 }
 
-/// A typist's name: their live or known nickname, else their username.
+/// A typist's name, as every other place names them: the SDK's record of the person (whose
+/// nickname follows their live presence) through `display_name`.
 fn name(typist: &TypingItem, resources: Option<&ResourceSnapshot>) -> String {
-    let user = resources.and_then(|resources| resources.users.get(typist.user));
-    typist
-        .nickname
-        .clone()
-        .or_else(|| user.and_then(|user| user.nickname.clone()))
-        .or_else(|| user.and_then(|user| user.username.clone()))
-        .unwrap_or_else(|| strings::someone().to_owned())
+    resources
+        .and_then(|resources| resources.users.get(typist.user))
+        .and_then(|user| display_name(user.nickname.as_deref(), user.username.as_deref()))
+        .map_or_else(|| strings::someone().to_owned(), str::to_owned)
 }
 
 /// Three dots, each pulsing a third of a period after the one before.

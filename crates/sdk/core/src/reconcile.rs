@@ -107,7 +107,7 @@ async fn replay(
             })
             .await?;
         }
-        if !crate::reconcile_event::relevant(&event) {
+        if !crate::reconcile_event::relevant(session, &event) {
             session.epochs.apply(epoch.generation, || {
                 let _ = session.events.send(Generated {
                     generation: epoch.generation,
