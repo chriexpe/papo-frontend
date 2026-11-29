@@ -257,7 +257,9 @@ impl Engine {
                 self.settings.camera_facing = facing;
                 self.update_camera(&mut reports).await?;
             }
-            MediaCommand::SetPlayback { user, playback } => self.audio.playback(user, playback),
+            MediaCommand::SetPlayback { target, playback } => {
+                self.audio.playback(target, playback);
+            }
             MediaCommand::SetAudioRoutes { revision, routes } => self.audio.route(revision, routes),
             MediaCommand::SetVideoSlotPlan { revision, slots } => {
                 self.video

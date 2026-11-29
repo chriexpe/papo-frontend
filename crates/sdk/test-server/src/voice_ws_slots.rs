@@ -30,7 +30,7 @@ pub(crate) fn handle_subscribe(
     let Some(kind) = event
         .get("kind")
         .and_then(Value::as_str)
-        .filter(|k| matches!(*k, "video" | "screen"))
+        .filter(|k| matches!(*k, "video" | "screen" | "screen_audio"))
     else {
         return Some(json!({"type": "error", "message": "evento inválido"}));
     };
@@ -43,13 +43,16 @@ pub(crate) fn handle_subscribe(
     let Some(room) = state.voice.rooms.get_mut(channel_id) else {
         return Some(voice_error("voice-not-found"));
     };
-    let publisher_active = room.peers.get(publisher_id).is_some_and(|pub_peer| {
-        if kind == "video" {
-            pub_peer.camera_on
-        } else {
-            pub_peer.screen_sharing
-        }
-    });
+    // No fixture peer publishes screen audio, so its subscription is refused here, in the
+    // backend's order (after faults and the room, as a track the publisher doesn't have).
+    let publisher_active = room
+        .peers
+        .get(publisher_id)
+        .is_some_and(|pub_peer| match kind {
+            "video" => pub_peer.camera_on,
+            "screen" => pub_peer.screen_sharing,
+            _ => false,
+        });
     if !publisher_active || publisher_id == user_id {
         return Some(voice_error("voice-not-found"));
     }

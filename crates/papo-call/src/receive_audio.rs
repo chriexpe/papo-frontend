@@ -7,7 +7,7 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use papo_sdk::{AudioRoute, PlaybackSettings, Uuid};
+use papo_sdk::{AudioRoute, AudioTarget, PlaybackSettings};
 use std::collections::HashMap;
 
 pub(crate) struct ReceiveAudio {
@@ -89,13 +89,15 @@ impl ReceiveAudio {
     pub fn route(&mut self, revision: u64, routes: Vec<AudioRoute>) {
         if revision >= self.revision {
             self.revision = revision;
-            self.mix
-                .route(routes.into_iter().map(|route| (route.track_id, route.user)));
+            self.mix.route(routes.into_iter().map(|route| {
+                let target = route.target();
+                (route.track_id, target)
+            }));
         }
     }
 
-    pub fn playback(&mut self, user: Uuid, settings: PlaybackSettings) {
-        self.mix.playback(user, settings);
+    pub fn playback(&mut self, target: AudioTarget, settings: PlaybackSettings) {
+        self.mix.playback(target, settings);
     }
 
     pub fn drain(&mut self) {

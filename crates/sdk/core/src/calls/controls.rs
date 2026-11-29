@@ -9,8 +9,8 @@ use super::{
     fifo::QueuedVoiceCommand,
     media_port::{MediaCommand, VideoDestination},
     model::{
-        CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing, PlaybackSettings,
-        VideoKind, VideoTarget,
+        AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing,
+        PlaybackSettings, VideoKind, VideoTarget,
     },
 };
 
@@ -127,11 +127,12 @@ pub(crate) fn set_camera_facing(
     })
 }
 
-/// Sets independent per-user receiver gain (`0..=200`) and mute without changing speaking state.
+/// Sets independent receiver gain (`0..=200`) and mute for one audio track identity, without
+/// changing speaking state or the other source's settings.
 pub(crate) fn set_playback(
     calls: &Arc<SessionCalls>,
     attempt: CallAttemptId,
-    user: Uuid,
+    target: AudioTarget,
     gain_percent: u16,
     muted: bool,
     runtime: &tokio::runtime::Handle,
@@ -139,10 +140,10 @@ pub(crate) fn set_playback(
     control_attempt(calls, attempt, runtime, |this, guard, effects| {
         let active = guard.active.as_mut().ok_or(CallError::Ended)?;
         let playback = PlaybackSettings::new(gain_percent, muted);
-        active.playback.insert(user, playback);
+        active.playback.insert(target, playback);
         SessionCalls::enqueue_media_locked(
             guard,
-            MediaCommand::SetPlayback { user, playback },
+            MediaCommand::SetPlayback { target, playback },
             effects,
         );
         this.publish_active_locked(guard);

@@ -19,7 +19,7 @@ use papo_api::{
     RestClient,
     wire::{CreateChannelRequest, CreateServerRequest, LoginRequest, RegisterRequest},
 };
-use papo_sdk::{MediaCommand, PlaybackSettings, Uuid, VideoCodec, VideoKind};
+use papo_sdk::{AudioTarget, MediaCommand, PlaybackSettings, Uuid, VideoCodec, VideoKind};
 use std::{error::Error, time::Duration};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -125,7 +125,7 @@ async fn fixture(address: &str) -> Result {
     let first_slot = client.publisher_tracks[&(red, VideoKind::Camera)].0.clone();
     let gain = PlaybackSettings::new(160, false);
     client.lease.send(MediaCommand::SetPlayback {
-        user: red,
+        target: AudioTarget::microphone(red),
         playback: gain,
     })?;
     client.interest(red, VideoKind::Camera, false).await?;
@@ -153,7 +153,7 @@ async fn fixture(address: &str) -> Result {
         (PlaybackSettings::new(160, true), 0.0),
     ] {
         client.lease.send(MediaCommand::SetPlayback {
-            user: red,
+            target: AudioTarget::microphone(red),
             playback: settings,
         })?;
         let mut frames = 0;

@@ -244,7 +244,7 @@ func (p *peer) owner(channel, id string) func(map[string]any) {
 func trackTarget(user, kind string) publisher { return publisher{user: user, kind: kind} }
 
 func member(id string, muted, camera, screen bool) map[string]any {
-	return map[string]any{"user_id": id, "muted": muted, "camera_on": camera, "screen_sharing": screen}
+	return map[string]any{"user_id": id, "muted": muted, "camera_on": camera, "screen_sharing": screen, "screen_audio": false}
 }
 
 func activePeer() *peer {
@@ -271,7 +271,7 @@ func socket(w http.ResponseWriter, r *http.Request) {
 	peers.Store(p, true)
 	defer func() { p.closeMedia(); peers.Delete(p); ws.Close() }()
 	p.send(map[string]any{"type": "presence_sync", "members": []any{map[string]any{"user_id": red, "status": "online", "user_voice": []string{channelID}}}})
-	p.send(map[string]any{"type": "voice_state_update", "channel_id": channelID, "user_id": red, "muted": false, "camera_on": true, "screen_sharing": false})
+	p.send(map[string]any{"type": "voice_state_update", "channel_id": channelID, "user_id": red, "muted": false, "camera_on": true, "screen_sharing": false, "screen_audio": false})
 	for {
 		var m map[string]json.RawMessage
 		if err := ws.ReadJSON(&m); err != nil {
@@ -341,12 +341,12 @@ func socket(w http.ResponseWriter, r *http.Request) {
 			var muted bool
 			_ = json.Unmarshal(m["muted"], &muted)
 			ownMuted = muted
-			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": muted, "camera_on": ownCamera, "screen_sharing": false})
+			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": muted, "camera_on": ownCamera, "screen_sharing": false, "screen_audio": false})
 		case "voice_camera":
 			var on bool
 			_ = json.Unmarshal(m["on"], &on)
 			ownCamera = on
-			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": ownMuted, "camera_on": on, "screen_sharing": false})
+			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": ownMuted, "camera_on": on, "screen_sharing": false, "screen_audio": false})
 		}
 	}
 }

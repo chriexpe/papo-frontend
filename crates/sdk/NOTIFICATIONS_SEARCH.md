@@ -122,6 +122,13 @@ and closes registration admission before unregistering on logout. An old account
 a newer account's registration. Tokens are held in memory and never logged or
 persisted by the SDK.
 
+Registration carries the host's `app_id` (on FCM, the Firebase project ID the app
+was built with), checked against the backend's pattern before any request; removal
+ignores it. A server without a credential for that app, or with push off, answers
+`push-app-unsupported`: `PushRegistration::AppUnsupported`, a definite outcome
+that registers nothing and is not retried. As with any definite refusal, a token
+rotated away beforehand is already removed. The problem's `detail` is never read.
+
 Timeouts, transport failures, HTTP 408 and server failures are `Unknown`, not a
 successful registration/removal. No automatic mutation retry is introduced.
 `unregister_push_device(host_supplied_device)` permits explicit owner-scoped

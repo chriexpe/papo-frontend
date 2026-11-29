@@ -7,6 +7,19 @@ use crate::{
         NotificationList, PushDeviceRequest, ReadChannelRequest, UpdateChannelUserSettingRequest,
     },
 };
+/// Whether `app_id` is a push app ID the backend accepts on `PUT /users/me/push-device`:
+/// `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`. The backend trims surrounding whitespace before
+/// matching; this check does not, so callers pass the exact ID.
+#[must_use]
+pub fn is_push_app_id(app_id: &str) -> bool {
+    let mut bytes = app_id.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && app_id.len() <= 128
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
 impl RestClient {
     /// Lists a user's notifications in backend order.
     /// # Errors
@@ -94,7 +107,9 @@ impl RestClient {
         .map(|_| ())
     }
 
-    /// Registers or updates a push device for the authenticated user.
+    /// Registers or updates a push device for the authenticated user. The backend requires
+    /// `app_id` ([`is_push_app_id`]) and refuses an app it holds no credential for with
+    /// `push-app-unsupported`.
     /// # Errors
     /// Returns transport or backend errors.
     pub async fn register_push_device(&self, request: &PushDeviceRequest) -> Result<(), Error> {
@@ -106,7 +121,8 @@ impl RestClient {
         .map(|_| ())
     }
 
-    /// Removes the authenticated user's push device identified by its token.
+    /// Removes the authenticated user's push device identified by its token; `app_id` is
+    /// ignored.
     /// # Errors
     /// Returns transport or backend errors.
     pub async fn delete_push_device(&self, request: &PushDeviceRequest) -> Result<(), Error> {
@@ -121,7 +137,7 @@ impl RestClient {
 
 #[cfg(test)]
 mod tests {
-    //! Owns inline read-marker shape tests.
+    //! Owns inline read-marker shape and push app ID tests.
     use super::*;
     #[test]
     fn read_marker_uses_message_id_field() {
@@ -132,5 +148,25 @@ mod tests {
             .unwrap(),
             serde_json::json!({"message_id": "00000000-0000-0000-0000-000000000000"})
         );
+    }
+    #[test]
+    fn push_app_id_follows_the_backend_pattern_exactly() {
+        for accepted in ["papo", "a", "papo-chat.prod_1", &"a".repeat(128)] {
+            assert!(is_push_app_id(accepted), "{accepted}");
+        }
+        for refused in [
+            "",
+            "-papo",
+            ".papo",
+            "_papo",
+            "papo app",
+            " papo",
+            "papo\n",
+            "papo/app",
+            "papó",
+            &"a".repeat(129),
+        ] {
+            assert!(!is_push_app_id(refused), "{refused:?}");
+        }
     }
 }

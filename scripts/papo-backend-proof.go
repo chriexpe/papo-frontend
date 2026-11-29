@@ -54,6 +54,11 @@ func run() error {
 	if err := os.Setenv("VOICE_ICE_UDP_PORT", "0"); err != nil {
 		return err
 	}
+	// Push accepts only apps listed in push_apps, and only with the relay on. The proof never
+	// starts papo-push; it lists one synthetic app below, as papo-push would at startup.
+	if err := os.Setenv("USE_FCM_RELAY", "true"); err != nil {
+		return err
+	}
 	cfg := config.LoadConfig()
 	if err := storage.InitDB(cfg.DatabaseURL); err != nil {
 		return err
@@ -74,6 +79,11 @@ func run() error {
 		if _, err := storage.GetDB().ExecContext(ctx, up); err != nil {
 			return fmt.Errorf("migration failed: %s", filepath.Base(file))
 		}
+	}
+	if _, err := storage.GetDB().ExecContext(ctx,
+		`INSERT INTO push_apps (provider, app_id) VALUES ('fcm', 'synthetic-proof-app') ON CONFLICT DO NOTHING`,
+	); err != nil {
+		return fmt.Errorf("push app seed failed")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

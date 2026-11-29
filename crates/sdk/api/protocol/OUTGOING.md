@@ -1,8 +1,10 @@
 # Outgoing protocol inventory
 
-Reviewed against Papo-Chat/papo-backend at the revision in `backend-commit`.
-The OpenAPI and gateway drift checks enforce that same revision. This pin
-updates the older fork revision; it does not include unmerged plugin/app work.
+Reviewed against papo-backend at the revision in `backend-commit`: PR #48
+(voice peer identity and video routes) merged with upstream main, which brings
+screen-share audio (#49) and push apps (#50, #51). The OpenAPI and gateway
+drift checks enforce that same revision. It does not include unmerged
+plugin/app work.
 
 | Concern | Production contract | SDK consequence |
 | --- | --- | --- |
@@ -17,6 +19,8 @@ updates the older fork revision; it does not include unmerged plugin/app work.
 | Channel additions | `parent_id` in REST and create/update events; atomic `access_roles` on creation and initial role `users` | Regenerate the complete contract; fixture emits category-only changes too |
 | Voice peer identity and codec | `voice_joined` carries opaque `peer_id` and `video_codec`; owner-scoped events (`voice_answer`, `voice_offer`, `voice_ice_candidate`, `voice_audio_routes`, `voice_video_routes`, async `error`) and `voice_leave` carry `peer_id`; `error` also carries optional `channel_id` | Drop owner-scoped events and self-`voice_leave` whose `peer_id` differs from the current peer; leave and rejoin back-to-back on the same socket without a barrier timer |
 | Voice video routes | `voice_video_routes` mirrors `voice_audio_routes` with `peer_id`, per-peer `revision` and `routes: { track_id, user_id, kind, first_seq?, rtp_route_id?, rtp_route_ext_id? }[]`; `revision` is compared per event type (audio vs video) | Drive video slot bindings directly from `voice_video_routes` without client-side slot prediction; drop stale revisions per route event kind. Route fences require both a nonzero `u64` assignment ID and an extension ID in `1..=14`; missing or invalid pairs leave the route without a video destination. `first_seq` is legacy metadata only |
+| Voice screen audio | `voice_audio_routes` routes carry `kind`: `audio` (`papo-audio-N`, microphones) or `screen_audio` (`papo-screen-audio-N`); members in `voice_joined` and `voice_state_update` carry `screen_audio`; `track_subscribe`/`track_unsubscribe` accept `kind: "screen_audio"`, forwarded only on subscription and refused while the publisher has none | Routes, playback settings and the media port are keyed by user and source, so a microphone's gain or mute never reaches a share's audio; an unknown route kind is dropped, never guessed. Receiving screen audio needs `VOICE_AUDIO_SLOTS + VOICE_SCREEN_AUDIO_SLOTS` receive audio lines in the first offer; until the SDK offers them, no screen-audio route can arrive |
+| Push device | `PUT /users/me/push-device` requires `app_id` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; on FCM the Firebase project ID). Missing or malformed: 400 `invalid-param`. An app this server holds no credential for, or push off: 400 `push-app-unsupported`, whose `detail` is free text. `DELETE` ignores `app_id`; an unknown token is 404 | Validate `app_id` before dispatch; `push-app-unsupported` is a definite outcome that registers nothing (`PushRegistration::AppUnsupported`), and its `detail` is never parsed |
 | Voice leave audience | `voice_leave` reaches users with `connect_voice` and always reaches the departing owner connection even after permission revocation | Cold `presence_sync.user_voice` is still unfiltered on the backend and is filtered by admitted voice permission in the SDK |
 
 A video slot keeps its assignment ID until reused or rebound. The negotiated

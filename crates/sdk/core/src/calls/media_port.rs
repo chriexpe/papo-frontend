@@ -9,7 +9,7 @@ pub use super::media_messages::{
     CaptureState, MediaCommand, MediaFatalError, MediaReport, MediaReportKind, MediaTransportState,
     MediaWarning,
 };
-use super::model::{CallAttemptId, CameraFacing, VideoKind};
+use super::model::{AudioSource, AudioTarget, CallAttemptId, CameraFacing, VideoKind};
 
 /// Bounded capacity for attempt-tagged reports flowing from the media engine to the SDK.
 pub const MEDIA_REPORT_CHANNEL_CAPACITY: usize = 256;
@@ -71,10 +71,23 @@ impl Default for InitialMediaSettings {
 /// One SFU audio slot-to-publisher mapping.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioRoute {
-    /// SFU track identifier (`papo-audio-N`).
+    /// SFU track identifier (`papo-audio-N` or `papo-screen-audio-N`).
     pub track_id: String,
     /// Publisher user identity.
     pub user: Uuid,
+    /// Which of the publisher's audio tracks the slot carries.
+    pub source: AudioSource,
+}
+
+impl AudioRoute {
+    /// The playback identity this route's slot plays as.
+    #[must_use]
+    pub const fn target(&self) -> AudioTarget {
+        AudioTarget {
+            user: self.user,
+            source: self.source,
+        }
+    }
 }
 
 /// Stable opaque identity for a host video destination bound to `(participant, kind)`.

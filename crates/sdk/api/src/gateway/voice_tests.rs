@@ -14,7 +14,8 @@ fn voice_joined_decodes_peer_id_codec_members_and_speakers() {
             "user_id": "user-1",
             "muted": true,
             "camera_on": false,
-            "screen_sharing": true
+            "screen_sharing": true,
+            "screen_audio": true
         }],
         "active_speakers": ["user-1"]
     });
@@ -31,6 +32,7 @@ fn voice_joined_decodes_peer_id_codec_members_and_speakers() {
     assert!(event.members[0].muted);
     assert!(!event.members[0].camera_on);
     assert!(event.members[0].screen_sharing);
+    assert!(event.members[0].screen_audio);
     assert_eq!(event.active_speakers, vec!["user-1"]);
 }
 
@@ -119,7 +121,8 @@ fn voice_leave_state_update_and_speakers_decode_all_fields() {
         "user_id": "u1",
         "muted": false,
         "camera_on": true,
-        "screen_sharing": false
+        "screen_sharing": false,
+        "screen_audio": false
     });
     let Event::Known(KnownEvent::VoiceStateUpdate(event)) =
         Event::decode(state.to_string().as_bytes()).unwrap()
@@ -129,6 +132,7 @@ fn voice_leave_state_update_and_speakers_decode_all_fields() {
     assert!(!event.muted);
     assert!(event.camera_on);
     assert!(!event.screen_sharing);
+    assert!(!event.screen_audio);
 
     let speakers = json!({
         "type": "active_speaker_update",
@@ -150,7 +154,10 @@ fn voice_audio_and_video_routes_decode_revisions_and_optional_fences() {
         "channel_id": "c1",
         "peer_id": "p1",
         "revision": 7,
-        "routes": [{"track_id": "papo-audio-0", "user_id": "u1"}]
+        "routes": [
+            {"track_id": "papo-audio-0", "user_id": "u1", "kind": "audio"},
+            {"track_id": "papo-screen-audio-0", "user_id": "u2", "kind": "screen_audio"}
+        ]
     });
     let Event::Known(KnownEvent::VoiceAudioRoutes(event)) =
         Event::decode(audio.to_string().as_bytes()).unwrap()
@@ -159,9 +166,12 @@ fn voice_audio_and_video_routes_decode_revisions_and_optional_fences() {
     };
     assert_eq!(event.peer_id, "p1");
     assert_eq!(event.revision, 7);
-    assert_eq!(event.routes.len(), 1);
+    assert_eq!(event.routes.len(), 2);
     assert_eq!(event.routes[0].track_id, "papo-audio-0");
     assert_eq!(event.routes[0].user_id, "u1");
+    assert_eq!(event.routes[0].kind, "audio");
+    assert_eq!(event.routes[1].track_id, "papo-screen-audio-0");
+    assert_eq!(event.routes[1].kind, "screen_audio");
 
     let video = json!({
         "type": "voice_video_routes",

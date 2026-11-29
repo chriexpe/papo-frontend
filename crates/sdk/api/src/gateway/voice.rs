@@ -52,6 +52,10 @@ pub struct VoiceICECandidateEvent {
     pub sdp_mline_index: Option<i64>,
 }
 /// Backend `voice_state_update` payload; contains no client state.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent backend wire flags"
+)]
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct VoiceStateUpdateEvent {
     /// Backend `channel_id` field.
@@ -64,6 +68,8 @@ pub struct VoiceStateUpdateEvent {
     pub camera_on: bool,
     /// Backend `screen_sharing` field.
     pub screen_sharing: bool,
+    /// Backend `screen_audio` field.
+    pub screen_audio: bool,
 }
 /// Backend `voice_leave` payload; contains no client state.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -111,6 +117,10 @@ pub struct VoiceVideoRoutesEvent {
     pub routes: Vec<VoiceVideoRoute>,
 }
 /// Backend `_VoiceState` payload; contains no client state.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent backend wire flags"
+)]
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct VoiceState {
     /// Backend `user_id` field.
@@ -121,6 +131,8 @@ pub struct VoiceState {
     pub camera_on: bool,
     /// Backend `screen_sharing` field.
     pub screen_sharing: bool,
+    /// Backend `screen_audio` field.
+    pub screen_audio: bool,
 }
 /// Backend `_VoiceAudioRoute` payload; contains no client state.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
@@ -129,6 +141,8 @@ pub struct VoiceAudioRoute {
     pub track_id: String,
     /// Backend `user_id` field.
     pub user_id: String,
+    /// Backend `kind` field.
+    pub kind: String,
 }
 /// Backend `_VoiceVideoRoute` payload; contains no client state.
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]

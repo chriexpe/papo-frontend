@@ -264,7 +264,80 @@ fn device(token: &str) -> PushDevice {
         platform: "android".into(),
         device_name: None,
         provider: "fcm".into(),
+        app_id: papo_test_server::SERVED_PUSH_APP.into(),
     }
+}
+#[test]
+fn an_app_the_server_cannot_serve_registers_nothing_and_a_malformed_app_never_dispatches() -> Result
+{
+    let f = Fixture::new(papo_test_server::Config::default())?;
+    f.run(async {
+        let (first, _, _) = setup(&f).await?;
+        let unserved = PushDevice {
+            app_id: "another-firebase-project".into(),
+            ..device("synthetic-token")
+        };
+        assert_eq!(
+            first.notifications().register_push(unserved).await?,
+            PushRegistration::AppUnsupported
+        );
+        assert!(f.server().push_owner("synthetic-token").await.is_none());
+
+        let malformed = PushDevice {
+            app_id: "-not-an-app".into(),
+            ..device("synthetic-token")
+        };
+        assert!(matches!(
+            first.notifications().register_push(malformed).await,
+            Err(papo_sdk::NotificationError::InvalidData)
+        ));
+        assert!(f.server().push_owner("synthetic-token").await.is_none());
+
+        // Refusals leave no ownership behind: the served app registers normally afterwards.
+        assert_eq!(
+            first
+                .notifications()
+                .register_push(device("synthetic-token"))
+                .await?,
+            PushRegistration::Registered
+        );
+
+        // A rotated token for an unserved app: the old token is removed first (it is dead
+        // either way), the new one is refused, and nothing is left registered.
+        let rotated = PushDevice {
+            app_id: "another-firebase-project".into(),
+            ..device("rotated-token")
+        };
+        assert_eq!(
+            first.notifications().register_push(rotated).await?,
+            PushRegistration::AppUnsupported
+        );
+        assert!(f.server().push_owner("synthetic-token").await.is_none());
+        assert!(f.server().push_owner("rotated-token").await.is_none());
+
+        // Removal never needs an app ID: the backend ignores it on DELETE.
+        assert_eq!(
+            first
+                .notifications()
+                .register_push(device("synthetic-token"))
+                .await?,
+            PushRegistration::Registered
+        );
+        let without_app = PushDevice {
+            app_id: String::new(),
+            ..device("synthetic-token")
+        };
+        assert_eq!(
+            first
+                .notifications()
+                .unregister_push_device(without_app)
+                .await?,
+            PushRegistration::Removed
+        );
+        assert!(f.server().push_owner("synthetic-token").await.is_none());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
 }
 #[test]
 fn push_ownership_transfers_and_old_account_cannot_unregister_new_owner() -> Result {

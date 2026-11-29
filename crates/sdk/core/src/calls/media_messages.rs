@@ -1,12 +1,11 @@
 //! Redacted command, report and status messages exchanged across the pure-Rust media port.
 //! Traits, lease factories and bounded report sinks live in `media_port.rs`.
 
-use crate::Uuid;
 use std::fmt;
 
 use super::{
     media_port::{AudioRoute, VideoSlotBinding},
-    model::{CallAttemptId, CameraFacing, PlaybackSettings, VideoCodec},
+    model::{AudioTarget, CallAttemptId, CameraFacing, PlaybackSettings, VideoCodec},
 };
 
 /// WebRTC media transport state reported by the engine.
@@ -116,14 +115,14 @@ pub enum MediaCommand {
         /// Front or back camera.
         facing: CameraFacing,
     },
-    /// Update local receiver gain and mute for a remote user.
+    /// Update local receiver gain and mute for one remote audio track identity.
     SetPlayback {
-        /// Remote user identity.
-        user: Uuid,
+        /// Remote user and audio source.
+        target: AudioTarget,
         /// Independent local gain (`0..=200`) and mute.
         playback: PlaybackSettings,
     },
-    /// Replace active SFU audio slot-to-user routes.
+    /// Replace active SFU audio routes (slot to user and source).
     SetAudioRoutes {
         /// Revision from `voice_audio_routes`. A departure can remove routes at the same revision.
         revision: u64,
@@ -171,9 +170,9 @@ impl fmt::Debug for MediaCommand {
                 .debug_struct("SetCameraFacing")
                 .field("facing", facing)
                 .finish(),
-            Self::SetPlayback { user, playback } => f
+            Self::SetPlayback { target, playback } => f
                 .debug_struct("SetPlayback")
-                .field("user", user)
+                .field("target", target)
                 .field("playback", playback)
                 .finish(),
             Self::SetAudioRoutes { revision, routes } => f

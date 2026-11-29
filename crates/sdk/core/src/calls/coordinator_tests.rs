@@ -11,8 +11,8 @@ use super::{
         MediaReportKind, MediaTransportState, MediaWarning, VideoDestination, VideoDestinationId,
     },
     model::{
-        CallConfig, CallEndReason, CallError, CallPhase, CallWarning, SpeakingState, VideoCodec,
-        VideoKind, VideoTarget,
+        AudioTarget, CallConfig, CallEndReason, CallError, CallPhase, CallWarning,
+        PlaybackSettings, SpeakingState, VideoCodec, VideoKind, VideoTarget,
     },
     startup::{IceFetchFuture, IceFetcher},
 };
@@ -557,6 +557,7 @@ async fn assert_stale_peer_events_dropped(
             routes: vec![VoiceAudioRoute {
                 track_id: "papo-audio-0".into(),
                 user_id: remote.to_string(),
+                kind: "audio".into(),
             }],
         },
     )));
@@ -614,6 +615,7 @@ async fn back_to_back_rejoin_same_and_different_channel_ignores_old_peer_events(
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         active_speakers: vec![me.to_string()],
     })));
@@ -647,12 +649,14 @@ async fn back_to_back_rejoin_same_and_different_channel_ignores_old_peer_events(
                 muted: true,
                 camera_on: false,
                 screen_sharing: false,
+                screen_audio: false,
             },
             VoiceState {
                 user_id: ana.to_string(),
                 muted: false,
                 camera_on: true,
                 screen_sharing: false,
+                screen_audio: false,
             },
         ],
         active_speakers: Vec::new(),
@@ -709,6 +713,7 @@ async fn assert_a2_to_b_with_early_leave(h: &mut Harness, me: Uuid, c1: Uuid, c2
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         active_speakers: Vec::new(),
     })));
@@ -746,6 +751,7 @@ async fn voice_permissions_unknown_revoke_regrant_and_missing_factory() {
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         active_speakers: Vec::new(),
     })));
@@ -878,6 +884,100 @@ fn assert_video_reassignment(
     (dest_ana, dest_beto)
 }
 
+fn mic(user: Uuid) -> AudioTarget {
+    AudioTarget::microphone(user)
+}
+
+#[tokio::test(start_paused = true)]
+async fn audio_routes_and_local_playback_are_kept_per_source_through_to_media() {
+    let (me, ana, role, c1) = (id(10), id(11), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h.join_with(c1, FakeIceFetcher::immediate()).unwrap();
+    assert!(matches!(
+        h.next_sent_command().await,
+        Command::VoiceJoin { .. }
+    ));
+    h.deliver(KnownEvent::VoiceJoined(Box::new(VoiceJoinedEvent {
+        channel_id: c1.to_string(),
+        peer_id: "p1".into(),
+        video_codec: "vp8".into(),
+        members: vec![
+            VoiceState {
+                user_id: me.to_string(),
+                muted: true,
+                ..Default::default()
+            },
+            VoiceState {
+                user_id: ana.to_string(),
+                screen_sharing: true,
+                screen_audio: true,
+                ..Default::default()
+            },
+        ],
+        active_speakers: Vec::new(),
+    })));
+    let lease = h.media.wait_lease(1).await;
+    h.deliver(KnownEvent::VoiceAudioRoutes(Box::new(
+        VoiceAudioRoutesEvent {
+            channel_id: c1.to_string(),
+            peer_id: "p1".into(),
+            revision: 1,
+            routes: vec![
+                VoiceAudioRoute {
+                    track_id: "papo-audio-0".into(),
+                    user_id: ana.to_string(),
+                    kind: "audio".into(),
+                },
+                VoiceAudioRoute {
+                    track_id: "papo-screen-audio-0".into(),
+                    user_id: ana.to_string(),
+                    kind: "screen_audio".into(),
+                },
+            ],
+        },
+    )));
+    assert_eq!(
+        call.snapshot().audio_routes,
+        [
+            ("papo-audio-0".to_owned(), mic(ana)),
+            ("papo-screen-audio-0".to_owned(), AudioTarget::screen(ana)),
+        ]
+        .into()
+    );
+
+    call.set_playback(mic(ana), 40, true).unwrap();
+    call.set_playback(AudioTarget::screen(ana), 150, false)
+        .unwrap();
+    call.set_playback(mic(ana), 60, true).unwrap();
+
+    let ana_row = call
+        .snapshot()
+        .participants
+        .into_iter()
+        .find(|p| p.user == ana)
+        .unwrap();
+    assert!(ana_row.device.is_some_and(|device| device.screen_audio));
+    assert_eq!(ana_row.playback.microphone, PlaybackSettings::new(60, true));
+    assert_eq!(ana_row.playback.screen, PlaybackSettings::new(150, false));
+
+    let targets: Vec<_> = lease
+        .commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            MediaCommand::SetPlayback { target, playback } => Some((target, playback)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        targets,
+        vec![
+            (mic(ana), PlaybackSettings::new(40, true)),
+            (AudioTarget::screen(ana), PlaybackSettings::new(150, false)),
+            (mic(ana), PlaybackSettings::new(60, true)),
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn video_bindings_interest_and_local_playback() {
     let (me, ana, beto, role, c1) = (id(10), id(11), id(12), id(20), id(30));
@@ -897,19 +997,19 @@ async fn video_bindings_interest_and_local_playback() {
                 user_id: me.to_string(),
                 muted: true,
                 camera_on: false,
-                screen_sharing: false,
+                ..Default::default()
             },
             VoiceState {
                 user_id: ana.to_string(),
                 muted: false,
                 camera_on: true,
-                screen_sharing: false,
+                ..Default::default()
             },
             VoiceState {
                 user_id: beto.to_string(),
                 muted: false,
                 camera_on: true,
-                screen_sharing: false,
+                ..Default::default()
             },
         ],
         active_speakers: vec![ana.to_string()],
@@ -917,7 +1017,7 @@ async fn video_bindings_interest_and_local_playback() {
     let lease = h.media.wait_lease(1).await;
 
     // Local playback mute & gain do NOT alter speaking state.
-    call1.set_playback(ana, 250, true).unwrap();
+    call1.set_playback(mic(ana), 250, true).unwrap();
     let ana_row = call1
         .snapshot()
         .participants
@@ -926,8 +1026,8 @@ async fn video_bindings_interest_and_local_playback() {
         .copied()
         .unwrap();
     assert_eq!(ana_row.speaking, SpeakingState::Selected);
-    assert_eq!(ana_row.playback.gain_percent, 200);
-    assert!(ana_row.playback.muted);
+    assert_eq!(ana_row.playback.microphone.gain_percent, 200);
+    assert!(ana_row.playback.microphone.muted);
 
     // Separate facts: missing mic warning and camera unavailable do not end the call.
     lease.emit(MediaReportKind::MicCapture(CaptureState::Unavailable));
@@ -1201,6 +1301,7 @@ async fn camera_intent_is_queued_ahead_of_local_offer_in_fifo() {
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         active_speakers: Vec::new(),
     })));
@@ -1244,6 +1345,7 @@ async fn disconnect_ends_call_without_auto_rejoin_and_fifo_overflow_ends_call() 
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         active_speakers: Vec::new(),
     })));

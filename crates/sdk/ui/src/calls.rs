@@ -5,7 +5,7 @@ use futures_util::{Stream, StreamExt, stream};
 use papo_sdk::{
     AccountId, CallAttemptId, CallError, CallHandle, CallPhase, CallSettings, CallSnapshot,
     CallWarning, CaptureState, ConnectionState, ConnectionStatus, Generation, MediaTransportState,
-    PlaybackSettings, ResourceSnapshot, RoomsSnapshot, Session, SpeakingState, Uuid, VideoCodec,
+    ParticipantPlayback, ResourceSnapshot, RoomsSnapshot, Session, SpeakingState, Uuid, VideoCodec,
     VideoDestinationId, VideoKind, VoiceDeviceState,
     permissions::{VoiceAccess, voice_access},
 };
@@ -66,8 +66,8 @@ pub struct CallParticipantItem {
     pub device: Option<VoiceDeviceState>,
     /// Server-driven active-speaker state; unaffected by local playback gain or mute.
     pub speaking: SpeakingState,
-    /// Independent local receiver playback gain (`0..=200`) and mute.
-    pub playback: PlaybackSettings,
+    /// Independent local receiver playback gain (`0..=200`) and mute, per audio source.
+    pub playback: ParticipantPlayback,
     /// Video tracks belonging to this participant; video always stays attached to its participant.
     pub video_tracks: Vec<ParticipantVideoBinding>,
 }

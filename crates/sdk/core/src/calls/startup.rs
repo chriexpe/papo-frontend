@@ -300,10 +300,10 @@ fn sync_pre_start_controls(
             });
         effects.drain_media = true;
     }
-    for (&user, &playback) in &active.playback {
+    for (&target, &playback) in &active.playback {
         active
             .pending_media_commands
-            .push_back(MediaCommand::SetPlayback { user, playback });
+            .push_back(MediaCommand::SetPlayback { target, playback });
         effects.drain_media = true;
     }
 }

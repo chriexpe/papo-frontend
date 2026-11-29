@@ -104,7 +104,11 @@ for name, records in groups.items():
     mods.append(f'#[path = "{name}.rs"]\nmod {name};\npub use {name}::*;')
     text = '//! Generated gateway payloads; leaves transport and policy outside.\nuse super::*;\n'
     for kind, record in records.items():
-        text += f'/// Backend `{kind}` payload; contains no client state.\n#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]\npub struct {record["name"]} {{\n'
+        text += f'/// Backend `{kind}` payload; contains no client state.\n'
+        if sum(typ == 'bool' for _, typ, _ in record['fields']) > 3:
+            # Each flag is an independent backend field; folding them would reshape the wire.
+            text += '#[expect(clippy::struct_excessive_bools, reason = "independent backend wire flags")]\n'
+        text += f'#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]\npub struct {record["name"]} {{\n'
         for field, typ, opts in record['fields']:
             text += f'    /// Backend `{field}` field.\n'
             if typ.startswith('[]'):

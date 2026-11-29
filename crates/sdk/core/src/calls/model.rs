@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 pub use super::snapshots::{
-    CallParticipant, CallSnapshot, PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState,
-    VideoBinding, VideoTarget, VoiceDeviceState, VoiceRoom,
+    AudioTarget, CallParticipant, CallSnapshot, ParticipantPlayback, PlaybackSettings, RoomMember,
+    RoomsSnapshot, SpeakingState, VideoBinding, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
 
-/// Maximum local per-user playback gain in percent (`0..=200`).
+/// Maximum local playback gain per audio track identity, in percent (`0..=200`).
 pub const MAX_PLAYBACK_GAIN_PERCENT: u16 = 200;
 
 /// Monotonically increasing identifier for a single call attempt.
@@ -219,6 +219,31 @@ impl VideoKind {
         match self {
             Self::Camera => papo_api::gateway::TrackKind::Video,
             Self::Screen => papo_api::gateway::TrackKind::Screen,
+        }
+    }
+}
+
+/// Which of a participant's audio tracks a route or playback setting belongs to.
+///
+/// The SFU forwards each publisher's microphone and screen-share audio on separate slots
+/// (`papo-audio-N`, `papo-screen-audio-N`). They never mix: a microphone gain must not
+/// change a share's audio, and screen audio is never an active speaker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AudioSource {
+    /// Microphone audio (`audio` on the wire); always forwarded while the sender is unmuted.
+    Microphone,
+    /// Screen-share audio (`screen_audio` on the wire); forwarded only on subscription.
+    Screen,
+}
+
+impl AudioSource {
+    /// Parses the backend `voice_audio_routes` route kind (`audio` or `screen_audio`).
+    #[must_use]
+    pub fn from_wire(raw: &str) -> Option<Self> {
+        match raw {
+            "audio" => Some(Self::Microphone),
+            "screen_audio" => Some(Self::Screen),
+            _ => None,
         }
     }
 }
