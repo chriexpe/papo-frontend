@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     media_port::VideoRouteFence,
-    model::{VideoCodec, VideoKind, VoiceDeviceState},
+    model::{AudioTarget, VideoCodec, VideoKind, VoiceDeviceState},
 };
 
 /// One decoded SFU video route entry retained by the reducer.
@@ -83,7 +83,7 @@ pub(crate) struct VoiceReducer {
     pub(super) rooms: BTreeMap<Uuid, RawRoom>,
     /// Active call's audio routes (`track_id` → `user`), cleared on attempt change.
     pub(super) audio_routes_known: bool,
-    pub(super) audio_routes: BTreeMap<String, Uuid>,
+    pub(super) audio_routes: BTreeMap<String, AudioTarget>,
     pub(super) last_audio_revision: Option<u64>,
     /// Active call's video routes (`track_id` → route), cleared on attempt change.
     pub(super) video_routes: BTreeMap<String, ReducedVideoRoute>,
@@ -182,6 +182,7 @@ impl VoiceReducer {
                     muted: state.muted,
                     camera_on: state.camera_on,
                     screen_sharing: state.screen_sharing,
+                    screen_audio: state.screen_audio,
                 }),
             );
         }
@@ -228,6 +229,7 @@ impl VoiceReducer {
                 muted: event.muted,
                 camera_on: event.camera_on,
                 screen_sharing: event.screen_sharing,
+                screen_audio: event.screen_audio,
             }),
         );
         if event.muted
@@ -293,7 +295,8 @@ impl VoiceReducer {
                 .retain(|_, route| route.participant != user);
             routes.video_changed = self.video_routes.len() != before_video;
             let before_audio = self.audio_routes.len();
-            self.audio_routes.retain(|_, owner| *owner != user);
+            // Both of a departed member's sources go: microphone and screen audio.
+            self.audio_routes.retain(|_, target| target.user != user);
             routes.audio_changed = self.audio_routes.len() != before_audio;
         }
         LeaveOutcome {

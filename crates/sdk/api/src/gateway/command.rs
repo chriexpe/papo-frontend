@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
-/// Video source requested from a publisher. Audio is not subscribed this way.
+/// A publisher's track the SFU forwards only on explicit subscription.
+///
+/// Microphone audio is always forwarded and is never subscribed this way.
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackKind {
@@ -10,6 +12,9 @@ pub enum TrackKind {
     Video,
     /// Screen-share video.
     Screen,
+    /// Screen-share audio, independent of `Screen`; the SFU refuses it while the
+    /// publisher's state has `screen_audio: false`.
+    ScreenAudio,
 }
 
 /// A client-to-server gateway command on the owning connection.

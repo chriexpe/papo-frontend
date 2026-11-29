@@ -14,4 +14,7 @@ pub struct PushDeviceRequest {
     /// Backend `provider` field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#provider: Option<String>,
+    /// Backend `app_id` field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#app_id: Option<String>,
 }

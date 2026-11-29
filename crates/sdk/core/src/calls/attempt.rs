@@ -16,8 +16,9 @@ use super::{
         VideoSlotBinding,
     },
     model::{
-        CallAttemptId, CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning,
-        PlaybackSettings, VideoBinding, VideoCodec, VideoKind, VideoTarget,
+        AudioSource, AudioTarget, CallAttemptId, CallParticipant, CallPhase, CallSettings,
+        CallSnapshot, CallWarning, ParticipantPlayback, PlaybackSettings, VideoBinding, VideoCodec,
+        VideoKind, VideoTarget,
     },
     reducer::{ReducedVideoRoute, VoiceReducer},
     subscriptions::VideoSubscriptionPlanner,
@@ -67,7 +68,7 @@ pub(crate) struct ActiveAttempt {
     pub camera_capture: CaptureState,
     pub transport: MediaTransportState,
     pub warnings: Vec<CallWarning>,
-    pub playback: BTreeMap<Uuid, PlaybackSettings>,
+    pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     pub destinations: BTreeMap<(Uuid, VideoKind), Arc<dyn VideoDestination>>,
     pub subscriptions: VideoSubscriptionPlanner,
     pub scheduled_wakeup: Option<Instant>,
@@ -142,6 +143,20 @@ impl ActiveAttempt {
         (active, cell)
     }
 
+    /// Local playback settings for `user`, per source (defaults where none were set).
+    fn participant_playback(&self, user: Uuid) -> ParticipantPlayback {
+        let get = |source| {
+            self.playback
+                .get(&AudioTarget { user, source })
+                .copied()
+                .unwrap_or_default()
+        };
+        ParticipantPlayback {
+            microphone: get(AudioSource::Microphone),
+            screen: get(AudioSource::Screen),
+        }
+    }
+
     /// Projects the current `CallSnapshot` for this attempt.
     pub(crate) fn snapshot(&self, account: AccountId, reducer: &VoiceReducer) -> CallSnapshot {
         let participants = reducer
@@ -153,7 +168,7 @@ impl ActiveAttempt {
                 user,
                 device,
                 speaking,
-                playback: self.playback.get(&user).copied().unwrap_or_default(),
+                playback: self.participant_playback(user),
             })
             .collect();
         let video_bindings = reducer

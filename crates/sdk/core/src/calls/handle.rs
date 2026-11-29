@@ -10,8 +10,8 @@ use super::{
     coordinator::SessionCalls,
     media_port::VideoDestination,
     model::{
-        CallAttemptId, CallEndReason, CallError, CallSnapshot, CameraFacing, RoomsSnapshot,
-        VideoKind, VideoTarget,
+        AudioTarget, CallAttemptId, CallEndReason, CallError, CallSnapshot, CameraFacing,
+        RoomsSnapshot, VideoKind, VideoTarget,
     },
     startup::SessionIceFetcher,
 };
@@ -183,20 +183,22 @@ impl CallHandle {
         controls::set_camera_facing(&self.calls, self.attempt, facing, &self.runtime)
     }
 
-    /// Sets independent local receiver playback gain (`0..=200`) and mute for `user`.
+    /// Sets independent local receiver playback gain (`0..=200`) and mute for one of a
+    /// participant's audio sources. A microphone setting never changes their screen-share audio,
+    /// and neither changes the sender's mute or speaking state.
     ///
     /// # Errors
     /// Returns `CallError::Ended` if this attempt has already ended.
     pub fn set_playback(
         &self,
-        user: Uuid,
+        target: AudioTarget,
         gain_percent: u16,
         muted: bool,
     ) -> Result<(), CallError> {
         controls::set_playback(
             &self.calls,
             self.attempt,
-            user,
+            target,
             gain_percent,
             muted,
             &self.runtime,

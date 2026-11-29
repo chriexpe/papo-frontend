@@ -16,16 +16,16 @@ pub use background::{
 mod calls;
 mod nickname;
 pub use calls::{
-    AudioRoute, CallAttemptId, CallConfig, CallEndReason, CallError, CallHandle, CallParticipant,
-    CallPhase, CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CaptureState,
-    IceServerConfig, InitialMediaSettings, MAX_PLAYBACK_GAIN_PERCENT,
+    AudioRoute, AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError,
+    CallHandle, CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning, Calls,
+    CameraFacing, CaptureState, IceServerConfig, InitialMediaSettings, MAX_PLAYBACK_GAIN_PERCENT,
     MEDIA_REPORT_CHANNEL_CAPACITY, MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease,
     MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaReportSinkError,
-    MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning, PlaybackSettings,
-    RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec, VideoDestination,
-    VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
-    VoiceDeviceState, VoiceErrorCode, VoiceErrorDisposition, VoiceRoom, classify_voice_error,
-    is_fatal_voice_code,
+    MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning, ParticipantPlayback,
+    PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec,
+    VideoDestination, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding,
+    VideoTarget, VoiceDeviceState, VoiceErrorCode, VoiceErrorDisposition, VoiceRoom,
+    classify_voice_error, is_fatal_voice_code,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use calls::{FakeMediaFactory, FakeMediaLeaseHandle, FakeStartBehavior, FakeVideoDestination};

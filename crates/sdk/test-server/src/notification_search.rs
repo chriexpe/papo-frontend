@@ -14,6 +14,9 @@ use papo_api::{
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// The one push app this fixture holds a credential for (`provider` `fcm`).
+pub const SERVED_PUSH_APP: &str = "synthetic-app";
+
 #[derive(Default)]
 pub(crate) struct NotificationSearch {
     inbox: BTreeMap<String, Vec<Notification>>,
@@ -239,6 +242,18 @@ pub(crate) fn handle(
             return Some(problem(400, "invalid-param", path));
         };
         if method == "PUT" {
+            // As the backend: a missing or malformed app is a bad field; a well-formed app
+            // without a push credential on this server is refused as unsupported.
+            let Some(app_id) = request
+                .app_id
+                .as_deref()
+                .filter(|app| papo_api::is_push_app_id(app))
+            else {
+                return Some(problem(400, "invalid-param", path));
+            };
+            if app_id != SERVED_PUSH_APP {
+                return Some(problem(400, "push-app-unsupported", path));
+            }
             data.devices.insert(request.token, user.into());
             return Some(Reply::empty());
         }

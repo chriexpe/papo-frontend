@@ -45,10 +45,10 @@ pub use media_port::{
     VideoSlotBinding,
 };
 pub use model::{
-    CallAttemptId, CallConfig, CallEndReason, CallError, CallParticipant, CallPhase, CallSettings,
-    CallSnapshot, CallWarning, CameraFacing, MAX_PLAYBACK_GAIN_PERCENT, PlaybackSettings,
-    RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget,
-    VoiceDeviceState, VoiceRoom,
+    AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError, CallParticipant,
+    CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing, MAX_PLAYBACK_GAIN_PERCENT,
+    ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState, VideoBinding,
+    VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
 
 #[cfg(any(test, feature = "test-support"))]

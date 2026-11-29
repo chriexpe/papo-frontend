@@ -70,6 +70,14 @@ fn every_client_command_has_the_backend_wire_shape() {
             json!({"type":"track_unsubscribe","channel_id":"channel","publisher_id":"publisher","kind":"screen"}),
         ),
         (
+            Command::TrackSubscribe {
+                channel_id: c(),
+                publisher_id: p(),
+                kind: TrackKind::ScreenAudio,
+            },
+            json!({"type":"track_subscribe","channel_id":"channel","publisher_id":"publisher","kind":"screen_audio"}),
+        ),
+        (
             Command::VoiceMute {
                 channel_id: c(),
                 muted: false,

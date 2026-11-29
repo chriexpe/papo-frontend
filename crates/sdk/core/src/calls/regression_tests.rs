@@ -10,8 +10,8 @@ use super::{
         IceServerConfig, MediaCommand, MediaEngineFactory, MediaReportKind, VideoDestinationId,
     },
     model::{
-        CallConfig, CallEndReason, CallPhase, CallWarning, CameraFacing, PlaybackSettings,
-        VideoKind, VideoTarget,
+        AudioTarget, CallConfig, CallEndReason, CallPhase, CallWarning, CameraFacing,
+        PlaybackSettings, VideoKind, VideoTarget,
     },
     startup::{IceFetchFuture, IceFetcher},
 };
@@ -296,6 +296,7 @@ async fn leave_before_socket_drains_voice_join_skips_wire_leave_and_preserves_ne
                 muted: true,
                 camera_on: false,
                 screen_sharing: false,
+                screen_audio: false,
             }],
             active_speakers: Vec::new(),
         }))),
@@ -452,6 +453,7 @@ async fn rejoin_after_join_timeout_and_room_closed_not_swallowed_by_abandoned_jo
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         &rt,
     );
@@ -794,6 +796,7 @@ async fn joined_video_receiver() -> VideoTestCall {
             muted: false,
             camera_on: true,
             screen_sharing: false,
+            screen_audio: false,
         }],
         &rt,
     );
@@ -854,7 +857,9 @@ async fn unsubscribe_race_with_stale_video_routes_never_sticks_target_requested(
             Arc::new(FakeVideoDestination::new(VideoDestinationId::from_raw(1))),
         )
         .unwrap();
-    handle.set_playback(alice, 140, false).unwrap();
+    handle
+        .set_playback(AudioTarget::microphone(alice), 140, false)
+        .unwrap();
     let route = VoiceVideoRoute {
         track_id: "papo-video-0".into(),
         user_id: alice.to_string(),
@@ -885,7 +890,10 @@ async fn unsubscribe_race_with_stale_video_routes_never_sticks_target_requested(
     assert!(hidden_slots[0].destination.is_none());
     assert!(handle.snapshot().video_bindings[0].destination_id.is_none());
     assert_eq!(
-        handle.snapshot().playback.get(&alice),
+        handle
+            .snapshot()
+            .playback
+            .get(&AudioTarget::microphone(alice)),
         Some(&PlaybackSettings::new(140, false))
     );
     assert!(matches!(
@@ -914,7 +922,10 @@ async fn unsubscribe_race_with_stale_video_routes_never_sticks_target_requested(
     assert!(shown_revision > late_revision);
     assert!(shown_slots[0].destination.is_some());
     assert_eq!(
-        handle.snapshot().playback.get(&alice),
+        handle
+            .snapshot()
+            .playback
+            .get(&AudioTarget::microphone(alice)),
         Some(&PlaybackSettings::new(140, false))
     );
 }
@@ -984,7 +995,9 @@ async fn controls_during_in_flight_media_start_sync_to_lease_on_install() {
     handle.set_muted(false).unwrap();
     handle.set_camera(true).unwrap();
     handle.set_camera_facing(CameraFacing::Back).unwrap();
-    handle.set_playback(remote, 140, true).unwrap();
+    handle
+        .set_playback(AudioTarget::microphone(remote), 140, true)
+        .unwrap();
 
     // Release media startup -> lease receives synced controls immediately upon installation.
     let _ = gate_tx.send(Ok(()));
@@ -1010,12 +1023,12 @@ async fn controls_during_in_flight_media_start_sync_to_lease_on_install() {
         },
         MediaCommand::SetCamera { on: true },
         MediaCommand::SetPlayback {
-            user,
+            target,
             playback: PlaybackSettings {
                 gain_percent: 140,
                 muted: true
             }
         },
         MediaCommand::StartNegotiation { .. },
-    ] if *user == remote));
+    ] if *target == AudioTarget::microphone(remote)));
 }

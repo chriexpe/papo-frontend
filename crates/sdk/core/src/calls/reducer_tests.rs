@@ -1,7 +1,8 @@
 //! Pure deterministic voice reducer tests, including ported `papo-core/src/state/call.rs` cases.
 
 use super::{
-    model::{SpeakingState, VideoCodec, VideoKind, VoiceDeviceState},
+    media_port::AudioRoute,
+    model::{AudioSource, AudioTarget, SpeakingState, VideoCodec, VideoKind, VoiceDeviceState},
     reducer::{ActivePeerRef, VoiceReducer},
 };
 use crate::{
@@ -159,6 +160,7 @@ fn cold_presence_filters_by_admitted_voice_permission_and_never_invents_device_s
         muted: false,
         camera_on: true,
         screen_sharing: false,
+        screen_audio: false,
     });
     reducer.apply_presence_sync(&PresenceSyncEvent {
         members: vec![PresenceMember {
@@ -175,6 +177,7 @@ fn cold_presence_filters_by_admitted_voice_permission_and_never_invents_device_s
             muted: false,
             camera_on: true,
             screen_sharing: false,
+            screen_audio: false,
         })
     );
 }
@@ -191,6 +194,7 @@ fn state_update_creates_and_leave_removes_while_preserving_other_occupants() {
         muted: true,
         camera_on: false,
         screen_sharing: false,
+        screen_audio: false,
     });
     assert_eq!(reducer.room_members(c1).len(), 1);
 
@@ -207,12 +211,14 @@ fn state_update_creates_and_leave_removes_while_preserving_other_occupants() {
                         muted: true,
                         camera_on: false,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                     VoiceState {
                         user_id: ana.to_string(),
                         muted: false,
                         camera_on: true,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                 ],
                 active_speakers: vec![ana.to_string()],
@@ -276,6 +282,7 @@ fn speaker_sets_cover_missing_empty_two_selected_mute_and_stale_after_rejoin() {
         muted: false,
         camera_on: false,
         screen_sharing: false,
+        screen_audio: false,
     });
     assert_eq!(reducer.room_members(c1)[0].2, SpeakingState::Unknown);
 
@@ -293,18 +300,21 @@ fn speaker_sets_cover_missing_empty_two_selected_mute_and_stale_after_rejoin() {
                         muted: false,
                         camera_on: false,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                     VoiceState {
                         user_id: ana.to_string(),
                         muted: false,
                         camera_on: false,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                     VoiceState {
                         user_id: beto.to_string(),
                         muted: false,
                         camera_on: false,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                 ],
                 active_speakers: Vec::new(),
@@ -341,6 +351,7 @@ fn speaker_sets_cover_missing_empty_two_selected_mute_and_stale_after_rejoin() {
         muted: true,
         camera_on: false,
         screen_sharing: false,
+        screen_audio: false,
     });
     assert_eq!(
         reducer
@@ -380,18 +391,21 @@ fn joined_route_reducer(c1: Uuid, me: Uuid, ana: Uuid, beto: Uuid) -> VoiceReduc
                         muted: true,
                         camera_on: false,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                     VoiceState {
                         user_id: ana.to_string(),
                         muted: false,
                         camera_on: true,
                         screen_sharing: false,
+                        screen_audio: false,
                     },
                     VoiceState {
                         user_id: beto.to_string(),
                         muted: false,
                         camera_on: true,
                         screen_sharing: true,
+                        screen_audio: false,
                     },
                 ],
                 active_speakers: Vec::new(),
@@ -399,6 +413,110 @@ fn joined_route_reducer(c1: Uuid, me: Uuid, ana: Uuid, beto: Uuid) -> VoiceReduc
         )
         .unwrap();
     reducer
+}
+
+#[test]
+fn audio_routes_keep_each_source_apart_drop_unknown_kinds_and_leave_takes_both() {
+    let (me, ana, beto) = (id(10), id(11), id(12));
+    let c1 = id(30);
+    let mut reducer = joined_route_reducer(c1, me, ana, beto);
+    let active = ActivePeerRef {
+        channel: c1,
+        peer_id: "peer-cur",
+    };
+    let route = |track: &str, user: Uuid, kind: &str| VoiceAudioRoute {
+        track_id: track.into(),
+        user_id: user.to_string(),
+        kind: kind.into(),
+    };
+    let (revision, routes) = reducer
+        .apply_audio_routes(
+            Some(active),
+            &VoiceAudioRoutesEvent {
+                channel_id: c1.to_string(),
+                peer_id: "peer-cur".into(),
+                revision: 1,
+                routes: vec![
+                    route("papo-audio-0", ana, "audio"),
+                    route("papo-screen-audio-0", ana, "screen_audio"),
+                    route("papo-audio-1", beto, "audio"),
+                    // A kind this client doesn't know is never guessed into a microphone slot.
+                    route("papo-other-0", beto, "music"),
+                ],
+            },
+        )
+        .unwrap();
+    assert_eq!(revision, 1);
+    assert_eq!(
+        routes,
+        vec![
+            AudioRoute {
+                track_id: "papo-audio-0".into(),
+                user: ana,
+                source: AudioSource::Microphone,
+            },
+            AudioRoute {
+                track_id: "papo-screen-audio-0".into(),
+                user: ana,
+                source: AudioSource::Screen,
+            },
+            AudioRoute {
+                track_id: "papo-audio-1".into(),
+                user: beto,
+                source: AudioSource::Microphone,
+            },
+        ]
+    );
+    // The share's slot plays as Ana's screen audio, never as her microphone.
+    assert_eq!(
+        reducer.audio_routes().get("papo-screen-audio-0"),
+        Some(&AudioTarget::screen(ana))
+    );
+    assert_eq!(
+        reducer.audio_routes().get("papo-audio-0"),
+        Some(&AudioTarget::microphone(ana))
+    );
+    assert!(!reducer.audio_routes().contains_key("papo-other-0"));
+    assert_eq!(reducer.audio_route_vec().len(), 3);
+
+    // Ana leaves: both of her sources go, Beto's microphone stays.
+    let outcome = reducer.apply_leave(
+        me,
+        Some(active),
+        &VoiceLeaveEvent {
+            channel_id: c1.to_string(),
+            user_id: ana.to_string(),
+            peer_id: "peer-ana".into(),
+        },
+    );
+    assert!(outcome.routes.audio_changed);
+    assert_eq!(
+        reducer.audio_routes().values().copied().collect::<Vec<_>>(),
+        vec![AudioTarget::microphone(beto)]
+    );
+}
+
+#[test]
+fn screen_audio_flag_follows_joined_and_state_updates() {
+    let (me, ana, beto) = (id(10), id(11), id(12));
+    let c1 = id(30);
+    let mut reducer = joined_route_reducer(c1, me, ana, beto);
+    reducer.apply_state_update(&VoiceStateUpdateEvent {
+        channel_id: c1.to_string(),
+        user_id: ana.to_string(),
+        muted: false,
+        camera_on: false,
+        screen_sharing: true,
+        screen_audio: true,
+    });
+    let ana_device = reducer
+        .room_members(c1)
+        .into_iter()
+        .find(|(user, _, _)| *user == ana)
+        .and_then(|(_, device, _)| device)
+        .unwrap();
+    assert!(ana_device.screen_sharing);
+    assert!(ana_device.screen_audio);
 }
 
 #[test]
@@ -423,6 +541,7 @@ fn audio_and_video_routes_compare_revision_per_type_and_enforce_peer_id() {
                     routes: vec![VoiceAudioRoute {
                         track_id: "papo-audio-0".into(),
                         user_id: ana.to_string(),
+                        kind: "audio".into(),
                     }],
                 },
             )

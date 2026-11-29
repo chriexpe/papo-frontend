@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     media_port::{CaptureState, MediaTransportState, VideoDestinationId},
     model::{
-        CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
+        AudioSource, CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
         MAX_PLAYBACK_GAIN_PERCENT, VideoCodec, VideoKind,
     },
 };
 
-/// Independent local receiver playback settings for one remote user.
+/// Independent local receiver playback settings for one remote audio track.
 ///
 /// Gain (`0..=200`) and receiver mute are independent and never alter the sender's mute state
 /// or active-speaker selection.
@@ -44,6 +44,44 @@ impl PlaybackSettings {
     }
 }
 
+/// One remote audio track's identity for playback: whose it is and which source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AudioTarget {
+    /// Publisher user identity.
+    pub user: Uuid,
+    /// Microphone or screen-share audio.
+    pub source: AudioSource,
+}
+
+impl AudioTarget {
+    /// The microphone audio of `user`.
+    #[must_use]
+    pub const fn microphone(user: Uuid) -> Self {
+        Self {
+            user,
+            source: AudioSource::Microphone,
+        }
+    }
+
+    /// The screen-share audio of `user`.
+    #[must_use]
+    pub const fn screen(user: Uuid) -> Self {
+        Self {
+            user,
+            source: AudioSource::Screen,
+        }
+    }
+}
+
+/// A participant's local playback settings, one per audio source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParticipantPlayback {
+    /// Settings for their microphone audio.
+    pub microphone: PlaybackSettings,
+    /// Settings for their screen-share audio.
+    pub screen: PlaybackSettings,
+}
+
 /// Server-driven active-speaker state for a participant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -58,6 +96,10 @@ pub enum SpeakingState {
 
 /// Known remote/self device flags from `voice_joined` or `voice_state_update`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the backend's four independent device flags, not a mode"
+)]
 pub struct VoiceDeviceState {
     /// Whether the participant's microphone is muted on the server.
     pub muted: bool,
@@ -65,6 +107,8 @@ pub struct VoiceDeviceState {
     pub camera_on: bool,
     /// Whether the participant is actively publishing screen video.
     pub screen_sharing: bool,
+    /// Whether the participant's screen-share audio has reached the SFU and can be subscribed.
+    pub screen_audio: bool,
 }
 
 /// One occupant of a voice room.
@@ -138,8 +182,8 @@ pub struct CallParticipant {
     pub device: Option<VoiceDeviceState>,
     /// Server active-speaker state; unaffected by local playback mute or gain.
     pub speaking: SpeakingState,
-    /// Local receiver playback settings for this participant.
-    pub playback: PlaybackSettings,
+    /// Local receiver playback settings for this participant, per audio source.
+    pub playback: ParticipantPlayback,
 }
 
 /// One requested remote video stream expressed by the UI.
@@ -195,14 +239,14 @@ pub struct CallSnapshot {
     pub transport: MediaTransportState,
     /// Non-fatal call warnings.
     pub warnings: Vec<CallWarning>,
-    /// Per-user local playback overrides.
-    pub playback: BTreeMap<Uuid, PlaybackSettings>,
+    /// Local playback overrides per audio track identity.
+    pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     /// Active call participants (including self), sorted by user UUID.
     pub participants: Vec<CallParticipant>,
     /// Whether `voice_audio_routes` has been received for this peer.
     pub audio_routes_known: bool,
-    /// Current SFU audio track-to-user mapping (`track_id` → `user`).
-    pub audio_routes: BTreeMap<String, Uuid>,
+    /// Current SFU audio routes (`track_id` → user and source).
+    pub audio_routes: BTreeMap<String, AudioTarget>,
     /// Current SFU video slot bindings driven solely by `voice_video_routes`.
     pub video_bindings: Vec<VideoBinding>,
     /// Whether the host currently holds audio focus (informative; regaining never unmutes).

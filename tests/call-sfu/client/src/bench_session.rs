@@ -6,7 +6,7 @@ use super::{
 use papo_api::gateway::{Command, Event, Gateway, KnownEvent, TrackKind};
 use papo_call::{CpuVideoDestination, GstreamerMediaFactory, ReceiveSlots};
 use papo_sdk::{
-    AudioRoute, CallAttemptId, InitialMediaSettings, MediaCommand, MediaEngineFactory,
+    AudioRoute, AudioSource, CallAttemptId, InitialMediaSettings, MediaCommand, MediaEngineFactory,
     MediaReportKind, MediaReportSink, MediaTransportState, Uuid, VideoCodec, VideoDestinationId,
     VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
@@ -126,6 +126,7 @@ pub(super) async fn receive(
                     KnownEvent::VoiceAudioRoutes(e) if peer_id.as_deref() == Some(e.peer_id.as_str()) => {
                         let routes = e.routes.into_iter().filter_map(|route| {
                             Some(AudioRoute {
+                                source: AudioSource::from_wire(&route.kind)?,
                                 track_id: route.track_id,
                                 user: route.user_id.parse().ok()?,
                             })

@@ -341,7 +341,7 @@ func (m *roomMedia) sendSamples(stop <-chan struct{}, emit func(map[string]any))
 	defer videoTick.Stop()
 	defer audioTick.Stop()
 	emit(map[string]any{"type": "voice_audio_routes", "revision": 1, "routes": []map[string]string{
-		{"track_id": "papo-audio-0", "user_id": red}, {"track_id": "papo-audio-1", "user_id": green},
+		{"track_id": "papo-audio-0", "user_id": red, "kind": "audio"}, {"track_id": "papo-audio-1", "user_id": green, "kind": "audio"},
 	}})
 	audioUsers := []string{red, green}
 	swapped := false
@@ -359,7 +359,7 @@ func (m *roomMedia) sendSamples(stop <-chan struct{}, emit func(map[string]any))
 				swapped = true
 				audioUsers[0], audioUsers[1] = audioUsers[1], audioUsers[0]
 				emit(map[string]any{"type": "voice_audio_routes", "revision": 2, "routes": []map[string]string{
-					{"track_id": "papo-audio-0", "user_id": green}, {"track_id": "papo-audio-1", "user_id": red},
+					{"track_id": "papo-audio-0", "user_id": green, "kind": "audio"}, {"track_id": "papo-audio-1", "user_id": red, "kind": "audio"},
 				}})
 			}
 			if m.audioTurn == 100 {
@@ -413,7 +413,7 @@ func (m *roomMedia) sendBenchSamples(stop <-chan struct{}, emit func(map[string]
 
 	if m.audioEnabled() {
 		emit(map[string]any{"type": "voice_audio_routes", "revision": 1, "routes": []map[string]string{
-			{"track_id": "papo-audio-0", "user_id": red}, {"track_id": "papo-audio-1", "user_id": green},
+			{"track_id": "papo-audio-0", "user_id": red, "kind": "audio"}, {"track_id": "papo-audio-1", "user_id": green, "kind": "audio"},
 		}})
 		wg.Add(1)
 		go func() {

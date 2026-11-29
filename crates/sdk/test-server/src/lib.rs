@@ -50,6 +50,7 @@ mod member_requests;
 mod message_requests;
 mod message_upload;
 mod notification_search;
+pub use notification_search::SERVED_PUSH_APP;
 mod operation_requests;
 pub use message_requests::OutgoingRequestCounts;
 pub use message_upload::{ReceivedAttachment, ReceivedUpload, UploadThrottle};

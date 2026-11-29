@@ -156,11 +156,23 @@ async fn prove_delivery_and_search(
     Ok(())
 }
 async fn prove_push_and_reads(session: &Session) -> Result {
+    let unserved = PushDevice {
+        token: "synthetic-sdk-proof-unserved".into(),
+        platform: "android".into(),
+        provider: "fcm".into(),
+        device_name: None,
+        app_id: "synthetic-unserved-app".into(),
+    };
+    assert_eq!(
+        session.notifications().register_push(unserved).await?,
+        PushRegistration::AppUnsupported
+    );
     let device = PushDevice {
         token: "synthetic-sdk-proof-device".into(),
         platform: "android".into(),
         provider: "fcm".into(),
         device_name: None,
+        app_id: "synthetic-proof-app".into(),
     };
     assert_eq!(
         session

@@ -10,7 +10,10 @@ use std::collections::BTreeMap;
 
 use super::{
     media_port::{AudioRoute, VideoRouteFence},
-    model::{RoomMember, RoomsSnapshot, SpeakingState, VideoKind, VoiceDeviceState, VoiceRoom},
+    model::{
+        AudioSource, AudioTarget, RoomMember, RoomsSnapshot, SpeakingState, VideoKind,
+        VoiceDeviceState, VoiceRoom,
+    },
     reducer::{ActivePeerRef, ReducedVideoRoute, VoiceReducer},
 };
 
@@ -42,14 +45,22 @@ impl VoiceReducer {
             let Ok(user) = route.user_id.parse::<Uuid>() else {
                 continue;
             };
+            // An unknown kind is dropped rather than guessed: a slot never plays as another
+            // source's audio, so a later kind can't land on a microphone's gain or mute.
+            let Some(source) = AudioSource::from_wire(&route.kind) else {
+                continue;
+            };
             if route.track_id.is_empty() {
                 continue;
             }
-            self.audio_routes.insert(route.track_id.clone(), user);
-            out.push(AudioRoute {
+            let route = AudioRoute {
                 track_id: route.track_id.clone(),
                 user,
-            });
+                source,
+            };
+            self.audio_routes
+                .insert(route.track_id.clone(), route.target());
+            out.push(route);
         }
         Some((event.revision, out))
     }
@@ -197,9 +208,9 @@ impl VoiceReducer {
         self.audio_routes_known
     }
 
-    /// Current SFU audio routes (`track_id` → `user`).
+    /// Current SFU audio routes (`track_id` → user and source).
     #[must_use]
-    pub(crate) fn audio_routes(&self) -> &BTreeMap<String, Uuid> {
+    pub(crate) fn audio_routes(&self) -> &BTreeMap<String, AudioTarget> {
         &self.audio_routes
     }
 
@@ -214,9 +225,10 @@ impl VoiceReducer {
     pub(crate) fn audio_route_vec(&self) -> Vec<AudioRoute> {
         self.audio_routes
             .iter()
-            .map(|(track_id, &user)| AudioRoute {
+            .map(|(track_id, &target)| AudioRoute {
                 track_id: track_id.clone(),
-                user,
+                user: target.user,
+                source: target.source,
             })
             .collect()
     }

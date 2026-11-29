@@ -260,6 +260,7 @@ async fn assert_remote_video_bind_and_leave(
                     muted: false,
                     camera_on: true,
                     screen_sharing: false,
+                    screen_audio: false,
                 },
             )),
         )

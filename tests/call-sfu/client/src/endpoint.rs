@@ -10,7 +10,7 @@ use papo_api::{
 };
 use papo_call::{CpuVideoDestination, GstreamerMediaFactory, MediaDevices, ReceiveSlots};
 use papo_sdk::{
-    AudioRoute, CallAttemptId, CameraFacing, InitialMediaSettings, MediaCommand,
+    AudioRoute, AudioSource, CallAttemptId, CameraFacing, InitialMediaSettings, MediaCommand,
     MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
     MediaTransportState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence,
     VideoSlotBinding, VideoTarget,
@@ -246,6 +246,8 @@ impl Endpoint {
                     .into_iter()
                     .map(|route| {
                         Ok(AudioRoute {
+                            source: AudioSource::from_wire(&route.kind)
+                                .ok_or("unknown audio route kind")?,
                             track_id: route.track_id,
                             user: route.user_id.parse()?,
                         })

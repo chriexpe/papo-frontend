@@ -34,6 +34,8 @@ pub enum ProblemKind {
     DirectMessageBlocked,
     /// The request was rate limited.
     RateLimited,
+    /// The server holds no push credential for the registering app, or push is off on it.
+    PushAppUnsupported,
     /// An internal backend failure occurred.
     Internal,
     /// A future or route-specific problem slug. It is intentionally not logged.
@@ -62,6 +64,7 @@ impl crate::wire::Problem {
             "/errors/channel-limit-reached" => ProblemKind::ChannelLimitReached,
             "/errors/dm-blocked" => ProblemKind::DirectMessageBlocked,
             "/errors/rate-limit" => ProblemKind::RateLimited,
+            "/errors/push-app-unsupported" => ProblemKind::PushAppUnsupported,
             "/errors/internal" => ProblemKind::Internal,
             _ => ProblemKind::Unknown,
         }
@@ -129,5 +132,21 @@ mod tests {
             };
             assert_eq!(problem.kind(), expected);
         }
+    }
+
+    #[test]
+    fn a_push_app_the_server_cannot_serve_is_its_own_kind_not_an_invalid_field() {
+        let kind = |slug: &str| {
+            crate::wire::Problem {
+                r#type: format!("https://example.invalid/errors/{slug}"),
+                ..Default::default()
+            }
+            .kind()
+        };
+        assert_eq!(
+            kind("push-app-unsupported"),
+            ProblemKind::PushAppUnsupported
+        );
+        assert_eq!(kind("invalid-param"), ProblemKind::InvalidParam);
     }
 }

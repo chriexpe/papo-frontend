@@ -16,9 +16,24 @@ pub struct PushDevice {
     pub device_name: Option<String>,
     /// Backend-supported provider, normally fcm.
     pub provider: String,
+    /// The app that produced `token` at its provider: on FCM, the Firebase project ID the app
+    /// was built with. Registration requires an exact ID ([`papo_api::is_push_app_id`]: no
+    /// surrounding whitespace); removal ignores it.
+    pub app_id: String,
 }
 impl PushDevice {
-    fn request(&self) -> Result<PushDeviceRequest, NotificationError> {
+    /// The `PUT` body; `app_id` is validated before any request.
+    fn put_body(&self) -> Result<PushDeviceRequest, NotificationError> {
+        if !papo_api::is_push_app_id(&self.app_id) {
+            return Err(NotificationError::InvalidData);
+        }
+        let mut request = self.delete_body()?;
+        request.app_id = Some(self.app_id.clone());
+        Ok(request)
+    }
+    /// The `DELETE` body. The backend ignores `app_id` there, so cleanup after a restart needs
+    /// only the token.
+    fn delete_body(&self) -> Result<PushDeviceRequest, NotificationError> {
         if self.token.is_empty()
             || self.token.len() > 4096
             || self
@@ -33,6 +48,7 @@ impl PushDevice {
             platform: Some(self.platform.clone()),
             device_name: self.device_name.clone(),
             provider: Some(self.provider.clone()),
+            app_id: None,
         })
     }
 }
@@ -46,6 +62,11 @@ pub enum PushRegistration {
     Removed,
     /// A mutation may have committed remotely; host must resolve explicitly with current ownership.
     Unknown,
+    /// The backend refused the registration (`push-app-unsupported`): it holds no credential
+    /// for this `app_id`, or push is off. The new token was not registered; retrying cannot
+    /// help until the server's configuration changes. A different token this client held for
+    /// the server was already removed first (rotation), as for any definite refusal.
+    AppUnsupported,
 }
 pub(crate) struct PushOwner {
     account: AccountId,
@@ -66,7 +87,7 @@ impl NotificationService {
         &self,
         device: PushDevice,
     ) -> Result<PushRegistration, NotificationError> {
-        device.request()?;
+        device.put_body()?;
         let session = self.session.clone();
         self.session
             .client
@@ -91,7 +112,7 @@ impl NotificationService {
         &self,
         device: PushDevice,
     ) -> Result<PushRegistration, NotificationError> {
-        device.request()?;
+        device.delete_body()?;
         let session = self.session.clone();
         self.session
             .client
@@ -102,9 +123,13 @@ impl NotificationService {
                 let response = session
                     .client
                     .inner
-                    .request(rest.delete_push_device(
-                        &device.request().map_err(|_| ClientError::Configuration)?,
-                    ))
+                    .request(
+                        rest.delete_push_device(
+                            &device
+                                .delete_body()
+                                .map_err(|_| ClientError::Configuration)?,
+                        ),
+                    )
                     .await;
                 let result = if removed(&response) {
                     PushRegistration::Removed
@@ -156,7 +181,7 @@ async fn register(
             let response = old_session
                 .client
                 .inner
-                .request(old_rest.delete_push_device(&old.device.request()?))
+                .request(old_rest.delete_push_device(&old.device.delete_body()?))
                 .await;
             if !removed(&response) {
                 if definite(&response) {
@@ -193,7 +218,7 @@ async fn register(
     let response = session
         .client
         .inner
-        .request(rest.register_push_device(&device.request()?))
+        .request(rest.register_push_device(&device.put_body()?))
         .await;
     let uncertain = !definite(&response);
     if uncertain || response.is_ok() {
@@ -209,6 +234,9 @@ async fn register(
     }
     if uncertain {
         return Ok(PushRegistration::Unknown);
+    }
+    if app_unsupported(&response) {
+        return Ok(PushRegistration::AppUnsupported);
     }
     response?;
     session.inner.epochs.validate(epoch.generation)?;
@@ -232,7 +260,7 @@ pub(crate) async fn unregister(session: &Session) -> Result<PushRegistration, No
     let response = session
         .client
         .inner
-        .request(rest.delete_push_device(&owner.device.request()?))
+        .request(rest.delete_push_device(&owner.device.delete_body()?))
         .await;
     if removed(&response) {
         retire_owner(&mut owners, server, session.account());
@@ -246,6 +274,13 @@ pub(crate) async fn unregister(session: &Session) -> Result<PushRegistration, No
     }
     response?;
     Ok(PushRegistration::Removed)
+}
+fn app_unsupported(response: &Result<(), ClientError>) -> bool {
+    matches!(
+        response,
+        Err(ClientError::Api(papo_api::Error::Problem { status: 400, problem }))
+            if problem.kind() == papo_api::ProblemKind::PushAppUnsupported
+    )
 }
 fn removed(response: &Result<(), ClientError>) -> bool {
     matches!(

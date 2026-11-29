@@ -149,6 +149,8 @@ fn handle_join(
                 "muted": peer.muted,
                 "camera_on": peer.camera_on,
                 "screen_sharing": peer.screen_sharing,
+                // No fixture peer publishes screen audio (every voice state below says so).
+                "screen_audio": false,
             })
         })
         .collect();
@@ -176,6 +178,7 @@ fn handle_join(
             "muted": true,
             "camera_on": false,
             "screen_sharing": false,
+            "screen_audio": false,
         }),
     );
     None
@@ -289,6 +292,7 @@ fn handle_mute(
         "muted": peer.muted,
         "camera_on": peer.camera_on,
         "screen_sharing": peer.screen_sharing,
+        "screen_audio": false,
     });
     if muted {
         room.active_speakers.retain(|speaker| speaker != user_id);
@@ -323,6 +327,7 @@ fn handle_camera(
         "muted": peer.muted,
         "camera_on": peer.camera_on,
         "screen_sharing": peer.screen_sharing,
+        "screen_audio": false,
     });
     state.presence.emit(None, payload);
     None
@@ -353,6 +358,7 @@ fn handle_screen(
         "muted": peer.muted,
         "camera_on": peer.camera_on,
         "screen_sharing": peer.screen_sharing,
+        "screen_audio": false,
     });
     state.presence.emit(None, payload);
     None

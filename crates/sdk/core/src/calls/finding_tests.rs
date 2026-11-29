@@ -230,6 +230,7 @@ async fn replacing_call_before_socket_drains_voice_join_does_not_swallow_replace
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         &rt,
     );
@@ -350,6 +351,7 @@ async fn concurrent_controls_execute_wire_and_media_commands_in_exact_state_orde
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         &rt,
     );
@@ -439,12 +441,14 @@ async fn local_destination_bind_and_unbind_increment_slot_plan_revision_monotoni
                 muted: true,
                 camera_on: false,
                 screen_sharing: false,
+                screen_audio: false,
             },
             VoiceState {
                 user_id: alice.to_string(),
                 muted: false,
                 camera_on: true,
                 screen_sharing: false,
+                screen_audio: false,
             },
         ],
         &rt,
@@ -539,6 +543,7 @@ async fn closed_command_channel_fails_active_attempt_instead_of_silently_droppin
             muted: true,
             camera_on: false,
             screen_sharing: false,
+            screen_audio: false,
         }],
         &rt,
     );

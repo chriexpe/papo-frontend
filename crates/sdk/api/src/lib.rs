@@ -17,6 +17,7 @@ mod pagination;
 mod people;
 mod rest;
 mod social;
+pub use social::is_push_app_id;
 mod voice;
 pub mod wire;
 
