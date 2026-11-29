@@ -37,10 +37,33 @@ pub(super) enum Highlight {
     Selected,
 }
 
+/// Who wrote a message, as its row names them.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(super) enum AuthorKind {
+    /// A person of this server.
+    Person,
+    /// An app (a webhook) or an author bridged from elsewhere: the APP badge follows the name.
+    App,
+}
+
+impl AuthorKind {
+    /// The SDK's identity of `message`'s author.
+    fn of(message: &Message) -> AuthorKind {
+        match papo_sdk_ui::AuthorIdentity::for_message(message) {
+            papo_sdk_ui::AuthorIdentity::External(_) | papo_sdk_ui::AuthorIdentity::App => {
+                AuthorKind::App
+            }
+            _ => AuthorKind::Person,
+        }
+    }
+}
+
 /// What a message row shows, read from the message and its neighbour.
 #[derive(Hash)]
 pub(super) struct Parts<'a> {
     pub(super) name: String,
+    /// Whether the APP badge follows the name.
+    pub(super) author: AuthorKind,
     pub(super) time: String,
     /// The message's source, which its content is parsed from: the content
     /// changes with it.
@@ -168,6 +191,7 @@ pub(super) fn parts<'a>(
     };
     let parts = Parts {
         name: author_name(message, open.resources.as_deref()),
+        author: AuthorKind::of(message),
         time: at_us.map_or_else(String::new, |at_us| style.time.time_label(at_us)),
         // An edit in flight's text stands for it: the row is redrawn when
         // it changes.

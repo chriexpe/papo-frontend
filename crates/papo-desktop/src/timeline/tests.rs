@@ -485,6 +485,7 @@ fn assert_near(actual: f32, expected: f32, what: &str) {
     );
 }
 
+mod app_badge;
 mod audio;
 mod changes;
 mod content;
