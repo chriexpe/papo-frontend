@@ -62,9 +62,9 @@ pub(super) async fn open_source(
     }
     let opened = match saving {
         Saving::Attachment(attachment) => {
-            let rest = crate::media::download::authenticated(session, epoch)
+            let rest = crate::scoped_request::authenticated(session, epoch)
                 .await
-                .map_err(|error| failure_of(&error))?;
+                .map_err(|error| failure_of(&error.into()))?;
             tokio::time::timeout(
                 session.client.inner.config.request_timeout,
                 rest.attachment_body(*attachment, MAX_SAVE_BYTES),

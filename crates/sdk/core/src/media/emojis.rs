@@ -36,7 +36,7 @@ impl MediaService {
         cursor: Option<HistoryCursor>,
     ) -> Result<Generated<EmojiPage>, MediaError> {
         self.run(move |session, epoch| async move {
-            let rest = super::download::authenticated(&session, &epoch).await?;
+            let rest = crate::scoped_request::authenticated(&session, &epoch).await?;
             let query = cursor.as_ref().map(|cursor| papo_api::Cursor {
                 since: &cursor.created_at,
                 last_id: Some(&cursor.id),

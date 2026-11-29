@@ -29,6 +29,8 @@ pub(crate) struct State {
     pub(crate) resources: Resources,
     pub(crate) history: crate::history::History,
     pub(crate) member_requests: crate::MemberRequestCounts,
+    /// `GET /auth/whoami` requests since this fixture started.
+    pub(crate) whoami_requests: u64,
     pub(crate) read_requests: Arc<crate::read_requests::ReadRequests>,
     pub(crate) read_acknowledged_at: String,
     pub(crate) holds: Vec<PendingHold>,
@@ -91,6 +93,7 @@ impl TestServer {
             resources,
             history,
             member_requests: crate::MemberRequestCounts::default(),
+            whoami_requests: 0,
             read_requests: Arc::default(),
             read_acknowledged_at: crate::resources::CREATED_AT.into(),
             holds: Vec::new(),

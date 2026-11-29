@@ -144,6 +144,42 @@ fn encoded(path: String, users: BTreeSet<String>) -> EncodedMedia {
 }
 
 #[test]
+fn downloads_and_profiles_reuse_the_connections_verified_client() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, _) = accounts(&f).await?;
+        let user = session.account().user().to_string();
+        let first = Uuid::from_u128(2490);
+        let second = Uuid::from_u128(2491);
+        for id in [first, second] {
+            f.server()
+                .set_encoded_media(encoded(
+                    format!("/attachments/{id}"),
+                    BTreeSet::from([user.clone()]),
+                ))
+                .await?;
+        }
+        let before = f.server().whoami_requests().await;
+        session
+            .media()
+            .fetch(MediaSource::Attachment(first), false)
+            .await?;
+        session
+            .media()
+            .fetch(MediaSource::Attachment(second), false)
+            .await?;
+        session.profiles(&[session.account().user()]).await?;
+        assert_eq!(
+            f.server().whoami_requests().await,
+            before,
+            "the connection already verified who this client is"
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
 fn partial_and_ignored_ranges_never_create_full_object_cache_grants() -> Result {
     let f = Fixture::new(Config::default())?;
     f.run(async {
