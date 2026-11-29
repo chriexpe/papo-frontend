@@ -83,9 +83,10 @@ fn in_inline_extra_compact_a_continued_rows_text_keeps_the_column() {
         .collect();
     let rt = runtime(items, layout);
     let text_x = |n| {
-        find_part(&rt, n, "content")
-            .map(|content| content.rect[0])
-            .unwrap_or_else(|| panic!("message {n} has its content"))
+        find_part(&rt, n, "content").map_or_else(
+            || panic!("message {n} has its content"),
+            |content| content.rect[0],
+        )
     };
     assert!(
         find_part(&rt, 5, "app-badge").is_some(),
