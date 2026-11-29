@@ -7,7 +7,7 @@
 use papo_sdk::Uuid;
 use papo_sdk::permissions::global_permissions;
 use papo_sdk_ui::{PresenceMark, display_name, person, requested_profile};
-use rune::{El, SurfaceFit, col, el, row, text};
+use rune::{Color, El, SurfaceFit, col, el, row, text};
 
 use super::super::Shell;
 use crate::design::{
@@ -98,25 +98,61 @@ pub(in crate::shell) fn body(shell: &Shell, look: &Look) -> Option<El> {
             .w_full()
             .role("group")
             .label(strings::card_label(&facts.name))
-            .children(header(&facts, true, look))
+            .children(header(&facts, true, look.palette.surface_pill, look))
             .children(sections(&facts, Order::Card, look))
             .child(el().h(look.space(SPACE_MD)))
             .children(actions.view(&facts.name, &facts.server, look)),
     )
 }
 
-/// The top: the avatar with presence and, when `status` says so, the
-/// status bubble; then the name and @handle.
-pub(in crate::shell) fn header(facts: &PersonFacts, status: bool, look: &Look) -> [El; 3] {
+/// The top: the banner when one is set, the avatar with presence and, when
+/// `status` says so, the status bubble; then the name and @handle. `surface`
+/// is what the card or pane is drawn on: the avatar's ring and presence
+/// badge take it.
+///
+/// With a banner (Christian, 2026-11-28) the avatar's middle sits on the
+/// banner's bottom edge, in a ring of `surface`, and the avatar and the
+/// bubble beside it draw over the banner; the name stays below.
+pub(in crate::shell) fn header(
+    facts: &PersonFacts,
+    status: bool,
+    surface: Color,
+    look: &Look,
+) -> Vec<El> {
     let banner = facts
         .pictures
         .banner
         .as_ref()
         .filter(|banner| banner.error().is_none());
-    // The banner, 3 : 1 across the top, when one is set: its place is held
-    // while it decodes, which redraws without rebuilding the card.
-    let band = match banner {
-        Some(banner) => el()
+    let avatar = photo_avatar(
+        &facts.name,
+        facts.pictures.avatar.as_ref(),
+        AVATAR_CARD,
+        facts.presence,
+        surface,
+        look,
+    );
+    let mut top = row()
+        .w_full()
+        .px(look.space(SPACE_LG))
+        .gap(look.space(SPACE_MD))
+        .items_end();
+    let lead = if let Some(banner) = banner {
+        let ring_pt = look.space(SPACE_SM);
+        let ringed = el()
+            .padding(ring_pt)
+            .radius(look.radius(AVATAR_CARD.radius) + ring_pt)
+            .fill(surface)
+            .child(avatar);
+        // The photo stays where it is without a banner: the ring takes from the inset.
+        top = top
+            .px(look.space(SPACE_LG) - ring_pt)
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .child(ringed);
+        // The banner, 3 : 1 across the top: its place is held while it
+        // decodes, which redraws without rebuilding the card. Below it,
+        // room for the half of the ringed avatar that hangs past it.
+        let band = el()
             .key("card-banner")
             .w_full()
             .aspect_ratio(3.0)
@@ -125,26 +161,21 @@ pub(in crate::shell) fn header(facts: &PersonFacts, status: bool, look: &Look) -
             .clip_rounded(look.radius(RADIUS_PILL) - look.space(SPACE_SM))
             .fill(look.palette.surface_hover)
             .pixels_fit(banner.pixels(), SurfaceFit::Fill)
-            .a11y_hidden(),
-        None => el(),
+            .a11y_hidden();
+        let hang = el().h(AVATAR_CARD.side_pt / 2.0 + ring_pt);
+        Some(col().w_full().child(band).child(hang))
+    } else {
+        top = top.pt(look.space(SPACE_LG)).child(avatar);
+        None
     };
-    let mut top = row()
-        .w_full()
-        .px(look.space(SPACE_LG))
-        .pt(look.space(SPACE_LG))
-        .gap(look.space(SPACE_MD))
-        .items_end()
-        .child(photo_avatar(
-            &facts.name,
-            facts.pictures.avatar.as_ref(),
-            AVATAR_CARD,
-            facts.presence,
-            look.palette.surface_pill,
-            look,
-        ));
     if let Some(phrase) = facts.status.as_deref().filter(|_| status) {
         top = top.child(bubble(phrase, look));
     }
+    let top = match lead {
+        // Pinned to the banner block's bottom, after the banner: drawn over it.
+        Some(block) => block.child(top),
+        None => top,
+    };
     let mut who = col()
         .w_full()
         .px(look.space(SPACE_LG))
@@ -163,7 +194,7 @@ pub(in crate::shell) fn header(facts: &PersonFacts, status: bool, look: &Look) -
                 .max_lines(1),
         );
     }
-    [band, top, who]
+    vec![top, who]
 }
 
 /// Where the sections go: the card leads with roles, a DM's profile pane

@@ -80,7 +80,7 @@ impl Shell {
             .fill(look.palette.surface_tile)
             .role("group")
             .label(strings::card_label(&person.name))
-            .children(header(&person, true, look))
+            .children(header(&person, true, look.palette.surface_tile, look))
             .children(sections(&person, Order::Card, look))
     }
 
