@@ -209,3 +209,97 @@ fn held_read_allows_other_account_hits_and_survives_eviction_collection_and_ref_
         .unwrap();
     client.shutdown().unwrap();
 }
+
+/// A 404 as a download receives it.
+fn not_found() -> MediaError {
+    MediaError::Transport(papo_api::media::MediaError::Api(papo_api::Error::Http {
+        status: 404,
+    }))
+}
+
+/// A profile answer carrying `bytes` as `user`'s avatar.
+fn profile_with(user: Uuid, bytes: &[u8]) -> papo_api::wire::UserProfile {
+    use base64::Engine;
+    papo_api::wire::UserProfile {
+        id: Some(user.to_string()),
+        avatar_blob: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        avatar_format: Some("png".into()),
+        ..papo_api::wire::UserProfile::default()
+    }
+}
+
+#[test]
+fn a_denial_reaching_a_flight_a_newer_picture_overtook_revokes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = client(&directory);
+    client
+        .block_on(async {
+            let session = session(&client, 1).await;
+            let store = &session.client.inner.media;
+            let epoch = session.inner.epochs.current();
+            let user = Uuid::from_u128(7);
+            let avatar = MediaSource::UserAvatar { user };
+            let flights::Joined::Started(older, _waiting) = store
+                .flights
+                .join(session.account(), epoch.generation, &avatar)
+                .unwrap()
+            else {
+                panic!("the first download registers");
+            };
+            // A profile read brings the newer picture, ending the older download's registration.
+            store
+                .keep_avatar(
+                    &session,
+                    epoch.generation,
+                    user,
+                    &profile_with(user, b"newer"),
+                )
+                .await
+                .unwrap();
+            // The older download's 404 arrives afterwards.
+            service::deny(&session, &epoch, &avatar, older, not_found()).await;
+            assert_eq!(
+                session
+                    .media()
+                    .cached(avatar)
+                    .await
+                    .unwrap()
+                    .value
+                    .bytes
+                    .as_ref(),
+                b"newer"
+            );
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn a_denial_reaching_the_current_flight_revokes_the_held_picture() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = client(&directory);
+    client
+        .block_on(async {
+            let session = session(&client, 1).await;
+            let store = &session.client.inner.media;
+            let epoch = session.inner.epochs.current();
+            let avatar = MediaSource::UserAvatar {
+                user: Uuid::from_u128(8),
+            };
+            grant(&session, avatar.clone(), b"held").await;
+            let flights::Joined::Started(current, _waiting) = store
+                .flights
+                .join(session.account(), epoch.generation, &avatar)
+                .unwrap()
+            else {
+                panic!("the refetch registers");
+            };
+            service::deny(&session, &epoch, &avatar, current, not_found()).await;
+            assert!(matches!(
+                session.media().cached(avatar).await,
+                Err(MediaError::Unavailable)
+            ));
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}

@@ -235,23 +235,14 @@ async fn fly(session: &Session, epoch: &Epoch, source: &MediaSource, flight: Fli
     };
     let response = match downloaded {
         Ok(response) => response,
-        Err(error) => {
-            let denial = denied(&error);
-            if !denial {
-                // A failed refetch keeps the held picture; the next connection tries again.
-                store
-                    .refreshes
-                    .failed(session.account(), epoch.generation, source);
-            }
-            flight.land(Err(error));
-            // Revoked after landing, so the denial reaches the waiters instead of a retry.
-            if denial
-                && let Err(failure) = store.revoke_denied(session, epoch.generation, source).await
-            {
-                super::report_disk_fault(&session.client, &failure);
-            }
-            return;
+        Err(error) if !denied(&error) => {
+            // A failed refetch keeps the held picture; the next connection tries again.
+            store
+                .refreshes
+                .failed(session.account(), epoch.generation, source);
+            return flight.land(Err(error));
         }
+        Err(denial) => return deny(session, epoch, source, flight, denial).await,
     };
     let _gate = Arc::clone(&store.gate).lock_owned().await;
     if !flight.is_current() {
@@ -264,6 +255,29 @@ async fn fly(session: &Session, epoch: &Epoch, source: &MediaSource, flight: Fli
             .failed(session.account(), epoch.generation, source);
     }
     flight.land(stored);
+}
+
+/// `flight`'s download was denied. The denial removes what this account holds of `source` (its
+/// family) under the same rule a success stores by: only while the flight is still the
+/// registered one, under the media gate, so an older download answering late leaves a newer
+/// picture alone (a profile's, another download's). It lands first, so its waiters get the
+/// denial instead of looking again; nothing comes between, the gate is held.
+pub(super) async fn deny(
+    session: &Session,
+    epoch: &Epoch,
+    source: &MediaSource,
+    flight: Flight,
+    denial: MediaError,
+) {
+    let store = &session.client.inner.media;
+    let _gate = Arc::clone(&store.gate).lock_owned().await;
+    if !flight.is_current() {
+        return;
+    }
+    flight.land(Err(denial));
+    if let Err(failure) = store.revoke_family(session, epoch.generation, source).await {
+        super::report_disk_fault(&session.client, &failure);
+    }
 }
 
 /// Installs a downloaded representation and grants it to the account. Call it under the media
