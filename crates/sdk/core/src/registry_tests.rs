@@ -192,6 +192,44 @@ fn account_names_are_replaced_in_place_and_survive_restart() {
 }
 
 #[test]
+fn a_saved_blank_display_name_reads_as_none() {
+    let mut fixture = Fixture::new();
+    let server = address(1);
+    let id = account(&server, 1);
+    fixture.runtime().block_on(async {
+        let registry = fixture.storage().registry();
+        registry
+            .add_server(server.clone(), UnixMicros(1))
+            .await
+            .unwrap();
+        registry
+            .add_account(
+                id,
+                "lia".into(),
+                Some(String::new()),
+                None,
+                true,
+                UnixMicros(2),
+            )
+            .await
+            .unwrap();
+    });
+    fixture.reopen();
+    fixture.runtime().block_on(async {
+        let saved = &fixture
+            .storage()
+            .registry()
+            .accounts(server.id())
+            .await
+            .unwrap()[0];
+        assert_eq!(
+            saved.display_name, None,
+            "the client names it by its username"
+        );
+    });
+}
+
+#[test]
 fn renaming_an_unknown_account_is_not_found() {
     let fixture = Fixture::new();
     let server = address(1);

@@ -46,7 +46,8 @@ pub struct Presence {
     pub status_message: Option<String>,
     /// Optional typing phrase delivered in a live presence update.
     pub typing_phrase: Option<String>,
-    /// Optional nickname delivered in a live presence update.
+    /// Optional nickname delivered in a live presence update, as sent: a blank one says the
+    /// person removed theirs ([`crate::nickname_is_stated`]).
     pub nickname: Option<String>,
 }
 

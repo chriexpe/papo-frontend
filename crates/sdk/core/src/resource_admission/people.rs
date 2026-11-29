@@ -4,6 +4,7 @@
 use super::{Admission, AdmissionFault, ResourceRejection, parse_id};
 use crate::resources::{SummaryBatch, UserObservation};
 use crate::{CacheResource, Uuid};
+use papo_api::NullableText;
 use papo_api::wire::{MemberListResponse, RoleSummary, UserSummary};
 use std::collections::{HashMap, HashSet};
 
@@ -170,7 +171,13 @@ impl Admission<'_> {
         Ok(UserObservation {
             id,
             username: user.username,
-            nickname: user.nickname,
+            // The backend's "" after a profile save means no nickname.
+            nickname: match user.nickname {
+                NullableText::Value(text) if !crate::nickname::is_stated(&text) => {
+                    NullableText::Null
+                }
+                stated => stated,
+            },
             banned: user.banned,
             created_at: user.created_at,
             typing: user.typing,

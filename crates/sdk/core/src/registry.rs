@@ -152,7 +152,7 @@ impl Registry {
                     let bytes: Vec<u8> = row.get(0)?;
                     let user = papo_api::Uuid::from_slice(&bytes).map_err(|_|rusqlite::Error::InvalidQuery)?;
                     let generation = u64::try_from(row.get::<_,i64>(6)?).map_err(|_|rusqlite::Error::InvalidQuery)?;
-                    Ok(SavedAccount { id: AccountId::new(server,user),username:row.get(1)?,display_name:row.get(2)?,avatar_ref:row.get(3)?,active:row.get(4)?,created_at:UnixMicros(row.get(5)?),credential_generation:CredentialGeneration::new(generation) })
+                    Ok(SavedAccount { id: AccountId::new(server,user),username:row.get(1)?,display_name:row.get::<_,Option<String>>(2)?.filter(|name| crate::nickname::is_stated(name)),avatar_ref:row.get(3)?,active:row.get(4)?,created_at:UnixMicros(row.get(5)?),credential_generation:CredentialGeneration::new(generation) })
                 })?.collect()
         }).await?)
     }
