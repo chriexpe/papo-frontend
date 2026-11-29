@@ -327,3 +327,33 @@ fn payload() -> OutgoingMessage {
         ..Default::default()
     }
 }
+
+#[test]
+fn sends_reuse_the_connections_client_instead_of_opening_a_connection_each() -> Result {
+    let f = Fixture::new(Config::default())?;
+    let (account, channel) = f.run(signed_in(&f))??;
+    f.run(async {
+        let queue = account.outgoing();
+        // The connection's own client is verified and pooled before the sends.
+        account.profiles(&[account.account().user()]).await?;
+        let before = f.server().accepted_connections().await;
+        for n in [21, 22, 23] {
+            queue
+                .enqueue(
+                    channel,
+                    id(n),
+                    OperationKind::Message(payload()),
+                    UnixMicros(100 + i64::try_from(n)?),
+                )
+                .await?;
+            state(&account, id(n), OperationState::Sent).await?;
+        }
+        assert_eq!(
+            f.server().accepted_connections().await,
+            before,
+            "three sends, no new connection"
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

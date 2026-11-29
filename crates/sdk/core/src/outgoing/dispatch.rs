@@ -370,23 +370,17 @@ fn resolve(
             .ok_or(OutgoingError::InvalidData),
     }
 }
+/// The session's verified client: one per connection generation, so sends reuse its
+/// connections instead of opening one each.
 async fn prepare(
     session: &Session,
     epoch: &crate::generation::Epoch,
 ) -> Result<RestClient, OutgoingError> {
-    let secret = tokio::select! {
+    let rest = tokio::select! {
         biased;
         () = session.inner.root.cancelled() => return Err(ClientError::Closed.into()),
-        () = epoch.cancel.cancelled() => return Err(ClientError::Superseded.into()),
-        result = session.inner.read_secret(&session.client.inner.secrets, &epoch.cancel) => {
-            result.map_err(ClientError::from)?
-        }
-    }
-    .ok_or(ClientError::SignedOut)?;
-    let rest = session
-        .client
-        .inner
-        .transport(&session.inner.address, Some(secret.expose()))?;
+        result = crate::scoped_request::authenticated(session, epoch) => result?,
+    };
     session.inner.epochs.validate(epoch.generation)?;
     Ok(rest)
 }

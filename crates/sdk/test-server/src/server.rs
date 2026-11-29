@@ -63,6 +63,8 @@ pub(crate) struct State {
 pub struct TestServer {
     address: SocketAddr,
     disconnects: broadcast::Sender<()>,
+    /// Closes REST connections still open (not upgraded gateway sockets).
+    rest_closes: broadcast::Sender<()>,
     stop_accept: Mutex<Option<oneshot::Sender<oneshot::Sender<()>>>>,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<(), Error>>>,
@@ -120,6 +122,7 @@ impl TestServer {
         let (stop, stopped) = oneshot::channel();
         let (stop_accept, accept_stopped) = oneshot::channel();
         let (disconnects, _) = broadcast::channel(1);
+        let (rest_closes, _) = broadcast::channel(1);
         let task = tokio::spawn(serve(
             listener,
             Arc::new(config),
@@ -127,10 +130,12 @@ impl TestServer {
             stopped,
             accept_stopped,
             disconnects.clone(),
+            rest_closes.clone(),
         ));
         Ok(Self {
             address,
             disconnects,
+            rest_closes,
             stop_accept: Mutex::new(Some(stop_accept)),
             stop: Some(stop),
             task: Some(task),
@@ -173,6 +178,8 @@ impl TestServer {
 
     /// Stops accepting new TCP connections while keeping existing gateway sockets open, so new
     /// REST dials fail with OS connection refusal (`NotDispatched`) without advancing session epoch.
+    /// Kept-alive REST connections close too: a client reusing its pool dials again, and is
+    /// refused.
     pub async fn stop_accepting(&self) {
         let sender = self.stop_accept.lock().await.take();
         if let Some(sender) = sender {
@@ -181,6 +188,7 @@ impl TestServer {
                 let _ = ack_rx.await;
             }
         }
+        let _ = self.rest_closes.send(());
     }
 
     /// Issues a one-use reset capability for a registered fixture user; never logs the token.
@@ -265,6 +273,7 @@ async fn serve(
     mut stopped: oneshot::Receiver<()>,
     mut stop_accept: oneshot::Receiver<oneshot::Sender<()>>,
     disconnects: broadcast::Sender<()>,
+    rest_closes: broadcast::Sender<()>,
 ) -> Result<(), Error> {
     let mut listener = Some(listener);
     let mut connections = JoinSet::new();
@@ -288,7 +297,7 @@ async fn serve(
                     let mut counted = state.lock().await;
                     counted.accepted_connections = counted.accepted_connections.saturating_add(1);
                 }
-                connections.spawn(connection(stream, Arc::clone(&config), Arc::clone(&state), disconnects.subscribe()));
+                connections.spawn(connection(stream, Arc::clone(&config), Arc::clone(&state), disconnects.subscribe(), rest_closes.subscribe()));
             }
             result = connections.join_next(), if !connections.is_empty() => {
                 if result.is_some_and(|result| result.is_err()) { return Err(Error::Task); }
@@ -309,6 +318,7 @@ async fn connection(
     config: Arc<Config>,
     state: Arc<Mutex<State>>,
     disconnects: broadcast::Receiver<()>,
+    mut rest_closes: broadcast::Receiver<()>,
 ) {
     let (upgrades, mut upgrade) = mpsc::channel(1);
     let service_config = Arc::clone(&config);
@@ -321,13 +331,16 @@ async fn connection(
             upgrades.clone(),
         )
     });
-    // Peer disconnects and malformed HTTP are connection-local, not server failures.
-    if http1::Builder::new()
+    let serving = http1::Builder::new()
         .serve_connection(TokioIo::new(stream), service)
-        .with_upgrades()
-        .await
-        .is_err()
-    {
+        .with_upgrades();
+    // Peer disconnects and malformed HTTP are connection-local, not server failures; a REST
+    // connection closes when `stop_accepting` asks (a gateway socket has upgraded by then).
+    let served = tokio::select! {
+        served = serving => served,
+        _ = rest_closes.recv() => return,
+    };
+    if served.is_err() {
         return;
     }
     if let Ok((pending, user_id)) = upgrade.try_recv()
