@@ -17,7 +17,9 @@
 //!
 //! A message from history is a focusable row: keys on it reach the host
 //! (R reply, E edit, Delete, Escape), and it shows focus by `surface.hover`
-//! and the focus ring on its outer edge, which takes no layout. What the
+//! and the focus ring on its outer edge, which takes no layout. A row
+//! without a highlight takes `surface.hover` under the pointer too, and
+//! while the keyboard is on something inside it, as its bar shows then. What the
 //! row shows is gathered by `row_parts`.
 
 use papo_sdk::{Message, MessageKey, ResourceSnapshot, Uuid, parse_message_timestamp_us};
@@ -138,13 +140,15 @@ pub(super) fn message_row<S: TimelineHost>(
         let name_press = author_press::<S>(key, row_message.message, history);
         let grows = previews_grow(received.as_ref(), style);
         let built = build(id, &parts, line, body, mark, style, name_press, |message| {
+            // The hover tone and the bar come and go at once: a fade trails
+            // behind the pointer as it moves down the rows.
+            let message = message.hover_motion(enter, exit);
             if !history {
                 return message;
             }
             message
                 // The pointer on the row, or the keyboard on it, shows its bar.
                 .hover_group()
-                .hover_motion(enter, exit)
                 .children(bar)
                 .on_secondary_press(move |host: &mut S, press, tx| {
                     host.message_menu_requested(key, id, Some([press.x, press.y]), tx);
@@ -337,14 +341,18 @@ fn build(
         .role("listitem")
         // Keyboard focus: the ring on the outer edge, and the hover tone on
         // a row without a highlight of its own (Christian, 2026-11-22: a
-        // highlight stays), neither of which moves anything.
+        // highlight stays), neither of which moves anything. The pointer on
+        // the row, or the keyboard inside it, gives the same tone (§4:
+        // mention, then reply, then hover).
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .children(line)
         .child(row_part);
     message = match parts.highlight {
         Highlight::Selected => message.fill(look.palette.surface_selected),
         Highlight::Mention => message.fill(look.palette.highlight_mention),
-        Highlight::None => message.focus_fill(look.palette.surface_hover),
+        Highlight::None => message
+            .focus_fill(look.palette.surface_hover)
+            .hover_fill(look.palette.surface_hover),
     };
     if matches!(parts.change, Some((_, ChangeState::Deleting))) {
         message = message
