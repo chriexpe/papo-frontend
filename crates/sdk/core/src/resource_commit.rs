@@ -100,7 +100,7 @@ pub(crate) async fn commit(
 }
 
 async fn apply(
-    session: &SessionInner,
+    session: &Arc<SessionInner>,
     connection: &ResourceConnection,
     _guard: Reservation,
     stamp: FetchStamp,
@@ -141,7 +141,7 @@ async fn apply(
     snapshot.gaps = gaps;
     snapshot.channel_census_complete = (admitted || complete) && snapshot.gaps.census_known();
     let changed = snapshot.changed_groups(&stamp.base);
-    let own_names = renamed(&stamp.base, &snapshot, session.account.user());
+    let own_renamed = renamed(&stamp.base, &snapshot, session.account.user());
     let visibility_changed = snapshot.channel_census_complete != stamp.base.channel_census_complete
         || snapshot.gaps != stamp.base.gaps;
 
@@ -192,8 +192,8 @@ async fn apply(
             } else if complete {
                 session.resource_recovery.send_replace(None);
             }
-            if let Some((username, display_name)) = own_names {
-                save_account_names(session, connection, username, display_name);
+            if own_renamed {
+                save_account_names(session, connection);
             }
             Ok(Outcome::Accepted)
         }
@@ -235,43 +235,62 @@ async fn persist(
     Ok(false)
 }
 
-/// The saved account's names, when this commit changed the account's own: its username, and
-/// its nickname or else its username, as a sign-in saves them.
-fn renamed(
-    base: &ResourceSnapshot,
-    next: &ResourceSnapshot,
-    own: crate::Uuid,
-) -> Option<(String, Option<String>)> {
+/// Whether this commit changed the account's own names.
+fn renamed(base: &ResourceSnapshot, next: &ResourceSnapshot, own: crate::Uuid) -> bool {
     let names = |snapshot: &ResourceSnapshot| {
         snapshot
             .users
             .get(own)
             .map(|user| (user.username.clone(), user.nickname.clone()))
     };
-    let (username, nickname) = names(next)?;
-    if names(base) == Some((username.clone(), nickname.clone())) {
-        return None;
-    }
-    let username = username?;
-    let display_name = nickname.or_else(|| Some(username.clone()));
+    names(next).is_some() && names(base) != names(next)
+}
+
+/// The saved account's names from `snapshot`, as a sign-in saves them: the username, and the
+/// nickname or else the username.
+fn account_names(
+    snapshot: &ResourceSnapshot,
+    own: crate::Uuid,
+) -> Option<(String, Option<String>)> {
+    let user = snapshot.users.get(own)?;
+    let username = user.username.clone()?;
+    let display_name = user.nickname.clone().or_else(|| Some(username.clone()));
     Some((username, display_name))
 }
 
-/// Saves the account's new names, so the accounts list names it as its own record does. Off
-/// the resource serial: a registry write never holds up a commit. One that fails leaves the
-/// older names until the next change or sign-in writes them again.
-fn save_account_names(
-    session: &SessionInner,
-    connection: &ResourceConnection,
-    username: String,
-    display_name: Option<String>,
-) {
-    let (client, account) = (connection.client.clone(), session.account);
-    session.tasks.spawn(async move {
+/// Saves the account's names to the registry, so the accounts list names it as its own record
+/// does. Off the resource serial: a registry write never holds up a commit.
+///
+/// Ordered with sign-in and removal, which save names and replace sessions under the client's
+/// `mutation` lock: a session no longer the account's current one (replaced, removed) writes
+/// nothing, and each write takes the record's names as they are when it runs, so of two
+/// changes the last write always holds the newer. One that fails leaves the older names until
+/// the next change or sign-in writes them again.
+fn save_account_names(session: &Arc<SessionInner>, connection: &ResourceConnection) {
+    let (client, session) = (connection.client.clone(), Arc::clone(session));
+    let tasks = session.tasks.clone();
+    tasks.spawn(async move {
+        // A session stopping cancels its root before it waits for its tasks, sometimes under
+        // this lock (sign-out), so this gives up then instead of waiting for it.
+        let _order = tokio::select! {
+            biased;
+            () = session.root.cancelled() => return,
+            order = client.inner.mutation.lock() => order,
+        };
+        let current = client
+            .session(session.account)
+            .is_ok_and(|current| Arc::ptr_eq(&current.inner, &session));
+        if !current {
+            return;
+        }
+        let names = account_names(&session.resources.borrow(), session.account.user());
+        let Some((username, display_name)) = names else {
+            return;
+        };
         let saved = client
             .inner
             .registry
-            .update_account_names(account, username, display_name)
+            .update_account_names(session.account, username, display_name)
             .await;
         if saved.is_ok() {
             let _ = client.inner.publish_registry().await;

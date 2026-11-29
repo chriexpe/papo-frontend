@@ -96,3 +96,58 @@ fn the_accounts_own_presence_nickname_renames_its_saved_account() -> Result {
     })??;
     fixture.finish()
 }
+
+/// The saved account's name for `first`'s account, as the registry states it now.
+fn saved_name(fixture: &super::fixture::Fixture, first: &Account<'_>) -> Option<String> {
+    fixture
+        .client()
+        .handle()
+        .subscribe_registry()
+        .borrow()
+        .accounts
+        .iter()
+        .find(|saved| saved.id == first.session.account())
+        .and_then(|saved| saved.display_name.clone())
+}
+
+#[test]
+fn two_quick_renames_leave_the_saved_account_with_the_newer() -> Result {
+    let fixture = super::fixture()?;
+    fixture.run(async {
+        let first = Account::start(&fixture, "nick-twice").await?;
+        presence(&first, first.own(), Some("Older")).await?;
+        presence(&first, first.own(), Some("Newer")).await?;
+        published(&first, |snapshot| {
+            nicknamed(snapshot, first.own(), Some("Newer"))
+        })
+        .await?;
+        let mut registry = fixture.client().handle().subscribe_registry();
+        while saved_name(&fixture, &first).as_deref() != Some("Newer") {
+            registry.changed().await?;
+        }
+        // Whatever ran last wrote what the record said then: the newer name stays.
+        for _ in 0..20 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            assert_eq!(saved_name(&fixture, &first).as_deref(), Some("Newer"));
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn signing_out_right_after_a_rename_does_not_wait_on_its_save() -> Result {
+    let fixture = super::fixture()?;
+    fixture.run(async {
+        let first = Account::start(&fixture, "nick-leaving").await?;
+        presence(&first, first.own(), Some("Leaving")).await?;
+        published(&first, |snapshot| {
+            nicknamed(snapshot, first.own(), Some("Leaving"))
+        })
+        .await?;
+        let auth = first.session.auth();
+        tokio::time::timeout(std::time::Duration::from_secs(10), auth.logout()).await??;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
