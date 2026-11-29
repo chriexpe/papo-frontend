@@ -316,14 +316,6 @@ fn fields_keep_their_order_up_to_six_and_drop_empty_ones() {
 }
 
 #[test]
-fn only_a_six_digit_hex_colour_is_taken() {
-    for value in ["4ADE80", "#4ADE8", "#4ADE80FF", "#GGGGGG", "red"] {
-        assert_eq!(colour(value), None, "{value}");
-    }
-    assert_eq!(colour(" #00ff7f "), Some([0, 255, 127]));
-}
-
-#[test]
 fn only_an_http_page_is_offered_and_never_the_embeds_other_addresses() {
     let mut unsafe_page = article(30);
     unsafe_page.url = Some("javascript:alert(1)".into());

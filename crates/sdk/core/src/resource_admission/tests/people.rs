@@ -26,6 +26,28 @@ fn a_member_page_without_users_or_has_more_proves_nothing() {
 }
 
 #[test]
+fn a_members_roles_keep_the_backend_order() {
+    let log = Diagnostics::default();
+    let users = roster(
+        &log,
+        vec![member(OWN, &[]), member(7, &[id(9), id(3), id(5)])],
+    )
+    .unwrap();
+    let seven = users
+        .iter()
+        .find(|user| user.id == Uuid::from_u128(7))
+        .unwrap();
+    assert_eq!(
+        seven.roles,
+        Some(vec![
+            Uuid::from_u128(9),
+            Uuid::from_u128(3),
+            Uuid::from_u128(5)
+        ])
+    );
+}
+
+#[test]
 fn a_partial_roster_is_never_admitted() {
     let log = Diagnostics::default();
     let admission = Admission::for_test(Uuid::from_u128(OWN), &log);

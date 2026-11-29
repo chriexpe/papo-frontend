@@ -2,6 +2,7 @@
 
 use crate::{
     PeopleListSubscription,
+    hex_colour::hex_colour,
     resource_list::{self, List},
 };
 use papo_sdk::{ClientError, Generated, ResourceSnapshot, Session, UserProfile, Uuid};
@@ -13,8 +14,17 @@ pub struct RoleLabel {
     pub id: Uuid,
     /// Backend role name.
     pub name: Option<String>,
-    /// Optional backend color. Native parsing/rendering belongs to the client.
+    /// Optional backend color, as the backend stores it (`#RRGGBB`).
     pub color: Option<String>,
+}
+
+impl RoleLabel {
+    /// The role's colour as sRGB, when it has a well-formed one. Moving it to a contrast floor
+    /// and drawing it are the client's.
+    #[must_use]
+    pub fn rgb(&self) -> Option<[u8; 3]> {
+        self.color.as_deref().and_then(hex_colour)
+    }
 }
 
 /// Lightweight member presentation; no inline avatar bytes, presence guesses or eager full profiles.
@@ -30,6 +40,18 @@ pub struct MemberItem {
     pub roles: Vec<RoleLabel>,
     /// Backend banned flag, absent if not supplied.
     pub banned: Option<bool>,
+}
+
+impl MemberItem {
+    /// The colour the person's name takes: that of their first role with a colour, in the
+    /// backend's order (oldest role first), or none when no role has one.
+    ///
+    /// The backend gives roles no rank, so "the highest coloured role" cannot be told yet; every
+    /// client takes the same first coloured role until it does.
+    #[must_use]
+    pub fn name_colour(&self) -> Option<[u8; 3]> {
+        self.roles.iter().find_map(RoleLabel::rgb)
+    }
 }
 
 /// Requested profile metadata with byte-heavy avatar data intentionally excluded.
@@ -147,5 +169,54 @@ fn profile(snapshot: &ResourceSnapshot, id: Uuid) -> ProfileItem {
             .users
             .get(id)
             .and_then(|user| user.created_at.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MemberItem, RoleLabel};
+    use papo_sdk::Uuid;
+
+    fn role(n: u128, color: Option<&str>) -> RoleLabel {
+        RoleLabel {
+            id: Uuid::from_u128(n),
+            name: Some(format!("role {n}")),
+            color: color.map(str::to_owned),
+        }
+    }
+
+    fn member(roles: Vec<RoleLabel>) -> MemberItem {
+        MemberItem {
+            id: Uuid::from_u128(100),
+            username: Some("lia".into()),
+            nickname: None,
+            roles,
+            banned: None,
+        }
+    }
+
+    #[test]
+    fn a_name_takes_its_first_coloured_role_in_backend_order() {
+        let lia = member(vec![
+            role(9, None),
+            role(2, Some("#4ade80")),
+            role(5, Some("#ff0000")),
+        ]);
+        assert_eq!(lia.name_colour(), Some([0x4a, 0xde, 0x80]));
+    }
+
+    #[test]
+    fn a_malformed_colour_counts_as_none() {
+        let lia = member(vec![role(9, Some("green")), role(2, Some("#0000ff"))]);
+        assert_eq!(lia.name_colour(), Some([0, 0, 255]));
+    }
+
+    #[test]
+    fn a_name_without_a_coloured_role_takes_none() {
+        assert_eq!(member(Vec::new()).name_colour(), None);
+        assert_eq!(
+            member(vec![role(1, None), role(2, Some(""))]).name_colour(),
+            None
+        );
     }
 }

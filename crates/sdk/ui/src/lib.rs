@@ -11,6 +11,7 @@ pub use waveform::{
     WaveformBuilder, WaveformCache, WaveformKey,
 };
 mod gif_favorite;
+mod hex_colour;
 pub use gif_favorite::{favorite_gif, favorite_gif_of};
 mod link_preview;
 pub use link_preview::{

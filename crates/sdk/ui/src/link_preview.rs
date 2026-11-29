@@ -17,6 +17,7 @@
 use papo_sdk::{Embed, EmbedMedia, MediaSource, Message, Uuid};
 
 use crate::attachment_kind::AttachmentKind;
+use crate::hex_colour::hex_colour;
 use crate::media_box::{MediaBounds, MediaBox, MediaFit, MediaSize, largest_of_shape, media_box};
 use crate::provider_player::{PLAYER_ASPECT, PlayerKind, ProviderPlayer};
 
@@ -205,7 +206,7 @@ pub fn preview(embed: &Embed) -> Option<LinkPreview> {
     let card = LinkCard {
         embed: id,
         page,
-        colour: embed.color.as_deref().and_then(colour),
+        colour: embed.color.as_deref().and_then(hex_colour),
         provider: text(embed.provider.as_deref()).or_else(|| text(embed.site_name.as_deref())),
         author: text(
             embed
@@ -379,16 +380,6 @@ fn page_link(address: &str) -> Option<PageLink> {
         address: url.to_string(),
         host,
     })
-}
-
-/// `#RRGGBB` as sRGB.
-fn colour(value: &str) -> Option<[u8; 3]> {
-    let hex = value.trim().strip_prefix('#')?;
-    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
-    Some([channel(0)?, channel(2)?, channel(4)?])
 }
 
 #[cfg(test)]
