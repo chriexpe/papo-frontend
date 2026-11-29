@@ -154,6 +154,7 @@ pub use connection::{
 pub use generation::{Generated, Generation};
 pub use session::{Session, SessionEventError, SessionEvents};
 mod data_root;
+mod last_place;
 mod registry;
 mod registry_record;
 pub mod removal;
@@ -185,6 +186,7 @@ mod storage_tests;
 
 pub use account::AccountId;
 pub use data_root::DataRoot;
+pub use last_place::{LastChannel, LastConversation, LastPlace, RememberedPlace};
 pub use registry::Registry;
 pub use registry_record::{SavedAccount, SavedServer, UnixMicros};
 pub use server::{ServerAddress, ServerAddressError, ServerId};

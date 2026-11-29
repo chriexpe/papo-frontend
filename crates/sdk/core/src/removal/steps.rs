@@ -102,12 +102,18 @@ impl RemovalJobs {
                     "expression_recent",
                     "expression_usage",
                     "emoji_catalog",
+                    "last_channels",
                 ] {
                     tx.execute(
                         &format!("DELETE FROM {table} WHERE server_id=?1 AND user_id=?2"),
                         rusqlite::params![account.server().as_bytes(), account.user().as_bytes()],
                     )?;
                 }
+                // Direct stays the last place; only its conversation goes.
+                tx.execute(
+                    "UPDATE last_place SET direct_server_id=NULL,direct_user_id=NULL,direct_channel_id=NULL WHERE direct_server_id=?1 AND direct_user_id=?2",
+                    rusqlite::params![account.server().as_bytes(), account.user().as_bytes()],
+                )?;
                 Ok(())
             })
             .await
