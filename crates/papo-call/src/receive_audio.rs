@@ -7,7 +7,7 @@ use crate::{
     diagnostics, jitter_budget,
     mic::{gain, pcm_caps},
     opus_latency,
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, pad, queue},
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad, queue},
     speaker::Speaker,
 };
 use gst::prelude::*;
@@ -63,9 +63,7 @@ impl ReceiveAudio {
         )?;
         // A device-free silence keeps the output flowing while nobody else's audio arrives, so the
         // speaker can be swapped at any time: a swap waits for data to hold the feed.
-        let silence = element("audiotestsrc")?;
-        silence.set_property("is-live", true);
-        silence.set_property_from_str("wave", "silence");
+        let silence = live_silence()?;
         let silence = Branch::attach(
             graph,
             vec![silence, filter(&pcm_caps())?],
