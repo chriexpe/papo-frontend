@@ -1,12 +1,13 @@
 //! Who is talking, as people see it: the server's speaking set, held briefly so a ring never
 //! flickers between words, and the recent talkers a call's pill shows.
 //!
-//! Pure and clock-injected: the client feeds each call view with the time it saw it, and asks
-//! when the answer next changes to schedule its own redraw. No timers or tasks here. The
+//! Pure and clock-injected: the client feeds each call view (or each view of a room it watches
+//! without joining) with the time it saw it, and asks when the answer next changes to schedule
+//! its own redraw. No timers or tasks here. The
 //! speaking set itself is the SDK's (`SpeakingState`); how a ring or a pill looks is the client's.
 
-use super::ActiveCallView;
-use papo_sdk::{CallAttemptId, SpeakingState, Uuid};
+use super::{ActiveCallView, VoiceRoomView};
+use papo_sdk::{CallAttemptId, SpeakingState, Uuid, VoiceDeviceState};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -79,10 +80,17 @@ impl Talk {
     }
 }
 
-/// Speaking state over time for one call attempt.
+/// Whom a [`Talkers`] follows: one call attempt, or one room watched without joining it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Followed {
+    Attempt(CallAttemptId),
+    Room(Uuid),
+}
+
+/// Speaking state over time for one call attempt, or one voice room.
 #[derive(Clone, Debug, Default)]
 pub struct Talkers {
-    attempt: Option<CallAttemptId>,
+    followed: Option<Followed>,
     me: Option<Uuid>,
     talks: BTreeMap<Uuid, Talk>,
 }
@@ -97,20 +105,52 @@ impl Talkers {
     /// Takes in `view`, seen at `now`. A new attempt starts over. A muted person's ring ends at
     /// once; someone who left is forgotten.
     pub fn observe(&mut self, view: &ActiveCallView, now: Instant) {
-        if self.attempt != Some(view.attempt) {
-            self.attempt = Some(view.attempt);
+        self.follow(Followed::Attempt(view.attempt), Some(view.account.user()));
+        let people = view
+            .participants
+            .iter()
+            .map(|participant| (participant.user, participant.device, participant.speaking));
+        self.take(people, now);
+    }
+
+    /// Takes in `room`, a voice room watched without joining it (a channel's people in the
+    /// list, a stage before Join), seen at `now`, as [`Talkers::observe`] takes a call: the
+    /// same hold, so a ring never flickers there either. A different room starts over.
+    pub fn observe_room(&mut self, room: &VoiceRoomView, now: Instant) {
+        self.follow(Followed::Room(room.channel), None);
+        let people = room
+            .participants
+            .iter()
+            .map(|participant| (participant.user, participant.device, participant.speaking));
+        self.take(people, now);
+    }
+
+    /// Follows `followed` from now on, starting over if it is new; `me` is never a recent
+    /// talker.
+    fn follow(&mut self, followed: Followed, me: Option<Uuid>) {
+        if self.followed != Some(followed) {
+            self.followed = Some(followed);
             self.talks.clear();
         }
-        self.me = Some(view.account.user());
-        let present: BTreeSet<Uuid> = view.participants.iter().map(|p| p.user).collect();
+        self.me = me;
+    }
+
+    /// Takes in who is there now, with their device and the server's speaking state.
+    fn take(
+        &mut self,
+        people: impl Iterator<Item = (Uuid, Option<VoiceDeviceState>, SpeakingState)>,
+        now: Instant,
+    ) {
+        let people: Vec<_> = people.collect();
+        let present: BTreeSet<Uuid> = people.iter().map(|(user, _, _)| *user).collect();
         self.talks.retain(|user, _| present.contains(user));
-        for participant in &view.participants {
-            let muted = participant.device.is_some_and(|device| device.muted);
-            let selected = participant.speaking == SpeakingState::Selected && !muted;
-            match self.talks.get_mut(&participant.user) {
+        for (user, device, speaking) in people {
+            let muted = device.is_some_and(|device| device.muted);
+            let selected = speaking == SpeakingState::Selected && !muted;
+            match self.talks.get_mut(&user) {
                 Some(talk) => *talk = talk.next(selected, muted, now),
                 None if selected => {
-                    self.talks.insert(participant.user, Talk::Talking);
+                    self.talks.insert(user, Talk::Talking);
                 }
                 None => {}
             }
@@ -163,6 +203,21 @@ impl Talkers {
             .collect()
     }
 
+    /// When `ringed` next changes without a new view, if it will: the earliest ring hold still
+    /// running after `now`. For a client that shows rings but not (yet) the recent talkers, so it
+    /// never wakes for a recency window nobody sees.
+    #[must_use]
+    pub fn next_ring_change(&self, now: Instant) -> Option<Instant> {
+        self.talks
+            .values()
+            .filter_map(|talk| match *talk {
+                Talk::Talking => None,
+                Talk::Quiet { ring_until, .. } => Some(ring_until),
+            })
+            .filter(|&at| at > now)
+            .min()
+    }
+
     /// When `ringed` or `recent` next changes without a new view, if they will: the earliest
     /// ring hold or recent window still running after `now`.
     #[must_use]
@@ -185,7 +240,10 @@ impl Talkers {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::{ActiveCallView, CallParticipantItem, CallParticipantKey},
+        super::{
+            ActiveCallView, CallParticipantItem, CallParticipantKey, RoomParticipantItem,
+            VoiceRoomView,
+        },
         MAX_RECENT_TALKERS, RECENT_TALKER_WINDOW, TALKING_RING_HOLD, Talkers,
     };
     use papo_sdk::{
@@ -358,5 +416,68 @@ mod tests {
         talkers.observe(&view(2, &[ME, 3], &[], &[]), t0);
         assert_eq!(talkers.recent(t0), Vec::<Uuid>::new());
         assert_eq!(talkers.next_change(t0), None);
+    }
+
+    /// A watched room on `channel` where `talking` are selected and `muted` are muted.
+    fn room(channel: u128, people: &[u128], talking: &[u128], muted: &[u128]) -> VoiceRoomView {
+        VoiceRoomView {
+            channel: user(channel),
+            participants: people
+                .iter()
+                .map(|&n| RoomParticipantItem {
+                    user: user(n),
+                    username: None,
+                    nickname: None,
+                    avatar_format: None,
+                    device: Some(VoiceDeviceState {
+                        muted: muted.contains(&n),
+                        camera_on: false,
+                        screen_sharing: false,
+                        screen_audio: false,
+                    }),
+                    speaking: if talking.contains(&n) {
+                        SpeakingState::Selected
+                    } else {
+                        SpeakingState::NotSelected
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_watched_room_s_ring_holds_through_a_pause_and_another_room_starts_over() {
+        let t0 = Instant::now();
+        let mut talkers = Talkers::new();
+        talkers.observe_room(&room(100, &[2, 3], &[2], &[]), t0);
+        assert_eq!(talkers.ringed(t0), BTreeSet::from([user(2)]));
+        let pause = t0 + Duration::from_millis(50);
+        talkers.observe_room(&room(100, &[2, 3], &[], &[]), pause);
+        assert!(talkers.ringed(pause).contains(&user(2)));
+        assert_eq!(talkers.next_change(pause), Some(pause + TALKING_RING_HOLD));
+        assert_eq!(
+            talkers.next_ring_change(pause),
+            Some(pause + TALKING_RING_HOLD)
+        );
+        assert!(talkers.ringed(pause + TALKING_RING_HOLD).is_empty());
+        // Once the ring went, only recency is left to change, which rings don't wait for.
+        let after = pause + TALKING_RING_HOLD;
+        assert_eq!(talkers.next_ring_change(after), None);
+        assert_eq!(
+            talkers.next_change(after),
+            Some(pause + RECENT_TALKER_WINDOW)
+        );
+        // Nobody in a watched room is "you": all of them are recent talkers.
+        assert_eq!(talkers.recent(pause), ids(&[2]));
+
+        // Muting ends a ring at once, as in a call.
+        talkers.observe_room(&room(100, &[2, 3], &[3], &[]), pause);
+        talkers.observe_room(&room(100, &[2, 3], &[], &[3]), pause);
+        assert!(!talkers.ringed(pause).contains(&user(3)));
+
+        // Another room forgets this one's talk.
+        talkers.observe_room(&room(200, &[2], &[], &[]), pause);
+        assert!(talkers.ringed(pause).is_empty());
+        assert_eq!(talkers.recent(pause), Vec::<Uuid>::new());
     }
 }
