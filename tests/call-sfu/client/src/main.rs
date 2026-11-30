@@ -206,9 +206,23 @@ async fn fixture(address: &str) -> Result {
         )
         .into());
     }
+    // The SFU's receiver reports give the round trip once one answers a sender report.
+    let measuring = async {
+        while client.round_trip_ms.is_none() {
+            client.step().await?;
+        }
+        Result::Ok(())
+    };
+    tokio::time::timeout(Duration::from_secs(6), measuring)
+        .await
+        .map_err(|_| "no round trip reported")??;
+    let round_trip_ms = client.round_trip_ms.unwrap_or(u32::MAX);
+    if round_trip_ms > 50 {
+        return Err(format!("loopback round trip {round_trip_ms} ms").into());
+    }
     client.leave().await?;
     println!(
-        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %"
+        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {round_trip_ms} ms"
     );
     Ok(())
 }

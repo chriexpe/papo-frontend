@@ -1,6 +1,8 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
-//! Publishing the camera is `engine/camera_publish.rs`'s. A call with an echo reference offers
+//! Publishing the camera is `engine/camera_publish.rs`'s. The round trip is read on a timer
+//! while connected (`round_trip.rs`) and reported only when it changes; a report that finds the
+//! sink full is dropped, never ending the call. A call with an echo reference offers
 //! its output to the client's players (`local_playback.rs`) once its latency is known. When it
 //! stops, it takes no more of their sound, silences its output and withdraws the offer first,
 //! so the players move without waiting for the network to close, and nothing the call still
@@ -20,6 +22,7 @@ use crate::{
     platform::MediaDevices,
     receive_audio::ReceiveAudio,
     receive_video::ReceiveVideo,
+    round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
     slots::ReceiveSlots,
 };
 use gst::prelude::*;
@@ -63,6 +66,7 @@ pub(crate) struct Engine {
     latency_queued: Arc<AtomicBool>,
     /// The call's output offered to the client's players.
     playback_offer: CallOffer,
+    round_trip: RoundTrip,
 }
 
 impl Engine {
@@ -139,6 +143,7 @@ impl Engine {
             devices_queued,
             latency_queued,
             playback_offer,
+            round_trip: RoundTrip::default(),
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -160,12 +165,21 @@ impl Engine {
         reports: &MediaReportSink,
     ) -> MediaResult<()> {
         send_reports(reports, attempt, std::mem::take(&mut self.started))?;
+        let mut round_trip_timer = tokio::time::interval(ROUND_TRIP_PERIOD);
+        round_trip_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let overflow = self.overflow.clone();
             tokio::select! {
                 biased;
                 () = stop.cancelled() => return Ok(()),
                 () = overflow.cancelled() => return Err(MediaFatalError::Internal),
+                _ = round_trip_timer.tick() => self.round_trip.ask(&self.negotiation.webrtc),
+                Some(stats) = self.round_trip.reply() => {
+                    if let Some(kind) = self.round_trip.report(&stats) {
+                        // Another comes soon: a full sink drops this one.
+                        let _ = reports.try_send(MediaReport { attempt, kind });
+                    }
+                }
                 event = self.events.recv() => {
                     let Some(event) = event else { return Err(MediaFatalError::Internal) };
                     send_reports(reports, attempt, self.event(event).await?)?;
@@ -188,6 +202,9 @@ impl Engine {
     async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
         match event {
             Event::Report(report) => {
+                if let MediaReportKind::TransportState(state) = report {
+                    self.round_trip.transport(state);
+                }
                 // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
                 if matches!(
                     report,
