@@ -5,15 +5,15 @@
 //! The server's RTCP receiver reports on the microphone's line give it, as webrtcbin's
 //! `round-trip-time` (seconds) on the audio entry of type `remote-inbound-rtp`. That reads 0
 //! until a report answers one of the call's own sender reports (measured: about half a second
-//! after connecting), so 0 means not yet measured. The line sends silence while muted, so the
-//! reports should go on then; that was not measured. The statistics are asked for without
+//! after connecting), so 0 means not yet measured. The statistics are asked for without
 //! waiting: the reply arrives on a channel of one, so a slow reply never holds up the call and
-//! replies never pile up.
+//! replies never pile up. A value counts as reported only once the SDK's report queue took it:
+//! one a full queue dropped is offered again by the next reading.
 
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc::WebRTCStatsType;
-use papo_sdk::{MediaReportKind, MediaTransportState};
+use papo_sdk::{CallAttemptId, MediaReport, MediaReportKind, MediaReportSink, MediaTransportState};
 use tokio::sync::mpsc;
 
 /// How often the round trip is read: the server reports about once a second.
@@ -23,7 +23,7 @@ pub(crate) struct RoundTrip {
     replies_tx: mpsc::Sender<gst::Structure>,
     replies: mpsc::Receiver<gst::Structure>,
     connected: bool,
-    /// The last round trip reported, in milliseconds, on this connection.
+    /// The last round trip the report queue took, in milliseconds, on this connection.
     reported_ms: Option<u32>,
 }
 
@@ -70,16 +70,30 @@ impl RoundTrip {
         self.replies.recv().await
     }
 
-    /// The report for `stats`, when it holds a round trip other than the last one reported.
-    pub fn report(&mut self, stats: &gst::StructureRef) -> Option<MediaReportKind> {
-        let measured = round_trip_ms(stats).filter(|_| self.connected)?;
-        if self.reported_ms == Some(measured) {
-            return None;
+    /// Reports the round trip in `stats` to `reports` when it differs from the last one the
+    /// queue took. Never waits: a full queue drops it, and it isn't marked reported, so the next
+    /// reading offers it again. A closed queue is the coordinator's teardown, not this one's.
+    pub fn deliver(
+        &mut self,
+        stats: &gst::StructureRef,
+        attempt: CallAttemptId,
+        reports: &MediaReportSink,
+    ) {
+        if !self.connected {
+            return;
         }
-        self.reported_ms = Some(measured);
-        Some(MediaReportKind::RoundTrip {
+        let Some(measured) = round_trip_ms(stats) else {
+            return;
+        };
+        if self.reported_ms == Some(measured) {
+            return;
+        }
+        let kind = MediaReportKind::RoundTrip {
             round_trip_ms: measured,
-        })
+        };
+        if reports.try_send(MediaReport { attempt, kind }).is_ok() {
+            self.reported_ms = Some(measured);
+        }
     }
 }
 
@@ -158,20 +172,57 @@ mod tests {
         assert_eq!(round_trip_ms(&gst::Structure::new_empty("empty")), None);
     }
 
+    /// The round trips `deliver` put in `queue`, in milliseconds.
+    fn delivered(queue: &mut tokio::sync::mpsc::Receiver<MediaReport>) -> Vec<u32> {
+        std::iter::from_fn(|| queue.try_recv().ok())
+            .filter_map(|report| match report.kind {
+                MediaReportKind::RoundTrip { round_trip_ms } => Some(round_trip_ms),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn a_round_trip_is_reported_once_per_change_and_only_while_connected() {
+        let (reports, mut queue) = MediaReportSink::channel(8);
+        let attempt = CallAttemptId::from_raw(1);
         let mut round_trip = connected();
-        assert!(matches!(
-            round_trip.report(&stats(0.032)),
-            Some(MediaReportKind::RoundTrip { round_trip_ms: 32 })
-        ));
-        assert!(round_trip.report(&stats(0.0321)).is_none());
-        assert!(round_trip.report(&stats(0.040)).is_some());
+        round_trip.deliver(&stats(0.032), attempt, &reports);
+        round_trip.deliver(&stats(0.0321), attempt, &reports);
+        round_trip.deliver(&stats(0.040), attempt, &reports);
+        assert_eq!(delivered(&mut queue), [32, 40]);
 
         round_trip.transport(MediaTransportState::Disconnected);
-        assert!(round_trip.report(&stats(0.040)).is_none());
+        round_trip.deliver(&stats(0.040), attempt, &reports);
+        assert_eq!(delivered(&mut queue), [] as [u32; 0]);
         // A new connection reports even the same value again.
         round_trip.transport(MediaTransportState::Connected);
-        assert!(round_trip.report(&stats(0.040)).is_some());
+        round_trip.deliver(&stats(0.040), attempt, &reports);
+        assert_eq!(delivered(&mut queue), [40]);
+    }
+
+    #[test]
+    fn a_round_trip_a_full_queue_dropped_is_offered_again_by_the_next_reading() {
+        let (reports, mut queue) = MediaReportSink::channel(1);
+        let attempt = CallAttemptId::from_raw(1);
+        let mut round_trip = connected();
+        // Something else fills the queue.
+        reports
+            .try_send(MediaReport {
+                attempt,
+                kind: MediaReportKind::RoundTrip { round_trip_ms: 7 },
+            })
+            .unwrap();
+        round_trip.deliver(&stats(0.032), attempt, &reports);
+        assert_eq!(delivered(&mut queue), [7], "dropped, not queued");
+
+        round_trip.deliver(&stats(0.032), attempt, &reports);
+        assert_eq!(delivered(&mut queue), [32]);
+        round_trip.deliver(&stats(0.032), attempt, &reports);
+        assert_eq!(
+            delivered(&mut queue),
+            [] as [u32; 0],
+            "taken once, not again"
+        );
     }
 }

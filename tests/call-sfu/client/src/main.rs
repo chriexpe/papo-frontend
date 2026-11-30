@@ -105,6 +105,9 @@ async fn fixture(address: &str) -> Result {
     while !client.connected {
         client.step().await?;
     }
+    // The call starts muted: its line sends silence, and the server's receiver reports answer
+    // it as they answer speech.
+    let muted_round_trip_ms = round_trip(&mut client).await?;
     client.camera_on().await?;
     client.mute(false).await?;
     let red = FIXTURE_RED.parse()?;
@@ -206,7 +209,17 @@ async fn fixture(address: &str) -> Result {
         )
         .into());
     }
-    // The SFU's receiver reports give the round trip once one answers a sender report.
+    let round_trip_ms = round_trip(&mut client).await?;
+    client.leave().await?;
+    println!(
+        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {muted_round_trip_ms} ms muted, {round_trip_ms} ms at the end"
+    );
+    Ok(())
+}
+
+/// The round trip, once the SFU's receiver reports gave one (one must answer a sender report
+/// first): within 6 s, and a loopback's at most 50 ms.
+async fn round_trip(client: &mut Endpoint) -> Result<u32> {
     let measuring = async {
         while client.round_trip_ms.is_none() {
             client.step().await?;
@@ -220,11 +233,7 @@ async fn fixture(address: &str) -> Result {
     if round_trip_ms > 50 {
         return Err(format!("loopback round trip {round_trip_ms} ms").into());
     }
-    client.leave().await?;
-    println!(
-        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {round_trip_ms} ms"
-    );
-    Ok(())
+    Ok(round_trip_ms)
 }
 
 async fn backend_room(

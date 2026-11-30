@@ -2,7 +2,7 @@
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
 //! Publishing the camera is `engine/camera_publish.rs`'s. The round trip is read on a timer
 //! while connected (`round_trip.rs`) and reported only when it changes; a report that finds the
-//! sink full is dropped, never ending the call. A call with an echo reference offers
+//! sink full is dropped, never ending the call, and the next reading offers it again. A call with an echo reference offers
 //! its output to the client's players (`local_playback.rs`) once its latency is known. When it
 //! stops, it takes no more of their sound, silences its output and withdraws the offer first,
 //! so the players move without waiting for the network to close, and nothing the call still
@@ -175,10 +175,7 @@ impl Engine {
                 () = overflow.cancelled() => return Err(MediaFatalError::Internal),
                 _ = round_trip_timer.tick() => self.round_trip.ask(&self.negotiation.webrtc),
                 Some(stats) = self.round_trip.reply() => {
-                    if let Some(kind) = self.round_trip.report(&stats) {
-                        // Another comes soon: a full sink drops this one.
-                        let _ = reports.try_send(MediaReport { attempt, kind });
-                    }
+                    self.round_trip.deliver(&stats, attempt, reports);
                 }
                 event = self.events.recv() => {
                     let Some(event) = event else { return Err(MediaFatalError::Internal) };
