@@ -48,7 +48,8 @@ struct Followed {
 /// (`None` once that session's stream ended).
 enum Change {
     Status,
-    Projection(Option<CallView>),
+    // Boxed: a call's view is large, the status change carries nothing.
+    Projection(Option<Box<CallView>>),
 }
 
 struct Projection {
@@ -153,7 +154,7 @@ impl Projection {
                 changed.ok()?;
                 Change::Status
             }
-            view = projection_changed => Change::Projection(view),
+            view = projection_changed => Change::Projection(view.map(Box::new)),
         };
         match change {
             Change::Status => {}
@@ -161,7 +162,7 @@ impl Projection {
             Change::Projection(None) => self.followed = None,
             Change::Projection(Some(view)) => {
                 if let Some(followed) = self.followed.as_mut() {
-                    followed.calls.snapshot = view;
+                    followed.calls.snapshot = *view;
                 }
             }
         }

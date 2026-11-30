@@ -127,18 +127,10 @@ impl SessionCalls {
                 self.publish_active_locked(guard);
             }
             MediaReportKind::DeviceFallback { device, reason } => {
-                let warning = match device {
-                    AudioDeviceKind::Microphone => CallWarning::MicrophoneFellBack,
-                    AudioDeviceKind::Speaker => CallWarning::SpeakerFellBack,
-                };
-                // One fallback warning per device: a new reason replaces the old one.
-                for previous in [FallbackReason::Unavailable, FallbackReason::Disconnected] {
-                    active.clear_warning(warning(previous));
-                }
-                if let Some(reason) = reason {
-                    active.push_warning(warning(reason));
-                }
-                self.publish_active_locked(guard);
+                self.apply_device_fallback_locked(guard, device, reason);
+            }
+            MediaReportKind::RoundTrip { round_trip_ms } => {
+                self.apply_round_trip_locked(guard, round_trip_ms);
             }
             MediaReportKind::Fatal(error) => {
                 self.finish_active_locked(guard, map_media_fatal(error), true, effects);
@@ -147,6 +139,42 @@ impl SessionCalls {
             | MediaReportKind::LocalAnswer { .. }
             | MediaReportKind::LocalIceCandidate { .. }
             | MediaReportKind::Drained => {}
+        }
+    }
+
+    /// Warns while the system default stands in for `device`, saying why.
+    fn apply_device_fallback_locked(
+        &self,
+        guard: &mut CoordinatorState,
+        device: AudioDeviceKind,
+        reason: Option<FallbackReason>,
+    ) {
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
+        let warning = match device {
+            AudioDeviceKind::Microphone => CallWarning::MicrophoneFellBack,
+            AudioDeviceKind::Speaker => CallWarning::SpeakerFellBack,
+        };
+        // One fallback warning per device: a new reason replaces the old one.
+        for previous in [FallbackReason::Unavailable, FallbackReason::Disconnected] {
+            active.clear_warning(warning(previous));
+        }
+        if let Some(reason) = reason {
+            active.push_warning(warning(reason));
+        }
+        self.publish_active_locked(guard);
+    }
+
+    /// Shows `round_trip_ms` while connected, publishing only a change.
+    fn apply_round_trip_locked(&self, guard: &mut CoordinatorState, round_trip_ms: u32) {
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
+        let measured = Some(round_trip_ms);
+        if active.transport == MediaTransportState::Connected && active.round_trip_ms != measured {
+            active.round_trip_ms = measured;
+            self.publish_active_locked(guard);
         }
     }
 
@@ -160,6 +188,10 @@ impl SessionCalls {
             return;
         };
         active.transport = state;
+        // A round trip belongs to the connection it was measured on.
+        if state != MediaTransportState::Connected {
+            active.round_trip_ms = None;
+        }
         match state {
             MediaTransportState::Connected => {
                 if active.phase == CallPhase::Joined {
