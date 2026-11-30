@@ -77,6 +77,11 @@ impl EchoReference {
 /// are the jitter buffer and decoder, so the reference ran that far ahead of its echo and nothing
 /// was cancelled (measured). That one query alone is answered with no upstream latency.
 ///
+/// Remove once webrtcechoprobe no longer offsets the reference by its upstream latency (not
+/// reported upstream yet; the policy dates from the 2016 synchronisation rewrite, Bugzilla
+/// 768009). The probe must stay with exactly one element after it, which all of the graph's
+/// latency queries pass.
+///
 /// Every other latency query reaches the probe from the element after it, and is marked on its
 /// way through that link; the probe's own starts at the probe, so it is the one unmarked latency
 /// query its input sees. Nothing is kept between queries: one that fails, is flushed or never
@@ -106,7 +111,9 @@ fn align_with_playback(probe: &gst::Element) -> Option<()> {
 /// The field an ordinary latency query carries once past the element after the probe.
 const FROM_DOWNSTREAM: &str = "papo-from-downstream";
 
-/// Marks each latency query that `downstream`, the element after the probe, sends it.
+/// Marks each latency query that `downstream`, the element after the probe, sends it. A query
+/// passed between pads has one owner, its sender, and is written by whoever answers it; the
+/// binding hands probes it mutably on that basis.
 fn mark_queries_through(downstream: &gst::Pad) {
     downstream.add_probe(gst::PadProbeType::QUERY_UPSTREAM, |_, info| {
         if let Some(gst::PadProbeData::Query(query)) = &mut info.data
@@ -213,7 +220,11 @@ mod tests {
             .property("is-live", true)
             .build()
             .unwrap();
-        let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+        // Synchronised, as the call's speaker is: the graph asks only such sinks.
+        let sink = gst::ElementFactory::make("fakesink")
+            .property("sync", true)
+            .build()
+            .unwrap();
         let graph = gst::Pipeline::new();
         graph.add_many([&source, &reference.probe, &sink]).unwrap();
         gst::Element::link_many([&source, &reference.probe, &sink]).unwrap();
@@ -253,6 +264,11 @@ mod tests {
         lock(&heard).clear();
         assert_eq!(source_latency(), before);
         assert_eq!(*lock(&heard), [before]);
+        // And as the graph itself asks, through every sink.
+        let mut whole = gst::query::Latency::new();
+        assert!(graph.query(&mut whole));
+        assert!(whole.result().1 >= before);
+        assert!(lock(&heard).iter().all(|seen| *seen == before));
         graph.set_state(gst::State::Null).unwrap();
     }
 
