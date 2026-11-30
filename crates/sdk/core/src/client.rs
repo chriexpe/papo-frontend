@@ -234,6 +234,7 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        self.handle.inner.call_lease.close_status();
         Ok(self
             .storage
             .as_mut()
@@ -256,6 +257,7 @@ impl Drop for Client {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
+            self.handle.inner.call_lease.close_status();
             let exit = Arc::new(Mutex::new(Some((self.runtime.take(), self.storage.take()))));
             let pending = Arc::clone(&exit);
             let handle = self.handle.clone();

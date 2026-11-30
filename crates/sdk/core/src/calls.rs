@@ -63,6 +63,7 @@ pub use fake_media::{
 pub(crate) use coordinator::SessionCalls;
 pub(crate) use fifo::{QueuedVoiceCommand, VoiceCommandReceiver};
 pub(crate) use lease::ClientCallLease;
+pub use lease::{ActiveCallLease, CallEnding, ClientCallStatus};
 
 use crate::{Generation, session::SessionInner};
 use papo_api::gateway::{Event, KnownEvent};

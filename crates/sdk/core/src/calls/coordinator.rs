@@ -407,7 +407,8 @@ impl SessionCalls {
         } else if active.media_start_in_flight {
             guard.draining_attempts.insert(active.attempt);
         }
-        self.client_lease.begin_end(active.attempt, needs_drain);
+        self.client_lease
+            .begin_end(active.attempt, needs_drain, reason);
         for destination in active.destinations.into_values() {
             effects.revoke_destinations.push(destination);
         }
