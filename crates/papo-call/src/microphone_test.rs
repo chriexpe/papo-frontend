@@ -9,9 +9,11 @@
 //! a call that is muted), the test opens the chosen microphone in a graph of its own, never the
 //! call's. Echo cancellation has nothing to cancel there, so only noise suppression runs.
 //!
-//! The device is picked when the test's capture opens; a device change, or a change of noise
-//! suppression, is followed by starting the test again. A device that can't be opened isn't
-//! retried: the meter then reads nothing.
+//! When the call is about to open its microphone, the test's own capture lets go first (the
+//! engine waits for it): some devices can't be open twice. The device is picked when the test's
+//! capture opens; a device change, or a change of noise suppression, is followed by starting the
+//! test again. A device that can't be opened, or a capture that fails, isn't retried: the meter
+//! then reads nothing, as it does for a level that stopped coming (`send_level.rs`).
 
 use crate::{
     audio_processing::Processing,
@@ -21,13 +23,14 @@ use crate::{
     pipeline::{Branch, element, filter, pad},
     send_level::{SendLevel, level_writer},
     test_session::DeviceTests,
+    test_session::OwnCaptureHeld,
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{AudioDeviceKind, AudioProcessing};
 use std::{
     sync::mpsc::{self, RecvTimeoutError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How often the meter hears the level.
@@ -56,12 +59,12 @@ impl MicrophoneTest {
     pub(crate) fn start(
         session: DeviceTests,
         settings: MicrophoneTestSettings,
-        level: Box<dyn Fn(Option<i8>) + Send>,
+        level_dbov: Box<dyn Fn(Option<i8>) + Send>,
     ) -> Self {
         let (commands, inbox) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("papo-mic-test".into())
-            .spawn(move || run(&session, settings, level.as_ref(), &inbox));
+            .spawn(move || run(&session, settings, level_dbov.as_ref(), &inbox));
         if spawned.is_err() {
             log::warn!("Test microphone couldn't start its thread");
         }
@@ -89,7 +92,7 @@ enum Source {
 }
 
 impl Source {
-    fn dbov(&self) -> Option<i8> {
+    fn dbov(&mut self) -> Option<i8> {
         match self {
             Self::Nothing => None,
             Self::Call { level, .. } => level.dbov(),
@@ -101,24 +104,28 @@ impl Source {
 fn run(
     session: &DeviceTests,
     mut settings: MicrophoneTestSettings,
-    level: &(dyn Fn(Option<i8>) + Send),
+    level_dbov: &(dyn Fn(Option<i8>) + Send),
     inbox: &mpsc::Receiver<Command>,
 ) {
     let mut source = follow(None, session, &settings);
+    let mut next_reading = Instant::now() + METER_PERIOD;
     loop {
-        match inbox.recv_timeout(METER_PERIOD) {
+        let wait = next_reading.saturating_duration_since(Instant::now());
+        match inbox.recv_timeout(wait) {
             Ok(Command::InputVolume(percent)) => {
                 settings.input_volume_percent = percent;
                 if let Source::Own(capture) = &source {
                     capture.input_volume.set_property("volume", gain(percent));
                 }
+                continue;
             }
             Err(RecvTimeoutError::Timeout) => {}
             // The test was dropped.
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        next_reading += METER_PERIOD;
         source = follow(Some(source), session, &settings);
-        level(source.dbov());
+        level_dbov(source.dbov());
     }
 }
 
@@ -138,6 +145,8 @@ fn follow(
             id: line.id,
             level: SendLevel::watch(&line.level_out),
         },
+        // A capture that failed lets the device go and isn't tried again.
+        (None, Some(Source::Own(capture))) if capture.failed() => Source::Nothing,
         (None, Some(own @ (Source::Own(_) | Source::Nothing))) => own,
         (None, _) => OwnCapture::open(session, settings)
             .map_or(Source::Nothing, |capture| Source::Own(Box::new(capture))),
@@ -152,6 +161,8 @@ struct OwnCapture {
     // Dropped before the line it feeds.
     _capture: Capture,
     _line: Branch,
+    // Last: counted until the device has stopped.
+    _held: OwnCaptureHeld,
 }
 
 impl OwnCapture {
@@ -179,6 +190,7 @@ impl OwnCapture {
             None,
         )
         .ok()?;
+        let held = session.calls.own_capture();
         let processing = Processing::without_call(settings.processing);
         let mut processor_failed = false;
         let capture = DeviceRoute::new(AudioDeviceKind::Microphone)
@@ -192,7 +204,21 @@ impl OwnCapture {
             level,
             _capture: capture,
             _line: line,
+            _held: held,
         })
+    }
+
+    /// Whether the capture's graph failed (a device gone, a processor that stopped). Reads
+    /// every message waiting, so none piles up over a long test.
+    fn failed(&self) -> bool {
+        let Some(bus) = self.graph.bus() else {
+            return false;
+        };
+        let mut failed = false;
+        while let Some(message) = bus.pop() {
+            failed |= matches!(message.view(), gst::MessageView::Error(_));
+        }
+        failed
     }
 }
 

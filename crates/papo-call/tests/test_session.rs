@@ -6,8 +6,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use papo_call::{GstreamerMediaFactory, MediaDevices, MicrophoneTestSettings, ReceiveSlots};
 use papo_sdk::{
-    AudioProcessing, CallAttemptId, InitialMediaSettings, MediaCommand, MediaEngineFactory,
-    MediaLease, MediaReportKind, MediaReportSink,
+    AudioProcessing, CallAttemptId, CaptureState, InitialMediaSettings, MediaCommand,
+    MediaEngineFactory, MediaLease, MediaReportKind, MediaReportSink,
 };
 use std::{
     sync::{
@@ -19,9 +19,10 @@ use std::{
 use tokio::sync::mpsc;
 
 /// Microphones that are tones at half scale, and a speaker that keeps the loudest sample it
-/// played.
+/// played. An exclusive host's microphone can't be open twice, as some devices can't.
 #[derive(Default)]
 struct Host {
+    exclusive: bool,
     microphones: Mutex<Vec<gst::glib::WeakRef<gst::Element>>>,
     speakers: Mutex<Vec<gst::glib::WeakRef<gst::Element>>>,
     loudest: Arc<Mutex<i16>>,
@@ -55,6 +56,9 @@ impl Host {
 
 impl MediaDevices for Host {
     fn microphone(&self) -> Option<gst::Element> {
+        if self.exclusive && !self.open_microphones().is_empty() {
+            return None;
+        }
         let tone = gst::ElementFactory::make("audiotestsrc")
             .property("is-live", true)
             .property("volume", 0.5f64)
@@ -216,9 +220,12 @@ async fn while_a_call_s_microphone_is_open_the_test_opens_nothing() {
 
 #[tokio::test]
 async fn in_a_muted_call_the_test_opens_its_own_and_gives_way_when_the_call_unmutes() {
-    let host = Arc::new(Host::default());
+    let host = Arc::new(Host {
+        exclusive: true,
+        ..Host::default()
+    });
     let factory = factory(&host);
-    let call = call(&factory).await;
+    let mut call = call(&factory).await;
     let (heard, level) = meter();
     let test = factory.device_tests().test_microphone(SETTINGS, level);
     assert!(eventually(|| heard.lock().unwrap().is_some()).await);
@@ -230,7 +237,7 @@ async fn in_a_muted_call_the_test_opens_its_own_and_gives_way_when_the_call_unmu
     call.lease
         .send(MediaCommand::SetMuted { muted: false })
         .unwrap();
-    // The test's own lets go: only the call's stays open.
+    // The test's own lets go first, so the call opens the device that can't be open twice.
     assert!(
         eventually(|| {
             let open = host.open_microphones();
@@ -238,8 +245,42 @@ async fn in_a_muted_call_the_test_opens_its_own_and_gives_way_when_the_call_unmu
         })
         .await
     );
+    let mut opened = false;
+    while let Ok(report) = call.reports.try_recv() {
+        match report.kind {
+            MediaReportKind::MicCapture(CaptureState::Active) => opened = true,
+            MediaReportKind::MicCapture(CaptureState::Unavailable) => {
+                panic!("the call lost its microphone to the test")
+            }
+            _ => {}
+        }
+    }
+    assert!(opened, "the call's microphone opened");
     drop(test);
     call.end().await;
+}
+
+#[tokio::test]
+async fn when_the_call_ends_the_test_takes_the_microphone_back() {
+    let host = Arc::new(Host {
+        exclusive: true,
+        ..Host::default()
+    });
+    let factory = factory(&host);
+    let call = call(&factory).await;
+    call.lease
+        .send(MediaCommand::SetMuted { muted: false })
+        .unwrap();
+    assert!(eventually(|| host.open_microphones().len() == 1).await);
+    let (heard, level) = meter();
+    let _test = factory.device_tests().test_microphone(SETTINGS, level);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    call.end().await;
+    // The call let the device go before the test opened it: the meter reads it again.
+    assert!(eventually(|| heard.lock().unwrap().is_some_and(|level| level > -20)).await);
+    let open = host.open_microphones();
+    assert_eq!(open.len(), 1);
+    assert_ne!(open[0], host.call_graph());
 }
 
 /// Whether this GStreamer decodes the test sound; a test that needs it says when not.
@@ -259,7 +300,7 @@ async fn the_test_sound_plays_on_the_speaker_at_the_output_volume() {
     if !mp3_here() {
         return;
     }
-    let loudest_at = |percent| async move {
+    let play = |percent| {
         let host = Arc::new(Host::default());
         let ended = Arc::new(AtomicBool::new(false));
         let ends = Arc::clone(&ended);
@@ -267,16 +308,23 @@ async fn the_test_sound_plays_on_the_speaker_at_the_output_volume() {
             .device_tests()
             .play_test_sound(percent, move || ends.store(true, Ordering::Relaxed))
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-        drop(sound);
-        assert!(
-            eventually(|| ended.load(Ordering::Relaxed)).await,
-            "finished"
-        );
-        host.loudest()
+        (host, ended, sound)
     };
-    let full = f64::from(loudest_at(100).await);
-    let half = f64::from(loudest_at(50).await);
+    // Stopped partway: it never says it finished.
+    let (host, ended, sound) = play(100);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let full = f64::from(host.loudest());
+    drop(sound);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!ended.load(Ordering::Relaxed), "stopped, not finished");
+    // Played out (4.6 s): it does.
+    let (host, ended, _sound) = play(50);
+    let until = Instant::now() + Duration::from_secs(8);
+    while !ended.load(Ordering::Relaxed) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ended.load(Ordering::Relaxed), "finished once played out");
+    let half = f64::from(host.loudest());
     assert!(full > 1_000.0, "loudest {full}");
     assert!((half / full - 0.5).abs() < 0.05, "{half} at 50 % of {full}");
 }
