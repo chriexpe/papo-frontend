@@ -600,6 +600,15 @@ func loadMedia(directory string, profile string) error {
 		}
 		videos[user] = data
 	}
+	if *farSpeech {
+		// Speech, unlike a steady tone, is what echo cancellation is built for.
+		data, err := readTone(fmt.Sprintf("%s/speech.opus", directory))
+		if err != nil {
+			return fmt.Errorf("load fixture speech: %w", err)
+		}
+		tones[red] = data
+		return nil
+	}
 	if profile == "" || profile == "four-720p" {
 		for user, name := range map[string]string{red: "440", green: "880"} {
 			data, err := readTone(fmt.Sprintf("%s/%s.opus", directory, name))

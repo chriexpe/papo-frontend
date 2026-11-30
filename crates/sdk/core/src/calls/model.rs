@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 pub use super::local_audio::LocalAudio;
+pub use super::processing::AudioProcessing;
 pub use super::volumes::{LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
 
 pub use super::snapshots::{
@@ -324,4 +325,6 @@ pub struct CallSettings {
     pub camera_facing: CameraFacing,
     /// Input and output volume.
     pub volumes: LocalVolumes,
+    /// Echo cancellation and noise suppression on what the microphone sends.
+    pub processing: AudioProcessing,
 }

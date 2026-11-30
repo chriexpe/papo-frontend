@@ -10,10 +10,10 @@ use papo_api::{
 };
 use papo_call::{CpuVideoDestination, GstreamerMediaFactory, MediaDevices, ReceiveSlots};
 use papo_sdk::{
-    AudioDeviceKind, AudioRoute, AudioSource, CallAttemptId, CameraFacing, FallbackReason,
-    InitialMediaSettings, MediaCommand, MediaEngineFactory, MediaLease, MediaReport,
-    MediaReportKind, MediaReportSink, MediaTransportState, Uuid, VideoCodec, VideoDestinationId,
-    VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
+    AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, CallAttemptId, CameraFacing,
+    CaptureState, FallbackReason, InitialMediaSettings, MediaCommand, MediaEngineFactory,
+    MediaLease, MediaReport, MediaReportKind, MediaReportSink, MediaTransportState, Uuid,
+    VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::mpsc;
@@ -104,6 +104,9 @@ pub(super) struct Endpoint {
     pub(super) rejected_subscriptions: u32,
     pub(super) publisher_tracks: HashMap<(Uuid, VideoKind), (String, Option<u16>)>,
     fallbacks: HashMap<AudioDeviceKind, Option<FallbackReason>>,
+    /// How many `MicCapture(Active)` reports the engine sent: every reopen sends one, and so do
+    /// updates that keep the microphone as it is.
+    pub(super) active_reports: u32,
 }
 
 impl Endpoint {
@@ -128,8 +131,13 @@ impl Endpoint {
             tone_hz,
             pcm: pcm_tx,
         });
-        let mut endpoint =
-            Self::rejoin_with(gateway, channel, devices, InitialMediaSettings::default()).await?;
+        // The synthetic microphone is a steady tone, which noise suppression would take for
+        // noise; the tone checks measure the call, not the processing (`echo_proof.rs` does).
+        let settings = InitialMediaSettings {
+            processing: AudioProcessing::OFF,
+            ..InitialMediaSettings::default()
+        };
+        let mut endpoint = Self::rejoin_with(gateway, channel, devices, settings).await?;
         endpoint.pcm = pcm;
         Ok(endpoint)
     }
@@ -168,6 +176,7 @@ impl Endpoint {
             rejected_subscriptions: 0,
             publisher_tracks: HashMap::new(),
             fallbacks: HashMap::new(),
+            active_reports: 0,
         })
     }
 
@@ -224,6 +233,10 @@ impl Endpoint {
             },
             MediaReportKind::TransportState(MediaTransportState::Connected) => {
                 self.connected = true;
+                return Ok(None);
+            }
+            MediaReportKind::MicCapture(CaptureState::Active) => {
+                self.active_reports += 1;
                 return Ok(None);
             }
             MediaReportKind::DeviceFallback { device, reason } => {

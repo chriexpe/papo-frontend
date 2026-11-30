@@ -11,8 +11,8 @@ use super::{
     lease::ClientCallStatus,
     media_port::VideoDestination,
     model::{
-        AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings, CallSnapshot,
-        CameraFacing, RoomsSnapshot, VideoKind, VideoTarget,
+        AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings,
+        CallSnapshot, CameraFacing, RoomsSnapshot, VideoKind, VideoTarget,
     },
     startup::SessionIceFetcher,
 };
@@ -207,6 +207,40 @@ impl CallHandle {
             &self.calls,
             self.attempt,
             |volumes| volumes.with_output(percent),
+            &self.runtime,
+        )
+    }
+
+    /// Turns echo cancellation on or off: whether the call's own sound, played by the speaker, is
+    /// removed from what the microphone sends. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_echo_cancellation(&self, on: bool) -> Result<(), CallError> {
+        controls::set_processing(
+            &self.calls,
+            self.attempt,
+            |processing| AudioProcessing {
+                echo_cancellation: on,
+                ..processing
+            },
+            &self.runtime,
+        )
+    }
+
+    /// Turns noise suppression on or off: whether steady background noise is reduced in what the
+    /// microphone sends. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_noise_suppression(&self, on: bool) -> Result<(), CallError> {
+        controls::set_processing(
+            &self.calls,
+            self.attempt,
+            |processing| AudioProcessing {
+                noise_suppression: on,
+                ..processing
+            },
             &self.runtime,
         )
     }

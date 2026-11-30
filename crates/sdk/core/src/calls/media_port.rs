@@ -10,7 +10,7 @@ pub use super::media_messages::{
     MediaWarning,
 };
 use super::model::{
-    AudioSource, AudioTarget, CallAttemptId, CameraFacing, LocalVolumes, VideoKind,
+    AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CameraFacing, LocalVolumes, VideoKind,
 };
 
 /// Bounded capacity for attempt-tagged reports flowing from the media engine to the SDK.
@@ -62,6 +62,8 @@ pub struct InitialMediaSettings {
     pub camera_facing: CameraFacing,
     /// Initial input and output volume.
     pub volumes: LocalVolumes,
+    /// Initial echo cancellation and noise suppression.
+    pub processing: AudioProcessing,
 }
 
 impl Default for InitialMediaSettings {
@@ -72,6 +74,7 @@ impl Default for InitialMediaSettings {
             camera_on: false,
             camera_facing: CameraFacing::Front,
             volumes: LocalVolumes::default(),
+            processing: AudioProcessing::default(),
         }
     }
 }

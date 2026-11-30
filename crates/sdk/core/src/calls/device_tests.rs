@@ -1,11 +1,14 @@
-//! Device changes and volumes through the coordinator: what the media lease is told, and how
-//! the engine's fallback reports become call warnings.
+//! Device changes, volumes and audio processing through the coordinator: what the media lease is
+//! told, and how the engine's fallback reports become call warnings.
 
 use super::{
     coordinator_tests::{FakeIceFetcher, Harness, id},
     fake_media::FakeStartBehavior,
     media_port::{MediaCommand, MediaReportKind},
-    model::{AudioDeviceKind, CallError, CallSettings, CallWarning, FallbackReason, LocalVolumes},
+    model::{
+        AudioDeviceKind, AudioProcessing, CallError, CallSettings, CallWarning, FallbackReason,
+        LocalVolumes,
+    },
 };
 use crate::ChannelKind;
 use papo_api::gateway::{KnownEvent, VoiceJoinedEvent, VoiceState};
@@ -177,5 +180,81 @@ async fn a_volume_changed_while_media_starts_reaches_the_lease() {
     assert_eq!(
         volume_commands(&lease.commands()),
         [LocalVolumes::new(100, 60)]
+    );
+}
+
+fn processing_commands(commands: &[MediaCommand]) -> Vec<AudioProcessing> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            MediaCommand::SetAudioProcessing { processing } => Some(*processing),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn processing_joins_with_the_call_and_changes_only_locally() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let without_echo = AudioProcessing {
+        echo_cancellation: false,
+        noise_suppression: true,
+    };
+    let arriving = CallSettings {
+        processing: without_echo,
+        ..CallSettings::default()
+    };
+    let call = h
+        .join_arriving(c1, arriving, FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    assert_eq!(lease.settings.processing, without_echo);
+    joined(&h, c1, me);
+    h.drain_sent_commands();
+
+    call.set_noise_suppression(false).unwrap();
+    // Unchanged: nothing to send.
+    call.set_noise_suppression(false).unwrap();
+    call.set_echo_cancellation(true).unwrap();
+    let echo_only = AudioProcessing {
+        echo_cancellation: true,
+        noise_suppression: false,
+    };
+    assert_eq!(
+        processing_commands(&lease.commands()),
+        [AudioProcessing::OFF, echo_only]
+    );
+    assert_eq!(call.snapshot().settings.processing, echo_only);
+    assert!(
+        h.drain_sent_commands().is_empty(),
+        "the server hears nothing"
+    );
+
+    call.leave();
+    assert_eq!(call.set_echo_cancellation(false), Err(CallError::Ended));
+}
+
+#[tokio::test(start_paused = true)]
+async fn processing_changed_while_media_starts_reaches_the_lease() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let (open, gate) = tokio::sync::oneshot::channel();
+    h.media.push_start(FakeStartBehavior::Gated(gate));
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    h.media.wait_starts(1).await;
+    call.set_noise_suppression(false).unwrap();
+    open.send(Ok(())).unwrap();
+    let lease = h.media.wait_lease(1).await;
+    lease.wait_commands(1).await;
+    assert_eq!(lease.settings.processing, AudioProcessing::default());
+    assert_eq!(
+        processing_commands(&lease.commands()),
+        [AudioProcessing {
+            echo_cancellation: true,
+            noise_suppression: false,
+        }]
     );
 }

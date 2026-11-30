@@ -14,7 +14,10 @@ use super::{
     virtual_devices::{NullSink, ProofDefaults, ToneSource, Watched, links_to},
 };
 use papo_call::{DeviceCatalog, SelectedDevices};
-use papo_sdk::{AudioDeviceKind, FallbackReason, InitialMediaSettings, LocalVolumes, MediaCommand};
+use papo_sdk::{
+    AudioDeviceKind, AudioProcessing, FallbackReason, InitialMediaSettings, LocalVolumes,
+    MediaCommand,
+};
 
 /// A device that was in use in the call went away.
 const DISCONNECTED: Option<FallbackReason> = Some(FallbackReason::Disconnected);
@@ -31,7 +34,7 @@ fn expected_level(volume: f64) -> i64 {
 }
 
 /// The fixture's latest upstream level, from its `/stats` (loopback HTTP, no client library).
-fn upstream_level(address: &str) -> Result<i64> {
+pub(super) fn upstream_level(address: &str) -> Result<i64> {
     let host = address.trim_start_matches("http://").trim_end_matches('/');
     let mut stream = std::net::TcpStream::connect(host)?;
     write!(
@@ -52,7 +55,7 @@ fn upstream_level(address: &str) -> Result<i64> {
 }
 
 /// Steps the call until `check` holds; fails after 5 s. Returns how long it took.
-async fn until(
+pub(super) async fn until(
     client: &mut Endpoint,
     what: &str,
     mut check: impl FnMut(&Endpoint) -> Result<bool>,
@@ -103,8 +106,10 @@ pub(super) async fn run(address: &str) -> Result {
 
     let rest = login(address, "fixture", "", false).await?;
     let gateway = papo_api::gateway::Gateway::connect(&rest).await?;
+    // The tones' levels are what tells the microphones apart: nothing may process them.
     let settings = InitialMediaSettings {
         sound_off: true,
+        processing: AudioProcessing::OFF,
         ..InitialMediaSettings::default()
     };
     let mut client =
@@ -261,6 +266,7 @@ pub(super) async fn plateau(address: &str) -> Result {
     devices.choose(AudioDeviceKind::Speaker, "papo-proof-plateau-speaker");
     let rest = login(address, "fixture", "", false).await?;
     let mut gateway = papo_api::gateway::Gateway::connect(&rest).await?;
+    // Processing as it ships, so its elements are in every call too.
     let settings = InitialMediaSettings {
         sound_off: true,
         ..InitialMediaSettings::default()

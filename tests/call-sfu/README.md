@@ -107,3 +107,27 @@ PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 PAPO_CALL_PROOF_DEVICES=1 \
 
 Add `PAPO_CALL_PROOF_PLATEAU=1` for 100 negotiated calls on chosen devices,
 measuring threads, file descriptors and PipeWire links left after each leave.
+The device proofs join with audio processing off, since a steady tone is what
+noise suppression removes; the plateau keeps it on.
+
+## Echo cancellation and noise suppression
+
+Start the fixture with a speaking far end (needs `espeak-ng`):
+
+```sh
+tests/call-sfu/run.sh -far-speech
+```
+
+The echo proof plays the call into a room without devices: the speaker is an
+appsink, and what it plays reaches an appsrc microphone 60 ms later at half
+amplitude, so nothing is played or captured on the host. From the RFC 6464
+level the fixture receives upstream it reports the echo with and without
+cancellation from a fresh start, right after an unmute and after a switch to
+a speaker farther away, then steady noise and speech over it with and without
+noise suppression. It fails if cancellation settles below 20 dB or suppression
+below 6 dB.
+
+```sh
+PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 PAPO_CALL_PROOF_ECHO=1 \
+    cargo run --locked -p papo-call-proof
+```

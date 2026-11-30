@@ -17,6 +17,7 @@ pub(crate) mod media_messages;
 pub(crate) mod media_port;
 pub(crate) mod media_reports;
 pub(crate) mod model;
+pub(crate) mod processing;
 pub(crate) mod reducer;
 pub(crate) mod reducer_routes;
 pub(crate) mod snapshots;
@@ -52,11 +53,11 @@ pub use media_port::{
     VideoSlotBinding,
 };
 pub use model::{
-    AudioDeviceKind, AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError,
-    CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing,
-    FallbackReason, LocalAudio, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT,
-    ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState, VideoBinding,
-    VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
+    AudioDeviceKind, AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CallConfig,
+    CallEndReason, CallError, CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning,
+    CameraFacing, FallbackReason, LocalAudio, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT,
+    MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
+    SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
 
 #[cfg(any(test, feature = "test-support"))]

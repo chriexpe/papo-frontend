@@ -10,8 +10,8 @@ use super::{
     local_audio,
     media_port::{MediaCommand, VideoDestination},
     model::{
-        AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing, LocalAudio,
-        LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
+        AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase,
+        CameraFacing, LocalAudio, LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
     },
 };
 
@@ -151,6 +151,30 @@ pub(crate) fn set_volumes(
         }
         active.settings.volumes = volumes;
         SessionCalls::enqueue_media_locked(guard, MediaCommand::SetVolumes { volumes }, effects);
+        this.publish_active_locked(guard);
+        Ok(())
+    })
+}
+
+/// Turns echo cancellation or noise suppression on or off; local only, the server hears nothing.
+pub(crate) fn set_processing(
+    calls: &Arc<SessionCalls>,
+    attempt: CallAttemptId,
+    change: impl FnOnce(AudioProcessing) -> AudioProcessing,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), CallError> {
+    control_attempt(calls, attempt, runtime, |this, guard, effects| {
+        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
+        let processing = change(active.settings.processing);
+        if processing == active.settings.processing {
+            return Ok(());
+        }
+        active.settings.processing = processing;
+        SessionCalls::enqueue_media_locked(
+            guard,
+            MediaCommand::SetAudioProcessing { processing },
+            effects,
+        );
         this.publish_active_locked(guard);
         Ok(())
     })

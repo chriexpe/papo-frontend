@@ -2,6 +2,7 @@
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
 
 use crate::{
+    audio_processing::{EchoReference, Processing},
     camera::Camera,
     diagnostics,
     graph_events::{Event, connect, recalculate_latency},
@@ -89,13 +90,16 @@ impl Engine {
         )?;
         ensure_start_active(stop)?;
         let volumes = settings.volumes;
-        let mic = Mic::new(&graph, &peer, volumes.input_percent)
+        let reference = EchoReference::new();
+        let processing = Processing::new(reference.as_ref(), settings.processing);
+        let mic = Mic::new(&graph, &peer, volumes.input_percent, processing)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let mut audio = ReceiveAudio::new(
             &graph,
             devices.as_ref(),
             settings.sound_off,
             volumes.output_percent,
+            reference.as_ref().map(EchoReference::probe),
         )
         .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let started = audio.speaker_fallback().into_iter().collect();
@@ -190,7 +194,7 @@ impl Engine {
             Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
                 let mut reports = Vec::new();
                 self.mic
-                    .failed(&self.graph, self.devices.as_ref(), &mut reports);
+                    .failed(&self.graph, self.devices.as_ref(), &source, &mut reports);
                 return Ok(reports);
             }
             Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
@@ -252,6 +256,14 @@ impl Engine {
             MediaCommand::SetVolumes { volumes } => {
                 self.mic.set_input_volume(volumes.input_percent);
                 self.audio.set_output_volume(volumes.output_percent);
+            }
+            MediaCommand::SetAudioProcessing { processing } => {
+                self.mic.set_processing(
+                    &self.graph,
+                    self.devices.as_ref(),
+                    processing,
+                    &mut reports,
+                );
             }
             MediaCommand::SetMuted { muted } => {
                 self.settings.muted = muted;
