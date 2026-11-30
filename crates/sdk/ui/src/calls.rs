@@ -12,9 +12,11 @@ use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 
 mod capability;
 mod client_call;
+mod talkers;
 
 pub use capability::VoiceCapability;
 pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription};
+pub use talkers::{MAX_RECENT_TALKERS, RECENT_TALKER_WINDOW, TALKING_RING_HOLD, Talkers};
 
 /// Stable identity key for one participant inside a specific call attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
