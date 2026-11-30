@@ -84,3 +84,25 @@ ICE, camera and microphone capture, and repeated leave/rejoin on the same socket
 PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 PAPO_CALL_PROOF_PLATEAU=1 \
     cargo run --locked -p papo-call-proof
 ```
+
+## Audio devices on PipeWire
+
+With the fixture running, the device proof joins on virtual PipeWire devices:
+tone sources at distinct levels stand for microphones and null sinks for
+speakers, and its own "system default" is virtual too, so no physical
+microphone is opened. It checks, from the RFC 6464 level the fixture receives upstream and
+the output's PulseAudio device, the choice at join, a microphone and a speaker
+switch, the fallback when a chosen device is removed mid-call and the return
+when it comes back. The call's sound stays off throughout: when a null sink is
+removed, PipeWire links the output to the session's default sink until the
+engine moves it, and only silence plays there. It needs `pw-cli`
+and `gst-launch-1.0` with the PipeWire and PulseAudio plugins, and removes its
+`papo-proof-*` nodes on exit.
+
+```sh
+PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 PAPO_CALL_PROOF_DEVICES=1 \
+    cargo run --locked -p papo-call-proof
+```
+
+Add `PAPO_CALL_PROOF_PLATEAU=1` for 100 negotiated calls on chosen devices,
+measuring threads, file descriptors and PipeWire links left after each leave.

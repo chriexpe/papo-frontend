@@ -8,11 +8,15 @@ mod bench_profile;
 mod bench_report;
 #[cfg(feature = "rune-proof")]
 mod bench_session;
+#[cfg(target_os = "linux")]
+mod devices_proof;
 mod endpoint;
 #[cfg(feature = "rune-proof")]
 mod rune_bench;
 #[cfg(feature = "rune-proof")]
 mod rune_proof;
+#[cfg(target_os = "linux")]
+mod virtual_devices;
 
 use endpoint::Endpoint;
 use papo_api::{
@@ -400,6 +404,14 @@ async fn main() -> Result {
     #[cfg(feature = "rune-proof")]
     if std::env::var_os("PAPO_CALL_PROOF_RUNE").is_some() {
         return rune_proof::run(address, std::env::var("PAPO_PROOF_PASSWORD")?);
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("PAPO_CALL_PROOF_DEVICES").is_some() {
+        if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {
+            let plateau = devices_proof::plateau(&address);
+            return tokio::time::timeout(Duration::from_secs(300), plateau).await?;
+        }
+        return tokio::time::timeout(Duration::from_secs(60), devices_proof::run(&address)).await?;
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {

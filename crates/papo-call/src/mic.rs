@@ -1,6 +1,8 @@
-//! Owns the permanent send-only Opus line and the microphone source opened only while unmuted.
+//! Owns the permanent send-only Opus line and the microphone source opened only while unmuted,
+//! on the device the host chose (`device_route.rs` decides which).
 
 use crate::{
+    device_route::DeviceRoute,
     negotiation::{opus_caps, sender},
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, queue},
     platform::MediaDevices,
@@ -8,7 +10,7 @@ use crate::{
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_rtp as rtp;
-use papo_sdk::{CaptureState, MediaFatalError};
+use papo_sdk::{AudioDeviceKind, CaptureState, MediaFatalError, MediaReportKind, MediaWarning};
 use rtp::prelude::*;
 
 const CAPTURE_QUEUE_NS: u64 = 80_000_000;
@@ -17,6 +19,7 @@ pub(crate) struct Mic {
     input: gst::Element,
     pub rtp: gst::Pad,
     capture: Option<Branch>,
+    route: DeviceRoute,
     _line: Branch,
     _silence: Branch,
 }
@@ -89,51 +92,74 @@ impl Mic {
             input,
             rtp,
             capture: None,
+            route: DeviceRoute::new(AudioDeviceKind::Microphone),
             _line: line,
             _silence: silence,
         })
     }
 
-    pub fn set_muted(
+    /// Closes the microphone while `muted`; otherwise keeps it open on the device the host's
+    /// choice says, reopening only when that changed. Reports the capture state, a missing
+    /// microphone, and any change of fallback.
+    pub fn update(
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
         muted: bool,
-    ) -> CaptureState {
+        reports: &mut Vec<MediaReportKind>,
+    ) {
         if muted {
-            self.capture = None;
-            return CaptureState::Inactive;
+            self.release();
+        } else if self.capture.is_none() || self.route.needs_reopen(devices) {
+            self.reopen(graph, devices);
         }
-        if self.capture.is_none() {
-            self.capture = self.open(graph, devices).ok();
+        self.report(muted, reports);
+    }
+
+    /// The open microphone failed while running. The default takes over from a chosen device;
+    /// the default failing leaves the call listen-only.
+    pub fn failed(
+        &mut self,
+        graph: &gst::Pipeline,
+        devices: &dyn MediaDevices,
+        reports: &mut Vec<MediaReportKind>,
+    ) {
+        self.capture = None;
+        if self.route.failed() {
+            self.reopen(graph, devices);
         }
-        if self.capture.is_some() {
+        self.report(false, reports);
+    }
+
+    fn reopen(&mut self, graph: &gst::Pipeline, devices: &dyn MediaDevices) {
+        // The old device closes before another opens: some can't be open twice.
+        self.release();
+        let input = self.input.clone();
+        self.capture = self
+            .route
+            .open(devices, |source| attach_capture(graph, &input, source));
+    }
+
+    fn report(&mut self, muted: bool, reports: &mut Vec<MediaReportKind>) {
+        let state = if muted {
+            CaptureState::Inactive
+        } else if self.capture.is_some() {
             CaptureState::Active
         } else {
             CaptureState::Unavailable
+        };
+        // The capture state comes last: it closes every microphone update.
+        reports.extend(self.route.fallback_change());
+        if state == CaptureState::Unavailable {
+            reports.push(MediaReportKind::Warning(
+                MediaWarning::MicrophoneUnavailable,
+            ));
         }
+        reports.push(MediaReportKind::MicCapture(state));
     }
 
-    fn open(&self, graph: &gst::Pipeline, devices: &dyn MediaDevices) -> MediaResult<Branch> {
-        let source = devices.microphone().ok_or(MediaFatalError::DeviceError)?;
-        if source.has_property("preset") {
-            source.set_property_from_str("preset", "voice-communication");
-        }
-        if source.has_property("do-timestamp") {
-            source.set_property("do-timestamp", true);
-        }
-        Branch::attach(
-            graph,
-            vec![
-                source,
-                queue(0, CAPTURE_QUEUE_NS)?,
-                element("audioconvert")?,
-                element("audioresample")?,
-                filter(&pcm_caps())?,
-            ],
-            None,
-            Some(RequestedPad::new(&self.input, "sink_%u")?),
-        )
+    pub fn is_open(&self) -> bool {
+        self.capture.is_some()
     }
 
     pub fn owns_capture(&self, source: &gst::Object) -> bool {
@@ -144,5 +170,31 @@ impl Mic {
 
     pub fn release(&mut self) {
         self.capture = None;
+        self.route.closed();
     }
+}
+
+fn attach_capture(
+    graph: &gst::Pipeline,
+    input: &gst::Element,
+    source: gst::Element,
+) -> MediaResult<Branch> {
+    if source.has_property("preset") {
+        source.set_property_from_str("preset", "voice-communication");
+    }
+    if source.has_property("do-timestamp") {
+        source.set_property("do-timestamp", true);
+    }
+    Branch::attach(
+        graph,
+        vec![
+            source,
+            queue(0, CAPTURE_QUEUE_NS)?,
+            element("audioconvert")?,
+            element("audioresample")?,
+            filter(&pcm_caps())?,
+        ],
+        None,
+        Some(RequestedPad::new(input, "sink_%u")?),
+    )
 }

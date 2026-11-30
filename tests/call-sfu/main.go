@@ -31,6 +31,13 @@ const channelID = "00000000-0000-4000-8000-000000000010"
 const ownID = "00000000-0000-4000-8000-000000000001"
 
 var packetsAudio atomic.Uint64
+
+// upstreamLevel is the RFC 6464 level (-dBov, 0..127) of the latest upstream microphone packet,
+// or -1 before one arrives. The device proof reads it to tell which capture device is sent.
+var upstreamLevel atomic.Int64
+
+const audioLevelURI = "urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+
 var packetsVideo atomic.Uint64
 var joined atomic.Uint64
 var left atomic.Uint64
@@ -123,6 +130,9 @@ func (p *peer) join(channel string) error {
 	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: videoRouteURI}, webrtc.RTPCodecTypeVideo); err != nil {
 		return err
 	}
+	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: audioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {
+		return err
+	}
 	api := webrtc.NewAPI(webrtc.WithMediaEngine(engine), webrtc.WithSettingEngine(settings),
 		webrtc.WithInterceptorRegistry(&interceptor.Registry{}))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{})
@@ -183,14 +193,23 @@ func (p *peer) join(channel string) error {
 			emit(map[string]any{"type": "voice_ice_candidate", "candidate": v.Candidate, "sdp_mline_index": v.SDPMLineIndex})
 		}
 	})
-	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+	pc.OnTrack(func(track *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
+		levelID := uint8(0)
+		for _, extension := range receiver.GetParameters().HeaderExtensions {
+			if extension.URI == audioLevelURI {
+				levelID = uint8(extension.ID)
+			}
+		}
 		for {
-			_, _, err := track.ReadRTP()
+			packet, _, err := track.ReadRTP()
 			if err != nil {
 				return
 			}
 			if track.Kind() == webrtc.RTPCodecTypeAudio {
 				packetsAudio.Add(1)
+				if level := packet.GetExtension(levelID); levelID != 0 && len(level) > 0 {
+					upstreamLevel.Store(int64(level[0] & 0x7f))
+				}
 			} else {
 				packetsVideo.Add(1)
 			}
@@ -437,6 +456,7 @@ func httpAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		value = map[string]any{
 			"audio":          packetsAudio.Load(),
+			"audio_level":    upstreamLevel.Load(),
 			"video":          packetsVideo.Load(),
 			"joins":          joined.Load(),
 			"leaves":         left.Load(),
@@ -460,6 +480,7 @@ func httpAPI(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 func main() {
+	upstreamLevel.Store(-1)
 	flag.Parse()
 	switch *profile {
 	case "", "360p", "720p", "1080p", "four-720p":

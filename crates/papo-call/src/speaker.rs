@@ -1,0 +1,83 @@
+//! The call's output device: the sink at the end of the mixed call audio, on the device the host
+//! chose, swapped mid-call without stopping the mix. What feeds it belongs to `receive_audio.rs`.
+//!
+//! A swap holds the feed with a blocking probe, so no buffer reaches a sink while it is unlinked
+//! (an unlinked push would stop the feeding queue for good). PipeWire links a `pulsesink` whose
+//! device is gone to the default output itself, without an error; the catalog listing is what
+//! tells the engine to stand the default in (measured).
+
+use crate::{
+    MediaDevices,
+    device_route::DeviceRoute,
+    diagnostics,
+    pipeline::{Branch, MediaResult, PadProbe},
+};
+use gstreamer as gst;
+use papo_sdk::{AudioDeviceKind, MediaFatalError, MediaReportKind};
+
+pub(crate) struct Speaker {
+    feed: gst::Pad,
+    sink: Option<Branch>,
+    route: DeviceRoute,
+}
+
+impl Speaker {
+    /// Attaches the chosen output (or the default) to `feed`. A call without any output can't
+    /// start.
+    pub fn new(
+        graph: &gst::Pipeline,
+        feed: gst::Pad,
+        devices: &dyn MediaDevices,
+    ) -> MediaResult<Self> {
+        let mut route = DeviceRoute::new(AudioDeviceKind::Speaker);
+        let sink = route.open(devices, |sink| attach(graph, &feed, sink));
+        if sink.is_none() {
+            return Err(MediaFatalError::DeviceError);
+        }
+        Ok(Self { feed, sink, route })
+    }
+
+    /// After the host's device notification: moves to the device its choice says, if that is
+    /// not the open one, and returns the fallback report if it changed. When the feed never
+    /// holds (the old sink stopped taking data), the old sink stays and the next notification
+    /// tries again.
+    ///
+    /// # Errors
+    /// `DeviceError` when the old sink is gone and no output could be opened.
+    pub async fn update(
+        &mut self,
+        graph: &gst::Pipeline,
+        devices: &dyn MediaDevices,
+    ) -> MediaResult<Option<MediaReportKind>> {
+        if !self.route.needs_reopen(devices) {
+            return Ok(self.route.fallback_change());
+        }
+        let Ok(held) = PadProbe::blocked(&self.feed).await else {
+            diagnostics::speaker_held_back();
+            return Ok(None);
+        };
+        self.sink = None;
+        self.route.closed();
+        let feed = self.feed.clone();
+        self.sink = self.route.open(devices, |sink| attach(graph, &feed, sink));
+        drop(held);
+        if self.sink.is_none() {
+            return Err(MediaFatalError::DeviceError);
+        }
+        Ok(self.route.fallback_change())
+    }
+
+    /// The report for a fallback made while opening the first output.
+    pub fn fallback_change(&mut self) -> Option<MediaReportKind> {
+        self.route.fallback_change()
+    }
+
+    pub fn drain(&mut self) {
+        self.sink = None;
+        self.route.closed();
+    }
+}
+
+fn attach(graph: &gst::Pipeline, feed: &gst::Pad, sink: gst::Element) -> MediaResult<Branch> {
+    Branch::attach(graph, vec![sink], Some(feed), None)
+}

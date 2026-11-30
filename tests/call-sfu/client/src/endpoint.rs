@@ -10,10 +10,10 @@ use papo_api::{
 };
 use papo_call::{CpuVideoDestination, GstreamerMediaFactory, MediaDevices, ReceiveSlots};
 use papo_sdk::{
-    AudioRoute, AudioSource, CallAttemptId, CameraFacing, InitialMediaSettings, MediaCommand,
-    MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
-    MediaTransportState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence,
-    VideoSlotBinding, VideoTarget,
+    AudioDeviceKind, AudioRoute, AudioSource, CallAttemptId, CameraFacing, FallbackReason,
+    InitialMediaSettings, MediaCommand, MediaEngineFactory, MediaLease, MediaReport,
+    MediaReportKind, MediaReportSink, MediaTransportState, Uuid, VideoCodec, VideoDestinationId,
+    VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::mpsc;
@@ -103,6 +103,7 @@ pub(super) struct Endpoint {
     pub(super) video: Publishers,
     pub(super) rejected_subscriptions: u32,
     pub(super) publisher_tracks: HashMap<(Uuid, VideoKind), (String, Option<u16>)>,
+    fallbacks: HashMap<AudioDeviceKind, Option<FallbackReason>>,
 }
 
 impl Endpoint {
@@ -116,28 +117,35 @@ impl Endpoint {
     }
 
     pub(super) async fn rejoin(
-        mut gateway: Gateway,
+        gateway: Gateway,
         channel: &str,
         tone_hz: f64,
         pattern: &'static str,
     ) -> Result<Self> {
-        let (sink, reports) = MediaReportSink::channel(256);
         let (pcm_tx, pcm) = mpsc::channel(32);
-        let factory = GstreamerMediaFactory::new(
-            Arc::new(Devices {
-                pattern,
-                tone_hz,
-                pcm: pcm_tx,
-            }),
-            ReceiveSlots::default(),
-        );
+        let devices = Arc::new(Devices {
+            pattern,
+            tone_hz,
+            pcm: pcm_tx,
+        });
+        let mut endpoint =
+            Self::rejoin_with(gateway, channel, devices, InitialMediaSettings::default()).await?;
+        endpoint.pcm = pcm;
+        Ok(endpoint)
+    }
+
+    /// Joins with the host's own `devices` and starting `settings`; nothing reaches `pcm`.
+    pub(super) async fn rejoin_with(
+        mut gateway: Gateway,
+        channel: &str,
+        devices: Arc<dyn MediaDevices>,
+        settings: InitialMediaSettings,
+    ) -> Result<Self> {
+        let (sink, reports) = MediaReportSink::channel(256);
+        let (_, pcm) = mpsc::channel(1);
+        let factory = GstreamerMediaFactory::new(devices, ReceiveSlots::default());
         let lease = factory
-            .start(
-                CallAttemptId::from_raw(1),
-                Vec::new(),
-                InitialMediaSettings::default(),
-                sink,
-            )
+            .start(CallAttemptId::from_raw(1), Vec::new(), settings, sink)
             .await?;
         gateway
             .send(&Command::VoiceJoin {
@@ -159,6 +167,7 @@ impl Endpoint {
             video: HashMap::new(),
             rejected_subscriptions: 0,
             publisher_tracks: HashMap::new(),
+            fallbacks: HashMap::new(),
         })
     }
 
@@ -177,6 +186,12 @@ impl Endpoint {
             }
         }
         Ok(())
+    }
+
+    /// The fallback the engine last reported for `device`, if it reported one: `Some(None)`
+    /// once the choice is back in use.
+    pub(super) fn fallback(&self, device: AudioDeviceKind) -> Option<Option<FallbackReason>> {
+        self.fallbacks.get(&device).copied()
     }
 
     fn report(&mut self, report: MediaReportKind) -> Result<Option<Command>> {
@@ -209,6 +224,10 @@ impl Endpoint {
             },
             MediaReportKind::TransportState(MediaTransportState::Connected) => {
                 self.connected = true;
+                return Ok(None);
+            }
+            MediaReportKind::DeviceFallback { device, reason } => {
+                self.fallbacks.insert(device, reason);
                 return Ok(None);
             }
             MediaReportKind::Fatal(error) => return Err(format!("media fatal: {error:?}").into()),

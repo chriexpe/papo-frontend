@@ -123,6 +123,19 @@ pub(crate) fn set_sound_off(
     })
 }
 
+/// Tells the media lease that the device choice or the device list changed. Nothing reaches the
+/// server and no call state changes here: the engine reports any fallback it makes.
+pub(crate) fn devices_changed(
+    calls: &Arc<SessionCalls>,
+    attempt: CallAttemptId,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), CallError> {
+    control_attempt(calls, attempt, runtime, |_this, guard, effects| {
+        SessionCalls::enqueue_media_locked(guard, MediaCommand::DevicesChanged, effects);
+        Ok(())
+    })
+}
+
 /// Updates camera intent, queuing `voice_camera` ahead of any renegotiation offer.
 pub(crate) fn set_camera(
     calls: &Arc<SessionCalls>,

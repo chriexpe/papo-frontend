@@ -27,6 +27,8 @@ mod switch;
 #[cfg(test)]
 mod coordinator_tests;
 #[cfg(test)]
+mod device_tests;
+#[cfg(test)]
 mod finding_tests;
 #[cfg(test)]
 mod lifecycle_tests;
@@ -49,10 +51,11 @@ pub use media_port::{
     VideoSlotBinding,
 };
 pub use model::{
-    AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError, CallParticipant,
-    CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing, LocalAudio,
-    MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
-    SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
+    AudioDeviceKind, AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError,
+    CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing,
+    FallbackReason, LocalAudio, MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings,
+    RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget,
+    VoiceDeviceState, VoiceRoom,
 };
 
 #[cfg(any(test, feature = "test-support"))]

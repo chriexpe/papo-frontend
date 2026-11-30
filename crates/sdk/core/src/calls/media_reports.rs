@@ -10,7 +10,7 @@ use super::{
     media_port::{
         MediaFatalError, MediaReport, MediaReportKind, MediaTransportState, MediaWarning,
     },
-    model::{CallEndReason, CallPhase, CallWarning},
+    model::{AudioDeviceKind, CallEndReason, CallPhase, CallWarning, FallbackReason},
 };
 
 impl SessionCalls {
@@ -124,6 +124,20 @@ impl SessionCalls {
             }
             MediaReportKind::Warning(warning) => {
                 active.push_warning(map_media_warning(warning));
+                self.publish_active_locked(guard);
+            }
+            MediaReportKind::DeviceFallback { device, reason } => {
+                let warning = match device {
+                    AudioDeviceKind::Microphone => CallWarning::MicrophoneFellBack,
+                    AudioDeviceKind::Speaker => CallWarning::SpeakerFellBack,
+                };
+                // One fallback warning per device: a new reason replaces the old one.
+                for previous in [FallbackReason::Unavailable, FallbackReason::Disconnected] {
+                    active.clear_warning(warning(previous));
+                }
+                if let Some(reason) = reason {
+                    active.push_warning(warning(reason));
+                }
                 self.publish_active_locked(guard);
             }
             MediaReportKind::Fatal(error) => {

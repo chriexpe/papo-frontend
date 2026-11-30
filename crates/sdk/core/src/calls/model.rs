@@ -193,6 +193,28 @@ pub enum CallWarning {
     VideoSlotsFull,
     /// Signalling or subscription was rate-limited after join; retrying with backoff.
     RateLimited,
+    /// The system default microphone stands in for the chosen one until it is back.
+    MicrophoneFellBack(FallbackReason),
+    /// The system default speaker stands in for the chosen one until it is back.
+    SpeakerFellBack(FallbackReason),
+}
+
+/// Why the system default stands in for a chosen device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FallbackReason {
+    /// The device was not there to use: at join, or when chosen during the call.
+    Unavailable,
+    /// The device was in use in this call, then went away or failed.
+    Disconnected,
+}
+
+/// A local audio device role in a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AudioDeviceKind {
+    /// The capture device whose sound is sent.
+    Microphone,
+    /// The output device the call plays on.
+    Speaker,
 }
 
 /// Video stream source kind.
