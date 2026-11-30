@@ -15,6 +15,9 @@ papo-sdk = { path = "../sdk/core" }
 gstreamer = "0.24"
 gstreamer-app = { version = "0.24", features = ["v1_20"] }
 gstreamer-audio = { version = "0.24", features = ["v1_20"] }
+# Reads the configured latency and render delay of the sink that hands message playback to a
+# call, to stamp late sound at its own moment; already in the build through gstreamer-app.
+gstreamer-base = "0.24"
 gstreamer-video = { version = "0.24", features = ["v1_20"] }
 gstreamer-webrtc = { version = "0.24", features = ["v1_20"] }
 gstreamer-sdp = "0.24"

@@ -1,6 +1,9 @@
-//! Connects received Opus tracks to one communication output, with per-route gain before mixing
-//! and the call's own output mute (sound off) after it, then the echo reference, which sees
-//! exactly what the call plays. Which device plays it is `speaker.rs`'s.
+//! Connects received Opus tracks to one communication output: each route's own gain (the
+//! person's), then the call's output volume and sound off on the route's mixer input, then the
+//! echo reference after the mixer, which sees exactly what the call plays. Papo's own playback
+//! joins the same mixer at unity (`local_playback.rs`), so sound off and the output volume never
+//! reach it, and the reference holds it too. One mixer, so the call's sound waits no extra
+//! period for it. Which device plays it all is `speaker.rs`'s.
 
 use crate::{
     MediaDevices,
@@ -23,13 +26,33 @@ use std::collections::HashMap;
 /// old sound for new, and the output stutters (measured at 120 ms: 1 buffer in 14 played).
 const SPEAKER_FEED_NS: u64 = 1_000_000_000;
 
+/// A received track's branch and its input on the mixer.
+struct Route {
+    track: String,
+    mixer_input: gst::Pad,
+    _branch: Branch,
+}
+
+/// The call's sound as a whole, set on every route's mixer input: the output volume, muted while
+/// sound is off. Papo's own playback has inputs of its own, left at unity.
+#[derive(Clone, Copy)]
+struct CallOutput {
+    volume_percent: u16,
+    sound_off: bool,
+}
+
+impl CallOutput {
+    fn apply(self, mixer_input: &gst::Pad) {
+        mixer_input.set_property("volume", gain(self.volume_percent));
+        mixer_input.set_property("mute", self.sound_off);
+    }
+}
+
 pub(crate) struct ReceiveAudio {
-    branches: HashMap<gst::Pad, (String, Branch)>,
+    routes: HashMap<gst::Pad, Route>,
     mix: AudioMix,
     mixer: gst::Element,
-    /// The call's sound as a whole: the output volume, muted while sound is off. Only the call's
-    /// audio passes it; other sounds the client plays join after it.
-    output_volume: gst::Element,
+    output: CallOutput,
     revision: u64,
     // Declared before the chain feeding it, so it is dropped first.
     speaker: Speaker,
@@ -47,11 +70,8 @@ impl ReceiveAudio {
     ) -> MediaResult<Self> {
         let mixer = element("audiomixer")?;
         mixer.set_property("ignore-inactive-pads", true);
-        let output_volume = element("volume")?;
-        output_volume.set_property("mute", sound_off);
-        output_volume.set_property("volume", gain(output_volume_percent));
         let feed = queue(0, SPEAKER_FEED_NS)?;
-        let mut chain = vec![mixer.clone(), output_volume.clone()];
+        let mut chain = vec![mixer.clone()];
         if let Some(probe) = echo_reference {
             // The processor refuses a reference at another format than its own (measured).
             chain.extend([filter(&pcm_caps())?, probe]);
@@ -73,10 +93,13 @@ impl ReceiveAudio {
         )?;
         let speaker = Speaker::new(graph, pad(&feed, "src")?, devices)?;
         Ok(Self {
-            branches: HashMap::new(),
+            routes: HashMap::new(),
             mix: AudioMix::default(),
             mixer,
-            output_volume,
+            output: CallOutput {
+                volume_percent: output_volume_percent,
+                sound_off,
+            },
             revision: 0,
             speaker,
             _output: output,
@@ -98,6 +121,9 @@ impl ReceiveAudio {
         decoder.set_property("use-inband-fec", true);
         opus_latency::follow_packets(&decoder);
         let volume = element("volume")?;
+        let target = RequestedPad::new(&self.mixer, "sink_%u")?;
+        let mixer_input = target.pad.clone();
+        self.output.apply(&mixer_input);
         self.mix.attach(track.clone(), volume.clone());
         let result = Branch::attach(
             graph,
@@ -111,11 +137,16 @@ impl ReceiveAudio {
                 volume,
             ],
             Some(source),
-            Some(RequestedPad::new(&self.mixer, "sink_%u")?),
+            Some(target),
         );
         match result {
             Ok(branch) => {
-                self.branches.insert(source.clone(), (track, branch));
+                let route = Route {
+                    track,
+                    mixer_input,
+                    _branch: branch,
+                };
+                self.routes.insert(source.clone(), route);
             }
             Err(error) => {
                 self.mix.detach(&track);
@@ -126,8 +157,8 @@ impl ReceiveAudio {
     }
 
     pub fn detach(&mut self, pad: &gst::Pad) {
-        if let Some((track, _)) = self.branches.remove(pad) {
-            self.mix.detach(&track);
+        if let Some(route) = self.routes.remove(pad) {
+            self.mix.detach(&route.track);
         }
     }
 
@@ -141,12 +172,25 @@ impl ReceiveAudio {
         }
     }
 
-    pub fn set_sound_off(&self, off: bool) {
-        self.output_volume.set_property("mute", off);
+    pub fn set_sound_off(&mut self, off: bool) {
+        self.output.sound_off = off;
+        self.apply_output();
     }
 
-    pub fn set_output_volume(&self, percent: u16) {
-        self.output_volume.set_property("volume", gain(percent));
+    pub fn set_output_volume(&mut self, percent: u16) {
+        self.output.volume_percent = percent;
+        self.apply_output();
+    }
+
+    fn apply_output(&self) {
+        for route in self.routes.values() {
+            self.output.apply(&route.mixer_input);
+        }
+    }
+
+    /// The mixer Papo's own playback joins.
+    pub fn mixer(&self) -> &gst::Element {
+        &self.mixer
     }
 
     pub fn playback(&mut self, target: AudioTarget, settings: PlaybackSettings) {
@@ -167,8 +211,13 @@ impl ReceiveAudio {
         self.speaker.fallback_change()
     }
 
+    /// Stops the call's output for good: the call is ending.
+    pub fn silence(&mut self) {
+        self.speaker.silence();
+    }
+
     pub fn drain(&mut self) {
-        self.branches.clear();
+        self.routes.clear();
         self.speaker.drain();
     }
 }
@@ -184,31 +233,48 @@ mod tests {
         }
     }
 
+    /// A received track's pad, standing for the peer's (any caps, as the peer's RTP).
+    fn track(graph: &gst::Pipeline) -> gst::Pad {
+        let source = element("fakesrc").unwrap();
+        graph.add(&source).unwrap();
+        pad(&source, "src").unwrap()
+    }
+
+    /// The call's output on a route's mixer input: its factor and whether it is muted.
+    fn output_on(audio: &ReceiveAudio, track: &gst::Pad) -> (f64, bool) {
+        let input = &audio.routes[track].mixer_input;
+        (input.property("volume"), input.property("mute"))
+    }
+
     #[test]
     fn output_volume_and_sound_off_are_independent() {
         gst::init().unwrap();
         let graph = gst::Pipeline::new();
-        let audio = ReceiveAudio::new(&graph, &FakeOutput, false, 150, None).unwrap();
-        // The element keeps its factor in single precision.
-        let factor = || audio.output_volume.property::<f64>("volume");
-        assert!((factor() - 1.5).abs() < 1e-6);
+        let mut audio = ReceiveAudio::new(&graph, &FakeOutput, false, 150, None).unwrap();
+        let first = track(&graph);
+        audio.attach(&graph, &first, "a".into()).unwrap();
+        assert_eq!(output_on(&audio, &first), (1.5, false));
         audio.set_sound_off(true);
         audio.set_output_volume(40);
-        assert!((factor() - 0.4).abs() < 1e-6);
-        assert!(audio.output_volume.property::<bool>("mute"));
+        assert_eq!(output_on(&audio, &first), (0.4, true));
         audio.set_sound_off(false);
-        assert!((factor() - 0.4).abs() < 1e-6);
+        assert_eq!(output_on(&audio, &first), (0.4, false));
     }
 
     #[test]
-    fn sound_off_mutes_the_call_output_from_the_start_and_on_command() {
+    fn sound_off_mutes_every_route_from_the_start_on_command_and_when_one_arrives() {
         gst::init().unwrap();
         let graph = gst::Pipeline::new();
-        let audio = ReceiveAudio::new(&graph, &FakeOutput, true, 100, None).unwrap();
-        assert!(audio.output_volume.property::<bool>("mute"));
+        let mut audio = ReceiveAudio::new(&graph, &FakeOutput, true, 100, None).unwrap();
+        let first = track(&graph);
+        audio.attach(&graph, &first, "a".into()).unwrap();
+        assert!(output_on(&audio, &first).1);
         audio.set_sound_off(false);
-        assert!(!audio.output_volume.property::<bool>("mute"));
+        audio.set_output_volume(120);
+        let second = track(&graph);
+        audio.attach(&graph, &second, "b".into()).unwrap();
+        assert_eq!(output_on(&audio, &second), (1.2, false));
         audio.set_sound_off(true);
-        assert!(audio.output_volume.property::<bool>("mute"));
+        assert!(output_on(&audio, &first).1 && output_on(&audio, &second).1);
     }
 }

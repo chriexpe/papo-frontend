@@ -37,6 +37,8 @@ pub(crate) struct Speaker {
     feed: gst::Pad,
     sink: Option<Branch>,
     route: DeviceRoute,
+    /// Holds the feed once the output is silenced, until the graph stops.
+    held: Option<PadProbe>,
 }
 
 impl Speaker {
@@ -52,7 +54,12 @@ impl Speaker {
         if sink.is_none() {
             return Err(MediaFatalError::DeviceError);
         }
-        Ok(Self { feed, sink, route })
+        Ok(Self {
+            feed,
+            sink,
+            route,
+            held: None,
+        })
     }
 
     /// After the host's device notification: moves to the device its choice says, if that is
@@ -97,6 +104,13 @@ impl Speaker {
     /// The report for a fallback made while opening the first output.
     pub fn fallback_change(&mut self) -> Option<MediaReportKind> {
         self.route.fallback_change()
+    }
+
+    /// Stops the output for good, leaving the feed held so nothing reaches the closed sink:
+    /// what the call still holds is never heard.
+    pub fn silence(&mut self) {
+        self.held.get_or_insert_with(|| PadProbe::block(&self.feed));
+        self.drain();
     }
 
     pub fn drain(&mut self) {

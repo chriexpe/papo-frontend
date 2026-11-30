@@ -68,7 +68,8 @@ pub(crate) struct Videos {
 
 impl Default for Videos {
     fn default() -> Videos {
-        Videos::with_engine(crate::playback::engine())
+        // No call takes the players' sound until the desktop opens calls with this handle.
+        Videos::with_engine(crate::playback::engine(papo_call::LocalPlayback::new()))
     }
 }
 

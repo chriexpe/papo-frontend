@@ -39,7 +39,7 @@ pub(super) fn read_audio(
     stop: &AtomicBool,
 ) -> Result<AudioRead, PlaybackFailure> {
     init()?;
-    let graph = pipeline::build(super::in_memory(bytes), Mode::Peaks, None, None)?;
+    let graph = pipeline::build(super::in_memory(bytes), Mode::Peaks, None, None, None)?;
     let read = read(&graph, ahead_max_ms, progress, stop);
     let _ = graph.pipeline.set_state(gst::State::Null);
     drop(graph);

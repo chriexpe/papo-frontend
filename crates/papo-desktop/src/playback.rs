@@ -20,8 +20,11 @@ mod memory;
 mod peaks;
 mod pipeline;
 mod probe;
+mod sound_output;
 mod source;
 pub(crate) use source::{ByteSource, in_memory};
+#[cfg(test)]
+mod sound_output_tests;
 #[cfg(test)]
 mod tests;
 
@@ -184,9 +187,10 @@ pub(crate) trait Engine: Send + Sync + 'static {
     ) -> Result<AudioRead, PlaybackFailure>;
 }
 
-/// The app's engine: GStreamer, started on first use.
-pub(crate) fn engine() -> Arc<dyn Engine> {
-    Arc::new(gst_engine::GstEngine)
+/// The app's engine: GStreamer, started on first use. Players' sound goes into the calls
+/// `local` offers, so a call's echo canceller hears it, else the system's audio sink.
+pub(crate) fn engine(local: papo_call::LocalPlayback) -> Arc<dyn Engine> {
+    Arc::new(gst_engine::GstEngine::new(local))
 }
 
 /// The frame size for media of `source_px` drawn at most `box_px` (device pixels): its shape
