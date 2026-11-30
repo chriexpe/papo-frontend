@@ -58,7 +58,7 @@ pub(crate) struct Branch {
     elements: Vec<gst::Element>,
     inlet: Option<(gst::Pad, gst::Pad)>,
     outlet: Option<(gst::Pad, gst::Pad)>,
-    _requested: Option<RequestedPad>,
+    requested: Option<RequestedPad>,
 }
 
 impl Branch {
@@ -79,7 +79,7 @@ impl Branch {
             elements: Vec::with_capacity(elements.len()),
             inlet: None,
             outlet: None,
-            _requested: target,
+            requested: target,
         };
         for element in elements {
             graph
@@ -88,7 +88,7 @@ impl Branch {
             branch.elements.push(element);
         }
         gst::Element::link_many(&branch.elements).map_err(|_| MediaFatalError::DeviceError)?;
-        if let Some((target, last)) = branch._requested.as_ref().zip(branch.elements.last()) {
+        if let Some((target, last)) = branch.requested.as_ref().zip(branch.elements.last()) {
             let src = pad(last, "src")?;
             src.link(&target.pad)
                 .map_err(|_| MediaFatalError::DeviceError)?;
@@ -115,11 +115,16 @@ impl Drop for Branch {
         if let Some((src, sink)) = self.inlet.take() {
             let _ = src.unlink(&sink);
         }
-        for element in &self.elements {
-            let _ = element.set_state(gst::State::Null);
-        }
+        // The branch is cut from its target before its elements stop. A target that takes no
+        // data (the send line before negotiation) parks the branch's streaming threads in a push
+        // or a serialized query, holding their stream locks, so stopping would wait forever.
+        // Releasing the requested pad flushes it and lets them return.
         if let Some((src, sink)) = self.outlet.take() {
             let _ = src.unlink(&sink);
+        }
+        drop(self.requested.take());
+        for element in &self.elements {
+            let _ = element.set_state(gst::State::Null);
         }
         for element in self.elements.iter().rev() {
             let _ = self.graph.remove(element);
