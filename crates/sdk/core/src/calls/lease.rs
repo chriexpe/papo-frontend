@@ -65,8 +65,11 @@ enum LeaseState {
         active: Option<ActiveCallLease>,
     },
     /// Previous media teardown missed its deadline; hardware lease stays held until `Drained` arrives.
+    /// `active` is a replacement that was waiting for that drain: it still holds the call until
+    /// it ends (it fails as `ReleasePending`), so that ending is recorded like any other.
     ReleasePending {
         attempt: CallAttemptId,
+        active: Option<ActiveCallLease>,
     },
 }
 
@@ -94,8 +97,8 @@ impl Default for ClientCallLease {
 fn holder_of(state: LeaseState) -> Option<ActiveCallLease> {
     match state {
         LeaseState::Active(lease) => Some(lease),
-        LeaseState::Draining { active, .. } => active,
-        LeaseState::Free | LeaseState::ReleasePending { .. } => None,
+        LeaseState::Draining { active, .. } | LeaseState::ReleasePending { active, .. } => active,
+        LeaseState::Free => None,
     }
 }
 
@@ -244,6 +247,10 @@ impl ClientCallLease {
             | LeaseState::Draining {
                 active: Some(current),
                 ..
+            }
+            | LeaseState::ReleasePending {
+                active: Some(current),
+                ..
             } if current.attempt == attempt && reason != CallEndReason::Switched => {
                 Ending::Record(CallEnding {
                     account: current.account,
@@ -276,6 +283,17 @@ impl ClientCallLease {
                 };
                 false
             }
+            // A replacement that waited for a stuck drain ends; the stuck lease stays held.
+            LeaseState::ReleasePending {
+                attempt: stuck,
+                active: Some(current),
+            } if current.attempt == attempt => {
+                *guard = LeaseState::ReleasePending {
+                    attempt: stuck,
+                    active: None,
+                };
+                false
+            }
             _ => false,
         };
         self.publish(*guard, ended);
@@ -299,8 +317,14 @@ impl ClientCallLease {
                 };
                 true
             }
-            LeaseState::ReleasePending { attempt: stuck } if stuck == attempt => {
-                *guard = LeaseState::Free;
+            LeaseState::ReleasePending {
+                attempt: stuck,
+                active,
+            } if stuck == attempt => {
+                *guard = match active {
+                    Some(lease) => LeaseState::Active(lease),
+                    None => LeaseState::Free,
+                };
                 true
             }
             _ => false,
@@ -319,11 +343,15 @@ impl ClientCallLease {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match *guard {
-            LeaseState::Draining { draining, .. } if draining == attempt => {
-                *guard = LeaseState::ReleasePending { attempt };
+            // A replacement waiting for this drain keeps holding the call until it ends.
+            LeaseState::Draining { draining, active } if draining == attempt => {
+                *guard = LeaseState::ReleasePending { attempt, active };
             }
             LeaseState::Active(current) if current.attempt == attempt => {
-                *guard = LeaseState::ReleasePending { attempt };
+                *guard = LeaseState::ReleasePending {
+                    attempt,
+                    active: None,
+                };
             }
             _ => {}
         }
@@ -342,7 +370,7 @@ impl ClientCallLease {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 match *guard {
-                    LeaseState::ReleasePending { attempt: stuck } if stuck == attempt => {
+                    LeaseState::ReleasePending { attempt: stuck, .. } if stuck == attempt => {
                         return Err(CallError::ReleasePending);
                     }
                     LeaseState::Draining { draining, .. } if draining == attempt => {}
@@ -458,5 +486,55 @@ mod tests {
             .unwrap();
         assert!(rt.block_on(before.changed()).is_err());
         assert!(rt.block_on(after.changed()).is_err());
+    }
+
+    #[test]
+    fn a_replacement_failing_on_a_stuck_drain_still_leaves_its_ending() {
+        let lease = ClientCallLease::default();
+        let status = lease.subscribe_status();
+        let (alice, channel) = (account(1), Uuid::from_u128(9));
+        let (first, _) = lease.acquire(alice, channel, None).unwrap();
+        // A same-account rejoin waits for the first call's media to drain.
+        let (second, wait) = lease.acquire(alice, channel, Some(first)).unwrap();
+        assert_eq!(wait, Some(first));
+        lease.begin_end(first, true, CallEndReason::Switched);
+
+        // The drain misses its deadline: the device lease stays held, and the waiting
+        // replacement still holds the call until it fails.
+        lease.mark_release_pending(first);
+        assert!(lease.is_release_pending());
+        assert_eq!(
+            status.borrow().holder.map(|held| held.attempt),
+            Some(second)
+        );
+        lease.begin_end(second, false, CallEndReason::ReleasePending);
+        assert_eq!(
+            *status.borrow(),
+            ClientCallStatus {
+                holder: None,
+                ended: Some(CallEnding {
+                    account: alice,
+                    attempt: second,
+                    channel,
+                    reason: CallEndReason::ReleasePending,
+                }),
+            }
+        );
+        assert!(lease.is_release_pending());
+        lease.mark_drained(first);
+        assert!(!lease.is_release_pending());
+        assert_eq!(status.borrow().holder, None);
+    }
+
+    #[test]
+    fn a_late_drain_hands_the_call_to_the_waiting_replacement() {
+        let lease = ClientCallLease::default();
+        let (alice, channel) = (account(1), Uuid::from_u128(9));
+        let (first, _) = lease.acquire(alice, channel, None).unwrap();
+        let (second, _) = lease.acquire(alice, channel, Some(first)).unwrap();
+        lease.mark_release_pending(first);
+        lease.mark_drained(first);
+        assert_eq!(lease.active().map(|held| held.attempt), Some(second));
+        assert!(!lease.is_release_pending());
     }
 }
