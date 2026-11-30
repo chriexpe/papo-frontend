@@ -4,7 +4,9 @@
 use crate::{
     MediaDevices,
     audio::AudioMix,
+    diagnostics, jitter_budget,
     mic::{gain, pcm_caps},
+    opus_latency,
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, pad, queue},
     speaker::Speaker,
 };
@@ -89,9 +91,13 @@ impl ReceiveAudio {
         source: &gst::Pad,
         track: String,
     ) -> MediaResult<()> {
+        if !jitter_budget::set_for_audio(source) {
+            diagnostics::jitter_budget_unset();
+        }
         let decoder = element("opusdec")?;
         decoder.set_property("plc", true);
         decoder.set_property("use-inband-fec", true);
+        opus_latency::follow_packets(&decoder);
         let volume = element("volume")?;
         self.mix.attach(track.clone(), volume.clone());
         let result = Branch::attach(

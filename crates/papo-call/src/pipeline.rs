@@ -110,6 +110,16 @@ impl Branch {
     }
 }
 
+impl Branch {
+    /// Takes and drops whatever `source` produces, never holding it up.
+    pub fn discard(graph: &gst::Pipeline, source: &gst::Pad) -> MediaResult<Self> {
+        let sink = element("fakesink")?;
+        sink.set_property("async", false);
+        sink.set_property("sync", false);
+        Self::attach(graph, vec![sink], Some(source), None)
+    }
+}
+
 impl Drop for Branch {
     fn drop(&mut self) {
         if let Some((src, sink)) = self.inlet.take() {

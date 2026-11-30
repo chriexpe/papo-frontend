@@ -36,6 +36,18 @@ pub(crate) fn video_destination_mismatch() {
     log::warn!("Call video destination rejected: target does not match the route");
 }
 
+pub(crate) fn jitter_budget_unset() {
+    log::warn!("Received audio keeps the video jitter budget: its jitter buffer was not found");
+}
+
+pub(crate) fn latency(latency: gst::ClockTime) {
+    log::info!("Call latency now {} ms", latency.mseconds());
+}
+
+pub(crate) fn latency_unchanged() {
+    log::warn!("Call latency could not be recalculated; the previous one stays");
+}
+
 pub(crate) fn speaker_held_back() {
     log::warn!("Call output not moved: its feed never paused; the current output stays");
 }
