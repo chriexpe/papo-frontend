@@ -22,16 +22,61 @@ pub const RECENT_TALKER_WINDOW: Duration = Duration::from_secs(8);
 /// At most this many recent talkers are shown (§17.3).
 pub const MAX_RECENT_TALKERS: usize = 3;
 
-/// One person's talking, as tracked.
+/// One person's talking, as tracked. Deadlines start when they stop: a long stretch of talking
+/// with no new view still leaves its full hold and window afterwards.
 #[derive(Clone, Copy, Debug)]
-struct Talk {
-    /// The server selects them now (and they are not muted).
-    selected: bool,
-    /// When the server last selected them; for someone selected now, the last view's time.
-    last_heard: Instant,
-    /// When their ring goes once they are no longer selected: the hold after `last_heard`, or
-    /// at once when they mute.
-    ring_until: Instant,
+enum Talk {
+    /// The server selects them now, and they are not muted.
+    Talking,
+    /// No longer selected since `stopped_at`.
+    Quiet {
+        /// The view in which they stopped (or muted).
+        stopped_at: Instant,
+        /// When their ring goes: the hold after stopping, or at once when they muted.
+        ring_until: Instant,
+    },
+}
+
+impl Talk {
+    /// The state after a view in which they are `selected` (and not muted) or not.
+    fn next(self, selected: bool, muted: bool, now: Instant) -> Self {
+        match (self, selected) {
+            (_, true) => Self::Talking,
+            (Self::Talking, false) => Self::Quiet {
+                stopped_at: now,
+                ring_until: if muted { now } else { now + TALKING_RING_HOLD },
+            },
+            (
+                Self::Quiet {
+                    stopped_at,
+                    ring_until,
+                },
+                false,
+            ) => Self::Quiet {
+                stopped_at,
+                // Never a ring on a muted person: a hold still running ends now.
+                ring_until: if muted {
+                    ring_until.min(now)
+                } else {
+                    ring_until
+                },
+            },
+        }
+    }
+
+    fn ringed(self, now: Instant) -> bool {
+        match self {
+            Self::Talking => true,
+            Self::Quiet { ring_until, .. } => now < ring_until,
+        }
+    }
+
+    fn recent(self, now: Instant) -> bool {
+        match self {
+            Self::Talking => true,
+            Self::Quiet { stopped_at, .. } => now < stopped_at + RECENT_TALKER_WINDOW,
+        }
+    }
 }
 
 /// Speaking state over time for one call attempt.
@@ -63,57 +108,54 @@ impl Talkers {
             let muted = participant.device.is_some_and(|device| device.muted);
             let selected = participant.speaking == SpeakingState::Selected && !muted;
             match self.talks.get_mut(&participant.user) {
-                Some(talk) => {
-                    if selected {
-                        talk.last_heard = now;
-                        talk.ring_until = now + TALKING_RING_HOLD;
-                    }
-                    talk.selected = selected;
-                    if muted {
-                        // Never a ring on a muted person: the hold ends now.
-                        talk.ring_until = talk.ring_until.min(now);
-                    }
-                }
+                Some(talk) => *talk = talk.next(selected, muted, now),
                 None if selected => {
-                    self.talks.insert(
-                        participant.user,
-                        Talk {
-                            selected,
-                            last_heard: now,
-                            ring_until: now + TALKING_RING_HOLD,
-                        },
-                    );
+                    self.talks.insert(participant.user, Talk::Talking);
                 }
                 None => {}
             }
         }
     }
 
-    /// Everyone whose ring shows at `now`, you included: selected, or within the hold.
+    /// Everyone whose ring shows at `now`, you included: talking, or within the hold.
     #[must_use]
     pub fn ringed(&self, now: Instant) -> BTreeSet<Uuid> {
         self.talks
             .iter()
-            .filter(|(_, talk)| talk.selected || now < talk.ring_until)
+            .filter(|(_, talk)| talk.ringed(now))
             .map(|(&user, _)| user)
             .collect()
     }
 
-    /// The recent talkers a pill shows at `now`, never you: those talking first, then those
-    /// heard in the last [`RECENT_TALKER_WINDOW`], most recent first, at most
+    /// The recent talkers a pill shows at `now`, never you: those ringed first, then those who
+    /// stopped in the last [`RECENT_TALKER_WINDOW`], most recent first, at most
     /// [`MAX_RECENT_TALKERS`].
     #[must_use]
     pub fn recent(&self, now: Instant) -> Vec<Uuid> {
-        let ringed = self.ringed(now);
-        let mut recent: Vec<(bool, Instant, Uuid)> = self
+        let mut recent: Vec<(bool, Option<Instant>, Uuid)> = self
             .talks
             .iter()
-            .filter(|(user, _)| Some(**user) != self.me)
-            .filter(|(_, talk)| talk.selected || now < talk.last_heard + RECENT_TALKER_WINDOW)
-            .map(|(&user, talk)| (ringed.contains(&user), talk.last_heard, user))
+            .filter(|(user, talk)| Some(**user) != self.me && talk.recent(now))
+            .map(|(&user, talk)| {
+                let stopped_at = match talk {
+                    Talk::Talking => None,
+                    Talk::Quiet { stopped_at, .. } => Some(*stopped_at),
+                };
+                (talk.ringed(now), stopped_at, user)
+            })
             .collect();
-        // Talking first, then the most recently heard; ties keep the user order, so it holds still.
-        recent.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+        // Ringed first; then talking before quiet (`None` last here, so reversed), the most
+        // recently stopped first; ties keep the user order, so the pill holds still.
+        recent.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| match (a.1, b.1) {
+                    (None, None) => std::cmp::Ordering::Equal,
+                    (None, Some(_)) => std::cmp::Ordering::Less,
+                    (Some(_), None) => std::cmp::Ordering::Greater,
+                    (Some(a), Some(b)) => b.cmp(&a),
+                })
+                .then(a.2.cmp(&b.2))
+        });
         recent
             .into_iter()
             .take(MAX_RECENT_TALKERS)
@@ -127,8 +169,14 @@ impl Talkers {
     pub fn next_change(&self, now: Instant) -> Option<Instant> {
         self.talks
             .values()
-            .filter(|talk| !talk.selected)
-            .flat_map(|talk| [talk.ring_until, talk.last_heard + RECENT_TALKER_WINDOW])
+            .flat_map(|talk| match *talk {
+                Talk::Talking => [None, None],
+                Talk::Quiet {
+                    stopped_at,
+                    ring_until,
+                } => [Some(ring_until), Some(stopped_at + RECENT_TALKER_WINDOW)],
+            })
+            .flatten()
             .filter(|&at| at > now)
             .min()
     }
@@ -218,19 +266,48 @@ mod tests {
         talkers.observe(&view(1, &[ME, 2], &[2], &[]), t0);
         assert!(talkers.ringed(t0).contains(&user(2)));
 
-        // The server stops selecting them: the ring stays for the hold after they were last
-        // heard (t0), then goes.
+        // The server stops selecting them: the ring stays for the hold after they stopped,
+        // then goes.
         let pause = t0 + Duration::from_millis(100);
         talkers.observe(&view(1, &[ME, 2], &[], &[]), pause);
         assert!(talkers.ringed(pause).contains(&user(2)));
-        let hold_end = t0 + TALKING_RING_HOLD;
+        let hold_end = pause + TALKING_RING_HOLD;
         assert_eq!(talkers.next_change(pause), Some(hold_end));
         assert!(
             talkers
-                .ringed(t0 + Duration::from_millis(299))
+                .ringed(t0 + Duration::from_millis(399))
                 .contains(&user(2))
         );
         assert!(!talkers.ringed(hold_end).contains(&user(2)));
+    }
+
+    #[test]
+    fn a_long_stretch_of_talking_without_new_views_keeps_its_full_hold_and_window() {
+        let t0 = Instant::now();
+        let mut talkers = Talkers::new();
+        talkers.observe(&view(1, &[ME, 2], &[2], &[]), t0);
+        // Identical views are coalesced: nothing arrives while they talk for ten seconds.
+        let stopped = t0 + Duration::from_secs(10);
+        assert!(talkers.ringed(stopped).contains(&user(2)));
+        assert_eq!(talkers.next_change(stopped), None);
+        talkers.observe(&view(1, &[ME, 2], &[], &[]), stopped);
+        assert!(talkers.ringed(stopped).contains(&user(2)));
+        assert_eq!(talkers.recent(stopped), ids(&[2]));
+        assert_eq!(
+            talkers.next_change(stopped),
+            Some(stopped + TALKING_RING_HOLD)
+        );
+        let after_hold = stopped + TALKING_RING_HOLD;
+        assert!(!talkers.ringed(after_hold).contains(&user(2)));
+        assert_eq!(talkers.recent(after_hold), ids(&[2]));
+        assert_eq!(
+            talkers.next_change(after_hold),
+            Some(stopped + RECENT_TALKER_WINDOW)
+        );
+        assert_eq!(
+            talkers.recent(stopped + RECENT_TALKER_WINDOW),
+            Vec::<Uuid>::new()
+        );
     }
 
     #[test]
@@ -248,7 +325,7 @@ mod tests {
     fn the_pill_shows_talkers_first_then_the_most_recent_never_you_at_most_three() {
         let t0 = Instant::now();
         let mut talkers = Talkers::new();
-        // 5 spoke first, then 4, then 3; you talk too.
+        // 5 spoke first, then 4, then 3 (each stops when the next starts); you talk too.
         for (offset, n) in [(0, 5), (1, 4), (2, 3)] {
             let at = t0 + Duration::from_secs(offset);
             talkers.observe(&view(1, &[ME, 2, 3, 4, 5], &[n], &[]), at);
@@ -263,8 +340,9 @@ mod tests {
             "your own ring still shows"
         );
 
-        // After the window, those who went quiet leave the pill; talkers stay.
-        let later = t0 + Duration::from_secs(1) + RECENT_TALKER_WINDOW;
+        // After the window, those who went quiet leave the pill (4 stopped at t0 + 2 s);
+        // talkers stay.
+        let later = t0 + Duration::from_secs(2) + RECENT_TALKER_WINDOW;
         talkers.observe(&view(1, &[ME, 2, 3, 4, 5], &[2], &[]), later);
         assert_eq!(talkers.recent(later), ids(&[2, 3]));
     }
