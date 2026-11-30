@@ -59,7 +59,7 @@ impl TestServer {
             ..Channel::default()
         };
         state.resources.next_channel_id = sequence;
-        install_channel(&mut state, channel.clone())?;
+        install_channel(&mut state, channel.clone(), Announce::Yes)?;
         Ok(channel)
     }
 
@@ -99,11 +99,19 @@ impl TestServer {
     }
 
     /// Inserts or replaces a channel, including opaque permission overwrites.
-    /// Emits create/update for channel metadata changes; overwrite-only changes have no backend event.
+    /// Emits create, or update for a change to its fields or its permissions (backend #47).
     /// # Errors
     /// Returns [`Error::Configuration`] for a missing/invalid UUID, empty name, missing type or position.
     pub async fn set_channel(&self, channel: Channel) -> Result<(), Error> {
-        install_channel(&mut *self.state.lock().await, channel)
+        install_channel(&mut *self.state.lock().await, channel, Announce::Yes)
+    }
+
+    /// Replaces a channel without announcing it, as when a client misses the event (offline,
+    /// or the event was lost): only a refetch or a reconnect can bring the change.
+    /// # Errors
+    /// Returns [`Error::Configuration`] for a missing/invalid UUID, empty name, missing type or position.
+    pub async fn set_channel_unannounced(&self, channel: Channel) -> Result<(), Error> {
+        install_channel(&mut *self.state.lock().await, channel, Announce::No)
     }
 
     /// Replaces server discovery fields; counts are derived from fixture resources.
@@ -280,7 +288,14 @@ impl TestServer {
     }
 }
 
-fn install_channel(state: &mut State, channel: Channel) -> Result<(), Error> {
+/// Whether a channel change reaches connected clients as the backend's event.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Announce {
+    Yes,
+    No,
+}
+
+fn install_channel(state: &mut State, channel: Channel, announce: Announce) -> Result<(), Error> {
     let id = channel
         .id
         .as_deref()
@@ -294,6 +309,9 @@ fn install_channel(state: &mut State, channel: Channel) -> Result<(), Error> {
         return Err(Error::Configuration);
     }
     let previous = state.resources.channels.insert(id.clone(), channel.clone());
+    if announce == Announce::No {
+        return Ok(());
+    }
     match previous {
         None => emit(
             state,
@@ -307,6 +325,8 @@ fn install_channel(state: &mut State, channel: Channel) -> Result<(), Error> {
                 parent_id: channel.parent_id,
             })),
         ),
+        // As the backend: a change to the channel's fields or to its permissions is announced
+        // (permission changes since backend #47), so clients refetch it.
         Some(previous)
             if (
                 &previous.name,
@@ -318,12 +338,17 @@ fn install_channel(state: &mut State, channel: Channel) -> Result<(), Error> {
                 channel.position,
                 &channel.topic,
                 &channel.parent_id,
-            ) =>
+            ) || permissions(&previous) != permissions(&channel) =>
         {
             emit(state, None, channel_update(&channel, &id))
         }
         Some(_) => Ok(()),
     }
+}
+
+/// A channel's permissions in comparable form (wire records don't implement equality).
+fn permissions(channel: &Channel) -> Option<serde_json::Value> {
+    serde_json::to_value(&channel.permissions).ok()
 }
 
 fn channel_update(channel: &Channel, id: &str) -> KnownEvent {

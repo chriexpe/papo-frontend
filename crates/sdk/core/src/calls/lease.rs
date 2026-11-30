@@ -5,13 +5,15 @@ use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use super::model::{CallAttemptId, CallError};
 
-/// Snapshot of who currently owns the client-wide call lease.
+/// Who holds the client-wide call: the one account, attempt and channel the client's call is on.
+///
+/// Absent while no call is active, also while an ended call's media is still draining.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ActiveCallLease {
+pub struct ActiveCallLease {
     /// Account owning the call.
     pub account: AccountId,
     /// Attempt owning the call.
@@ -40,6 +42,9 @@ pub(crate) struct ClientCallLease {
     next_attempt: AtomicU64,
     state: Mutex<LeaseState>,
     drain_notify: Notify,
+    /// `active()` as last published; a read-only view of `state`, sent under its lock.
+    /// Taken when the client closes, so every holder stream ends with it.
+    holder: Mutex<Option<watch::Sender<Option<ActiveCallLease>>>>,
 }
 
 impl Default for ClientCallLease {
@@ -48,7 +53,16 @@ impl Default for ClientCallLease {
             next_attempt: AtomicU64::new(1),
             state: Mutex::new(LeaseState::Free),
             drain_notify: Notify::new(),
+            holder: Mutex::new(Some(watch::Sender::new(None))),
         }
+    }
+}
+
+fn holder_of(state: LeaseState) -> Option<ActiveCallLease> {
+    match state {
+        LeaseState::Active(lease) => Some(lease),
+        LeaseState::Draining { active, .. } => active,
+        LeaseState::Free | LeaseState::ReleasePending { .. } => None,
     }
 }
 
@@ -64,10 +78,45 @@ impl ClientCallLease {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match *guard {
-            LeaseState::Active(lease) => Some(lease),
-            LeaseState::Draining { active, .. } => active,
-            LeaseState::Free | LeaseState::ReleasePending { .. } => None,
+        holder_of(*guard)
+    }
+
+    /// Watches who holds the call: the latest holder, after every lease transition. Once the
+    /// client has closed, the receiver is already closed.
+    pub(crate) fn subscribe_holder(&self) -> watch::Receiver<Option<ActiveCallLease>> {
+        let holder = self
+            .holder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match holder.as_ref() {
+            Some(sender) => sender.subscribe(),
+            None => watch::channel(None).1,
+        }
+    }
+
+    /// Closes the holder watch: the client is closing.
+    pub(crate) fn close_holder(&self) {
+        self.holder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
+    /// Publishes the holder after a transition; called with the state lock held, so updates
+    /// can't be reordered between two transitions.
+    fn publish(&self, state: LeaseState) {
+        let holder = holder_of(state);
+        if let Some(sender) = self
+            .holder
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            sender.send_if_modified(|current| {
+                let changed = *current != holder;
+                *current = holder;
+                changed
+            });
         }
     }
 
@@ -116,6 +165,7 @@ impl ClientCallLease {
                 } else {
                     LeaseState::Active(next)
                 };
+                self.publish(*guard);
                 Ok((attempt, previous_needs_drain))
             }
             LeaseState::Draining { draining, .. } => {
@@ -130,6 +180,7 @@ impl ClientCallLease {
                     draining: wait_for,
                     active: Some(next),
                 };
+                self.publish(*guard);
                 Ok((attempt, Some(wait_for)))
             }
         }
@@ -165,6 +216,7 @@ impl ClientCallLease {
             }
             _ => false,
         };
+        self.publish(*guard);
         drop(guard);
         if notify {
             self.drain_notify.notify_waiters();
@@ -191,6 +243,7 @@ impl ClientCallLease {
             }
             _ => false,
         };
+        self.publish(*guard);
         drop(guard);
         if changed {
             self.drain_notify.notify_waiters();
@@ -212,6 +265,7 @@ impl ClientCallLease {
             }
             _ => {}
         }
+        self.publish(*guard);
         drop(guard);
         self.drain_notify.notify_waiters();
     }
@@ -236,5 +290,57 @@ impl ClientCallLease {
             }
             notified.await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActiveCallLease, ClientCallLease};
+    use crate::{AccountId, ServerAddress, Uuid};
+
+    fn account(n: u128) -> AccountId {
+        let server = ServerAddress::parse("https://voice.example").unwrap().id();
+        AccountId::new(server, Uuid::from_u128(n))
+    }
+
+    #[test]
+    fn the_published_holder_follows_every_lease_transition() {
+        let lease = ClientCallLease::default();
+        let holder = lease.subscribe_holder();
+        let (alice, bob, channel) = (account(1), account(2), Uuid::from_u128(9));
+        assert_eq!(*holder.borrow(), None);
+
+        let (first, _) = lease.acquire(alice, channel, None).unwrap();
+        let held = |attempt| {
+            Some(ActiveCallLease {
+                account: alice,
+                attempt,
+                channel,
+            })
+        };
+        assert_eq!(*holder.borrow(), held(first));
+
+        // A same-account rejoin is held at once, even while the first call drains.
+        let (second, wait) = lease.acquire(alice, channel, Some(first)).unwrap();
+        assert_eq!(wait, Some(first));
+        assert_eq!(*holder.borrow(), held(second));
+        lease.mark_drained(first);
+        assert_eq!(*holder.borrow(), held(second));
+
+        // Another account can't take it; nothing is published for the refusal.
+        assert!(lease.acquire(bob, channel, None).is_err());
+        assert_eq!(*holder.borrow(), held(second));
+
+        // Ending clears the holder while media drains, and stays clear once drained.
+        lease.begin_end(second, true);
+        assert_eq!(*holder.borrow(), None);
+        lease.mark_drained(second);
+        assert_eq!(*holder.borrow(), None);
+
+        // A stuck drain is not a call either.
+        let (third, _) = lease.acquire(bob, channel, None).unwrap();
+        lease.begin_end(third, true);
+        lease.mark_release_pending(third);
+        assert_eq!(*holder.borrow(), None);
     }
 }

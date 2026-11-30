@@ -8,6 +8,7 @@ use tokio::sync::watch;
 use super::{
     controls,
     coordinator::SessionCalls,
+    lease::ActiveCallLease,
     media_port::VideoDestination,
     model::{
         AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings, CallSnapshot,
@@ -300,6 +301,17 @@ impl Session {
 }
 
 impl ClientHandle {
+    /// Watches who holds the client's one call: which account, attempt and channel, or none.
+    ///
+    /// This is the client-wide call lease itself, read-only: the latest holder after each join,
+    /// switch and ending (a watch keeps only the latest, so a quick None between two calls can
+    /// be skipped). It closes with the client. Reach the call through that account's
+    /// [`Calls::active`]; an ended attempt's outcome stays on its own [`CallHandle`].
+    #[must_use]
+    pub fn subscribe_call_owner(&self) -> watch::Receiver<Option<ActiveCallLease>> {
+        self.inner.call_lease.subscribe_holder()
+    }
+
     /// Returns the currently active call across all accounts, if any.
     #[must_use]
     pub fn active_call(&self) -> Option<(AccountId, CallHandle)> {

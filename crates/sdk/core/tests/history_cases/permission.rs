@@ -205,7 +205,7 @@ fn accepted_denial(loss: Loss) -> Result {
                 wait_event(&mut events, "role_remove").await?;
             }
             Loss::Overwrite => {
-                // Metadata changes too, so the pinned backend emits `channel_update`.
+                // The pinned backend announces the change with `channel_update`.
                 fixture
                     .server()
                     .set_channel(restricted("changed", false))
@@ -351,11 +351,13 @@ fn produced_by(producer: Producer) -> Result {
                     .await?;
                 wait_event(&mut events, "channel_update").await?;
             }
-            // Overwrite-only changes have no pinned backend event.
+            // The backend announces permission changes (`channel_update`, backend #47); these
+            // producers prove their own path, so the change reaches the client only through them,
+            // as when that event was missed.
             Producer::Operation => {
                 fixture
                     .server()
-                    .set_channel(restricted("restricted", false))
+                    .set_channel_unannounced(restricted("restricted", false))
                     .await?;
                 let refreshed = session
                     .operations()
@@ -366,7 +368,7 @@ fn produced_by(producer: Producer) -> Result {
             Producer::Reconnect => {
                 fixture
                     .server()
-                    .set_channel(restricted("restricted", false))
+                    .set_channel_unannounced(restricted("restricted", false))
                     .await?;
                 session.reconnect()?;
                 online(&session).await?;

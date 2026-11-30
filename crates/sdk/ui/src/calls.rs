@@ -7,23 +7,14 @@ use papo_sdk::{
     CallWarning, CaptureState, ConnectionState, ConnectionStatus, Generation, MediaTransportState,
     ParticipantPlayback, ResourceSnapshot, RoomsSnapshot, Session, SpeakingState, Uuid, VideoCodec,
     VideoDestinationId, VideoKind, VoiceDeviceState,
-    permissions::{VoiceAccess, voice_access},
 };
 use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 
-/// Projected voice-connect capability for one channel, independent of `read_channel`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum VoiceCapability {
-    /// Admitted evidence confirms a voice channel with `connect_voice` while online.
-    Allowed,
-    /// Admitted evidence confirms `connect_voice` is denied or the channel was deleted.
-    Denied,
-    /// Target channel is not a voice channel.
-    NotVoiceChannel,
-    /// Offline, pre-reconcile, or missing/uncertain permission evidence.
-    Unknown,
-}
+mod capability;
+mod client_call;
+
+pub use capability::VoiceCapability;
+pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription, EndedCall};
 
 /// Stable identity key for one participant inside a specific call attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -143,6 +134,10 @@ pub struct CallView {
     pub active: Option<ActiveCallView>,
     /// Non-empty visible voice rooms filtered by admitted `connect_voice`.
     pub rooms: BTreeMap<Uuid, VoiceRoomView>,
+    /// Whether this account may join each voice channel it can see, live: it changes with the
+    /// admitted permissions. A channel absent from the map is not a known voice channel now:
+    /// offline or reconciling (`Unknown`), deleted (`Denied`), or not a voice channel.
+    pub voice_access: BTreeMap<Uuid, VoiceCapability>,
 }
 
 /// Atomic baseline snapshot plus coalesced update stream closing on session revocation.
@@ -195,12 +190,7 @@ impl CallService {
         {
             return VoiceCapability::Unknown;
         }
-        match voice_access(&resources, self.session.account().user(), channel) {
-            VoiceAccess::Allowed => VoiceCapability::Allowed,
-            VoiceAccess::Denied => VoiceCapability::Denied,
-            VoiceAccess::NotVoiceChannel => VoiceCapability::NotVoiceChannel,
-            VoiceAccess::Unknown | _ => VoiceCapability::Unknown,
-        }
+        capability::capability(&resources, self.session.account().user(), channel)
     }
 
     /// Subscribes atomically to rooms and active call state joined with admitted user/profile data.
@@ -288,6 +278,7 @@ fn project(
         generation: status.generation,
         active: None,
         rooms: BTreeMap::new(),
+        voice_access: BTreeMap::new(),
     };
     if session.is_closed()
         || status.state != ConnectionState::Online
@@ -296,6 +287,9 @@ fn project(
         return view;
     }
     let matching_resources = resources.generation == status.generation;
+    if matching_resources {
+        view.voice_access = capability::voice_channels(resources, session.account().user());
+    }
     if rooms.generation == status.generation {
         for (&channel, room) in &rooms.rooms {
             let participants = room

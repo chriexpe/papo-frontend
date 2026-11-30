@@ -78,7 +78,8 @@ pub use activity::{
 };
 pub use calls::{
     ActiveCallView, CallParticipantItem, CallParticipantKey, CallService, CallSubscription,
-    CallView, ParticipantVideoBinding, RoomParticipantItem, VoiceCapability, VoiceRoomView,
+    CallView, ClientCall, ClientCallService, ClientCallSubscription, EndedCall,
+    ParticipantVideoBinding, RoomParticipantItem, VoiceCapability, VoiceRoomView,
 };
 pub use expressions::{
     ExpressionId, ExpressionItem, ExpressionLibraryService, ExpressionLibrarySubscription,
