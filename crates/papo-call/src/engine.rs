@@ -1,13 +1,17 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
-//! Publishing the camera is `engine/camera_publish.rs`'s.
+//! Publishing the camera is `engine/camera_publish.rs`'s. A call with an echo reference offers
+//! its output to the client's players (`local_playback.rs`) once its latency is known, until
+//! its graph has stopped.
 
 use crate::{
     audio_processing::{EchoReference, Processing},
+    call_input::CallInputs,
     camera::Camera,
     diagnostics,
     graph_events::{Event, connect, recalculate_latency},
     ice::IceConfig,
+    local_playback::{CallOffer, LocalPlayback},
     mic::Mic,
     negotiation::{Candidate, Codec, Negotiation, ReceiveTrack, opus_caps, wait_for_rtp},
     pipeline::{Branch, MediaResult, element},
@@ -55,6 +59,8 @@ pub(crate) struct Engine {
     devices_queued: Arc<AtomicBool>,
     /// Set while a `LatencyChanged` waits; cleared before one is handled.
     latency_queued: Arc<AtomicBool>,
+    /// The call's output offered to the client's players.
+    playback_offer: CallOffer,
 }
 
 impl Engine {
@@ -65,6 +71,7 @@ impl Engine {
         settings: InitialMediaSettings,
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
+        local_playback: &LocalPlayback,
     ) -> Result<Self, MediaStartError> {
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
@@ -107,6 +114,10 @@ impl Engine {
         )
         .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let started = audio.speaker_fallback().into_iter().collect();
+        let inputs = reference
+            .is_some()
+            .then(|| CallInputs::new(&graph, audio.mixer()));
+        let playback_offer = CallOffer::new(local_playback, inputs);
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
@@ -125,6 +136,7 @@ impl Engine {
             started,
             devices_queued,
             latency_queued,
+            playback_offer,
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -183,7 +195,11 @@ impl Engine {
                 }
                 return Ok(vec![report]);
             }
-            Event::LatencyChanged => recalculate_latency(&self.graph, &self.latency_queued),
+            Event::LatencyChanged => {
+                if let Some(latency) = recalculate_latency(&self.graph, &self.latency_queued) {
+                    self.playback_offer.latency(latency);
+                }
+            }
             Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
                 Some(ReceiveTrack::Video {
                     id,
@@ -337,6 +353,7 @@ impl Engine {
     }
 
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
+        self.playback_offer.close();
         self.video.revoke();
         self.camera.release();
         self.mic.release();
@@ -346,6 +363,7 @@ impl Engine {
             runtime.block_on(self.negotiation.close());
         }
         let state = self.graph.set_state(gst::State::Null);
+        self.playback_offer.withdraw();
         self.video.drain();
         self.audio.drain();
         self.drains.clear();

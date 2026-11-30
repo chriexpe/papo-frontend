@@ -18,24 +18,34 @@ pub(crate) enum Event {
     PadAdded(gst::Pad, PadProbe),
     PadRemoved(gst::Pad),
     Failure(Option<gst::Object>),
-    /// An element's latency changed (a jitter buffer or decoder starting, a device's buffering):
-    /// the graph's latency must be worked out again. GStreamer leaves that to the application.
+    /// An element's latency changed (a jitter buffer or decoder starting, a device's buffering),
+    /// or the graph started playing, which is when its first latency is known: the graph's
+    /// latency must be worked out (again). GStreamer leaves that to the application.
     LatencyChanged,
 }
 
-/// Works out the graph's latency again after a `LatencyChanged`. On the engine's worker, never
-/// a streaming thread. A failure keeps the previous latency.
-pub(crate) fn recalculate_latency(graph: &gst::Pipeline, latency_queued: &AtomicBool) {
+/// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could
+/// be read. On the engine's worker, never a streaming thread. A failure keeps the previous
+/// latency.
+pub(crate) fn recalculate_latency(
+    graph: &gst::Pipeline,
+    latency_queued: &AtomicBool,
+) -> Option<gst::ClockTime> {
     // Cleared first: a change during the recalculation queues another.
     latency_queued.store(false, Ordering::Release);
     if graph.recalculate_latency().is_err() {
         diagnostics::latency_unchanged();
-    } else {
-        let mut query = gst::query::Latency::new();
-        if graph.query(&mut query) {
-            diagnostics::latency(query.result().1);
-        }
+        return None;
     }
+    let latency = graph_latency(graph)?;
+    diagnostics::latency(latency);
+    Some(latency)
+}
+
+/// The latency the graph's sinks play at, when it can be read.
+fn graph_latency(graph: &gst::Pipeline) -> Option<gst::ClockTime> {
+    let mut query = gst::query::Latency::new();
+    graph.query(&mut query).then(|| query.result().1)
 }
 
 /// Queues the graph's signals as events. A full queue cancels `overflow`: the engine fell behind
@@ -89,6 +99,16 @@ pub(crate) fn connect(
             }
             // Posted from a streaming thread, which must not recalculate: the engine does.
             gst::MessageView::Latency(_) if !latency_queued.swap(true, Ordering::AcqRel) => {
+                push(Event::LatencyChanged);
+            }
+            // Only the graph itself is a pipeline.
+            gst::MessageView::StateChanged(change)
+                if change.current() == gst::State::Playing
+                    && message
+                        .src()
+                        .is_some_and(|source| source.is::<gst::Pipeline>())
+                    && !latency_queued.swap(true, Ordering::AcqRel) =>
+            {
                 push(Event::LatencyChanged);
             }
             _ => {}

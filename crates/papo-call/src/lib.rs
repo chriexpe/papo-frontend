@@ -1,10 +1,11 @@
 //! Papo's GStreamer media: the implementation of the SDK's call media port, and the pieces a
 //! client's message playback shares with it (the one GStreamer initialisation, decoded frames,
-//! their colour and packing). The SDK owns signalling and participant state; a client owns its
-//! playback pipelines and drawing.
+//! their colour and packing, and the sink that takes its sound into a call). The SDK owns
+//! signalling and participant state; a client owns its playback pipelines and drawing.
 
 mod audio;
 mod audio_processing;
+mod call_input;
 mod camera;
 mod capture;
 mod cpu_video;
@@ -17,6 +18,7 @@ mod graph_events;
 mod gstreamer_init;
 mod ice;
 mod jitter_budget;
+mod local_playback;
 mod mic;
 mod negotiation;
 mod opus_latency;
@@ -39,6 +41,7 @@ pub use device_catalog::{
 };
 pub use device_choice::SelectedDevices;
 pub use gstreamer_init::{GstreamerUnavailable, init_gstreamer};
+pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};
@@ -65,6 +68,7 @@ use tokio_util::sync::CancellationToken;
 pub struct GstreamerMediaFactory {
     devices: Arc<dyn MediaDevices>,
     slots: ReceiveSlots,
+    local_playback: LocalPlayback,
 }
 
 impl Default for GstreamerMediaFactory {
@@ -76,7 +80,19 @@ impl Default for GstreamerMediaFactory {
 impl GstreamerMediaFactory {
     /// Selects host devices and first-offer receive capacity for each lease.
     pub fn new(devices: Arc<dyn MediaDevices>, slots: ReceiveSlots) -> Self {
-        Self { devices, slots }
+        Self {
+            devices,
+            slots,
+            local_playback: LocalPlayback::new(),
+        }
+    }
+
+    /// Offers each call's output to the client's players sharing `local_playback`, so what they
+    /// play is in the call's echo reference.
+    #[must_use]
+    pub fn with_local_playback(mut self, local_playback: LocalPlayback) -> Self {
+        self.local_playback = local_playback;
+        self
     }
 }
 
@@ -129,6 +145,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
     ) -> MediaStartFuture {
         let devices = Arc::clone(&self.devices);
         let slots = self.slots;
+        let local_playback = self.local_playback.clone();
         Box::pin(async move {
             let runtime = Handle::try_current().map_err(|_| MediaStartError::Internal)?;
             let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
@@ -145,7 +162,15 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                 if ready.is_closed() {
                     return false;
                 }
-                let engine = Engine::new(devices, slots, ice, settings, &stop, devices_queued);
+                let engine = Engine::new(
+                    devices,
+                    slots,
+                    ice,
+                    settings,
+                    &stop,
+                    devices_queued,
+                    &local_playback,
+                );
                 match engine {
                     Ok(mut engine) => {
                         if ready.send(Ok(())).is_ok() {
