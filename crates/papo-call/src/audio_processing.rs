@@ -73,14 +73,17 @@ impl EchoReference {
 ///
 /// The probe pairs each captured frame with the sound that plays its own upstream latency after
 /// it, taken from a latency query it makes when the graph's latency is set (gst-plugins-bad 1.28,
-/// `gst_webrtc_echo_probe_src_event`; the same in 1.24 and 1.26). Upstream of the call's probe
-/// are the jitter buffer and decoder, so the reference ran that far ahead of its echo and nothing
-/// was cancelled (measured). That one query alone is answered with no upstream latency.
+/// `gst_webrtc_echo_probe_src_event`; the same in 1.24, 1.26 and main; the policy dates from the
+/// 2016 synchronisation rewrite). Behind the jitter buffer and decoder the canceller then starts
+/// late and settles higher. Measured in a call, three runs: 1–14 dB less echo in the first half
+/// second after each start, unmute or speaker switch and 37–43 dB settled, against 32–38 dB and
+/// 60 dB with that one query answered with no upstream latency, which is done here. Validating
+/// this on physical devices is still pending: it relies on the sink playing when the graph's
+/// latency says.
 ///
 /// Remove once webrtcechoprobe no longer offsets the reference by its upstream latency (not
-/// reported upstream yet; the policy dates from the 2016 synchronisation rewrite, Bugzilla
-/// 768009). The probe must stay with exactly one element after it, which all of the graph's
-/// latency queries pass.
+/// reported upstream yet; Bugzilla 768009). The probe must stay with exactly one element after
+/// it, which all of the graph's latency queries pass.
 ///
 /// Every other latency query reaches the probe from the element after it, and is marked on its
 /// way through that link; the probe's own starts at the probe, so it is the one unmarked latency
