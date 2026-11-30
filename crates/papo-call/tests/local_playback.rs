@@ -205,3 +205,34 @@ async fn players_hear_when_the_call_ends_and_play_on_meanwhile() {
     let (_, state, _) = player.pipeline.state(gst::ClockTime::ZERO);
     assert_eq!(state, gst::State::Playing);
 }
+
+#[tokio::test]
+async fn a_stopping_call_is_silent_before_its_players_are_told_to_move() {
+    if !webrtcdsp_here() {
+        return;
+    }
+    let host = Arc::new(Host::default());
+    let local = LocalPlayback::new();
+    let call = call(&host, &local, InitialMediaSettings::default()).await;
+    let told = Arc::new(std::sync::Mutex::new(None));
+    let told_at = Arc::clone(&told);
+    // Told on the call's own thread as it stops: holding it there stands for a network that is
+    // slow to close, the call's graph still running.
+    let _watch = local.watch(move || {
+        told_at.lock().unwrap().get_or_insert_with(now);
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let player = Player::new(&local);
+    player.set(gst::State::Playing);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    call.end().await;
+    let told = told.lock().unwrap().expect("players were told");
+    // Nothing the call held played once the players could move to their own devices.
+    let heard = host.heard().starts.clone();
+    assert!(!heard.is_empty());
+    assert!(
+        heard.iter().all(|(at, _)| *at < told),
+        "played after its players moved"
+    );
+    drop(player);
+}

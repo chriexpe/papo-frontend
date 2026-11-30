@@ -18,12 +18,16 @@
 //! frames until the next run: dropping sound to catch up would be heard.
 //!
 //! An input is opened by its player's first sound and closed with its sink, or with the call.
+//! When one can't be opened while the call runs, the sink says so once, on its player's bus
+//! ([`REFUSED`]), so the player can take its sound back to its own device; the call goes on.
+//! A call that is stopping refuses quietly: it tells its players itself.
 //! A quiet input never holds the call back: it declares no latency of its own and no limit on
 //! how long the mixer may wait (a limit below the mixer's latency stops the call's sound;
 //! measured), so the mixer plays on without it. Its queue is bounded and drops its oldest sound,
 //! so neither pipeline ever waits on the other.
 
 use crate::{
+    diagnostics,
     mic::pcm_caps,
     pipeline::{Branch, MediaResult, RequestedPad, element, filter},
 };
@@ -53,6 +57,19 @@ const BYTES_PER_SECOND: u64 = 48_000 * 2 * 2;
 
 /// The most sound an input holds for the mixer: one second.
 const INPUT_QUEUE_BYTES: u64 = BYTES_PER_SECOND;
+
+/// The name of the element message a call's sink posts, once, when the call couldn't take its
+/// sound.
+pub(crate) const REFUSED: &str = "papo-call-sink-refused";
+
+/// Why a call took no input.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The call is stopping.
+    Closed,
+    /// The input couldn't be built or linked into the mixer.
+    Failed,
+}
 
 /// The players' inputs on one call's mixer.
 pub(crate) struct CallInputs {
@@ -108,23 +125,21 @@ impl CallInputs {
         drop(closed);
     }
 
-    /// A new input on the mixer; `None` once the call closed its inputs or the input can't be
-    /// built.
-    fn open_input(&self) -> Option<(u64, AppSrc)> {
+    /// A new input on the mixer.
+    ///
+    /// # Errors
+    /// The call closed its inputs, or the input can't be built or linked.
+    fn open_input(&self) -> Result<(u64, AppSrc), Refusal> {
         let mut state = self.lock();
-        let (graph, mixer) = state.graph.clone()?;
+        let (graph, mixer) = state.graph.clone().ok_or(Refusal::Closed)?;
         let source = input_source();
-        let branch = Branch::attach(
-            &graph,
-            vec![source.clone().upcast()],
-            None,
-            Some(RequestedPad::new(&mixer, "sink_%u").ok()?),
-        )
-        .ok()?;
+        let target = RequestedPad::new(&mixer, "sink_%u").map_err(|_| Refusal::Failed)?;
+        let branch = Branch::attach(&graph, vec![source.clone().upcast()], None, Some(target))
+            .map_err(|_| Refusal::Failed)?;
         let key = state.next;
         state.next += 1;
         state.open.insert(key, branch);
-        Some((key, source))
+        Ok((key, source))
     }
 
     fn close_input(&self, key: u64) {
@@ -221,8 +236,18 @@ impl Handoff {
         }
         if matches!(self.input, Input::Unopened) {
             self.input = match self.inputs.open_input() {
-                Some((key, source)) => Input::Open(key, source),
-                None => Input::Refused,
+                Ok((key, source)) => Input::Open(key, source),
+                Err(refusal) => {
+                    if refusal == Refusal::Failed {
+                        diagnostics::playback_input_refused();
+                        let refused =
+                            gst::message::Element::builder(gst::Structure::new_empty(REFUSED))
+                                .src(sink)
+                                .build();
+                        let _ = sink.post_message(refused);
+                    }
+                    Input::Refused
+                }
             };
         }
         let Input::Open(_, source) = &self.input else {
@@ -256,8 +281,9 @@ enum Input {
     Unopened,
     /// Open, by its key among the call's inputs.
     Open(u64, AppSrc),
-    /// The call had closed its inputs, or one couldn't be built: the sink's sound goes
-    /// nowhere until its player moves it, and nothing is tried again on every buffer.
+    /// The call had closed its inputs, or one couldn't be built (said once, on the player's
+    /// bus): the sink's sound goes nowhere until its player moves it, and nothing is tried
+    /// again.
     Refused,
 }
 
@@ -370,7 +396,53 @@ mod tests {
         inputs.open_input().unwrap();
         inputs.close();
         assert_eq!(mixer.num_sink_pads(), 0);
-        assert!(inputs.open_input().is_none());
+        assert_eq!(inputs.open_input().err(), Some(Refusal::Closed));
+    }
+
+    /// Plays a tone into a sink for `inputs`' call for a moment: how many refusals its bus
+    /// heard, and whether it still plays.
+    fn refusals_while_playing(inputs: Arc<CallInputs>) -> (usize, bool) {
+        let player = gst::Pipeline::new();
+        let tone = element("audiotestsrc").unwrap();
+        let sink = handoff_sink(inputs).unwrap();
+        player.add_many([&tone, &sink]).unwrap();
+        tone.link(&sink).unwrap();
+        player.set_state(gst::State::Playing).unwrap();
+        let bus = player.bus().unwrap();
+        let mut refusals = 0;
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while let Some(wait) = until.checked_duration_since(std::time::Instant::now()) {
+            let wait = gst::ClockTime::from_nseconds(u64::try_from(wait.as_nanos()).unwrap());
+            if let Some(message) = bus.timed_pop(wait) {
+                assert!(!matches!(message.view(), gst::MessageView::Error(_)));
+                refusals += usize::from(crate::call_sink_refused(&message));
+            }
+        }
+        let playing = player.current_state() == gst::State::Playing;
+        player.set_state(gst::State::Null).unwrap();
+        (refusals, playing)
+    }
+
+    #[test]
+    fn a_call_that_can_t_take_the_sound_says_so_once_and_the_player_plays_on() {
+        gst::init().unwrap();
+        let graph = gst::Pipeline::new();
+        // No inputs to give: what a failed attach looks like.
+        let not_a_mixer = element("fakesink").unwrap();
+        graph.add(&not_a_mixer).unwrap();
+        let inputs = CallInputs::new(&graph, &not_a_mixer);
+        assert_eq!(refusals_while_playing(inputs), (1, true));
+    }
+
+    #[test]
+    fn a_stopping_call_refuses_quietly() {
+        gst::init().unwrap();
+        let graph = gst::Pipeline::new();
+        let mixer = element("audiomixer").unwrap();
+        graph.add(&mixer).unwrap();
+        let inputs = CallInputs::new(&graph, &mixer);
+        inputs.close();
+        assert_eq!(refusals_while_playing(inputs), (0, true));
     }
 
     #[test]

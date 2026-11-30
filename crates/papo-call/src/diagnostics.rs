@@ -56,6 +56,10 @@ pub(crate) fn processing_failed() {
     log::warn!("Echo cancellation and noise suppression failed; the call goes on without them");
 }
 
+pub(crate) fn playback_input_refused() {
+    log::warn!("A player's sound couldn't join the call; it goes back to its own device");
+}
+
 pub(crate) fn speaker_held_back() {
     log::warn!("Call output not moved: its feed never paused; the current output stays");
 }

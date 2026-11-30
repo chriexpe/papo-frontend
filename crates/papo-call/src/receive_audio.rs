@@ -211,6 +211,11 @@ impl ReceiveAudio {
         self.speaker.fallback_change()
     }
 
+    /// Stops the call's output for good: the call is ending.
+    pub fn silence(&mut self) {
+        self.speaker.silence();
+    }
+
     pub fn drain(&mut self) {
         self.routes.clear();
         self.speaker.drain();

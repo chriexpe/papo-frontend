@@ -1,8 +1,10 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
 //! Publishing the camera is `engine/camera_publish.rs`'s. A call with an echo reference offers
-//! its output to the client's players (`local_playback.rs`) once its latency is known, until
-//! its graph has stopped.
+//! its output to the client's players (`local_playback.rs`) once its latency is known. When it
+//! stops, it takes no more of their sound, silences its output and withdraws the offer first,
+//! so the players move without waiting for the network to close, and nothing the call still
+//! held is heard after they do.
 
 use crate::{
     audio_processing::{EchoReference, Processing},
@@ -354,6 +356,8 @@ impl Engine {
 
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
         self.playback_offer.close();
+        self.audio.silence();
+        self.playback_offer.withdraw();
         self.video.revoke();
         self.camera.release();
         self.mic.release();
@@ -363,7 +367,6 @@ impl Engine {
             runtime.block_on(self.negotiation.close());
         }
         let state = self.graph.set_state(gst::State::Null);
-        self.playback_offer.withdraw();
         self.video.drain();
         self.audio.drain();
         self.drains.clear();

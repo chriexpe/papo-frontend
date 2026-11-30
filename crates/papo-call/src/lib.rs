@@ -41,7 +41,7 @@ pub use device_catalog::{
 };
 pub use device_choice::SelectedDevices;
 pub use gstreamer_init::{GstreamerUnavailable, init_gstreamer};
-pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch};
+pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch, call_sink_refused};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};

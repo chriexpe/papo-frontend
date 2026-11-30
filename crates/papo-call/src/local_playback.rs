@@ -7,10 +7,10 @@
 //! A call offers itself only when it has an echo reference (without one, sending the sound
 //! through the call would only delay it), and only once its latency is known, since a sink
 //! takes sound that far ahead. When calls overlap (a drain that missed its deadline), the newest
-//! is the one offered. A call takes no more sound once it starts stopping, and tells the players
-//! only once it has stopped, so nothing it holds is heard again on their own devices.
+//! is the one offered. A stopping call takes no more sound and silences its output before it
+//! tells the players, so nothing it holds is heard again on their own devices.
 
-use crate::call_input::{CallInputs, handoff_sink};
+use crate::call_input::{CallInputs, REFUSED, handoff_sink};
 use gstreamer as gst;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -71,7 +71,10 @@ impl LocalPlayback {
     /// sound is heard as its frames show. A paused player's sink stops taking sound and the call
     /// plays on; the sound already handed over plays out, a call latency's worth, and resuming
     /// continues after it. When the call ends, the sink takes no more sound: the player moves to
-    /// its own device when told (see [`LocalPlayback::watch`]).
+    /// its own device when told (see [`LocalPlayback::watch`]). If the call can't take the
+    /// sound, the sink posts one element message on the player's bus ([`call_sink_refused`]):
+    /// the player should take its sound back to its own device, and not offer it to that call
+    /// again.
     #[must_use]
     pub fn call_sink(&self) -> Option<(PlaybackRoute, gst::Element)> {
         let (id, inputs) = self.lock().call.clone()?;
@@ -134,6 +137,14 @@ fn notify(hub: &Mutex<Hub>) {
     for changed in watchers {
         changed();
     }
+}
+
+/// Whether `message` is a call sink's word that its call couldn't take the player's sound. Its
+/// source is the sink's own element, inside the one [`LocalPlayback::call_sink`] made.
+#[must_use]
+pub fn call_sink_refused(message: &gst::Message) -> bool {
+    matches!(message.view(), gst::MessageView::Element(element)
+        if element.structure().is_some_and(|fields| fields.name() == REFUSED))
 }
 
 /// Stops calling a [`LocalPlayback::watch`] callback when dropped.
@@ -207,7 +218,7 @@ impl CallOffer {
         }
     }
 
-    /// The call has stopped: players are told to move.
+    /// The call's output is silent: players are told to move.
     pub fn withdraw(&mut self) {
         self.close();
         self.registration = None;
@@ -279,7 +290,7 @@ mod tests {
         offer.latency(gst::ClockTime::from_mseconds(130));
         assert_eq!(local.route(), offered, "one offer per call");
         offer.close();
-        assert_eq!(local.route(), offered, "told only once stopped");
+        assert_eq!(local.route(), offered, "told only once silent");
         assert!(local.call_sink().is_none(), "no new player while it stops");
         offer.withdraw();
         assert_eq!(local.route(), PlaybackRoute::OWN_DEVICE);
