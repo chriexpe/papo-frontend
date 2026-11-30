@@ -22,7 +22,7 @@ pub(super) fn probe(
     poster_px: [u32; 2],
 ) -> Result<Probe, PlaybackFailure> {
     init()?;
-    let graph = pipeline::build(bytes, Mode::Probe, Some(poster_px), None)?;
+    let graph = pipeline::build(bytes, Mode::Probe, Some(poster_px), None, None)?;
     let outcome = preroll(&graph);
     let probe = outcome.map(|()| {
         let duration_ms = graph

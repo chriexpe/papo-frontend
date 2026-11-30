@@ -3,9 +3,11 @@
 //! costliest path; `docs/papo-desktop.md` §7, D7c "Frames"); a stream nothing here decodes makes
 //! the media unsupported. Video is converted to NV12 (never RGB: Rune converts in its shader) and
 //! scaled to the frame size before an appsink holding one buffer, dropping late ones; sound goes
-//! through a volume to the system's audio sink. A pipeline reading a waveform decodes the sound
-//! alone, to 32-bit float samples as fast as it can. Running the pipeline is `gst_engine`'s,
-//! `probe`'s and `peaks`'.
+//! through a volume to its output: into an open call that takes it (`papo-call`'s
+//! `LocalPlayback`, so the call's echo canceller hears it), else the system's audio sink. A
+//! player runs on the system clock, as calls do, so moving its sound never takes its clock away.
+//! A pipeline reading a waveform decodes the sound alone, to 32-bit float samples as fast as it
+//! can. Running the pipeline, and moving its sound, is `gst_engine`'s, `probe`'s and `peaks`'.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,6 +16,7 @@ use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
 use super::frames::FrameRelay;
+use super::sound_output::{SoundOutput, SoundOutputs};
 use super::source::{ByteSource, byte_source};
 use super::{FrameSink, PlaybackFailure, fitted_frame};
 
@@ -77,6 +80,8 @@ pub(super) struct Graph {
     pub(super) relay: Arc<Mutex<Option<Arc<FrameRelay>>>>,
     /// The sound's decoded samples (waveform: the first sound stream's).
     pub(super) samples: Arc<Mutex<Option<gst_app::AppSink>>>,
+    /// A player's sound outputs, one per sound stream as it appears.
+    pub(super) sound: Arc<Mutex<Vec<SoundOutput>>>,
 }
 
 /// NV12 frames at most `frame_px`, or at the stream's size.
@@ -93,8 +98,9 @@ pub(super) fn frame_caps(frame_px: Option<[u32; 2]>) -> gst::Caps {
 }
 
 /// Builds the pipeline for `bytes`, its frames fitted into `box_px` (device pixels; `None`: the
-/// stream's own size) and sent to `sink`; a player without a sink plays sound only. Its
-/// streams' branches are added as `decodebin` finds them.
+/// stream's own size) and sent to `sink`; a player without a sink plays sound only, to
+/// `outputs` (a player has them; a probe or waveform plays no sound). Its streams' branches are
+/// added as `decodebin` finds them.
 ///
 /// # Errors
 /// An element GStreamer lacks (its base plugins missing).
@@ -103,8 +109,12 @@ pub(super) fn build(
     mode: Mode,
     box_px: Option<[u32; 2]>,
     sink: Option<Arc<dyn FrameSink>>,
+    outputs: Option<SoundOutputs>,
 ) -> Result<Graph, PlaybackFailure> {
     let pipeline = gst::Pipeline::new();
+    if mode == Mode::Play {
+        pipeline.use_clock(Some(&gst::SystemClock::obtain()));
+    }
     let source = byte_source(bytes);
     let decode = make("decodebin")?;
     pipeline
@@ -149,6 +159,7 @@ pub(super) fn build(
         video_px: Arc::default(),
         relay: Arc::default(),
         samples: Arc::default(),
+        sound: Arc::default(),
     };
     let branches = Branches {
         pipeline: pipeline.downgrade(),
@@ -162,6 +173,8 @@ pub(super) fn build(
         video_px: Arc::clone(&graph.video_px),
         relay: Arc::clone(&graph.relay),
         samples: Arc::clone(&graph.samples),
+        outputs,
+        sound: Arc::clone(&graph.sound),
     };
     decode.connect_pad_added(move |_, pad| branches.add(pad));
     Ok(graph)
@@ -180,6 +193,8 @@ struct Branches {
     video_px: Arc<Mutex<Option<[u32; 2]>>>,
     relay: Arc<Mutex<Option<Arc<FrameRelay>>>>,
     samples: Arc<Mutex<Option<gst_app::AppSink>>>,
+    outputs: Option<SoundOutputs>,
+    sound: Arc<Mutex<Vec<SoundOutput>>>,
 }
 
 impl Branches {
@@ -276,6 +291,9 @@ impl Branches {
             Mode::Peaks => return super::peaks::samples_branch(&self.samples),
             Mode::Play => {}
         }
+        let Some(outputs) = &self.outputs else {
+            return discard();
+        };
         let mut chain = vec![make("queue")?, make("audioconvert")?];
         chain.push(make("audioresample")?);
         let volume = make("volume")?;
@@ -284,8 +302,17 @@ impl Branches {
             loudness.element = Some(volume.clone());
             loudness.apply();
         }
+        let (route, sink) = outputs.sink()?;
+        self.sound
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(SoundOutput {
+                feed: volume.clone(),
+                sink: sink.clone(),
+                route,
+            });
         chain.push(volume);
-        chain.push(make("autoaudiosink")?);
+        chain.push(sink);
         Ok(chain)
     }
 }

@@ -95,7 +95,7 @@ fn reading_audio_gives_its_length_and_finished_waveform() {
         return;
     }
     let stop = AtomicBool::new(false);
-    let read = engine()
+    let read = engine(papo_call::LocalPlayback::new())
         .read_audio(ogg(4), Some(60_000), &|_| {}, &stop)
         .unwrap();
     let duration_ms = read.duration_ms.unwrap();
@@ -114,7 +114,7 @@ fn audio_longer_than_allowed_gives_its_length_only() {
         return;
     }
     let stop = AtomicBool::new(false);
-    let read = engine()
+    let read = engine(papo_call::LocalPlayback::new())
         .read_audio(ogg(4), Some(1_000), &|_| {}, &stop)
         .unwrap();
     assert!(
@@ -130,7 +130,12 @@ fn media_without_sound_has_no_waveform() {
         return;
     }
     let stop = AtomicBool::new(false);
-    let read = engine().read_audio(webm([64, 48], 1, false), None, &|_| {}, &stop);
+    let read = engine(papo_call::LocalPlayback::new()).read_audio(
+        webm([64, 48], 1, false),
+        None,
+        &|_| {},
+        &stop,
+    );
     assert_eq!(read.err(), Some(PlaybackFailure::Unsupported));
 }
 
@@ -151,7 +156,9 @@ fn a_probe_reads_length_size_sound_and_the_first_frame_at_the_box() {
         return;
     }
     let bytes = webm([320, 240], 1, true);
-    let probe = engine().probe(in_memory(bytes), [160, 160]).unwrap();
+    let probe = engine(papo_call::LocalPlayback::new())
+        .probe(in_memory(bytes), [160, 160])
+        .unwrap();
     let duration_ms = probe.info.duration_ms.unwrap();
     assert!((950..=1100).contains(&duration_ms), "{duration_ms} ms");
     assert_eq!(probe.info.video_px, Some([320, 240]));
@@ -167,7 +174,7 @@ fn a_silent_clip_has_no_sound() {
     if !encoders_installed() {
         return;
     }
-    let probe = engine()
+    let probe = engine(papo_call::LocalPlayback::new())
         .probe(in_memory(webm([64, 48], 1, false)), [64, 64])
         .unwrap();
     assert!(!probe.info.has_audio);
@@ -177,7 +184,9 @@ fn a_silent_clip_has_no_sound() {
 #[test]
 fn bytes_that_are_no_media_are_unsupported() {
     let bytes: Arc<[u8]> = Arc::from(vec![0x42_u8; 64 * 1024]);
-    let failure = engine().probe(in_memory(bytes), [64, 64]).err();
+    let failure = engine(papo_call::LocalPlayback::new())
+        .probe(in_memory(bytes), [64, 64])
+        .err();
     assert_eq!(failure, Some(PlaybackFailure::Unsupported));
 }
 
@@ -189,7 +198,7 @@ fn a_cut_file_is_broken_or_unsupported_never_a_hang() {
     let whole = webm([64, 48], 1, false);
     let cut: Arc<[u8]> = Arc::from(&whole[..whole.len() / 8]);
     // Whatever the demuxer makes of it, the probe answers.
-    let _ = engine().probe(in_memory(cut), [64, 64]);
+    let _ = engine(papo_call::LocalPlayback::new()).probe(in_memory(cut), [64, 64]);
 }
 
 #[test]
@@ -212,7 +221,8 @@ fn the_packaging_gate_plays_or_refuses_its_media() {
     for path in media.split(':') {
         let bytes: Arc<[u8]> = Arc::from(std::fs::read(path).unwrap());
         let name = path.rsplit('/').next().unwrap_or(path);
-        let probe = engine().probe(in_memory(Arc::clone(&bytes)), [896, 504]);
+        let probe = engine(papo_call::LocalPlayback::new())
+            .probe(in_memory(Arc::clone(&bytes)), [896, 504]);
         let video = std::path::Path::new(name)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"));
@@ -223,7 +233,7 @@ fn the_packaging_gate_plays_or_refuses_its_media() {
         }
         let info = probe.unwrap().info;
         let count = Arc::new(Count(AtomicUsize::new(0)));
-        let player = engine().open(
+        let player = engine(papo_call::LocalPlayback::new()).open(
             in_memory(bytes),
             PlayerSetup {
                 frame_px: Some([896, 504]),
@@ -273,7 +283,7 @@ fn a_video_probes_through_ranged_reads() {
         bytes: webm([320, 240], 4, false),
         reads: AtomicUsize::new(0),
     });
-    let probe = engine()
+    let probe = engine(papo_call::LocalPlayback::new())
         .probe(Arc::clone(&source) as Arc<dyn ByteSource>, [160, 160])
         .unwrap();
     assert_eq!(probe.info.video_px, Some([320, 240]));

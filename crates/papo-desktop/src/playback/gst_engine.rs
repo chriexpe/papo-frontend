@@ -1,15 +1,22 @@
 //! The GStreamer engine: probes (`probe`) and players, each player a pipeline (`pipeline`)
 //! driven by a thread of its own, which builds it, applies the interface's commands, follows
-//! its bus (first frame, end, looping, errors) and lets it go. The interface's calls only queue
-//! a command and wake that thread, so none of them waits.
+//! its bus (first frame, end, looping, latency, errors) and lets it go. The interface's calls
+//! only queue a command and wake that thread, so none of them waits.
+//!
+//! A player's sound goes where `LocalPlayback` says: into an open call that takes it, else the
+//! player's own device. When that changes, the thread moves it: the old sink is stopped and
+//! taken out before the new one is put in, so no sound plays on both, and the player seeks to
+//! where it is heard, playing or paused as it was, so none is skipped.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use papo_call::{LocalPlayback, PlaybackWatch};
 
 use super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
+use super::sound_output::{OwnDevice, SoundOutputs};
 use super::source::ByteSource;
 use super::{
     Changed, Engine, FrameSink, PlaybackFailure, Player, PlayerSetup, PlayerState, PlayerStatus,
@@ -19,8 +26,24 @@ use super::{
 /// The application message that wakes a player's thread for its commands.
 const WAKE: &str = "papo-wake";
 
-/// GStreamer, started on first use.
-pub(super) struct GstEngine;
+/// GStreamer, started on first use, its players' sound going where `outputs` say.
+pub(super) struct GstEngine {
+    outputs: SoundOutputs,
+}
+
+impl GstEngine {
+    /// Players whose sound goes into the calls `local` offers, else the system's audio sink.
+    pub(super) fn new(local: LocalPlayback) -> GstEngine {
+        GstEngine::with_own_device(local, Arc::new(|| pipeline::make("autoaudiosink")))
+    }
+
+    /// As [`GstEngine::new`], with the player's own device's sink made by `own_device`.
+    pub(super) fn with_own_device(local: LocalPlayback, own_device: OwnDevice) -> GstEngine {
+        GstEngine {
+            outputs: SoundOutputs { local, own_device },
+        }
+    }
+}
 
 impl Engine for GstEngine {
     fn probe(
@@ -45,15 +68,24 @@ impl Engine for GstEngine {
             position_ms: setup.start_ms,
             pipeline: None,
         }));
-        let player = GstPlayer {
+        let mailbox = Mailbox {
             commands,
             shared: Arc::clone(&shared),
+        };
+        let moved = mailbox.clone();
+        let player = GstPlayer {
+            _route: self
+                .outputs
+                .local
+                .watch(move || moved.send(Command::Reroute)),
+            mailbox,
         };
         let worker = Worker {
             setup,
             shared,
             changed,
             inbox,
+            outputs: self.outputs.clone(),
         };
         let spawned = std::thread::Builder::new()
             .name("papo-player".into())
@@ -120,16 +152,19 @@ enum Command {
     Muted(bool),
     Volume(f32),
     FrameBox([u32; 2]),
+    /// Where the sound should go may have changed.
+    Reroute,
     Stop,
 }
 
-/// The interface's handle: commands to the thread, state from it.
-struct GstPlayer {
+/// Commands to a player's thread, which they wake.
+#[derive(Clone)]
+struct Mailbox {
     commands: mpsc::Sender<Command>,
     shared: Arc<Mutex<Shared>>,
 }
 
-impl GstPlayer {
+impl Mailbox {
     fn send(&self, command: Command) {
         if self.commands.send(command).is_err() {
             return;
@@ -147,9 +182,23 @@ impl GstPlayer {
             ));
         }
     }
+}
+
+/// The interface's handle: commands to the thread, state from it.
+struct GstPlayer {
+    mailbox: Mailbox,
+    /// Tells the thread when the sound should go elsewhere, while the player lives.
+    _route: PlaybackWatch,
+}
+
+impl GstPlayer {
+    fn send(&self, command: Command) {
+        self.mailbox.send(command);
+    }
 
     fn fail(&self, failure: PlaybackFailure) {
-        self.shared
+        self.mailbox
+            .shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .state = PlayerState::Failed(failure);
@@ -187,7 +236,11 @@ impl Player for GstPlayer {
 
     fn status(&self) -> PlayerStatus {
         let (state, known_ms, duration_ms, pipeline) = {
-            let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let shared = self
+                .mailbox
+                .shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             (
                 shared.state,
                 shared.position_ms,
@@ -221,6 +274,7 @@ struct Worker {
     shared: Arc<Mutex<Shared>>,
     changed: Changed,
     inbox: mpsc::Receiver<Command>,
+    outputs: SoundOutputs,
 }
 
 /// What the thread is steering the pipeline towards.
@@ -240,12 +294,15 @@ struct Steering {
     /// The state last asked of the pipeline.
     asked: gst::State,
     ended: bool,
+    /// The sound should move once the first frame is in.
+    reroute: bool,
 }
 
 impl Worker {
     fn run(self, bytes: Arc<dyn ByteSource>, sink: Option<Arc<dyn FrameSink>>) {
-        let built =
-            init().and_then(|()| pipeline::build(bytes, Mode::Play, self.setup.frame_px, sink));
+        let outputs = Some(self.outputs.clone());
+        let built = init()
+            .and_then(|()| pipeline::build(bytes, Mode::Play, self.setup.frame_px, sink, outputs));
         let graph = match built {
             Ok(graph) => graph,
             Err(failure) => {
@@ -268,6 +325,7 @@ impl Worker {
             ready: false,
             ended: false,
             asked: gst::State::Paused,
+            reroute: false,
         };
         set_loudness(&graph, &steering);
         if graph.pipeline.set_state(gst::State::Paused).is_err() {
@@ -340,7 +398,11 @@ impl Worker {
                     set_loudness(graph, steering);
                 }
                 Command::FrameBox(box_px) => refit(graph, box_px),
+                Command::Reroute => steering.reroute = true,
             }
+        }
+        if steering.reroute && steering.ready && !self.reroute(graph, steering) {
+            return false;
         }
         if let Some((position_ms, mode)) = seek_to {
             if steering.ready {
@@ -398,8 +460,17 @@ impl Worker {
                     if let Some((position_ms, mode)) = steering.pending_seek.take() {
                         seek(graph, position_ms, mode);
                     }
+                    if steering.reroute && !self.reroute(graph, steering) {
+                        return false;
+                    }
                 }
                 self.steer(graph, steering);
+            }
+            // A sink's latency changed (the sound moved, or the call it goes into changed its
+            // own): the frames wait for the sound by the new amount. GStreamer leaves this to
+            // the application.
+            gst::MessageView::Latency(_) => {
+                let _ = graph.pipeline.recalculate_latency();
             }
             gst::MessageView::DurationChanged(_) => self.learn_duration(graph),
             gst::MessageView::StateChanged(change)
@@ -431,6 +502,41 @@ impl Worker {
         true
     }
 
+    /// Moves the sound to where it should go now, if it isn't there; false once the player
+    /// can't go on. Before the first frame the pipeline can't seek, so it waits for it. Until a
+    /// sound stream appears the move stays asked for: one whose sink was chosen just before the
+    /// change is moved once it is in place.
+    fn reroute(&self, graph: &Graph, steering: &mut Steering) -> bool {
+        let route = self.outputs.local.route();
+        let mut sound = graph.sound.lock().unwrap_or_else(PoisonError::into_inner);
+        steering.reroute = sound.is_empty();
+        if sound.iter().all(|output| output.route == route) {
+            return true;
+        }
+        // Where it is heard: the sound past it, still in the old sink, is let go.
+        let position_ms = graph
+            .pipeline
+            .query_position::<gst::ClockTime>()
+            .map_or(self.lock().position_ms, gst::ClockTime::mseconds);
+        let moved = sound
+            .iter_mut()
+            .filter(|output| output.route != route)
+            .try_for_each(|output| {
+                let (route, sink) = self.outputs.sink()?;
+                output.replace(&graph.pipeline, route, sink)
+            });
+        drop(sound);
+        // The old sink's stop left the sound's branch stopped; a seek starts it again. At its
+        // end, the next play seeks to the start anyway.
+        let restarted = steering.ended || seek(graph, position_ms, SeekMode::Accurate);
+        if moved.is_err() || !restarted {
+            log::info!("A media player lost its sound output");
+            self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
+            return false;
+        }
+        true
+    }
+
     fn learn_duration(&self, graph: &Graph) {
         let duration_ms = graph
             .pipeline
@@ -450,17 +556,18 @@ impl Worker {
     }
 }
 
-/// Moves `graph` to `position_ms`.
-fn seek(graph: &Graph, position_ms: u64, mode: SeekMode) {
+/// Moves `graph` to `position_ms`; false when the pipeline refused.
+fn seek(graph: &Graph, position_ms: u64, mode: SeekMode) -> bool {
     let flags = match mode {
         SeekMode::Accurate => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
         SeekMode::Keyframe => {
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT | gst::SeekFlags::SNAP_NEAREST
         }
     };
-    let _ = graph
+    graph
         .pipeline
-        .seek_simple(flags, gst::ClockTime::from_mseconds(position_ms));
+        .seek_simple(flags, gst::ClockTime::from_mseconds(position_ms))
+        .is_ok()
 }
 
 /// The sound as `steering` says.
