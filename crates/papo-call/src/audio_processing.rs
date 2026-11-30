@@ -130,14 +130,28 @@ fn mark_queries_through(downstream: &gst::Pad) {
 
 /// What each microphone capture is built with: the call's reference and the person's switches.
 pub(crate) struct Processing {
+    /// The call's echo reference; none outside a call, where nothing is echoed.
     reference: Option<String>,
+    /// Whether `webrtcdsp` runs here and hasn't failed.
+    available: bool,
     settings: AudioProcessing,
 }
 
 impl Processing {
     pub fn new(reference: Option<&EchoReference>, settings: AudioProcessing) -> Self {
         Self {
+            available: reference.is_some(),
             reference: reference.map(EchoReference::name),
+            settings,
+        }
+    }
+
+    /// For a microphone outside a call: noise suppression as `settings` say, never echo
+    /// cancellation, which has nothing to cancel there.
+    pub fn without_call(settings: AudioProcessing) -> Self {
+        Self {
+            reference: None,
+            available: audio_processing_available(),
             settings,
         }
     }
@@ -145,36 +159,36 @@ impl Processing {
     /// Records new switches; `true` if captures are now built differently. Without processing
     /// they never are.
     pub fn change(&mut self, settings: AudioProcessing) -> bool {
-        let changed = self.settings != settings && self.reference.is_some();
+        let changed = self.settings != settings && self.available;
         self.settings = settings;
         changed
     }
 
     /// Whether a capture's processor cancels echo.
     pub fn cancels_echo(&self) -> bool {
-        self.reference.is_some() && self.settings.echo_cancellation
+        self.available && self.reference.is_some() && self.settings.echo_cancellation
     }
 
     /// Stops processing for the rest of the call, after it failed: the microphone matters more.
     pub fn give_up(&mut self) {
-        self.reference = None;
+        self.available = false;
     }
 
     /// The processor for a new capture, or `None` when nothing is switched on or processing
     /// can't run: the capture then passes the microphone through as it is.
     pub fn processor(&self) -> MediaResult<Option<gst::Element>> {
-        let Some(reference) = &self.reference else {
+        if !self.available {
             return Ok(None);
-        };
-        let AudioProcessing {
-            echo_cancellation,
-            noise_suppression,
-        } = self.settings;
+        }
+        let echo_cancellation = self.cancels_echo();
+        let noise_suppression = self.settings.noise_suppression;
         if !echo_cancellation && !noise_suppression {
             return Ok(None);
         }
         let processor = element("webrtcdsp")?;
-        processor.set_property("probe", reference);
+        if let Some(reference) = self.reference.as_ref().filter(|_| echo_cancellation) {
+            processor.set_property("probe", reference);
+        }
         processor.set_property("echo-cancel", echo_cancellation);
         processor.set_property("noise-suppression", noise_suppression);
         // The default, chosen by measurement: stronger levels take more noise from the pauses,
@@ -320,6 +334,30 @@ mod tests {
         if webrtcdsp_here() {
             assert!(processing(false, false).processor().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn without_a_call_only_noise_is_suppressed() {
+        if !webrtcdsp_here() {
+            return;
+        }
+        let both = AudioProcessing {
+            echo_cancellation: true,
+            noise_suppression: true,
+        };
+        let processor = Processing::without_call(both).processor().unwrap().unwrap();
+        assert!(!processor.property::<bool>("echo-cancel"));
+        assert!(processor.property::<bool>("noise-suppression"));
+        let echo_only = AudioProcessing {
+            echo_cancellation: true,
+            noise_suppression: false,
+        };
+        assert!(
+            Processing::without_call(echo_only)
+                .processor()
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

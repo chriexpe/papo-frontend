@@ -15,8 +15,9 @@ use crate::{
     device_route::DeviceRoute,
     diagnostics,
     negotiation::{opus_caps, sender},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence},
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad},
     platform::MediaDevices,
+    send_level::level_writer,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -29,6 +30,8 @@ use rtp::prelude::*;
 pub(crate) struct Mic {
     input: gst::Element,
     pub rtp: gst::Pad,
+    /// Where the line's sound leaves `level`, carrying its sent level.
+    pub level_out: gst::Pad,
     capture: Option<Capture>,
     /// The person's microphone gain, on the line so it outlives every capture device.
     input_volume: gst::Element,
@@ -64,10 +67,8 @@ impl Mic {
         input.set_property("ignore-inactive-pads", true);
         let input_volume = element("volume")?;
         input_volume.set_property("volume", gain(input_volume_percent));
-        let level = element("level")?;
-        level.set_property("audio-level-meta", true);
-        level.set_property("post-messages", false);
-        level.set_property("interval", 20_000_000u64);
+        let level = level_writer()?;
+        let level_out = pad(&level, "src")?;
         let encoder = element("opusenc")?;
         encoder.set_property("bitrate", 48_000i32);
         encoder.set_property("inband-fec", true);
@@ -117,6 +118,7 @@ impl Mic {
         Ok(Self {
             input,
             rtp,
+            level_out,
             capture: None,
             input_volume,
             processing,

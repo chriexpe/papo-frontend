@@ -8,7 +8,9 @@ use papo_api::{
     RestClient,
     gateway::{Command, Event, Gateway, KnownEvent, TrackKind},
 };
-use papo_call::{CpuVideoDestination, GstreamerMediaFactory, MediaDevices, ReceiveSlots};
+use papo_call::{
+    CpuVideoDestination, DeviceTests, GstreamerMediaFactory, MediaDevices, ReceiveSlots,
+};
 use papo_sdk::{
     AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, CallAttemptId, CameraFacing,
     CaptureState, FallbackReason, InitialMediaSettings, MediaCommand, MediaEngineFactory,
@@ -109,6 +111,8 @@ pub(super) struct Endpoint {
     pub(super) active_reports: u32,
     /// The round trip the engine last reported, in milliseconds.
     pub(super) round_trip_ms: Option<u32>,
+    /// The settings' device tests, aware of this call.
+    pub(super) device_tests: DeviceTests,
 }
 
 impl Endpoint {
@@ -157,6 +161,7 @@ impl Endpoint {
         let lease = factory
             .start(CallAttemptId::from_raw(1), Vec::new(), settings, sink)
             .await?;
+        let device_tests = factory.device_tests();
         gateway
             .send(&Command::VoiceJoin {
                 channel_id: channel.into(),
@@ -180,6 +185,7 @@ impl Endpoint {
             fallbacks: HashMap::new(),
             active_reports: 0,
             round_trip_ms: None,
+            device_tests,
         })
     }
 

@@ -13,24 +13,24 @@ use crate::{
     call_input::CallInputs,
     camera::Camera,
     diagnostics,
-    graph_events::{Event, connect, recalculate_latency},
+    graph_events::{Event, connect},
     ice::IceConfig,
     local_playback::{CallOffer, LocalPlayback},
     mic::Mic,
-    negotiation::{Candidate, Codec, Negotiation, ReceiveTrack, opus_caps, wait_for_rtp},
+    negotiation::{Candidate, Codec, Negotiation, opus_caps, wait_for_rtp},
     pipeline::{Branch, MediaResult, element},
     platform::MediaDevices,
     receive_audio::ReceiveAudio,
     receive_video::ReceiveVideo,
     round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
     slots::ReceiveSlots,
+    test_session::{CallLineRegistration, CallLines},
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{
-    CallAttemptId, CaptureState, IceServerConfig, InitialMediaSettings, MediaCommand,
-    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
-    MediaTransportState, MediaWarning,
+    CallAttemptId, IceServerConfig, InitialMediaSettings, MediaCommand, MediaFatalError,
+    MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
 };
 use std::sync::{
     Arc,
@@ -40,8 +40,13 @@ use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
 mod camera_publish;
+mod events;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
+
+/// The longest the call waits for a Test microphone to let the device go before opening it:
+/// the test looks every 50 ms.
+const TEST_YIELD: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct Engine {
     graph: gst::Pipeline,
@@ -67,6 +72,8 @@ pub(crate) struct Engine {
     /// The call's output offered to the client's players.
     playback_offer: CallOffer,
     round_trip: RoundTrip,
+    /// The microphone line offered to the device tests, with whether its microphone is open.
+    test_line: Option<CallLineRegistration>,
 }
 
 impl Engine {
@@ -78,6 +85,7 @@ impl Engine {
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
         local_playback: &LocalPlayback,
+        call_lines: &CallLines,
     ) -> Result<Self, MediaStartError> {
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
@@ -124,6 +132,7 @@ impl Engine {
             .is_some()
             .then(|| CallInputs::new(&graph, audio.mixer()));
         let playback_offer = CallOffer::new(local_playback, inputs);
+        let test_line = Some(call_lines.open(mic.level_out.clone()));
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
@@ -144,6 +153,7 @@ impl Engine {
             latency_queued,
             playback_offer,
             round_trip: RoundTrip::default(),
+            test_line,
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -180,6 +190,7 @@ impl Engine {
                 event = self.events.recv() => {
                     let Some(event) = event else { return Err(MediaFatalError::Internal) };
                     send_reports(reports, attempt, self.event(event).await?)?;
+                    self.share_capture_state();
                 }
                 command = commands.recv() => {
                     let Some(command) = command else { return Ok(()) };
@@ -191,77 +202,16 @@ impl Engine {
                         result = self.command(command) => result?,
                     };
                     send_reports(reports, attempt, update)?;
+                    self.share_capture_state();
                 }
             }
         }
-    }
-
-    async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
-        match event {
-            Event::Report(report) => {
-                if let MediaReportKind::TransportState(state) = report {
-                    self.round_trip.transport(state);
-                }
-                // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
-                if matches!(
-                    report,
-                    MediaReportKind::TransportState(MediaTransportState::Connected)
-                ) {
-                    self.mic.line_flows();
-                }
-                return Ok(vec![report]);
-            }
-            Event::LatencyChanged => {
-                if let Some(latency) = recalculate_latency(&self.graph, &self.latency_queued) {
-                    self.playback_offer.latency(latency);
-                }
-            }
-            Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
-                Some(ReceiveTrack::Video {
-                    id,
-                    route_extension,
-                }) => {
-                    let codec = self.codec.ok_or(MediaFatalError::UnsupportedCodec)?;
-                    self.video
-                        .attach(&self.graph, &pad, id, codec, route_extension)?;
-                }
-                Some(ReceiveTrack::Audio(id)) => self.audio.attach(&self.graph, &pad, id)?,
-                None => {
-                    let drain = Branch::discard(&self.graph, &pad)?;
-                    self.drains.insert(pad, drain);
-                }
-            },
-            Event::PadRemoved(pad) => {
-                self.video.detach(&pad);
-                self.audio.detach(&pad);
-                self.drains.remove(&pad);
-            }
-            Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
-                let mut reports = Vec::new();
-                self.mic
-                    .failed(&self.graph, self.devices.as_ref(), &source, &mut reports);
-                return Ok(reports);
-            }
-            Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
-                self.camera.release();
-                self.settings.camera_on = false;
-                self.camera_pending = true;
-                let mut reports = Vec::new();
-                self.update_camera(&mut reports).await?;
-                reports.retain(|report| !matches!(report, MediaReportKind::CameraCapture(_)));
-                reports.insert(0, MediaReportKind::CameraCapture(CaptureState::Unavailable));
-                reports.insert(1, MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-                return Ok(reports);
-            }
-            Event::Failure(Some(source))
-                if source != *self.graph.upcast_ref::<gst::Object>()
-                    && !source.has_as_ancestor(&self.graph) => {}
-            Event::Failure(_) => return Err(MediaFatalError::DeviceError),
-        }
-        Ok(Vec::new())
     }
 
     async fn command(&mut self, command: MediaCommand) -> MediaResult<Vec<MediaReportKind>> {
+        if self.opens_microphone(&command) {
+            self.yield_test_microphone().await;
+        }
         let mut reports = Vec::new();
         match command {
             MediaCommand::StartNegotiation { video_codec } => {
@@ -368,6 +318,40 @@ impl Engine {
         );
     }
 
+    /// Whether `command` will open the call's microphone.
+    fn opens_microphone(&self, command: &MediaCommand) -> bool {
+        let unmuted = !self.settings.muted;
+        !self.mic.is_open()
+            && match command {
+                MediaCommand::SetMuted { muted } => !muted,
+                MediaCommand::StartNegotiation { .. } => unmuted,
+                MediaCommand::DevicesChanged => unmuted && self.codec.is_some(),
+                _ => false,
+            }
+    }
+
+    /// Before the call opens its microphone: a Test microphone's own capture of it lets go
+    /// first, as some devices can't be open twice. Tells the test the call's microphone is
+    /// opening (the test then reads the call's line) and waits for it, `TEST_YIELD` at most.
+    async fn yield_test_microphone(&self) {
+        let Some(line) = &self.test_line else {
+            return;
+        };
+        line.capture(true);
+        let until = tokio::time::Instant::now() + TEST_YIELD;
+        while line.test_holds_microphone() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Tells the device tests whether the call's microphone is open, so a test reads the call's
+    /// level then and opens the device itself otherwise.
+    fn share_capture_state(&self) {
+        if let Some(line) = &self.test_line {
+            line.capture(self.mic.is_open());
+        }
+    }
+
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
         self.playback_offer.close();
         self.audio.silence();
@@ -375,6 +359,8 @@ impl Engine {
         self.video.revoke();
         self.camera.release();
         self.mic.release();
+        // A test reading this call's level goes back to a microphone of its own, now free.
+        self.test_line = None;
         self.events.close();
         while self.events.try_recv().is_ok() {}
         if let Some(runtime) = runtime {

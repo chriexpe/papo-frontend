@@ -1,0 +1,80 @@
+//! The engine's side of the graph's events (`graph_events.rs`): transport changes, latency,
+//! tracks arriving and leaving, and failures, by what each means for the call.
+
+use super::Engine;
+use crate::{
+    graph_events::{Event, recalculate_latency},
+    negotiation::ReceiveTrack,
+    pipeline::{Branch, MediaResult},
+};
+use gst::prelude::*;
+use gstreamer as gst;
+use papo_sdk::{CaptureState, MediaFatalError, MediaReportKind, MediaTransportState, MediaWarning};
+
+impl Engine {
+    /// What a graph event means for the call, and the reports it makes.
+    pub(super) async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
+        match event {
+            Event::Report(report) => {
+                if let MediaReportKind::TransportState(state) = report {
+                    self.round_trip.transport(state);
+                }
+                // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
+                if matches!(
+                    report,
+                    MediaReportKind::TransportState(MediaTransportState::Connected)
+                ) {
+                    self.mic.line_flows();
+                }
+                return Ok(vec![report]);
+            }
+            Event::LatencyChanged => {
+                if let Some(latency) = recalculate_latency(&self.graph, &self.latency_queued) {
+                    self.playback_offer.latency(latency);
+                }
+            }
+            Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
+                Some(ReceiveTrack::Video {
+                    id,
+                    route_extension,
+                }) => {
+                    let codec = self.codec.ok_or(MediaFatalError::UnsupportedCodec)?;
+                    self.video
+                        .attach(&self.graph, &pad, id, codec, route_extension)?;
+                }
+                Some(ReceiveTrack::Audio(id)) => self.audio.attach(&self.graph, &pad, id)?,
+                None => {
+                    let drain = Branch::discard(&self.graph, &pad)?;
+                    self.drains.insert(pad, drain);
+                }
+            },
+            Event::PadRemoved(pad) => {
+                self.video.detach(&pad);
+                self.audio.detach(&pad);
+                self.drains.remove(&pad);
+            }
+            Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
+                let mut reports = Vec::new();
+                self.mic
+                    .failed(&self.graph, self.devices.as_ref(), &source, &mut reports);
+                return Ok(reports);
+            }
+            Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
+                self.camera.release();
+                self.settings.camera_on = false;
+                self.camera_pending = true;
+                let mut reports = Vec::new();
+                self.update_camera(&mut reports).await?;
+                reports.retain(|report| !matches!(report, MediaReportKind::CameraCapture(_)));
+                reports.insert(0, MediaReportKind::CameraCapture(CaptureState::Unavailable));
+                reports.insert(1, MediaReportKind::Warning(MediaWarning::CameraUnavailable));
+                return Ok(reports);
+            }
+            Event::Failure(Some(source))
+                if source != *self.graph.upcast_ref::<gst::Object>()
+                    && !source.has_as_ancestor(&self.graph) => {}
+            Event::Failure(_) => return Err(MediaFatalError::DeviceError),
+        }
+        Ok(Vec::new())
+    }
+}

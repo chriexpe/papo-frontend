@@ -30,7 +30,11 @@ use papo_api::{
 use papo_sdk::{
     AudioTarget, LocalVolumes, MediaCommand, PlaybackSettings, Uuid, VideoCodec, VideoKind,
 };
-use std::{error::Error, time::Duration};
+use std::{
+    error::Error,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -210,9 +214,36 @@ async fn fixture(address: &str) -> Result {
         .into());
     }
     let round_trip_ms = round_trip(&mut client).await?;
+    // Test microphone with the call's microphone open reads the call's own sent level: the
+    // tone at 0.3 of full scale, about 13 dB below the overload point.
+    let meter = Arc::new(Mutex::new(None));
+    let heard = Arc::clone(&meter);
+    let test = client.device_tests.test_microphone(
+        papo_call::MicrophoneTestSettings {
+            input_volume_percent: 100,
+            processing: papo_sdk::AudioProcessing::OFF,
+        },
+        move |level| *heard.lock().unwrap_or_else(PoisonError::into_inner) = level,
+    );
+    let metering = async {
+        loop {
+            let level = *meter.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(level) = level.filter(|level| *level > -20) {
+                return Result::Ok(level);
+            }
+            tokio::select! {
+                result = client.step() => result?,
+                () = tokio::time::sleep(Duration::from_millis(50)) => {}
+            }
+        }
+    };
+    let call_level = tokio::time::timeout(Duration::from_secs(3), metering)
+        .await
+        .map_err(|_| "Test microphone never read the call's level")??;
+    drop(test);
     client.leave().await?;
     println!(
-        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {muted_round_trip_ms} ms muted, {round_trip_ms} ms at the end"
+        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {muted_round_trip_ms} ms muted, {round_trip_ms} ms at the end, Test microphone {call_level} dBov"
     );
     Ok(())
 }
