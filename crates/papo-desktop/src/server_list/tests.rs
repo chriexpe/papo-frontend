@@ -50,6 +50,14 @@ fn entry(id: u128, name: &str) -> ChannelEntry {
         topic: None,
         badge: Badge::Nothing,
         notify: Some(NotifyMode::Mentions),
+        call: false,
+    }
+}
+
+fn call_entry(id: u128, name: &str) -> ChannelEntry {
+    ChannelEntry {
+        call: true,
+        ..entry(id, name)
     }
 }
 
@@ -83,7 +91,7 @@ fn a_signed_in_server_takes_its_name_owner_icon_and_channels_from_its_resources(
         accounts: vec![account(&lumen, 1, false), ana.clone()],
         ..RegistrySnapshot::default()
     };
-    let (text_channels, voice_channels) = channels(
+    let channels = channels(
         &[
             channel(1, Some("general"), ChannelKind::Text),
             channel(2, Some("hangout"), ChannelKind::Voice),
@@ -97,8 +105,7 @@ fn a_signed_in_server_takes_its_name_owner_icon_and_channels_from_its_resources(
             owner: Some("nadia".to_owned()),
             people: None,
             icon: Some(Arc::from(&b"png"[..])),
-            text_channels,
-            voice_channels,
+            channels,
             direct_badges: BTreeMap::new(),
             blocked: Vec::new(),
             own: OwnProfile::default(),
@@ -115,8 +122,10 @@ fn a_signed_in_server_takes_its_name_owner_icon_and_channels_from_its_resources(
         (account.name.as_str(), account.username.as_str()),
         ("Ana", "user2")
     );
-    assert_eq!(shown.text_channels, [entry(1, "general")]);
-    assert_eq!(shown.voice_channels, [entry(2, "hangout")]);
+    assert_eq!(
+        shown.channels,
+        [entry(1, "general"), call_entry(2, "hangout")]
+    );
 }
 
 #[test]
@@ -158,19 +167,27 @@ fn a_server_lists_every_account_saved_on_it_in_the_registry_s_order() {
 }
 
 #[test]
-fn channels_keep_the_server_s_order_and_drop_what_cannot_be_a_row() {
-    let (text, voice) = channels(
+fn channels_keep_the_server_s_order_with_calls_among_them_and_drop_what_cannot_be_a_row() {
+    let shown = channels(
         &[
             channel(3, Some("random"), ChannelKind::Text),
             channel(1, Some("general"), ChannelKind::Text),
             channel(9, Some("Topics"), ChannelKind::Category),
             channel(5, None, ChannelKind::Text),
             channel(2, Some("hangout"), ChannelKind::Voice),
+            channel(4, Some("news"), ChannelKind::Text),
         ],
         None,
     );
-    assert_eq!(text, [entry(3, "random"), entry(1, "general")]);
-    assert_eq!(voice, [entry(2, "hangout")]);
+    assert_eq!(
+        shown,
+        [
+            entry(3, "random"),
+            entry(1, "general"),
+            call_entry(2, "hangout"),
+            entry(4, "news"),
+        ]
+    );
 }
 
 fn uuid(n: u128) -> Uuid {
@@ -197,7 +214,7 @@ fn each_channel_takes_its_badge_by_identity_and_unknown_ones_show_nothing() {
             (uuid(3), channel_badges(None, UnreadCount::AtLeast(0))),
         ]),
     };
-    let (text, voice) = channels(
+    let shown = channels(
         &[
             channel(1, Some("general"), ChannelKind::Text),
             channel(2, Some("media"), ChannelKind::Text),
@@ -207,12 +224,12 @@ fn each_channel_takes_its_badge_by_identity_and_unknown_ones_show_nothing() {
         ],
         Some(&snapshot),
     );
-    let badges: Vec<_> = text.iter().map(|entry| entry.badge).collect();
+    let badges: Vec<_> = shown.iter().map(|entry| entry.badge).collect();
     assert_eq!(badges[0], Badge::Unread);
     assert_eq!(badges[1].mentions().unwrap().shown(), "3+");
     assert_eq!(badges[2], Badge::Nothing, "unknown unread shows nothing");
     assert_eq!(badges[3], Badge::Nothing, "no badge image for it yet");
-    assert_eq!(voice[0].badge, Badge::Nothing);
+    assert_eq!(badges[4], Badge::Nothing);
 }
 
 #[test]

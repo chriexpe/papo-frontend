@@ -338,7 +338,7 @@ async fn a_muted_player_stays_on_its_own_device_while_a_call_starts_and_ends() {
 
     // Never moved: one sink of its own all along, and the call never had its (silent) sound.
     assert_eq!(rig.own_sinks.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert!(in_call.frames().is_empty());
+    assert_eq!(in_call.frames().len(), 0, "the call never had its sound");
 }
 
 #[tokio::test]

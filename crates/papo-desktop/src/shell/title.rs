@@ -7,22 +7,27 @@
 //! header around it is `pins_panel`'s.
 
 use papo_sdk_ui::{PresenceMark, display_name};
-use rune::{El, icon, row, text};
+use rune::{El, el, icon, row, text};
 
 use super::Shell;
 use crate::avatar_photos::AvatarPhoto;
 use crate::design::{
-    AVATAR_TITLE, HEADER_PILL_HEIGHT, Look, PILL_ICON_PT, RADIUS_PILL, SPACE_LG, SPACE_SM,
-    Surfaces, TYPE_BODY_STRONG, TYPE_CAPTION,
+    AVATAR_TITLE, HEADER_PILL_HEIGHT, Look, PILL_ICON_PT, PILL_OUTLINE_PT, RADIUS_PILL, SPACE_LG,
+    SPACE_SM, SPACE_XS, Surfaces, TITLE_CALL_DIVIDER_PT, TITLE_CALL_DOT_PT, TYPE_BODY_STRONG,
+    TYPE_CAPTION,
 };
-use crate::icons::HASH;
+use crate::icons::{HASH, SPEAKER};
 use crate::person_avatar::person_avatar;
 use crate::strings;
 
 /// The shown conversation's title.
 pub(crate) enum Title<'a> {
-    /// A server's channel, by name.
-    Channel(&'a str),
+    /// A server's channel, by name; a call channel says how many are in its call (§17).
+    Channel {
+        name: &'a str,
+        /// `Some` for a call channel: how many are in its call.
+        call: Option<usize>,
+    },
     /// A direct conversation.
     Direct {
         name: String,
@@ -37,7 +42,8 @@ impl Title<'_> {
     /// The conversation's name: "#general", or the person in a DM.
     pub(crate) fn name(&self) -> String {
         match self {
-            Title::Channel(channel) => format!("#{channel}"),
+            Title::Channel { name, call: None } => format!("#{name}"),
+            Title::Channel { name, .. } => (*name).to_owned(),
             Title::Direct { name, .. } => name.clone(),
         }
     }
@@ -45,7 +51,8 @@ impl Title<'_> {
     /// The composer's prompt.
     pub(crate) fn placeholder(&self) -> String {
         match self {
-            Title::Channel(channel) => strings::composer_placeholder(channel),
+            Title::Channel { name, call: None } => strings::composer_placeholder(name),
+            Title::Channel { name, .. } => strings::composer_placeholder_call(name),
             Title::Direct { name, .. } => strings::composer_placeholder_direct(name),
         }
     }
@@ -73,13 +80,22 @@ impl Shell {
                 photo: self.avatar_photos().user(account, picked.user).cloned(),
             };
         }
-        let channel = self
+        let entry = self
             .nav
             .selected()
             .zip(self.nav.selected_channel())
-            .and_then(|(server, id)| server.text_channels.iter().find(|entry| entry.id == id))
-            .map_or("", |entry| entry.name.as_str());
-        Title::Channel(channel)
+            .and_then(|(server, id)| server.channels.iter().find(|entry| entry.id == id));
+        let Some(entry) = entry else {
+            return Title::Channel {
+                name: "",
+                call: None,
+            };
+        };
+        let call = entry.call.then(|| self.in_call_count(&entry.id));
+        Title::Channel {
+            name: entry.name.as_str(),
+            call,
+        }
     }
 }
 
@@ -113,15 +129,26 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
             .on_press_tx(|shell: &mut Shell, tx| shell.open_description(tx));
     }
     match title {
-        Title::Channel(channel) => pill
-            .label((*channel).to_owned())
-            .child(icon(&HASH, PILL_ICON_PT).color(look.palette.text_secondary))
-            .child(
-                text((*channel).to_owned())
-                    .font(look.font(TYPE_BODY_STRONG))
-                    .color(look.palette.text_primary),
-            )
-            .children(strip),
+        Title::Channel { name, call } => {
+            let mark = if call.is_some() { &SPEAKER } else { &HASH };
+            let label = match call {
+                Some(people @ 1..) => strings::call_channel_label(name, *people),
+                _ => (*name).to_owned(),
+            };
+            pill.label(label)
+                .child(icon(mark, PILL_ICON_PT).color(look.palette.text_secondary))
+                .child(
+                    text((*name).to_owned())
+                        .font(look.font(TYPE_BODY_STRONG))
+                        .color(look.palette.text_primary)
+                        .a11y_hidden(),
+                )
+                .children(
+                    call.filter(|people| *people > 0)
+                        .map(|people| in_call(people, look)),
+                )
+                .children(strip)
+        }
         Title::Direct {
             name,
             server,
@@ -155,4 +182,29 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
                 )
         }
     }
+}
+
+/// "• {n} in the call" after a call channel's name: a hairline, the green dot, the count.
+fn in_call(people: usize, look: &Look) -> El {
+    row()
+        .gap(look.space(SPACE_SM))
+        .center_y()
+        .a11y_hidden()
+        .child(
+            el().w(PILL_OUTLINE_PT)
+                .h(TITLE_CALL_DIVIDER_PT)
+                .mx(look.space(SPACE_XS))
+                .fill(look.palette.line_subtle),
+        )
+        .child(
+            el().size(TITLE_CALL_DOT_PT, TITLE_CALL_DOT_PT)
+                .radius(TITLE_CALL_DOT_PT / 2.0)
+                .fill(look.palette.call_speaking),
+        )
+        .child(
+            text(strings::call_count(people))
+                .font(look.font(TYPE_CAPTION))
+                .color(look.palette.text_secondary)
+                .max_lines(1),
+        )
 }

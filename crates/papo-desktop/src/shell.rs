@@ -247,6 +247,12 @@ pub(crate) struct Shell {
     serial_viewer: u64,
     /// The viewer's room, as last laid out, in points.
     viewer_room: [f32; 2],
+    /// The client's call and the rooms it can see (`call`).
+    pub(crate) call: crate::call::CallState,
+    /// What the shell keeps for calls beyond that (`shell/calls.rs`).
+    calls: calls::CallSide,
+    /// The instant the call state reads its rings at: the real clock in the app.
+    instants: fn() -> std::time::Instant,
 }
 
 /// The reorder on its way to the SDK, and the newest one waiting for it.
@@ -383,6 +389,11 @@ impl Default for Shell {
             viewer_video: None,
             serial_viewer: 0,
             viewer_room: [0.0, 0.0],
+            // The desktop joins with the microphone on (§17.2) until Settings › Voice and video
+            // can say otherwise.
+            call: crate::call::CallState::new(true, calls::now()),
+            calls: calls::CallSide::default(),
+            instants: calls::now,
         }
     }
 }
@@ -425,6 +436,7 @@ impl BridgeHost for Shell {
         sdk.watch(move |client, _updates| crate::notifier::run(client, shown));
         let seen = self.seen.subscribe();
         sdk.watch(move |client, _updates| crate::notifier::tell_seen(client, seen));
+        self.start_calls(&sdk);
         self.sdk = Some(sdk);
         self.load_last_place();
     }
@@ -509,6 +521,7 @@ mod audio_presses;
 mod audio_reads;
 mod audio_sources;
 mod avatar_reads;
+mod calls;
 mod composer;
 mod composer_input;
 mod content;

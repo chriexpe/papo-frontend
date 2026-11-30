@@ -104,11 +104,11 @@ impl Shell {
         };
         let current = match target {
             ModeTarget::Channel(channel) => server
-                .text_channels
+                .channels
                 .iter()
                 .find(|entry| entry.id == *channel)
                 .and_then(|entry| entry.notify),
-            ModeTarget::AllChannels => all_channels_mode(&server.text_channels),
+            ModeTarget::AllChannels => all_channels_mode(&server.channels),
         };
         let id = server.id;
         let items = NotifyMode::ALL
@@ -150,7 +150,7 @@ impl Shell {
             return;
         };
         let channels: Vec<Uuid> = entry
-            .text_channels
+            .channels
             .iter()
             .filter(|channel| match &target {
                 ModeTarget::Channel(id) => channel.id == *id,

@@ -25,7 +25,7 @@ fn server(name: &str, channels: &[&str]) -> ServerEntry {
         icon: None,
         account: None,
         accounts: Vec::new(),
-        text_channels: channels
+        channels: channels
             .iter()
             .map(|channel| ChannelEntry {
                 id: format!("{name}-{channel}"),
@@ -33,9 +33,9 @@ fn server(name: &str, channels: &[&str]) -> ServerEntry {
                 topic: None,
                 badge: Badge::default(),
                 notify: Some(crate::server_list::NotifyMode::Mentions),
+                call: false,
             })
             .collect(),
-        voice_channels: Vec::new(),
         direct_badges: std::collections::BTreeMap::new(),
         blocked: Vec::new(),
         own: None,
@@ -272,7 +272,7 @@ fn another_account_on_the_server_starts_its_history_anew() {
 }
 
 #[test]
-fn no_other_unread_channel_or_a_voice_room_selected_steps_nowhere() {
+fn unread_steps_pass_through_call_channels_and_find_nothing_without_another_unread() {
     let mut nav = one_server(&["general"]);
     assert_eq!(
         nav.unread_channel_beside(1),
@@ -280,13 +280,14 @@ fn no_other_unread_channel_or_a_voice_room_selected_steps_nowhere() {
         "one channel, nothing else unread"
     );
     let mut lumen = server("lumen", &["general", "media"]);
-    lumen.text_channels[1].badge = Badge::Unread;
-    lumen.voice_channels.push(ChannelEntry {
+    lumen.channels[1].badge = Badge::Unread;
+    lumen.channels.push(ChannelEntry {
         id: "lumen-hangout".to_owned(),
         name: "hangout".to_owned(),
         topic: None,
         badge: Badge::default(),
         notify: Some(crate::server_list::NotifyMode::Mentions),
+        call: true,
     });
     nav.servers_changed(ServerList {
         servers: vec![lumen],
@@ -298,6 +299,9 @@ fn no_other_unread_channel_or_a_voice_room_selected_steps_nowhere() {
         Some("lumen-media"),
         "round the start"
     );
+    // A call channel is a channel: from it, the unread one is found too (§17.1).
     nav.select_channel("lumen-hangout");
-    assert_eq!(nav.unread_channel_beside(1), None);
+    assert_eq!(nav.unread_channel_beside(1), Some("lumen-media"));
+    nav.select_channel("lumen-media");
+    assert_eq!(nav.unread_channel_beside(1), None, "itself is not another");
 }

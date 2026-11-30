@@ -85,10 +85,9 @@ pub(crate) struct ServerEntry {
     /// Every account saved on it, in the registry's order: the accounts a
     /// switch can pick from.
     pub(crate) accounts: Vec<AccountEntry>,
-    /// Text channels in the server's order; channels of unknown kinds too.
-    pub(crate) text_channels: Vec<ChannelEntry>,
-    /// Voice channels in the server's order.
-    pub(crate) voice_channels: Vec<ChannelEntry>,
+    /// Its text and call channels together, in the server's order (`docs/design.md` §17.1);
+    /// channels of unknown kinds too.
+    pub(crate) channels: Vec<ChannelEntry>,
     /// The shown account's direct conversations' badges, by channel.
     pub(crate) direct_badges: BTreeMap<Uuid, Badge>,
     /// The people the shown account blocks: their conversations are not in
@@ -135,6 +134,8 @@ pub(crate) struct ChannelEntry {
     /// The account's notification mode in it, as the server holds it; none
     /// for a value this client does not know.
     pub(crate) notify: Option<NotifyMode>,
+    /// A call channel (§17): a text channel with a room in it.
+    pub(crate) call: bool,
 }
 
 /// A channel's notification mode (`docs/design.md` §8, D9 additions).
@@ -187,8 +188,7 @@ pub(crate) struct ServerResources {
     pub(crate) icon: Option<Arc<[u8]>>,
     /// How many people the server says it has.
     pub(crate) people: Option<u64>,
-    pub(crate) text_channels: Vec<ChannelEntry>,
-    pub(crate) voice_channels: Vec<ChannelEntry>,
+    pub(crate) channels: Vec<ChannelEntry>,
     /// Each direct conversation's badge, by channel.
     pub(crate) direct_badges: BTreeMap<Uuid, Badge>,
     /// The people the account blocks, in the backend's order.
@@ -233,11 +233,8 @@ pub(crate) fn project(
                     .filter(|account| account.id.server() == id)
                     .map(AccountEntry::of)
                     .collect(),
-                text_channels: found
-                    .map(|found| found.text_channels.clone())
-                    .unwrap_or_default(),
-                voice_channels: found
-                    .map(|found| found.voice_channels.clone())
+                channels: found
+                    .map(|found| found.channels.clone())
                     .unwrap_or_default(),
                 direct_badges: found
                     .map(|found| found.direct_badges.clone())
@@ -283,21 +280,21 @@ pub(crate) fn shown_account(accounts: &[SavedAccount], id: ServerId) -> Option<&
     on_server.find(|account| account.active).or(first)
 }
 
-/// Groups named text and voice channels, preserving backend order within each
-/// group, each with its badge from `badges` (none without an image).
+/// The named text and call channels in the server's (backend) order, each with its badge from
+/// `badges` (none without an image). Call channels sit among the others: there is no "Text
+/// channels / Voice channels" split, as a call channel holds text too (§17.1).
 pub(crate) fn channels<'a>(
     all: impl IntoIterator<Item = &'a ChannelRecord>,
     badges: Option<&BadgesSnapshot>,
-) -> (Vec<ChannelEntry>, Vec<ChannelEntry>) {
-    let mut text = Vec::new();
-    let mut voice = Vec::new();
+) -> Vec<ChannelEntry> {
+    let mut rows = Vec::new();
     for channel in all {
         let Some(name) = &channel.name else {
             continue;
         };
-        let rows = match channel.kind {
-            ChannelKind::Text => &mut text,
-            ChannelKind::Voice => &mut voice,
+        let call = match channel.kind {
+            ChannelKind::Text => false,
+            ChannelKind::Voice => true,
             ChannelKind::Category => continue,
         };
         let badge = badges
@@ -313,9 +310,10 @@ pub(crate) fn channels<'a>(
                 .filter(|topic| !topic.trim().is_empty()),
             badge,
             notify: NotifyMode::of(channel.notification_settings.as_ref()),
+            call,
         });
     }
-    (text, voice)
+    rows
 }
 
 /// Runs until the client closes: posts the server list now, then again each
@@ -494,7 +492,7 @@ fn resources(
     icon: Option<Arc<[u8]>>,
 ) -> ServerResources {
     let server = snapshot.server.as_deref();
-    let (text_channels, voice_channels) = channels(snapshot.channels.iter(), badges);
+    let channels = channels(snapshot.channels.iter(), badges);
     let direct_badges = snapshot
         .dms
         .iter()
@@ -512,8 +510,7 @@ fn resources(
         people: server
             .and_then(|server| server.member_count)
             .and_then(|count| u64::try_from(count).ok()),
-        text_channels,
-        voice_channels,
+        channels,
         direct_badges,
         blocked: snapshot
             .blocks

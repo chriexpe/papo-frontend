@@ -18,7 +18,7 @@ use crate::design::{
     Look, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, SPINNER_PERIOD_S, Surfaces, TYPE_BODY,
     TYPE_CAPTION, TYPE_CAPTION_MEDIUM, TYPE_CODE,
 };
-use crate::icons::{CHECK, CHEVRON_RIGHT, COPY, HASH, SPINNER, TRASH};
+use crate::icons::{CHECK, CHEVRON_RIGHT, COPY, SPINNER, TRASH};
 use crate::server_list::{ChannelEntry, NotifyMode, ServerEntry};
 use crate::shell::Shell;
 use crate::strings;
@@ -91,7 +91,7 @@ pub(crate) fn grown(server: &ServerEntry, pill_row: El, facts: &CardFacts, look:
         .child(pill_row)
         .child(divider(look))
         .child(about(server, facts, look));
-    if !server.text_channels.is_empty() {
+    if !server.channels.is_empty() {
         card = card
             .child(divider(look))
             .child(notifications(server, facts, look));
@@ -155,9 +155,10 @@ fn notifications(server: &ServerEntry, facts: &CardFacts, look: &Look) -> El {
                 .max_lines(1)
                 .a11y_hidden(),
         );
-    let rows = server.text_channels.iter().map(|channel| {
+    let rows = server.channels.iter().map(|channel| {
         mode_row(
             ModeTarget::Channel(channel.id.clone()),
+            Some(crate::channel_pane::channel_mark(channel)),
             &channel.name,
             channel.notify,
             facts,
@@ -166,8 +167,9 @@ fn notifications(server: &ServerEntry, facts: &CardFacts, look: &Look) -> El {
     });
     let all = mode_row(
         ModeTarget::AllChannels,
+        None,
         strings::all_channels(),
-        all_channels_mode(&server.text_channels),
+        all_channels_mode(&server.channels),
         facts,
         look,
     );
@@ -187,6 +189,7 @@ fn notifications(server: &ServerEntry, facts: &CardFacts, look: &Look) -> El {
 /// waits; a failure shows one danger line under it.
 fn mode_row(
     target: ModeTarget,
+    mark: Option<&'static rune::Icon>,
     name: &str,
     mode: Option<NotifyMode>,
     facts: &CardFacts,
@@ -194,11 +197,11 @@ fn mode_row(
 ) -> El {
     let value = mode.map_or(strings::notify_mode_mixed(), strings::notify_mode);
     let row_of = CardRow::Mode(target.clone());
-    let glyph = match target {
-        ModeTarget::Channel(_) => icon(&HASH, ROW_ICON_PT)
+    let glyph = match mark {
+        Some(mark) => icon(mark, ROW_ICON_PT)
             .color(look.palette.text_secondary)
             .a11y_hidden(),
-        ModeTarget::AllChannels => el().w(ROW_ICON_PT),
+        None => el().w(ROW_ICON_PT),
     };
     let key = mode_key(&target);
     let mut line = choice(key.clone(), look)
@@ -327,6 +330,7 @@ mod tests {
                 topic: None,
                 badge: Badge::default(),
                 notify: *mode,
+                call: false,
             })
             .collect()
     }

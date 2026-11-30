@@ -23,14 +23,10 @@ pub(crate) fn channels_label() -> &'static str {
     text!("channels.label")
 }
 
-/// The text channels' group label, in capitals as the list shows it.
-pub(crate) fn text_channels() -> &'static str {
-    text!("channels.text")
-}
-
-/// The voice channels' group label, in capitals as the list shows it.
-pub(crate) fn voice_channels() -> &'static str {
-    text!("channels.voice")
+/// The channel list's group label, in capitals as the list shows it: text and call channels
+/// together, in the server's order (`docs/design.md` §17.1).
+pub(crate) fn channels_group() -> &'static str {
+    text!("channels.group")
 }
 
 /// What assistive technology announces for the server card's ⚙.

@@ -240,31 +240,29 @@ impl Navigation {
     }
 
     /// The selected server's channel: the one picked, else its first text
-    /// channel.
+    /// channel (a server opens on its conversation, never on a call's room).
     pub(crate) fn selected_channel(&self) -> Option<&str> {
         let server = self.selected()?;
-        let picked = self.channels.get(&server.id).filter(|picked| {
-            server
-                .text_channels
-                .iter()
-                .chain(&server.voice_channels)
-                .any(|channel| &channel.id == *picked)
-        });
+        let picked = self
+            .channels
+            .get(&server.id)
+            .filter(|picked| server.channels.iter().any(|channel| &channel.id == *picked));
         picked.map(String::as_str).or_else(|| {
             server
-                .text_channels
-                .first()
+                .channels
+                .iter()
+                .find(|channel| !channel.call)
+                .or_else(|| server.channels.first())
                 .map(|channel| channel.id.as_str())
         })
     }
 
     /// The selected server's channel `by` places after the selected one
-    /// (`-1` the one before), in the list's order: text channels, then
-    /// voice. `None` past either end.
+    /// (`-1` the one before), in the list's order. `None` past either end.
     pub(crate) fn channel_beside(&self, by: isize) -> Option<&str> {
         let server = self.selected()?;
         let selected = self.selected_channel()?;
-        let mut channels = server.text_channels.iter().chain(&server.voice_channels);
+        let mut channels = server.channels.iter();
         let from = channels
             .clone()
             .position(|channel| channel.id == selected)?;

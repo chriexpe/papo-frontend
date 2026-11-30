@@ -59,7 +59,7 @@ impl Shell {
         let server = self.nav.selected()?;
         let channel = self.nav.selected_channel()?;
         server
-            .text_channels
+            .channels
             .iter()
             .find(|entry| entry.id == channel)?
             .topic

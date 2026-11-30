@@ -16,7 +16,7 @@ const STRIP_KEY: &str = "title-description";
 fn on_general(topic: Option<&str>) -> Runtime<Shell> {
     let mut rt = app();
     let mut lumen = entry("Lumen", &["general"]);
-    lumen.text_channels[0].topic = topic.map(str::to_owned);
+    lumen.channels[0].topic = topic.map(str::to_owned);
     rt.update(move |shell, tx| {
         shell.servers_changed(
             ServerList {

@@ -1,7 +1,8 @@
 //! Draws the channel pane (`docs/design.md` §3, §8): the selected server's
-//! pill (`pills`: its card, ⇄ for its accounts, ⚙), its text and voice
-//! channels, and the account pill at the foot. Pure: reads the navigation
-//! state.
+//! pill (`pills`: its card, ⇄ for its accounts, ⚙), its channels in the
+//! server's order, call channels among them with who is in each
+//! (`participants`, §17.1), and the account pill at the foot. Pure: reads the
+//! navigation and call state.
 //!
 //! Owns the pane's look and its keyboard and accessibility: the channels are
 //! one list the arrows move through, with the selected one as its Tab stop.
@@ -10,16 +11,17 @@
 
 use std::collections::HashMap;
 
-use papo_sdk::ServerId;
+use papo_sdk::{ServerId, Uuid};
 use rune::{Color, El, Icon, Image, ScrollSpec, TextStyle, col, el, icon, row, text};
 
 use crate::account_switch;
 use crate::avatar_photos::AvatarPhotos;
 use crate::badges::{Badge, mention_pill};
+use crate::call::CallState;
 use crate::design::{
     CHANNEL_ROW_HEIGHT_PT, FOCUS_RING_PT, Look, PANE_PILL_HEIGHT, RADIUS_CONTROL, ROW_ICON_PT,
     SIDEBAR_WIDTH_PT, SPACE_LG, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_BODY_MEDIUM,
-    TYPE_BODY_STRONG, TYPE_CAPTION_MEDIUM, UNREAD_DOT_PT,
+    TYPE_BODY_STRONG, TYPE_CAPTION, TYPE_CAPTION_MEDIUM, UNREAD_DOT_PT,
 };
 use crate::icons::{HASH, SPEAKER};
 use crate::navigation::Navigation;
@@ -37,12 +39,20 @@ pub(crate) const SWITCH_ACCOUNT_KEY: &str = "switch-account";
 /// The element key of the server pill's body, which opens its card.
 pub(crate) const SERVER_BODY_KEY: &str = "server-body";
 
+mod participants;
 mod pills;
 
+#[cfg(test)]
+pub(crate) use participants::participant_key;
 use pills::{Grown, accounts_badge, server_row};
 pub(crate) use pills::{
     account_pill, avatar, chrome, own_photo, pill_button_radius, pill_row, switch_button,
 };
+
+/// A channel's mark: `speaker` for a call channel, `#` for the others (§17.1).
+pub(crate) fn channel_mark(channel: &ChannelEntry) -> &'static Icon {
+    if channel.call { &SPEAKER } else { &HASH }
+}
 
 /// The element key of a channel's row.
 pub(crate) fn channel_key(channel: &str) -> String {
@@ -55,6 +65,7 @@ pub(crate) fn view(
     icons: &HashMap<ServerId, Image>,
     photos: &AvatarPhotos,
     card: &CardFacts,
+    calls: &CallState,
     look: &Look,
 ) -> El {
     let pane = col()
@@ -98,9 +109,13 @@ pub(crate) fn view(
         ),
         Grown::Nothing => (chrome(server_row, look), None),
     };
-    let mut pane = pane
-        .child(head)
-        .child(channels(server, nav.selected_channel(), look));
+    let mut pane = pane.child(head).child(channels(
+        server,
+        nav.selected_channel(),
+        calls,
+        photos,
+        look,
+    ));
     if let Some(account) = &server.account {
         pane = pane.child(account_pill(account, photos, None, look));
     }
@@ -111,36 +126,51 @@ pub(crate) fn view(
     pane
 }
 
-/// Both groups, as one list the arrows move through; it scrolls when the
-/// server has more channels than fit.
-fn channels(server: &ServerEntry, selected: Option<&str>, look: &Look) -> El {
-    let mut list = col()
+/// The channels, as one list the arrows move through, each call channel with who is in it;
+/// it scrolls when the server has more than fit.
+fn channels(
+    server: &ServerEntry,
+    selected: Option<&str>,
+    calls: &CallState,
+    photos: &AvatarPhotos,
+    look: &Look,
+) -> El {
+    let account = server.account.as_ref().map(|account| account.id);
+    let mut rows = Vec::new();
+    for channel in &server.channels {
+        let people = match (channel.call, account, Uuid::parse_str(&channel.id)) {
+            (true, Some(account), Ok(id)) => calls.people(account, id),
+            _ => Vec::new(),
+        };
+        let is_selected = selected == Some(channel.id.as_str());
+        rows.push(channel_row(channel, people.len(), is_selected, look));
+        if let Some(account) = account.filter(|_| !people.is_empty()) {
+            rows.extend(participants::rows(
+                account,
+                &channel.id,
+                &people,
+                photos,
+                look,
+            ));
+        }
+    }
+    let label = strings::channels_group();
+    // No heading over nothing.
+    let group = (!rows.is_empty()).then(|| {
+        col()
+            .w_full()
+            .role("group")
+            .label(label)
+            .child(group_label(label, look))
+            .children(rows)
+    });
+    let list = col()
         .key("channels")
         .w_full()
         .role("listbox")
         .label(strings::channels_label())
-        .focus_group();
-    let groups: [(&str, &[ChannelEntry], &'static Icon); 2] = [
-        (strings::text_channels(), &server.text_channels, &HASH),
-        (strings::voice_channels(), &server.voice_channels, &SPEAKER),
-    ];
-    for (label, entries, mark) in groups {
-        if entries.is_empty() {
-            continue;
-        }
-        let rows = entries.iter().map(|channel| {
-            let selected = selected == Some(channel.id.as_str());
-            channel_row(channel, mark, selected, look)
-        });
-        list = list.child(
-            col()
-                .w_full()
-                .role("group")
-                .label(label)
-                .child(group_label(label, look))
-                .children(rows),
-        );
-    }
+        .focus_group()
+        .children(group);
     col()
         .w_full()
         .grow(1.0)
@@ -170,8 +200,10 @@ fn group_label(label: &str, look: &Look) -> El {
         )
 }
 
-fn channel_row(channel: &ChannelEntry, mark: &'static Icon, selected: bool, look: &Look) -> El {
+/// A channel's row; a call channel's counts everyone in it after its name.
+fn channel_row(channel: &ChannelEntry, in_call: usize, selected: bool, look: &Look) -> El {
     let id = channel.id.clone();
+    let mark = channel_mark(channel);
     let (style, color) = row_name(channel.badge, selected, look);
     let mark_color = if selected {
         look.palette.accent
@@ -188,7 +220,7 @@ fn channel_row(channel: &ChannelEntry, mark: &'static Icon, selected: bool, look
         .radius(look.radius(RADIUS_CONTROL))
         .hover(look.palette.surface_hover)
         .role("option")
-        .label(channel.badge.label(&channel.name))
+        .label(row_label(channel, in_call))
         .focusable(true)
         .focus_selected(selected)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -205,7 +237,25 @@ fn channel_row(channel: &ChannelEntry, mark: &'static Icon, selected: bool, look
     if selected {
         row_el = row_el.fill(look.palette.surface_selected);
     }
-    row_el.children(row_badge(channel.badge, look))
+    let count = (in_call > 0).then(|| {
+        text(in_call.to_string())
+            .font(look.font(TYPE_CAPTION))
+            .color(look.palette.text_muted)
+            .a11y_hidden()
+    });
+    row_el
+        .children(count)
+        .children(row_badge(channel.badge, look))
+}
+
+/// A channel row's spoken name: its badge's, then how many are in its call.
+fn row_label(channel: &ChannelEntry, in_call: usize) -> String {
+    let name = if in_call > 0 {
+        strings::call_channel_label(&channel.name, in_call)
+    } else {
+        channel.name.clone()
+    };
+    channel.badge.label(&name)
 }
 
 /// How a channel's or a conversation's name reads on its row: unread wins

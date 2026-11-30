@@ -57,6 +57,7 @@ fn presence_search_and_focus_colours_hold_three_to_one_where_they_sit() {
     for (theme, palette) in sweep() {
         for (colour, name) in [
             (palette.presence_online, "presence.online"),
+            (palette.call_speaking, "call.speaking"),
             (palette.presence_away, "presence.away"),
             (palette.presence_busy, "presence.busy"),
             (palette.presence_offline, "presence.offline"),

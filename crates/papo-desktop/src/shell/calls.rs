@@ -1,0 +1,319 @@
+//! The shell's side of calls (`docs/design.md` §17): starting the watches and the control task
+//! when the SDK opens, taking in what they post, turning the stage's presses into
+//! [`call::Event`]s and carrying out their effects (controls to the SDK, media quieted when a
+//! call starts), waking when a talking ring's hold runs out, and the stage's place in the
+//! header. The call's state and its rules are `call`'s; the stage's look is `call_stage`'s.
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use papo_sdk::{AccountId, CallAttemptId, CallError, Uuid};
+use papo_sdk_ui::{CallView, ClientCall};
+use rune::{El, Tx, el};
+use tokio::sync::mpsc;
+
+use super::Shell;
+use crate::avatar_photos::AvatarOwner;
+use crate::call::control::Command;
+use crate::call::{self, Effect, Event};
+use crate::design::{Look, SPACE_MD, STAGE_INSET_PT};
+use crate::menu::Placement;
+use crate::sdk_bridge::Sdk;
+use crate::timeline::TimelineKey;
+
+/// What the shell keeps for calls beyond the call state.
+#[derive(Default)]
+pub(crate) struct CallSide {
+    /// Where the presses for the call go, once the SDK is open.
+    pub(super) commands: Option<mpsc::UnboundedSender<Command>>,
+    /// When, on the window's clock, the shell wakes for a ring's hold or a talker's recency.
+    pub(super) wake_s: Option<f64>,
+    /// The stage's parts as last laid out, for how many avatars fit.
+    stage_widths: crate::call_stage::StageWidths,
+}
+
+impl Shell {
+    /// Starts the call's watches and its control task on the open client.
+    pub(super) fn start_calls(&mut self, sdk: &Sdk<Shell>) {
+        sdk.watch(|client, updates| {
+            call::watch::client_call(client, updates, Shell::client_call_posted)
+        });
+        sdk.watch(|client, updates| {
+            call::watch::accounts(client, updates, Shell::call_account_posted)
+        });
+        let (commands, inbox) = mpsc::unbounded_channel();
+        self.calls.commands = Some(commands);
+        sdk.watch(move |client, updates| {
+            call::control::run(client, updates, inbox, Shell::call_join_answered)
+        });
+    }
+
+    /// Plays media through `local`, the handle the call engine offers its calls on, so a call's
+    /// echo canceller hears what Papo plays. Called once, before any player opens.
+    pub(crate) fn share_playback(&mut self, local: papo_call::LocalPlayback) {
+        self.videos.use_engine(crate::playback::engine(local));
+    }
+
+    /// The client's call now.
+    pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
+        let changed = self.call.client() != view.as_ref();
+        if let Some(ClientCall::Active(active)) = &view {
+            self.want_avatars(
+                active.account,
+                active
+                    .participants
+                    .iter()
+                    .map(|participant| AvatarOwner::User(participant.user)),
+            );
+        }
+        self.call_step(Event::ClientPosted(view), tx);
+        changed
+    }
+
+    /// `account`'s rooms and voice access now; `None` once its session closed.
+    pub(crate) fn call_account_posted(
+        &mut self,
+        account: AccountId,
+        view: Option<CallView>,
+        tx: &mut Tx,
+    ) -> bool {
+        // Only the shown server's account's rooms are drawn; another's change redraws nothing.
+        let changed =
+            self.shown_account() == Some(account) && self.call.account(account) != view.as_ref();
+        if let Some(view) = &view {
+            let people = |view: &CallView| -> BTreeSet<Uuid> {
+                view.rooms
+                    .values()
+                    .flat_map(|room| room.participants.iter().map(|participant| participant.user))
+                    .collect()
+            };
+            let now = people(view);
+            if self.call.account(account).map(people).as_ref() != Some(&now) {
+                self.want_avatars(account, now.into_iter().map(AvatarOwner::User));
+            }
+        }
+        self.call_step(Event::AccountPosted(account, view), tx);
+        changed
+    }
+
+    /// The SDK answered Join number `join`.
+    fn call_join_answered(&mut self, join: u64, result: Result<CallAttemptId, CallError>) -> bool {
+        let effects = self
+            .call
+            .step(Event::JoinAnswered { join, result }, (self.instants)());
+        self.run_call_effects(effects);
+        true
+    }
+
+    /// Join, on the shown call channel's stage.
+    pub(crate) fn call_join_pressed(&mut self) {
+        let Some(key) = self.shown_call_channel() else {
+            return;
+        };
+        self.call_press(Event::JoinPressed {
+            account: key.account,
+            channel: key.channel,
+        });
+    }
+
+    /// The stage's microphone before Join.
+    pub(crate) fn call_join_mic_pressed(&mut self) {
+        self.call_press(Event::JoinMicPressed);
+    }
+
+    /// The call's microphone control.
+    pub(crate) fn call_mic_pressed(&mut self) {
+        self.call_press(Event::MicPressed);
+    }
+
+    /// The call's sound control.
+    pub(crate) fn call_sound_pressed(&mut self) {
+        self.call_press(Event::SoundPressed);
+    }
+
+    /// Leave, on the shown call channel's stage.
+    pub(crate) fn call_leave_pressed(&mut self) {
+        let Some(key) = self.shown_call_channel() else {
+            return;
+        };
+        self.call_press(Event::LeavePressed {
+            account: key.account,
+            channel: key.channel,
+        });
+    }
+
+    /// A person's row under call channel `channel`: their card opens beside it.
+    pub(crate) fn call_person_pressed(
+        &mut self,
+        account: AccountId,
+        channel: &str,
+        user: Uuid,
+        row_key: String,
+        tx: &mut Tx,
+    ) {
+        let Ok(channel) = Uuid::parse_str(channel) else {
+            return;
+        };
+        self.worked_outside();
+        let key = TimelineKey { account, channel };
+        self.open_card(key, user, Placement::Beside(row_key.clone()), row_key, tx);
+    }
+
+    /// The stage's `part` was laid out `width_pt` wide.
+    pub(crate) fn stage_measured(&mut self, part: crate::call_stage::StagePart, width_pt: f32) {
+        use crate::call_stage::StagePart;
+        let widths = &mut self.calls.stage_widths;
+        let slot = match part {
+            StagePart::Stage => &mut widths.stage,
+            StagePart::Line => &mut widths.line,
+            StagePart::Controls => &mut widths.controls,
+        };
+        if *slot != Some(width_pt) {
+            *slot = Some(width_pt);
+        }
+    }
+
+    /// How many are in call channel `channel`'s call, as the shown server's account sees it.
+    pub(super) fn in_call_count(&self, channel: &str) -> usize {
+        match (self.shown_account(), Uuid::parse_str(channel)) {
+            (Some(account), Ok(channel)) => self.call.count(account, channel),
+            _ => 0,
+        }
+    }
+
+    /// The account whose channels the list shows.
+    fn shown_account(&self) -> Option<AccountId> {
+        self.nav
+            .selected()
+            .and_then(|server| server.account.as_ref())
+            .map(|account| account.id)
+    }
+
+    /// The window's clock: a ring on screen ran out (the only wake asked for). Returns whether
+    /// views change.
+    pub(super) fn poll_call(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
+        if !self.calls.wake_s.is_some_and(|wake_s| wake_s <= clock_s) {
+            return false;
+        }
+        self.calls.wake_s = None;
+        self.call_step(Event::Tick, tx);
+        true
+    }
+
+    /// The stage of the shown call channel, under the header pills; none for other
+    /// conversations.
+    pub(super) fn stage(&self, look: &Look) -> Option<El> {
+        let key = self.shown_call_channel()?;
+        let channel = self.shown_channel_name().unwrap_or_default();
+        let stage = self.call.stage(key.account, key.channel);
+        let shown = crate::call_stage::Shown {
+            stage: &stage,
+            account: key.account,
+            channel,
+            photos: &self.avatar_photos(),
+            widths: self.calls.stage_widths,
+        };
+        Some(
+            el().w_full()
+                .px(STAGE_INSET_PT)
+                .pt(look.space(SPACE_MD))
+                .child(crate::call_stage::view(&shown, look)),
+        )
+    }
+
+    /// The shown server channel's name.
+    fn shown_channel_name(&self) -> Option<&str> {
+        let server = self.nav.selected()?;
+        let id = self.nav.selected_channel()?;
+        let entry = server.channels.iter().find(|entry| entry.id == id)?;
+        Some(entry.name.as_str())
+    }
+
+    /// The shown conversation, if it is a call channel.
+    fn shown_call_channel(&self) -> Option<TimelineKey> {
+        if self.nav.direct_shown() {
+            return None;
+        }
+        let server = self.nav.selected()?;
+        let account = server.account.as_ref()?.id;
+        let id = self.nav.selected_channel()?;
+        let entry = server.channels.iter().find(|entry| entry.id == id)?;
+        if !entry.call {
+            return None;
+        }
+        let channel = Uuid::parse_str(id).ok()?;
+        Some(TimelineKey { account, channel })
+    }
+
+    fn call_press(&mut self, event: Event) {
+        let effects = self.call.step(event, (self.instants)());
+        self.run_call_effects(effects);
+    }
+
+    fn call_step(&mut self, event: Event, tx: &mut Tx) {
+        let effects = self.call.step(event, (self.instants)());
+        self.run_call_effects(effects);
+        self.schedule_call_wake(tx);
+    }
+
+    fn run_call_effects(&mut self, effects: rune::machine::Effects<Effect>) {
+        for effect in effects {
+            let command = match effect {
+                Effect::Join {
+                    join,
+                    account,
+                    channel,
+                    settings,
+                } => Command::Join {
+                    join,
+                    account,
+                    channel,
+                    settings,
+                },
+                Effect::CancelJoin { join } => Command::CancelJoin { join },
+                Effect::Control {
+                    account,
+                    attempt,
+                    control,
+                } => Command::Control {
+                    account,
+                    attempt,
+                    control,
+                },
+                Effect::QuietMedia => {
+                    // Joining pauses any media sound (§17.5); media played later sounds alongside.
+                    self.quiet_other_media();
+                    self.quiet_players();
+                    continue;
+                }
+            };
+            match &self.calls.commands {
+                Some(commands) => {
+                    if commands.send(command).is_err() {
+                        log::debug!("a call press after the SDK shut down was dropped");
+                    }
+                }
+                None => log::debug!("a call press before the SDK opened was dropped"),
+            }
+        }
+    }
+
+    /// Asks to wake when a ring on screen next goes by itself.
+    fn schedule_call_wake(&mut self, tx: &mut Tx) {
+        let Some(at) = self.call.next_change(self.shown_account()) else {
+            return;
+        };
+        let wait = at.saturating_duration_since((self.instants)());
+        let wake_s = tx.clock() + wait.as_secs_f64();
+        if self.calls.wake_s.is_some_and(|planned| planned <= wake_s) {
+            return;
+        }
+        self.calls.wake_s = Some(wake_s);
+        tx.wake_after(wait.max(Duration::from_millis(1)));
+    }
+}
+
+/// The instant the call state reads its rings at: the real one in the app.
+pub(super) fn now() -> Instant {
+    Instant::now()
+}

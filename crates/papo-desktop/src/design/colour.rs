@@ -198,6 +198,9 @@ pub(crate) struct Palette {
     pub(crate) presence_away: Color,
     pub(crate) presence_busy: Color,
     pub(crate) presence_offline: Color,
+    /// `call.speaking` (§17): talking rings on the stage, the sidebar and the call pill;
+    /// `presence.online`'s values.
+    pub(crate) call_speaking: Color,
     /// The 2 pt underline under a matched word in search results. Drawn
     /// from D5c (search); until then only the contrast tests read it.
     pub(crate) search_match: Color,
@@ -319,6 +322,7 @@ impl Palette {
             presence_away: PRESENCE_AWAY.on(dark),
             presence_busy: mention,
             presence_offline: text.muted,
+            call_speaking: PRESENCE_ONLINE.on(dark),
             search_match: PRESENCE_AWAY.on(dark),
             code: CodeInk::new(dark, code, accent_choice),
             scrim: Color::BLACK.alpha(SCRIM_ALPHA),

@@ -294,7 +294,7 @@ impl Shell {
         match target.kind {
             JumpKind::Channel { channel } => {
                 let id = channel.to_string();
-                server.text_channels.iter().any(|entry| entry.id == id)
+                server.channels.iter().any(|entry| entry.id == id)
             }
             JumpKind::Direct { channel, .. } => self
                 .direct
@@ -312,7 +312,7 @@ impl Shell {
             let Some(account) = server.account.as_ref().map(|account| account.id) else {
                 continue;
             };
-            for channel in &server.text_channels {
+            for channel in &server.channels {
                 let Ok(id) = Uuid::parse_str(&channel.id) else {
                     continue;
                 };
@@ -352,7 +352,7 @@ impl Shell {
                         server.account.as_ref().is_some_and(|a| a.id == key.account)
                     })?;
                 let channel = server
-                    .text_channels
+                    .channels
                     .iter()
                     .find(|channel| channel.id == key.channel.to_string())?;
                 let kind = JumpKind::Channel {

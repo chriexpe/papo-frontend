@@ -18,7 +18,7 @@ use crate::server_list::{NotifyMode, ServerList};
 fn lumen(modes: [NotifyMode; 2]) -> Runtime<Shell> {
     let mut rt = app();
     let mut lumen = entry("Lumen", &["general", "media"]);
-    for (channel, mode) in lumen.text_channels.iter_mut().zip(modes) {
+    for (channel, mode) in lumen.channels.iter_mut().zip(modes) {
         channel.notify = Some(mode);
     }
     rt.update(|shell, tx| {

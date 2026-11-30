@@ -69,7 +69,7 @@ impl Navigation {
     pub(crate) fn unread_channel_beside(&self, by: isize) -> Option<&str> {
         let server = self.selected()?;
         let selected = self.selected_channel()?;
-        let channels = &server.text_channels;
+        let channels = &server.channels;
         let from = channels.iter().position(|channel| channel.id == selected)?;
         let count = channels.len();
         (1..count)
@@ -88,9 +88,5 @@ impl Navigation {
 
 /// Whether `server` still has channel `id`.
 fn has_channel(server: &ServerEntry, id: &str) -> bool {
-    server
-        .text_channels
-        .iter()
-        .chain(&server.voice_channels)
-        .any(|channel| channel.id == id)
+    server.channels.iter().any(|channel| channel.id == id)
 }
