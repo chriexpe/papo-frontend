@@ -1,0 +1,203 @@
+//! Test microphone: the level of what the microphone sends, for the settings' meter, read on a
+//! thread of the test's own every 50 ms. The microphone opens only while a test runs and closes
+//! when it is dropped (Christian, 2026-11-29: never on its own when the page opens).
+//!
+//! The level is what a call would send (Christian, 2026-11-30): after noise suppression and the
+//! input volume, as the call line's RFC 6464 level (`send_level.rs`), so the sensitivity mark
+//! means "sound under it isn't sent". While a call's microphone is open, the meter shows that
+//! call's own level and the test opens nothing (Christian, 2026-11-30). Otherwise (no call, or
+//! a call that is muted), the test opens the chosen microphone in a graph of its own, never the
+//! call's. Echo cancellation has nothing to cancel there, so only noise suppression runs.
+//!
+//! The device is picked when the test's capture opens; a device change, or a change of noise
+//! suppression, is followed by starting the test again. A device that can't be opened isn't
+//! retried: the meter then reads nothing.
+
+use crate::{
+    audio_processing::Processing,
+    capture::Capture,
+    device_route::DeviceRoute,
+    mic::{gain, pcm_caps},
+    pipeline::{Branch, element, filter, pad},
+    send_level::{SendLevel, level_writer},
+    test_session::DeviceTests,
+};
+use gst::prelude::*;
+use gstreamer as gst;
+use papo_sdk::{AudioDeviceKind, AudioProcessing};
+use std::{
+    sync::mpsc::{self, RecvTimeoutError},
+    time::Duration,
+};
+
+/// How often the meter hears the level.
+const METER_PERIOD: Duration = Duration::from_millis(50);
+
+/// What a test measures with, as the person set it for calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MicrophoneTestSettings {
+    /// The input volume, 0–200 %.
+    pub input_volume_percent: u16,
+    /// Noise suppression applies; echo cancellation is left out of a test of its own.
+    pub processing: AudioProcessing,
+}
+
+/// A running Test microphone. Dropping it stops the test and lets the microphone go, on the
+/// test's thread: dropping never waits.
+pub struct MicrophoneTest {
+    commands: mpsc::Sender<Command>,
+}
+
+enum Command {
+    InputVolume(u16),
+}
+
+impl MicrophoneTest {
+    pub(crate) fn start(
+        session: DeviceTests,
+        settings: MicrophoneTestSettings,
+        level: Box<dyn Fn(Option<i8>) + Send>,
+    ) -> Self {
+        let (commands, inbox) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("papo-mic-test".into())
+            .spawn(move || run(&session, settings, level.as_ref(), &inbox));
+        if spawned.is_err() {
+            log::warn!("Test microphone couldn't start its thread");
+        }
+        Self { commands }
+    }
+
+    /// The input volume moved: the test's own capture follows it at once. A call's level
+    /// follows the call's input volume, which the call is told about.
+    pub fn set_input_volume(&self, percent: u16) {
+        let _ = self.commands.send(Command::InputVolume(percent));
+    }
+}
+
+/// What the meter reads from.
+enum Source {
+    /// Nothing: the test's own microphone couldn't open.
+    Nothing,
+    /// The call's line, by its registration.
+    Call {
+        id: u64,
+        level: SendLevel,
+    },
+    // Boxed: a whole capture beside a pad and a number.
+    Own(Box<OwnCapture>),
+}
+
+impl Source {
+    fn dbov(&self) -> Option<i8> {
+        match self {
+            Self::Nothing => None,
+            Self::Call { level, .. } => level.dbov(),
+            Self::Own(capture) => capture.level.dbov(),
+        }
+    }
+}
+
+fn run(
+    session: &DeviceTests,
+    mut settings: MicrophoneTestSettings,
+    level: &(dyn Fn(Option<i8>) + Send),
+    inbox: &mpsc::Receiver<Command>,
+) {
+    let mut source = follow(None, session, &settings);
+    loop {
+        match inbox.recv_timeout(METER_PERIOD) {
+            Ok(Command::InputVolume(percent)) => {
+                settings.input_volume_percent = percent;
+                if let Source::Own(capture) = &source {
+                    capture.input_volume.set_property("volume", gain(percent));
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            // The test was dropped.
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        source = follow(Some(source), session, &settings);
+        level(source.dbov());
+    }
+}
+
+/// The source the meter should read now, keeping `current` when it still is: the call's line
+/// while its microphone is open, else the test's own capture, opened once.
+fn follow(
+    current: Option<Source>,
+    session: &DeviceTests,
+    settings: &MicrophoneTestSettings,
+) -> Source {
+    match (session.calls.open_line(), current) {
+        (Some(line), Some(Source::Call { id, level })) if id == line.id => {
+            Source::Call { id, level }
+        }
+        // The call's microphone is open: the test's own lets go of the device as it is dropped.
+        (Some(line), _) => Source::Call {
+            id: line.id,
+            level: SendLevel::watch(&line.level_out),
+        },
+        (None, Some(own @ (Source::Own(_) | Source::Nothing))) => own,
+        (None, _) => OwnCapture::open(session, settings)
+            .map_or(Source::Nothing, |capture| Source::Own(Box::new(capture))),
+    }
+}
+
+/// The test's own microphone, in a graph of its own, shaped as the call's line up to its level.
+struct OwnCapture {
+    graph: gst::Pipeline,
+    input_volume: gst::Element,
+    level: SendLevel,
+    // Dropped before the line it feeds.
+    _capture: Capture,
+    _line: Branch,
+}
+
+impl OwnCapture {
+    fn open(session: &DeviceTests, settings: &MicrophoneTestSettings) -> Option<Self> {
+        let graph = gst::Pipeline::new();
+        let mixer = element("audiomixer").ok()?;
+        mixer.set_property("ignore-inactive-pads", true);
+        let input_volume = element("volume").ok()?;
+        input_volume.set_property("volume", gain(settings.input_volume_percent));
+        let level_out = level_writer().ok()?;
+        let level = SendLevel::watch(&pad(&level_out, "src").ok()?);
+        let sink = element("fakesink").ok()?;
+        sink.set_property("sync", false);
+        sink.set_property("async", false);
+        let line = Branch::attach(
+            &graph,
+            vec![
+                mixer.clone(),
+                filter(&pcm_caps()).ok()?,
+                input_volume.clone(),
+                level_out,
+                sink,
+            ],
+            None,
+            None,
+        )
+        .ok()?;
+        let processing = Processing::without_call(settings.processing);
+        let mut processor_failed = false;
+        let capture = DeviceRoute::new(AudioDeviceKind::Microphone)
+            .open(session.devices.as_ref(), |source| {
+                Capture::open(&graph, &mixer, source, &processing, &mut processor_failed)
+            })?;
+        graph.set_state(gst::State::Playing).ok()?;
+        Some(Self {
+            graph,
+            input_volume,
+            level,
+            _capture: capture,
+            _line: line,
+        })
+    }
+}
+
+impl Drop for OwnCapture {
+    fn drop(&mut self) {
+        let _ = self.graph.set_state(gst::State::Null);
+    }
+}

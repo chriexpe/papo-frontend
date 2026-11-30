@@ -20,6 +20,7 @@ mod ice;
 mod jitter_budget;
 mod local_playback;
 mod mic;
+mod microphone_test;
 mod negotiation;
 mod opus_latency;
 mod pipeline;
@@ -27,10 +28,13 @@ pub mod platform;
 mod receive_audio;
 mod receive_video;
 mod round_trip;
+mod send_level;
 mod slots;
 mod speaker;
 #[cfg(feature = "benchmark-telemetry")]
 pub mod telemetry;
+mod test_session;
+mod test_sound;
 mod video_colour;
 mod video_pixels;
 mod video_route;
@@ -43,8 +47,11 @@ pub use device_catalog::{
 pub use device_choice::SelectedDevices;
 pub use gstreamer_init::{GstreamerUnavailable, init_gstreamer};
 pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch, call_sink_refused};
+pub use microphone_test::{MicrophoneTest, MicrophoneTestSettings};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
+pub use test_session::DeviceTests;
+pub use test_sound::{TestSound, TestSoundUnavailable};
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};
 pub use video_pixels::{Nv12Planes, PackedBgra, PackedNv12, VideoPixelsError, VideoRotation};
 
@@ -70,6 +77,8 @@ pub struct GstreamerMediaFactory {
     devices: Arc<dyn MediaDevices>,
     slots: ReceiveSlots,
     local_playback: LocalPlayback,
+    /// Calls' microphone lines, offered to the device tests.
+    call_lines: test_session::CallLines,
 }
 
 impl Default for GstreamerMediaFactory {
@@ -85,7 +94,20 @@ impl GstreamerMediaFactory {
             devices,
             slots,
             local_playback: LocalPlayback::new(),
+            call_lines: test_session::CallLines::default(),
         }
+    }
+
+    /// The device tests of the settings (Test microphone, Play a test sound), on this factory's
+    /// devices, aware of its calls. Make it after [`Self::with_local_playback`], so the test
+    /// sound goes through the calls players' sound goes through.
+    #[must_use]
+    pub fn device_tests(&self) -> DeviceTests {
+        DeviceTests::new(
+            Arc::clone(&self.devices),
+            self.local_playback.clone(),
+            self.call_lines.clone(),
+        )
     }
 
     /// Offers each call's output to the client's players sharing `local_playback`, so what they
@@ -147,6 +169,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
         let devices = Arc::clone(&self.devices);
         let slots = self.slots;
         let local_playback = self.local_playback.clone();
+        let call_lines = self.call_lines.clone();
         Box::pin(async move {
             let runtime = Handle::try_current().map_err(|_| MediaStartError::Internal)?;
             let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
@@ -171,6 +194,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                     &stop,
                     devices_queued,
                     &local_playback,
+                    &call_lines,
                 );
                 match engine {
                     Ok(mut engine) => {

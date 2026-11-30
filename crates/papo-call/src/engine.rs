@@ -24,6 +24,7 @@ use crate::{
     receive_video::ReceiveVideo,
     round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
     slots::ReceiveSlots,
+    test_session::{CallLineRegistration, CallLines},
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -67,6 +68,8 @@ pub(crate) struct Engine {
     /// The call's output offered to the client's players.
     playback_offer: CallOffer,
     round_trip: RoundTrip,
+    /// The microphone line offered to the device tests, with whether its microphone is open.
+    test_line: Option<CallLineRegistration>,
 }
 
 impl Engine {
@@ -78,6 +81,7 @@ impl Engine {
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
         local_playback: &LocalPlayback,
+        call_lines: &CallLines,
     ) -> Result<Self, MediaStartError> {
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
@@ -124,6 +128,7 @@ impl Engine {
             .is_some()
             .then(|| CallInputs::new(&graph, audio.mixer()));
         let playback_offer = CallOffer::new(local_playback, inputs);
+        let test_line = Some(call_lines.open(mic.level_out.clone()));
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
@@ -144,6 +149,7 @@ impl Engine {
             latency_queued,
             playback_offer,
             round_trip: RoundTrip::default(),
+            test_line,
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -180,6 +186,7 @@ impl Engine {
                 event = self.events.recv() => {
                     let Some(event) = event else { return Err(MediaFatalError::Internal) };
                     send_reports(reports, attempt, self.event(event).await?)?;
+                    self.share_capture_state();
                 }
                 command = commands.recv() => {
                     let Some(command) = command else { return Ok(()) };
@@ -191,6 +198,7 @@ impl Engine {
                         result = self.command(command) => result?,
                     };
                     send_reports(reports, attempt, update)?;
+                    self.share_capture_state();
                 }
             }
         }
@@ -368,7 +376,17 @@ impl Engine {
         );
     }
 
+    /// Tells the device tests whether the call's microphone is open, so a test reads the call's
+    /// level then and opens the device itself otherwise.
+    fn share_capture_state(&self) {
+        if let Some(line) = &self.test_line {
+            line.capture(self.mic.is_open());
+        }
+    }
+
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
+        // A test reading this call's level goes back to a microphone of its own.
+        self.test_line = None;
         self.playback_offer.close();
         self.audio.silence();
         self.playback_offer.withdraw();
