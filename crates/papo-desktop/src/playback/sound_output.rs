@@ -1,13 +1,14 @@
 //! Where a player's sound ends: into an open call that takes it (`papo-call`'s
 //! `LocalPlayback`, so the call's echo canceller hears it), else the player's own audio device;
-//! and putting one sink in place of the other while the player runs. When to move, and the seek
-//! that follows, are `gst_engine`'s.
+//! and putting one sink in place of the other while the player runs. A call that couldn't take a
+//! player's sound is never offered it again; the next call is. When to move, and the seek that
+//! follows, are `gst_engine`'s.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use papo_call::{LocalPlayback, PlaybackRoute};
+use papo_call::{LocalPlayback, PlaybackRoute, PlaybackWatch};
 
 use super::PlaybackFailure;
 
@@ -17,20 +18,66 @@ pub(super) type OwnDevice = Arc<dyn Fn() -> Result<gst::Element, PlaybackFailure
 /// Where a player's sound can go: into the call `local` offers, else its own device.
 #[derive(Clone)]
 pub(super) struct SoundOutputs {
-    pub(super) local: LocalPlayback,
-    pub(super) own_device: OwnDevice,
+    local: LocalPlayback,
+    own_device: OwnDevice,
+    /// The call that couldn't take this player's sound.
+    refused: Arc<Mutex<Option<PlaybackRoute>>>,
 }
 
 impl SoundOutputs {
+    pub(super) fn new(local: LocalPlayback, own_device: OwnDevice) -> SoundOutputs {
+        SoundOutputs {
+            local,
+            own_device,
+            refused: Arc::default(),
+        }
+    }
+
+    /// The same outputs for a new player, which no call has refused.
+    pub(super) fn for_player(&self) -> SoundOutputs {
+        SoundOutputs::new(self.local.clone(), Arc::clone(&self.own_device))
+    }
+
+    /// Tells `changed` when the calls offered change, while the watch lives.
+    pub(super) fn watch(&self, changed: impl Fn() + Send + Sync + 'static) -> PlaybackWatch {
+        self.local.watch(changed)
+    }
+
+    /// Where the sound should go now: through the call offered, unless it refused this player.
+    pub(super) fn route(&self) -> PlaybackRoute {
+        let route = self.local.route();
+        if Some(route) == *self.lock_refused() {
+            PlaybackRoute::OWN_DEVICE
+        } else {
+            route
+        }
+    }
+
+    /// `route`'s call couldn't take the sound: the player's own device takes it from now on,
+    /// until another call is offered.
+    pub(super) fn refuse(&self, route: PlaybackRoute) {
+        if route.through_call() {
+            *self.lock_refused() = Some(route);
+        }
+    }
+
     /// The sink for the sound now, and where it goes.
     ///
     /// # Errors
     /// The own device's sink is missing.
     pub(super) fn sink(&self) -> Result<(PlaybackRoute, gst::Element), PlaybackFailure> {
-        match self.local.call_sink() {
+        let through_call = self
+            .local
+            .call_sink()
+            .filter(|(route, _)| Some(*route) != *self.lock_refused());
+        match through_call {
             Some(through_call) => Ok(through_call),
             None => Ok((PlaybackRoute::OWN_DEVICE, (self.own_device)()?)),
         }
+    }
+
+    fn lock_refused(&self) -> std::sync::MutexGuard<'_, Option<PlaybackRoute>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -14,6 +14,7 @@ use papo_sdk::{
 use tokio::time::Duration;
 
 use super::gst_engine::GstEngine;
+use super::sound_output::SoundOutputs;
 use super::*;
 
 const RATE: u64 = 48_000;
@@ -269,4 +270,35 @@ async fn a_paused_player_moves_into_a_call_and_resumes_where_it_was() {
     let moves = moves(&order);
     assert!(moves.len() <= 1, "moves: {moves:?}");
     assert_moves_clean(&moves);
+}
+
+#[tokio::test]
+async fn a_call_that_refused_a_player_is_not_offered_it_again_but_the_next_call_is() {
+    let Some(rig) = Rig::new() else {
+        return;
+    };
+    let own_sinks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let made = Arc::clone(&own_sinks);
+    let outputs = SoundOutputs::new(
+        rig.local.clone(),
+        Arc::new(move || {
+            made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pipeline::make("fakesink")
+        }),
+    );
+    let first = rig.call(&Arc::new(Heard::default())).await;
+    let refusing = outputs.route();
+    assert!(refusing.through_call());
+    outputs.refuse(refusing);
+    assert_eq!(outputs.route(), papo_call::PlaybackRoute::OWN_DEVICE);
+    let (route, _) = outputs.sink().unwrap();
+    assert_eq!(route, papo_call::PlaybackRoute::OWN_DEVICE);
+    assert_eq!(own_sinks.load(std::sync::atomic::Ordering::Relaxed), 1);
+    // Other players are still offered the call.
+    assert!(outputs.for_player().route().through_call());
+    first.end().await;
+    let second = rig.call(&Arc::new(Heard::default())).await;
+    assert!(outputs.route().through_call());
+    assert!(outputs.sink().unwrap().0.through_call());
+    second.end().await;
 }
