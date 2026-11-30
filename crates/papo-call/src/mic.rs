@@ -3,10 +3,11 @@
 //!
 //! A capture (`capture.rs`) is the device, conversion to the line's format, and audio processing
 //! (echo cancellation, noise suppression; `audio_processing.rs`), which closes with the device
-//! and starts fresh when it opens, when the speaker changes and when a switch does. The line: the mixer (capture and a device-free silence), the input volume (the
-//! person's gain), `level` (the RFC 6464 level reflects what is sent), Opus, RTP. The input
-//! volume comes after processing, so a gain above 100 % that clips never reaches the echo
-//! canceller, whose model of the echo is linear.
+//! and starts fresh when it opens, when the speaker changes and when a switch does. The line:
+//! the mixer (capture and a device-free silence), the input volume (the person's gain), `level`
+//! (the RFC 6464 level reflects what is sent), Opus, RTP. The input volume comes after
+//! processing, so a gain above 100 % that clips never reaches the echo canceller, whose model of
+//! the echo is linear.
 
 use crate::{
     audio_processing::Processing,
@@ -35,7 +36,8 @@ pub(crate) struct Mic {
     processing: Processing,
     /// Processing failed and the microphone went on without it; reported once.
     processing_lost: bool,
-    /// The peer takes the line's sound: negotiation is done.
+    /// The peer takes the line's sound: the transport connected. Before then the line holds the
+    /// capture's sound in place, so its processor can't be swapped.
     line_flowing: bool,
     route: DeviceRoute,
     _line: Branch,
@@ -238,7 +240,7 @@ impl Mic {
         }
     }
 
-    /// Negotiation is done: the line's sound flows from now on.
+    /// The transport connected: the line's sound flows from now on.
     pub fn line_flows(&mut self) {
         self.line_flowing = true;
     }

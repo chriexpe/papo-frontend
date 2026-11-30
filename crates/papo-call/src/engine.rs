@@ -1,5 +1,6 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
+//! Publishing the camera is `engine/camera_publish.rs`'s.
 
 use crate::{
     audio_processing::{EchoReference, Processing},
@@ -19,7 +20,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{
     CallAttemptId, CaptureState, IceServerConfig, InitialMediaSettings, MediaCommand,
-    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError, MediaWarning,
+    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
+    MediaTransportState, MediaWarning,
 };
 use std::sync::{
     Arc,
@@ -27,6 +29,8 @@ use std::sync::{
 };
 use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
+
+mod camera_publish;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
 
@@ -169,7 +173,16 @@ impl Engine {
 
     async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
         match event {
-            Event::Report(report) => return Ok(vec![report]),
+            Event::Report(report) => {
+                // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
+                if matches!(
+                    report,
+                    MediaReportKind::TransportState(MediaTransportState::Connected)
+                ) {
+                    self.mic.line_flows();
+                }
+                return Ok(vec![report]);
+            }
             Event::LatencyChanged => recalculate_latency(&self.graph, &self.latency_queued),
             Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
                 Some(ReceiveTrack::Video {
@@ -239,7 +252,6 @@ impl Engine {
                 let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
                 let codec = self.codec.ok_or(MediaFatalError::NegotiationFailed)?;
                 reports.extend(self.negotiation.apply_remote(sdp, is_offer, codec).await?);
-                self.mic.line_flows();
                 self.update_camera(&mut reports).await?;
             }
             MediaCommand::RemoteIceCandidate {
@@ -322,50 +334,6 @@ impl Engine {
             self.settings.muted,
             reports,
         );
-    }
-
-    async fn update_camera(&mut self, reports: &mut Vec<MediaReportKind>) -> MediaResult<()> {
-        if !self.negotiation.established() || self.negotiation.waiting() {
-            return Ok(());
-        }
-        if !self.camera_pending && self.camera.publishing() == self.settings.camera_on {
-            return Ok(());
-        }
-        self.camera_pending = false;
-        let codec = self.codec.ok_or(MediaFatalError::Internal)?;
-        let (state, update) = self.camera.set(
-            &self.graph,
-            &self.negotiation.webrtc,
-            codec,
-            self.settings.camera_on.then_some(self.devices.as_ref()),
-            self.settings.camera_facing,
-        );
-        if update
-            && state == CaptureState::Active
-            && let Some(pad) = self.camera.rtp()
-            && wait_for_rtp(pad).await.is_err()
-        {
-            // The capture device or encoder can fail after accepting Playing.
-            // The unoffered line can stay inactive while audio continues.
-            self.camera.set(
-                &self.graph,
-                &self.negotiation.webrtc,
-                codec,
-                None,
-                self.settings.camera_facing,
-            );
-            reports.push(MediaReportKind::CameraCapture(CaptureState::Unavailable));
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-            return Ok(());
-        }
-        reports.push(MediaReportKind::CameraCapture(state));
-        if state == CaptureState::Unavailable {
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-        }
-        if update {
-            reports.push(self.negotiation.offer().await?);
-        }
-        Ok(())
     }
 
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
