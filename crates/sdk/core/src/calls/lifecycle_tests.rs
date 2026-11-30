@@ -446,3 +446,58 @@ async fn post_join_subscribe_rejection_retries_with_backoff_on_fake_clock() {
         ));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_rejoin_failing_on_a_stuck_drain_leaves_its_ending_in_the_client_status() {
+    let rt = tokio::runtime::Handle::current();
+    let gen1 = Generation::for_test(1);
+    let acct = account(10);
+    let ch = id(100);
+    let lease = Arc::new(ClientCallLease::default());
+    let status = lease.subscribe_status();
+    let config = CallConfig {
+        drain_timeout: Duration::from_millis(200),
+        ..CallConfig::default()
+    };
+    let calls = SessionCalls::new(acct, gen1, config, Arc::clone(&lease));
+    let mut rx = calls.attach_socket(gen1);
+    let resources = voice_resources(gen1, acct.user(), id(20), ch);
+    calls.on_connection_status(gen1, ConnectionState::Online, &resources, Some(&rt));
+    let media = Arc::new(FakeMediaFactory::new());
+    let root = CancellationToken::new();
+    let join = || {
+        calls.join(
+            ch,
+            CallSettings::default(),
+            Some(Arc::clone(&media) as Arc<dyn MediaEngineFactory>),
+            FakeIceFetcher::immediate(),
+            &rt,
+            &root,
+        )
+    };
+
+    join().unwrap();
+    assert!(matches!(
+        drain_one(&calls, gen1, &mut rx).await,
+        Command::VoiceJoin { .. }
+    ));
+    media.latest_lease().unwrap().set_auto_drain(false);
+
+    // Rejoining waits for the first call's media, which never drains.
+    let (rejoin, _) = join().unwrap();
+    assert_eq!(
+        status.borrow().holder.map(|held| held.attempt),
+        Some(rejoin)
+    );
+    tokio::time::advance(Duration::from_millis(250)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+
+    assert!(lease.is_release_pending());
+    let current = *status.borrow();
+    assert_eq!(current.holder, None);
+    let ended = current.ended.expect("the failed rejoin's ending");
+    assert_eq!(ended.attempt, rejoin);
+    assert_eq!(ended.reason, CallEndReason::ReleasePending);
+}
