@@ -1,5 +1,10 @@
 //! Owns the permanent send-only Opus line and the microphone source opened only while unmuted,
 //! on the device the host chose (`device_route.rs` decides which).
+//!
+//! The line, in order: the mixer (capture and a device-free silence), the input volume (the
+//! person's pre-gain), `level` (the RFC 6464 level sent reflects what is sent), Opus, RTP. Audio
+//! processing (echo cancellation, noise suppression) belongs between the input volume and
+//! `level`, so it sees the gained signal and the level reflects its output.
 
 use crate::{
     device_route::DeviceRoute,
@@ -19,6 +24,8 @@ pub(crate) struct Mic {
     input: gst::Element,
     pub rtp: gst::Pad,
     capture: Option<Branch>,
+    /// The person's microphone gain, on the line so it outlives every capture device.
+    input_volume: gst::Element,
     route: DeviceRoute,
     _line: Branch,
     _silence: Branch,
@@ -34,9 +41,15 @@ pub(crate) fn pcm_caps() -> gst::Caps {
 }
 
 impl Mic {
-    pub fn new(graph: &gst::Pipeline, peer: &gst::Element) -> MediaResult<Self> {
+    pub fn new(
+        graph: &gst::Pipeline,
+        peer: &gst::Element,
+        input_volume_percent: u16,
+    ) -> MediaResult<Self> {
         let input = element("audiomixer")?;
         input.set_property("ignore-inactive-pads", true);
+        let input_volume = element("volume")?;
+        input_volume.set_property("volume", gain(input_volume_percent));
         let level = element("level")?;
         level.set_property("audio-level-meta", true);
         level.set_property("post-messages", false);
@@ -68,6 +81,7 @@ impl Mic {
             vec![
                 input.clone(),
                 filter(&pcm_caps())?,
+                input_volume.clone(),
                 level,
                 encoder,
                 pay,
@@ -92,6 +106,7 @@ impl Mic {
             input,
             rtp,
             capture: None,
+            input_volume,
             route: DeviceRoute::new(AudioDeviceKind::Microphone),
             _line: line,
             _silence: silence,
@@ -158,6 +173,10 @@ impl Mic {
         reports.push(MediaReportKind::MicCapture(state));
     }
 
+    pub fn set_input_volume(&self, percent: u16) {
+        self.input_volume.set_property("volume", gain(percent));
+    }
+
     pub fn is_open(&self) -> bool {
         self.capture.is_some()
     }
@@ -197,4 +216,9 @@ fn attach_capture(
         None,
         Some(RequestedPad::new(input, "sink_%u")?),
     )
+}
+
+/// A volume in percent as the `volume` element's linear factor (`100` → `1.0`).
+pub(crate) fn gain(percent: u16) -> f64 {
+    f64::from(percent) / 100.0
 }

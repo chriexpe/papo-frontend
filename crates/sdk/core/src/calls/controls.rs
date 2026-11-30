@@ -11,7 +11,7 @@ use super::{
     media_port::{MediaCommand, VideoDestination},
     model::{
         AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase, CameraFacing, LocalAudio,
-        PlaybackSettings, VideoKind, VideoTarget,
+        LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
     },
 };
 
@@ -132,6 +132,26 @@ pub(crate) fn devices_changed(
 ) -> Result<(), CallError> {
     control_attempt(calls, attempt, runtime, |_this, guard, effects| {
         SessionCalls::enqueue_media_locked(guard, MediaCommand::DevicesChanged, effects);
+        Ok(())
+    })
+}
+
+/// Sets the input and output volume; local only, the server hears nothing.
+pub(crate) fn set_volumes(
+    calls: &Arc<SessionCalls>,
+    attempt: CallAttemptId,
+    change: impl FnOnce(LocalVolumes) -> LocalVolumes,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), CallError> {
+    control_attempt(calls, attempt, runtime, |this, guard, effects| {
+        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
+        let volumes = change(active.settings.volumes);
+        if volumes == active.settings.volumes {
+            return Ok(());
+        }
+        active.settings.volumes = volumes;
+        SessionCalls::enqueue_media_locked(guard, MediaCommand::SetVolumes { volumes }, effects);
+        this.publish_active_locked(guard);
         Ok(())
     })
 }

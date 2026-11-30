@@ -182,6 +182,35 @@ impl CallHandle {
         controls::set_sound_off(&self.calls, self.attempt, off, &self.runtime)
     }
 
+    /// Sets the input volume: the microphone's gain, in percent (`0..=200`, `100` unchanged),
+    /// before anything is sent. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_input_volume(&self, percent: u16) -> Result<(), CallError> {
+        controls::set_volumes(
+            &self.calls,
+            self.attempt,
+            |volumes| volumes.with_input(percent),
+            &self.runtime,
+        )
+    }
+
+    /// Sets the output volume: the call's sound as a whole, in percent (`0..=200`, `100`
+    /// unchanged). Per-person gain (`set_playback`) applies before it, sound off after it; other
+    /// sounds the client plays are unaffected. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_output_volume(&self, percent: u16) -> Result<(), CallError> {
+        controls::set_volumes(
+            &self.calls,
+            self.attempt,
+            |volumes| volumes.with_output(percent),
+            &self.runtime,
+        )
+    }
+
     /// Tells the media engine that the microphone or speaker choice, or the list of devices,
     /// changed. Call it on every change of either, and when the user chooses a device again. The
     /// engine reopens only what should change, and never opens a muted microphone. A chosen

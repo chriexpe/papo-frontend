@@ -23,7 +23,9 @@ use papo_api::{
     RestClient,
     wire::{CreateChannelRequest, CreateServerRequest, LoginRequest, RegisterRequest},
 };
-use papo_sdk::{AudioTarget, MediaCommand, PlaybackSettings, Uuid, VideoCodec, VideoKind};
+use papo_sdk::{
+    AudioTarget, LocalVolumes, MediaCommand, PlaybackSettings, Uuid, VideoCodec, VideoKind,
+};
 use std::{error::Error, time::Duration};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -181,9 +183,28 @@ async fn fixture(address: &str) -> Result {
             }
         }
     }
+    // Output volume scales the whole call after per-person gain; sound off keeps it.
+    let full = green_level(&mut client).await?;
+    client.lease.send(MediaCommand::SetVolumes {
+        volumes: LocalVolumes::new(100, 50),
+    })?;
+    let half = green_level(&mut client).await?;
+    client.lease.send(MediaCommand::SetSoundOff { off: true })?;
+    client
+        .lease
+        .send(MediaCommand::SetSoundOff { off: false })?;
+    let after_sound_off = green_level(&mut client).await?;
+    let ratio = half / full;
+    if !(0.4..0.6).contains(&ratio) || (after_sound_off / half - 1.0).abs() > 0.1 {
+        return Err(format!(
+            "output volume 50 %: tone {full:.0} → {half:.0} (×{ratio:.2}), after sound off \
+             {after_sound_off:.0}"
+        )
+        .into());
+    }
     client.leave().await?;
     println!(
-        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute"
+        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %"
     );
     Ok(())
 }
@@ -332,6 +353,24 @@ async fn drive(a: &mut Endpoint, b: &mut Endpoint) -> Result {
 }
 
 #[cfg(target_os = "linux")]
+/// The 880 Hz tone's mean magnitude over 20 output buffers, after 10 to let a change settle.
+async fn green_level(client: &mut Endpoint) -> Result<f64> {
+    let (mut frames, mut total) = (0, 0.0);
+    while frames < 30 {
+        tokio::select! {
+            result = client.step() => result?,
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        while let Ok(samples) = client.pcm.try_recv() {
+            frames += 1;
+            if frames > 10 {
+                total += tone(&samples, 880.0);
+            }
+        }
+    }
+    Ok(total / f64::from(frames - 10))
+}
+
 async fn plateau(address: &str) -> Result {
     fn count(path: &str) -> Result<usize> {
         Ok(std::fs::read_dir(path)?.count())

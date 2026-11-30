@@ -1,10 +1,11 @@
-//! Device changes through the coordinator: what the media lease is told, and how the engine's
-//! fallback reports become call warnings.
+//! Device changes and volumes through the coordinator: what the media lease is told, and how
+//! the engine's fallback reports become call warnings.
 
 use super::{
     coordinator_tests::{FakeIceFetcher, Harness, id},
+    fake_media::FakeStartBehavior,
     media_port::{MediaCommand, MediaReportKind},
-    model::{AudioDeviceKind, CallError, CallSettings, CallWarning, FallbackReason},
+    model::{AudioDeviceKind, CallError, CallSettings, CallWarning, FallbackReason, LocalVolumes},
 };
 use crate::ChannelKind;
 use papo_api::gateway::{KnownEvent, VoiceJoinedEvent, VoiceState};
@@ -112,4 +113,69 @@ async fn a_fallback_warning_says_why_and_lasts_while_the_default_stands_in() {
     lease.emit(fallback(AudioDeviceKind::Speaker, None));
     tokio::task::yield_now().await;
     assert_eq!(warnings(), Vec::<CallWarning>::new());
+}
+
+fn volume_commands(commands: &[MediaCommand]) -> Vec<LocalVolumes> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            MediaCommand::SetVolumes { volumes } => Some(*volumes),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn volumes_join_with_the_call_and_change_only_locally() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let arriving = CallSettings {
+        volumes: LocalVolumes::new(72, 100),
+        ..CallSettings::default()
+    };
+    let call = h
+        .join_arriving(c1, arriving, FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    assert_eq!(lease.settings.volumes, LocalVolumes::new(72, 100));
+    joined(&h, c1, me);
+    h.drain_sent_commands();
+
+    call.set_output_volume(250).unwrap();
+    call.set_input_volume(40).unwrap();
+    // Unchanged: nothing to send.
+    call.set_input_volume(40).unwrap();
+    assert_eq!(
+        volume_commands(&lease.commands()),
+        [LocalVolumes::new(72, 200), LocalVolumes::new(40, 200)]
+    );
+    assert_eq!(call.snapshot().settings.volumes, LocalVolumes::new(40, 200));
+    assert!(
+        h.drain_sent_commands().is_empty(),
+        "the server hears nothing"
+    );
+
+    call.leave();
+    assert_eq!(call.set_input_volume(10), Err(CallError::Ended));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_volume_changed_while_media_starts_reaches_the_lease() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let (open, gate) = tokio::sync::oneshot::channel();
+    h.media.push_start(FakeStartBehavior::Gated(gate));
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    h.media.wait_starts(1).await;
+    call.set_output_volume(60).unwrap();
+    open.send(Ok(())).unwrap();
+    let lease = h.media.wait_lease(1).await;
+    lease.wait_commands(1).await;
+    assert_eq!(lease.settings.volumes, LocalVolumes::default());
+    assert_eq!(
+        volume_commands(&lease.commands()),
+        [LocalVolumes::new(100, 60)]
+    );
 }

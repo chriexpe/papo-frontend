@@ -87,9 +87,16 @@ impl Engine {
         let overflow = CancellationToken::new();
         connect(&graph, &peer, tx, overflow.clone())?;
         ensure_start_active(stop)?;
-        let mic = Mic::new(&graph, &peer).map_err(|_| MediaStartError::DeviceUnavailable)?;
-        let mut audio = ReceiveAudio::new(&graph, devices.as_ref(), settings.sound_off)
+        let volumes = settings.volumes;
+        let mic = Mic::new(&graph, &peer, volumes.input_percent)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
+        let mut audio = ReceiveAudio::new(
+            &graph,
+            devices.as_ref(),
+            settings.sound_off,
+            volumes.output_percent,
+        )
+        .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let started = audio.speaker_fallback().into_iter().collect();
         let mut engine = Self {
             graph,
@@ -242,6 +249,10 @@ impl Engine {
                 })?;
             }
             MediaCommand::SetSoundOff { off } => self.audio.set_sound_off(off),
+            MediaCommand::SetVolumes { volumes } => {
+                self.mic.set_input_volume(volumes.input_percent);
+                self.audio.set_output_volume(volumes.output_percent);
+            }
             MediaCommand::SetMuted { muted } => {
                 self.settings.muted = muted;
                 self.mic_capture(&mut reports);

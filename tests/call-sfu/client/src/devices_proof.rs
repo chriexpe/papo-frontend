@@ -14,7 +14,7 @@ use super::{
     virtual_devices::{NullSink, ProofDefaults, ToneSource, Watched, links_to},
 };
 use papo_call::{DeviceCatalog, SelectedDevices};
-use papo_sdk::{AudioDeviceKind, FallbackReason, InitialMediaSettings, MediaCommand};
+use papo_sdk::{AudioDeviceKind, FallbackReason, InitialMediaSettings, LocalVolumes, MediaCommand};
 
 /// A device that was in use in the call went away.
 const DISCONNECTED: Option<FallbackReason> = Some(FallbackReason::Disconnected);
@@ -119,6 +119,17 @@ pub(super) async fn run(address: &str) -> Result {
     client.mute(false).await?;
     until(&mut client, "mic A upstream", level_is(a_level)).await?;
     println!("Joined with the choice: mic A at -{a_level} dBov upstream, speaker 1");
+
+    // Input volume is the gain before anything is sent: 50 % is 6 dB down upstream.
+    client.lease.send(MediaCommand::SetVolumes {
+        volumes: LocalVolumes::new(50, 100),
+    })?;
+    until(&mut client, "mic A at half volume", level_is(a_level + 6)).await?;
+    client.lease.send(MediaCommand::SetVolumes {
+        volumes: LocalVolumes::default(),
+    })?;
+    until(&mut client, "mic A at full volume", level_is(a_level)).await?;
+    println!("Input volume 50 %: mic A at -{} dBov upstream", a_level + 6);
 
     devices.choose(AudioDeviceKind::Microphone, "papo-proof-mic-b");
     client.lease.send(MediaCommand::DevicesChanged)?;

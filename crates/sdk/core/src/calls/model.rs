@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 pub use super::local_audio::LocalAudio;
+pub use super::volumes::{LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
 
 pub use super::snapshots::{
     AudioTarget, CallParticipant, CallSnapshot, ParticipantPlayback, PlaybackSettings, RoomMember,
@@ -321,4 +322,6 @@ pub struct CallSettings {
     pub camera_on: bool,
     /// Desired camera facing direction.
     pub camera_facing: CameraFacing,
+    /// Input and output volume.
+    pub volumes: LocalVolumes,
 }

@@ -9,7 +9,9 @@ pub use super::media_messages::{
     CaptureState, MediaCommand, MediaFatalError, MediaReport, MediaReportKind, MediaTransportState,
     MediaWarning,
 };
-use super::model::{AudioSource, AudioTarget, CallAttemptId, CameraFacing, VideoKind};
+use super::model::{
+    AudioSource, AudioTarget, CallAttemptId, CameraFacing, LocalVolumes, VideoKind,
+};
 
 /// Bounded capacity for attempt-tagged reports flowing from the media engine to the SDK.
 pub const MEDIA_REPORT_CHANNEL_CAPACITY: usize = 256;
@@ -58,6 +60,8 @@ pub struct InitialMediaSettings {
     pub camera_on: bool,
     /// Initial camera facing direction.
     pub camera_facing: CameraFacing,
+    /// Initial input and output volume.
+    pub volumes: LocalVolumes,
 }
 
 impl Default for InitialMediaSettings {
@@ -67,6 +71,7 @@ impl Default for InitialMediaSettings {
             sound_off: false,
             camera_on: false,
             camera_facing: CameraFacing::Front,
+            volumes: LocalVolumes::default(),
         }
     }
 }
