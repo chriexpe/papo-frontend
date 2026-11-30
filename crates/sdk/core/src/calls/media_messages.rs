@@ -6,7 +6,7 @@ use std::fmt;
 use super::{
     media_port::{AudioRoute, VideoSlotBinding},
     model::{
-        AudioDeviceKind, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
+        AudioDeviceKind, AudioTarget, CallAttemptId, CameraFacing, FallbackReason, LocalVolumes,
         PlaybackSettings, VideoCodec,
     },
 };
@@ -118,6 +118,11 @@ pub enum MediaCommand {
     /// closed. The choice itself belongs to the engine's host, never to the SDK. It carries no
     /// state, so an engine keeps at most one queued: a burst of changes must not fill its queue.
     DevicesChanged,
+    /// Set the input volume (microphone gain) and output volume (the call's sound as a whole).
+    SetVolumes {
+        /// Both volumes, in percent.
+        volumes: LocalVolumes,
+    },
     /// Update desired camera publication state.
     SetCamera {
         /// Whether local camera should publish.
@@ -180,6 +185,10 @@ impl fmt::Debug for MediaCommand {
             Self::SetMuted { muted } => f.debug_struct("SetMuted").field("muted", muted).finish(),
             Self::SetSoundOff { off } => f.debug_struct("SetSoundOff").field("off", off).finish(),
             Self::DevicesChanged => f.write_str("DevicesChanged"),
+            Self::SetVolumes { volumes } => f
+                .debug_struct("SetVolumes")
+                .field("volumes", volumes)
+                .finish(),
             Self::SetCamera { on } => f.debug_struct("SetCamera").field("on", on).finish(),
             Self::SetCameraFacing { facing } => f
                 .debug_struct("SetCameraFacing")

@@ -23,6 +23,7 @@ pub(crate) mod snapshots;
 pub(crate) mod startup;
 pub(crate) mod subscriptions;
 mod switch;
+pub(crate) mod volumes;
 
 #[cfg(test)]
 mod coordinator_tests;
@@ -53,9 +54,9 @@ pub use media_port::{
 pub use model::{
     AudioDeviceKind, AudioSource, AudioTarget, CallAttemptId, CallConfig, CallEndReason, CallError,
     CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning, CameraFacing,
-    FallbackReason, LocalAudio, MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings,
-    RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget,
-    VoiceDeviceState, VoiceRoom,
+    FallbackReason, LocalAudio, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT,
+    ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot, SpeakingState, VideoBinding,
+    VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
 
 #[cfg(any(test, feature = "test-support"))]

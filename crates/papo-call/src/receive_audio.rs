@@ -4,7 +4,7 @@
 use crate::{
     MediaDevices,
     audio::AudioMix,
-    mic::pcm_caps,
+    mic::{gain, pcm_caps},
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, pad, queue},
     speaker::Speaker,
 };
@@ -17,7 +17,8 @@ pub(crate) struct ReceiveAudio {
     branches: HashMap<gst::Pad, (String, Branch)>,
     mix: AudioMix,
     mixer: gst::Element,
-    /// The call's sound as a whole: muted while sound is off. Only the call's audio passes it.
+    /// The call's sound as a whole: the output volume, muted while sound is off. Only the call's
+    /// audio passes it; other sounds the client plays join after it.
     output_volume: gst::Element,
     revision: u64,
     // Declared before the chain feeding it, so it is dropped first.
@@ -31,11 +32,13 @@ impl ReceiveAudio {
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
         sound_off: bool,
+        output_volume_percent: u16,
     ) -> MediaResult<Self> {
         let mixer = element("audiomixer")?;
         mixer.set_property("ignore-inactive-pads", true);
         let output_volume = element("volume")?;
         output_volume.set_property("mute", sound_off);
+        output_volume.set_property("volume", gain(output_volume_percent));
         let feed = queue(0, 120_000_000)?;
         let output = Branch::attach(
             graph,
@@ -130,6 +133,10 @@ impl ReceiveAudio {
         self.output_volume.set_property("mute", off);
     }
 
+    pub fn set_output_volume(&self, percent: u16) {
+        self.output_volume.set_property("volume", gain(percent));
+    }
+
     pub fn playback(&mut self, target: AudioTarget, settings: PlaybackSettings) {
         self.mix.playback(target, settings);
     }
@@ -166,10 +173,26 @@ mod tests {
     }
 
     #[test]
+    fn output_volume_and_sound_off_are_independent() {
+        gst::init().unwrap();
+        let graph = gst::Pipeline::new();
+        let audio = ReceiveAudio::new(&graph, &FakeOutput, false, 150).unwrap();
+        // The element keeps its factor in single precision.
+        let factor = || audio.output_volume.property::<f64>("volume");
+        assert!((factor() - 1.5).abs() < 1e-6);
+        audio.set_sound_off(true);
+        audio.set_output_volume(40);
+        assert!((factor() - 0.4).abs() < 1e-6);
+        assert!(audio.output_volume.property::<bool>("mute"));
+        audio.set_sound_off(false);
+        assert!((factor() - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
     fn sound_off_mutes_the_call_output_from_the_start_and_on_command() {
         gst::init().unwrap();
         let graph = gst::Pipeline::new();
-        let audio = ReceiveAudio::new(&graph, &FakeOutput, true).unwrap();
+        let audio = ReceiveAudio::new(&graph, &FakeOutput, true, 100).unwrap();
         assert!(audio.output_volume.property::<bool>("mute"));
         audio.set_sound_off(false);
         assert!(!audio.output_volume.property::<bool>("mute"));

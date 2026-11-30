@@ -25,7 +25,8 @@ print("Upstream RTP verified for audio and camera")
 ```
 
 The proof checks offer layout and RFC 6464, duplex RTP, several cameras and
-a distinct screen, and PCM tone energy after the audio slot assignment changes.
+a distinct screen, PCM tone energy after the audio slot assignment changes, and
+the output volume scaling the call's sound (sound off keeps it).
 The fixture rejects the first subscription to the replacement camera, then
 reuses the old slot, writes a replacement keyframe before publishing the route,
 and later writes an old RTP packet with its original assignment extension. The
@@ -91,8 +92,8 @@ With the fixture running, the device proof joins on virtual PipeWire devices:
 tone sources at distinct levels stand for microphones and null sinks for
 speakers, and its own "system default" is virtual too, so no physical
 microphone is opened. It checks, from the RFC 6464 level the fixture receives upstream and
-the output's PulseAudio device, the choice at join, a microphone and a speaker
-switch, the fallback when a chosen device is removed mid-call and the return
+the output's PulseAudio device, the input volume's gain, the choice at join, a
+microphone and a speaker switch, the fallback when a chosen device is removed mid-call and the return
 when it comes back. The call's sound stays off throughout: when a null sink is
 removed, PipeWire links the output to the session's default sink until the
 engine moves it, and only silence plays there. It needs `pw-cli`
