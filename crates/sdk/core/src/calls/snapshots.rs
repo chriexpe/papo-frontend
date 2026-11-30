@@ -237,6 +237,9 @@ pub struct CallSnapshot {
     pub camera_capture: CaptureState,
     /// Media engine WebRTC transport state.
     pub transport: MediaTransportState,
+    /// The transport's last measured round trip to the server, in milliseconds; only while
+    /// `transport` is connected, and none before the first measurement.
+    pub round_trip_ms: Option<u32>,
     /// Non-fatal call warnings.
     pub warnings: Vec<CallWarning>,
     /// Local playback overrides per audio track identity.

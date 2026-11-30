@@ -107,6 +107,8 @@ pub(super) struct Endpoint {
     /// How many `MicCapture(Active)` reports the engine sent: every reopen sends one, and so do
     /// updates that keep the microphone as it is.
     pub(super) active_reports: u32,
+    /// The round trip the engine last reported, in milliseconds.
+    pub(super) round_trip_ms: Option<u32>,
 }
 
 impl Endpoint {
@@ -177,6 +179,7 @@ impl Endpoint {
             publisher_tracks: HashMap::new(),
             fallbacks: HashMap::new(),
             active_reports: 0,
+            round_trip_ms: None,
         })
     }
 
@@ -241,6 +244,10 @@ impl Endpoint {
             }
             MediaReportKind::DeviceFallback { device, reason } => {
                 self.fallbacks.insert(device, reason);
+                return Ok(None);
+            }
+            MediaReportKind::RoundTrip { round_trip_ms } => {
+                self.round_trip_ms = Some(round_trip_ms);
                 return Ok(None);
             }
             MediaReportKind::Fatal(error) => return Err(format!("media fatal: {error:?}").into()),

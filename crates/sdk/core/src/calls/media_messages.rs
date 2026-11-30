@@ -283,6 +283,12 @@ pub enum MediaReportKind {
         /// Why the default stands in, while it does.
         reason: Option<FallbackReason>,
     },
+    /// The transport's measured round trip to the server, in whole milliseconds, while it is
+    /// connected. Sent when it changes; none before the first measurement.
+    RoundTrip {
+        /// Round trip in milliseconds, rounded.
+        round_trip_ms: u32,
+    },
     /// Fatal media failure ending the call.
     Fatal(MediaFatalError),
     /// Teardown complete: outputs revoked, pipelines `NULL`, workers joined, devices released.
@@ -318,6 +324,10 @@ impl fmt::Debug for MediaReportKind {
                 .debug_struct("DeviceFallback")
                 .field("device", device)
                 .field("reason", reason)
+                .finish(),
+            Self::RoundTrip { round_trip_ms } => f
+                .debug_struct("RoundTrip")
+                .field("round_trip_ms", round_trip_ms)
                 .finish(),
             Self::Fatal(error) => f.debug_tuple("Fatal").field(error).finish(),
             Self::Drained => f.write_str("Drained"),

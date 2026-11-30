@@ -40,6 +40,8 @@ mod local_audio_tests;
 mod reducer_tests;
 #[cfg(test)]
 mod regression_tests;
+#[cfg(test)]
+mod round_trip_tests;
 
 pub use errors::{
     VoiceErrorCode, VoiceErrorDisposition, classify_voice_error, is_fatal_voice_code,

@@ -248,6 +248,7 @@ mod tests {
             mic_capture: CaptureState::Inactive,
             camera_capture: CaptureState::Inactive,
             transport: MediaTransportState::Connected,
+            round_trip_ms: None,
             warnings: Vec::new(),
             participants,
             audio_routes_known: true,

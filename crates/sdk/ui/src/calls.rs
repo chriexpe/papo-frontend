@@ -117,6 +117,9 @@ pub struct ActiveCallView {
     pub camera_capture: CaptureState,
     /// WebRTC transport state.
     pub transport: MediaTransportState,
+    /// The connection's last measured round trip to the server, in milliseconds, while
+    /// connected ("Lumen · 32 ms").
+    pub round_trip_ms: Option<u32>,
     /// Non-fatal warnings.
     pub warnings: Vec<CallWarning>,
     /// Joined participants with admitted names, avatars, speaking state and attached video bindings.
@@ -368,6 +371,7 @@ fn project(
             mic_capture: call.mic_capture,
             camera_capture: call.camera_capture,
             transport: call.transport,
+            round_trip_ms: call.round_trip_ms,
             warnings: call.warnings.clone(),
             participants,
             audio_routes_known: call.audio_routes_known,
