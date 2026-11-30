@@ -13,6 +13,13 @@ use gstreamer as gst;
 use papo_sdk::{AudioRoute, AudioTarget, MediaReportKind, PlaybackSettings};
 use std::collections::HashMap;
 
+/// The most sound the queue before the speaker holds. The speaker plays each buffer at its time
+/// plus the graph's latency, and sound reaches the queue well before that: in a call the latency
+/// is 270 ms once the jitter buffer and decoder count, while received packets in order pass
+/// straight through them. Holding more adds no delay; holding less makes the leaky queue drop
+/// old sound for new, and the output stutters (measured at 120 ms: 1 buffer in 14 played).
+const SPEAKER_FEED_NS: u64 = 1_000_000_000;
+
 pub(crate) struct ReceiveAudio {
     branches: HashMap<gst::Pad, (String, Branch)>,
     mix: AudioMix,
@@ -39,7 +46,7 @@ impl ReceiveAudio {
         let output_volume = element("volume")?;
         output_volume.set_property("mute", sound_off);
         output_volume.set_property("volume", gain(output_volume_percent));
-        let feed = queue(0, 120_000_000)?;
+        let feed = queue(0, SPEAKER_FEED_NS)?;
         let output = Branch::attach(
             graph,
             vec![
