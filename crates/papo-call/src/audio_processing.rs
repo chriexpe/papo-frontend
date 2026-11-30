@@ -21,13 +21,7 @@ use crate::{
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::AudioProcessing;
-use std::{
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    thread::ThreadId,
-};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether this GStreamer can run echo cancellation and noise suppression; a client leaves the
 /// switches out when it can't. Call after [`crate::init_gstreamer`].
@@ -79,43 +73,27 @@ impl EchoReference {
 ///
 /// The probe pairs each captured frame with the sound that plays its own upstream latency after
 /// it, taken from a latency query it makes when the graph's latency is set (gst-plugins-bad 1.28,
-/// `gst_webrtc_echo_probe_src_event`). Upstream of the call's probe is the jitter buffer, about
-/// 250 ms, so the reference ran 250 ms ahead of its echo and nothing was cancelled (measured). That
-/// one query alone is answered with no upstream latency; the graph's own latency, which another
-/// query sets, is untouched.
+/// `gst_webrtc_echo_probe_src_event`; the same in 1.24 and 1.26). Upstream of the call's probe
+/// are the jitter buffer and decoder, so the reference ran that far ahead of its echo and nothing
+/// was cancelled (measured). That one query alone is answered with no upstream latency.
+///
+/// Every other latency query reaches the probe from the element after it, and is marked on its
+/// way through that link; the probe's own starts at the probe, so it is the one unmarked latency
+/// query its input sees. Nothing is kept between queries: one that fails, is flushed or never
+/// comes leaves nothing for the next.
 fn align_with_playback(probe: &gst::Element) -> Option<()> {
-    // The probe queries upstream from inside its handling of the latency event, on the same
-    // thread, before passing the event on: that thread is marked from the event's arrival until
-    // it leaves, and only its latency query in between is answered. Recalculations can overlap
-    // on different threads, so each thread has its own mark.
-    let asking = Arc::new(Mutex::new(Vec::<ThreadId>::new()));
-    let marked = Arc::clone(&asking);
     probe
         .static_pad("src")?
-        .add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
-            if is_latency(info) {
-                lock(&marked).push(std::thread::current().id());
-            }
-            gst::PadProbeReturn::Ok
-        })?;
-    let passed = Arc::clone(&asking);
-    let sink = probe.static_pad("sink")?;
-    sink.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
-        if is_latency(info) {
-            unmark(&passed);
-        }
-        gst::PadProbeReturn::Ok
-    })?;
-    sink.add_probe(
+        .connect_linked(|_, downstream| mark_queries_through(downstream));
+    probe.static_pad("sink")?.add_probe(
         gst::PadProbeType::QUERY_UPSTREAM | gst::PadProbeType::PULL,
-        move |_, info| {
-            let Some(gst::PadProbeData::Query(query)) = &mut info.data else {
-                return gst::PadProbeReturn::Ok;
-            };
-            let gst::QueryViewMut::Latency(latency) = query.view_mut() else {
-                return gst::PadProbeReturn::Ok;
-            };
-            if unmark(&asking) {
+        |_, info| {
+            if let Some(gst::PadProbeData::Query(query)) = &mut info.data
+                && !query
+                    .structure()
+                    .is_some_and(|fields| fields.has_field(FROM_DOWNSTREAM))
+                && let gst::QueryViewMut::Latency(latency) = query.view_mut()
+            {
                 let (live, _upstream, max) = latency.result();
                 latency.set(live, gst::ClockTime::ZERO, max);
             }
@@ -125,21 +103,19 @@ fn align_with_playback(probe: &gst::Element) -> Option<()> {
     Some(())
 }
 
-/// Removes this thread's mark; `true` if it had one.
-fn unmark(marks: &Mutex<Vec<ThreadId>>) -> bool {
-    let current = std::thread::current().id();
-    let mut marks = lock(marks);
-    let before = marks.len();
-    marks.retain(|thread| *thread != current);
-    marks.len() < before
-}
+/// The field an ordinary latency query carries once past the element after the probe.
+const FROM_DOWNSTREAM: &str = "papo-from-downstream";
 
-fn is_latency(info: &gst::PadProbeInfo) -> bool {
-    matches!(&info.data, Some(gst::PadProbeData::Event(event)) if event.type_() == gst::EventType::Latency)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// Marks each latency query that `downstream`, the element after the probe, sends it.
+fn mark_queries_through(downstream: &gst::Pad) {
+    downstream.add_probe(gst::PadProbeType::QUERY_UPSTREAM, |_, info| {
+        if let Some(gst::PadProbeData::Query(query)) = &mut info.data
+            && matches!(query.view(), gst::QueryView::Latency(_))
+        {
+            query.structure_mut().set(FROM_DOWNSTREAM, true);
+        }
+        gst::PadProbeReturn::Ok
+    });
 }
 
 /// What each microphone capture is built with: the call's reference and the person's switches.
@@ -204,6 +180,11 @@ impl Processing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn processing(echo_cancellation: bool, noise_suppression: bool) -> Processing {
         let reference = EchoReference::new().expect("webrtcdsp is installed");
@@ -225,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn the_graph_still_hears_the_latency_upstream_of_the_reference() {
+    fn only_the_references_own_query_hears_no_upstream_latency() {
         gst::init().unwrap();
         let reference = EchoReference::new().unwrap();
         let source = gst::ElementFactory::make("audiotestsrc")
@@ -239,9 +220,11 @@ mod tests {
         graph.set_state(gst::State::Playing).unwrap();
         let _ = graph.state(gst::ClockTime::from_seconds(5));
         let probe_out = reference.probe.static_pad("src").unwrap();
+        // As the graph asks: from the element after the reference.
+        let after = sink.static_pad("sink").unwrap();
         let source_latency = || {
             let mut query = gst::query::Latency::new();
-            assert!(probe_out.query(&mut query));
+            assert!(after.peer_query(&mut query));
             query.result().1
         };
         let before = source_latency();
@@ -267,7 +250,9 @@ mod tests {
             "the reference hears none"
         );
         // The graph's own queries, on the same thread, are left alone.
+        lock(&heard).clear();
         assert_eq!(source_latency(), before);
+        assert_eq!(*lock(&heard), [before]);
         graph.set_state(gst::State::Null).unwrap();
     }
 
