@@ -192,6 +192,17 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex, PoisonError};
 
+    /// Whether `webrtcdsp` is here to test. It is optional, and Ubuntu 24.04's plugins-bad lacks
+    /// it: a test that needs it then says it was not run.
+    fn webrtcdsp_here() -> bool {
+        gst::init().unwrap();
+        let here = audio_processing_available();
+        if !here {
+            eprintln!("not run: webrtcdsp is not installed");
+        }
+        here
+    }
+
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -209,7 +220,9 @@ mod tests {
 
     #[test]
     fn each_call_has_its_own_reference() {
-        gst::init().unwrap();
+        if !webrtcdsp_here() {
+            return;
+        }
         let first = EchoReference::new().unwrap();
         let second = EchoReference::new().unwrap();
         assert_ne!(first.name(), second.name());
@@ -217,7 +230,9 @@ mod tests {
 
     #[test]
     fn only_the_references_own_query_hears_no_upstream_latency() {
-        gst::init().unwrap();
+        if !webrtcdsp_here() {
+            return;
+        }
         let reference = EchoReference::new().unwrap();
         let source = gst::ElementFactory::make("audiotestsrc")
             .property("is-live", true)
@@ -277,7 +292,9 @@ mod tests {
 
     #[test]
     fn a_processor_runs_only_the_switches_that_are_on() {
-        gst::init().unwrap();
+        if !webrtcdsp_here() {
+            return;
+        }
         let reference = EchoReference::new().unwrap();
         let processing = Processing::new(
             Some(&reference),
@@ -298,23 +315,26 @@ mod tests {
     #[test]
     fn nothing_switched_on_or_nothing_to_run_leaves_the_microphone_as_it_is() {
         gst::init().unwrap();
-        assert!(processing(false, false).processor().unwrap().is_none());
         let unavailable = Processing::new(None, AudioProcessing::default());
         assert!(unavailable.processor().unwrap().is_none());
+        if webrtcdsp_here() {
+            assert!(processing(false, false).processor().unwrap().is_none());
+        }
     }
 
     #[test]
     fn only_a_different_setting_is_a_change() {
         gst::init().unwrap();
-        let mut processing = processing(true, true);
-        assert!(!processing.change(AudioProcessing::default()));
-        assert!(processing.change(AudioProcessing::OFF));
-        assert!(processing.processor().unwrap().is_none());
-
         let mut unavailable = Processing::new(None, AudioProcessing::default());
         assert!(
             !unavailable.change(AudioProcessing::OFF),
             "nothing to rebuild"
         );
+        if webrtcdsp_here() {
+            let mut processing = processing(true, true);
+            assert!(!processing.change(AudioProcessing::default()));
+            assert!(processing.change(AudioProcessing::OFF));
+            assert!(processing.processor().unwrap().is_none());
+        }
     }
 }
