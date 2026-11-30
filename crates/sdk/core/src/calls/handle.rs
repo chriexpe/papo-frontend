@@ -182,6 +182,19 @@ impl CallHandle {
         controls::set_sound_off(&self.calls, self.attempt, off, &self.runtime)
     }
 
+    /// Tells the media engine that the microphone or speaker choice, or the list of devices,
+    /// changed. Call it on every change of either, and when the user chooses a device again. The
+    /// engine reopens only what should change, and never opens a muted microphone. A chosen
+    /// device that is missing, or a chosen microphone that fails, is replaced by the system
+    /// default, shown as `CallWarning::MicrophoneFellBack` or `SpeakerFellBack` until it is back:
+    /// `Unavailable` when it was not there to use, `Disconnected` when it went away mid-call.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn devices_changed(&self) -> Result<(), CallError> {
+        controls::devices_changed(&self.calls, self.attempt, &self.runtime)
+    }
+
     /// Sets local camera publication intent (`voice_camera` is ordered ahead of the offer).
     ///
     /// # Errors

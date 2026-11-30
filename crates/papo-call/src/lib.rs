@@ -6,8 +6,12 @@
 mod audio;
 mod camera;
 mod cpu_video;
+mod device_catalog;
+mod device_choice;
+mod device_route;
 mod diagnostics;
 mod engine;
+mod graph_events;
 mod gstreamer_init;
 mod ice;
 mod mic;
@@ -17,6 +21,7 @@ pub mod platform;
 mod receive_audio;
 mod receive_video;
 mod slots;
+mod speaker;
 #[cfg(feature = "benchmark-telemetry")]
 pub mod telemetry;
 mod video_colour;
@@ -24,8 +29,12 @@ mod video_pixels;
 mod video_route;
 
 pub use cpu_video::{CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
+pub use device_catalog::{
+    AudioDevice, AudioDeviceId, DeviceCatalog, DeviceCatalogUnavailable, DeviceChanges,
+};
+pub use device_choice::SelectedDevices;
 pub use gstreamer_init::{GstreamerUnavailable, init_gstreamer};
-pub use platform::MediaDevices;
+pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};
 pub use video_pixels::{Nv12Planes, PackedBgra, PackedNv12, VideoPixelsError, VideoRotation};
@@ -37,7 +46,10 @@ use papo_sdk::{
     MediaStartFuture,
 };
 use platform::DefaultDevices;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{
     runtime::Handle,
     sync::{mpsc, oneshot},
@@ -66,6 +78,9 @@ impl GstreamerMediaFactory {
 struct Lease {
     tx: mpsc::Sender<MediaCommand>,
     stop: CancellationToken,
+    /// A `DevicesChanged` waits in the queue. The engine reads the current choice and list
+    /// when it handles one, so a burst of notifications needs only one queued.
+    devices_queued: Arc<AtomicBool>,
 }
 
 impl MediaLease for Lease {
@@ -73,9 +88,18 @@ impl MediaLease for Lease {
         if self.stop.is_cancelled() {
             return Err(MediaLeaseError::Closed);
         }
-        self.tx.try_send(command).map_err(|error| match error {
-            mpsc::error::TrySendError::Full(_) => MediaLeaseError::Full,
-            mpsc::error::TrySendError::Closed(_) => MediaLeaseError::Closed,
+        let devices = matches!(command, MediaCommand::DevicesChanged);
+        if devices && self.devices_queued.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        self.tx.try_send(command).map_err(|error| {
+            if devices {
+                self.devices_queued.store(false, Ordering::Release);
+            }
+            match error {
+                mpsc::error::TrySendError::Full(_) => MediaLeaseError::Full,
+                mpsc::error::TrySendError::Closed(_) => MediaLeaseError::Closed,
+            }
         })
     }
 
@@ -105,16 +129,18 @@ impl MediaEngineFactory for GstreamerMediaFactory {
             let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
             let (ready, started) = oneshot::channel();
             let stop = CancellationToken::new();
+            let devices_queued = Arc::new(AtomicBool::new(false));
             let lease = Lease {
                 tx,
                 stop: stop.clone(),
+                devices_queued: Arc::clone(&devices_queued),
             };
             let worker_reports = reports.clone();
             let worker = runtime.clone().spawn_blocking(move || {
                 if ready.is_closed() {
                     return false;
                 }
-                let engine = Engine::new(devices, slots, ice, settings, &stop);
+                let engine = Engine::new(devices, slots, ice, settings, &stop, devices_queued);
                 match engine {
                     Ok(mut engine) => {
                         if ready.send(Ok(())).is_ok() {
@@ -171,4 +197,31 @@ fn finish_worker(
         }));
     }
     drained
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_of_device_changes_takes_one_queue_slot() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let lease = Lease {
+            tx,
+            stop: CancellationToken::new(),
+            devices_queued: Arc::new(AtomicBool::new(false)),
+        };
+        for _ in 0..10 {
+            assert_eq!(lease.send(MediaCommand::DevicesChanged), Ok(()));
+        }
+        assert_eq!(lease.send(MediaCommand::SetMuted { muted: true }), Ok(()));
+        assert!(matches!(rx.try_recv(), Ok(MediaCommand::DevicesChanged)));
+        assert!(matches!(rx.try_recv(), Ok(MediaCommand::SetMuted { .. })));
+        assert!(rx.try_recv().is_err());
+
+        // Once the engine takes it up, the next change queues again.
+        lease.devices_queued.store(false, Ordering::Release);
+        assert_eq!(lease.send(MediaCommand::DevicesChanged), Ok(()));
+        assert!(matches!(rx.try_recv(), Ok(MediaCommand::DevicesChanged)));
+    }
 }

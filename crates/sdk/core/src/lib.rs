@@ -16,10 +16,10 @@ pub use background::{
 mod calls;
 mod nickname;
 pub use calls::{
-    ActiveCallLease, AudioRoute, AudioSource, AudioTarget, CallAttemptId, CallConfig,
-    CallEndReason, CallEnding, CallError, CallHandle, CallParticipant, CallPhase, CallSettings,
-    CallSnapshot, CallWarning, Calls, CameraFacing, CaptureState, ClientCallStatus,
-    IceServerConfig, InitialMediaSettings, LocalAudio, MAX_PLAYBACK_GAIN_PERCENT,
+    ActiveCallLease, AudioDeviceKind, AudioRoute, AudioSource, AudioTarget, CallAttemptId,
+    CallConfig, CallEndReason, CallEnding, CallError, CallHandle, CallParticipant, CallPhase,
+    CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CaptureState, ClientCallStatus,
+    FallbackReason, IceServerConfig, InitialMediaSettings, LocalAudio, MAX_PLAYBACK_GAIN_PERCENT,
     MEDIA_REPORT_CHANNEL_CAPACITY, MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease,
     MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaReportSinkError,
     MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning, ParticipantPlayback,

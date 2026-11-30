@@ -124,6 +124,9 @@ impl Drop for Branch {
         }
         drop(self.requested.take());
         for element in &self.elements {
+            // Locked first, so a state change the graph is still finishing (an async start, a
+            // sink prerolling) can't set it back to playing before it is removed.
+            element.set_locked_state(true);
             let _ = element.set_state(gst::State::Null);
         }
         for element in self.elements.iter().rev() {
@@ -161,9 +164,19 @@ impl PadProbe {
     }
 
     pub async fn idle(pad: &gst::Pad) -> MediaResult<Self> {
+        Self::engaged(pad, gst::PadProbeType::IDLE).await
+    }
+
+    /// Holds `pad`'s data flow once a buffer or event is stopped on it, so what lies downstream
+    /// can be unlinked and replaced. Needs data flowing (a live branch); waits 2 s at most.
+    pub async fn blocked(pad: &gst::Pad) -> MediaResult<Self> {
+        Self::engaged(pad, gst::PadProbeType::BLOCK_DOWNSTREAM).await
+    }
+
+    async fn engaged(pad: &gst::Pad, kind: gst::PadProbeType) -> MediaResult<Self> {
         let (send, ready) = tokio::sync::oneshot::channel();
         let send = std::sync::Mutex::new(Some(send));
-        let id = pad.add_probe(gst::PadProbeType::IDLE, move |_, _| {
+        let id = pad.add_probe(kind, move |_, _| {
             let sender = send
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -36,6 +36,10 @@ pub(crate) fn video_destination_mismatch() {
     log::warn!("Call video destination rejected: target does not match the route");
 }
 
+pub(crate) fn speaker_held_back() {
+    log::warn!("Call output not moved: its feed never paused; the current output stays");
+}
+
 pub(crate) fn fatal(error: MediaFatalError) {
     log::warn!("Call media stopped: {error:?}");
 }

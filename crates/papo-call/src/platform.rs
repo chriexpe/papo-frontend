@@ -68,8 +68,29 @@ fn camera_source_candidates_for(platform: GstPlatform) -> &'static [&'static str
     }
 }
 
+use crate::AudioDeviceId;
 use gstreamer::Element;
-use papo_sdk::CameraFacing;
+use papo_sdk::{AudioDeviceKind, CameraFacing};
+
+/// The host's choice of microphone or speaker, as the engine reads it before opening one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceChoice {
+    /// No choice: the system default, through `microphone()` or `speaker()`.
+    SystemDefault,
+    /// The chosen device, present now.
+    Listed {
+        /// The device.
+        id: AudioDeviceId,
+        /// Changes each time the device is listed anew (a replug, a reconnect).
+        listing: u64,
+        /// Changes each time the user chooses it, the same device again included.
+        ///
+        /// A device that failed is tried again only under a new listing or a new selection.
+        selection: u64,
+    },
+    /// The chosen device, absent now: the system default stands in until it is listed again.
+    Missing(AudioDeviceId),
+}
 
 /// Supplies device elements on the media executor. Return a new unparented element for each call.
 /// Implementations may select platform devices or provide deterministic sources for media proofs.
@@ -87,6 +108,16 @@ pub trait MediaDevices: Send + Sync + 'static {
     /// Creates the single communication output for mixed audio.
     fn speaker(&self) -> Option<Element> {
         first_available(audio_sink_candidates_for(current_platform()))
+    }
+
+    /// The host's choice for `kind`, read each time the engine opens or rechecks that device.
+    fn chosen(&self, _kind: AudioDeviceKind) -> DeviceChoice {
+        DeviceChoice::SystemDefault
+    }
+
+    /// Opens the chosen device `id`. `None` when it can't be opened: the default stands in.
+    fn open_chosen(&self, _kind: AudioDeviceKind, _id: &AudioDeviceId) -> Option<Element> {
+        None
     }
 }
 

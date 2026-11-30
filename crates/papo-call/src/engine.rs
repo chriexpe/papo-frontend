@@ -4,12 +4,11 @@
 use crate::{
     camera::Camera,
     diagnostics,
+    graph_events::{Event, connect},
     ice::IceConfig,
     mic::Mic,
-    negotiation::{
-        Candidate, Codec, Negotiation, ReceiveTrack, connect_ice, opus_caps, wait_for_rtp,
-    },
-    pipeline::{Branch, MediaResult, PadProbe, element},
+    negotiation::{Candidate, Codec, Negotiation, ReceiveTrack, opus_caps, wait_for_rtp},
+    pipeline::{Branch, MediaResult, element},
     platform::MediaDevices,
     receive_audio::ReceiveAudio,
     receive_video::ReceiveVideo,
@@ -17,24 +16,18 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use gstreamer_webrtc as rtc;
 use papo_sdk::{
     CallAttemptId, CaptureState, IceServerConfig, InitialMediaSettings, MediaCommand,
-    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
-    MediaTransportState, MediaWarning,
+    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError, MediaWarning,
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
-
-enum Event {
-    Report(MediaReportKind),
-    PadAdded(gst::Pad, PadProbe),
-    PadRemoved(gst::Pad),
-    Failure(Option<gst::Object>),
-}
 
 pub(crate) struct Engine {
     graph: gst::Pipeline,
@@ -51,6 +44,10 @@ pub(crate) struct Engine {
     camera_pending: bool,
     slots: ReceiveSlots,
     codec: Option<Codec>,
+    /// Reports from construction, sent once `run` has a sink.
+    started: Vec<MediaReportKind>,
+    /// Set by the lease while a `DevicesChanged` waits; cleared before one is handled.
+    devices_queued: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -60,6 +57,7 @@ impl Engine {
         ice: Vec<IceServerConfig>,
         settings: InitialMediaSettings,
         stop: &CancellationToken,
+        devices_queued: Arc<AtomicBool>,
     ) -> Result<Self, MediaStartError> {
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
@@ -68,6 +66,10 @@ impl Engine {
             return Err(MediaStartError::Internal);
         }
         let graph = gst::Pipeline::new();
+        // Devices come and go mid-call; with a fixed clock, removing one that provided the clock
+        // never stops the graph. A live graph with `pulsesink`, the default output here, already
+        // selects the system clock (measured in a standalone pipeline).
+        graph.use_clock(Some(&gst::SystemClock::obtain()));
         let peer = element("webrtcbin").map_err(|_| MediaStartError::DeviceUnavailable)?;
         peer.set_property_from_str("bundle-policy", "max-bundle");
         peer.set_property("latency", 120u32);
@@ -86,11 +88,9 @@ impl Engine {
         connect(&graph, &peer, tx, overflow.clone())?;
         ensure_start_active(stop)?;
         let mic = Mic::new(&graph, &peer).map_err(|_| MediaStartError::DeviceUnavailable)?;
-        let sink = devices
-            .speaker()
-            .ok_or(MediaStartError::DeviceUnavailable)?;
-        let audio = ReceiveAudio::new(&graph, sink, settings.sound_off)
+        let mut audio = ReceiveAudio::new(&graph, devices.as_ref(), settings.sound_off)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
+        let started = audio.speaker_fallback().into_iter().collect();
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
@@ -106,6 +106,8 @@ impl Engine {
             drains: Default::default(),
             camera_pending: false,
             codec: None,
+            started,
+            devices_queued,
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -126,6 +128,7 @@ impl Engine {
         attempt: CallAttemptId,
         reports: &MediaReportSink,
     ) -> MediaResult<()> {
+        send_reports(reports, attempt, std::mem::take(&mut self.started))?;
         loop {
             let overflow = self.overflow.clone();
             tokio::select! {
@@ -178,11 +181,10 @@ impl Engine {
                 self.drains.remove(&pad);
             }
             Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
-                self.mic.release();
-                return Ok(vec![
-                    MediaReportKind::MicCapture(CaptureState::Unavailable),
-                    MediaReportKind::Warning(MediaWarning::MicrophoneUnavailable),
-                ]);
+                let mut reports = Vec::new();
+                self.mic
+                    .failed(&self.graph, self.devices.as_ref(), &mut reports);
+                return Ok(reports);
             }
             Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
                 self.camera.release();
@@ -244,6 +246,21 @@ impl Engine {
                 self.settings.muted = muted;
                 self.mic_capture(&mut reports);
             }
+            MediaCommand::DevicesChanged => {
+                // Cleared first: a change while this one is handled queues another.
+                self.devices_queued.store(false, Ordering::Release);
+                let speaker = self
+                    .audio
+                    .update_speaker(&self.graph, self.devices.as_ref())
+                    .await?;
+                reports.extend(speaker);
+                // Before negotiation a closed microphone opens with the offer, as it always has;
+                // a device change never opens it sooner.
+                let closed_until_offer = self.codec.is_none() && !self.mic.is_open();
+                let muted = self.settings.muted || closed_until_offer;
+                self.mic
+                    .update(&self.graph, self.devices.as_ref(), muted, &mut reports);
+            }
             MediaCommand::SetCamera { on } => {
                 self.camera_pending |= self.settings.camera_on != on;
                 self.settings.camera_on = on;
@@ -272,16 +289,14 @@ impl Engine {
         Ok(reports)
     }
 
+    /// Opens, keeps or closes the microphone for the mute setting and the host's device choice.
     fn mic_capture(&mut self, reports: &mut Vec<MediaReportKind>) {
-        let state = self
-            .mic
-            .set_muted(&self.graph, self.devices.as_ref(), self.settings.muted);
-        reports.push(MediaReportKind::MicCapture(state));
-        if state == CaptureState::Unavailable {
-            reports.push(MediaReportKind::Warning(
-                MediaWarning::MicrophoneUnavailable,
-            ));
-        }
+        self.mic.update(
+            &self.graph,
+            self.devices.as_ref(),
+            self.settings.muted,
+            reports,
+        );
     }
 
     async fn update_camera(&mut self, reports: &mut Vec<MediaReportKind>) -> MediaResult<()> {
@@ -365,54 +380,5 @@ fn send_reports(
             .try_send(MediaReport { attempt, kind })
             .map_err(|_| MediaFatalError::Internal)?;
     }
-    Ok(())
-}
-
-fn connect(
-    graph: &gst::Pipeline,
-    peer: &gst::Element,
-    tx: mpsc::Sender<Event>,
-    overflow: CancellationToken,
-) -> Result<(), MediaStartError> {
-    let push = move |event| {
-        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
-            overflow.cancel();
-        }
-    };
-    let ice = push.clone();
-    connect_ice(peer, move |report| ice(Event::Report(report)));
-    let state = push.clone();
-    peer.connect_notify(Some("connection-state"), move |peer, _| {
-        use rtc::WebRTCPeerConnectionState as S;
-        let state_value = match peer.property::<S>("connection-state") {
-            S::Connecting => MediaTransportState::Connecting,
-            S::Connected => MediaTransportState::Connected,
-            S::Disconnected => MediaTransportState::Disconnected,
-            S::Failed => MediaTransportState::Failed,
-            S::Closed => MediaTransportState::Closed,
-            _ => MediaTransportState::New,
-        };
-        state(Event::Report(MediaReportKind::TransportState(state_value)));
-    });
-    let added = push.clone();
-    peer.connect_pad_added(move |_, pad| {
-        if pad.direction() == gst::PadDirection::Src {
-            added(Event::PadAdded(pad.clone(), PadProbe::block(pad)));
-        }
-    });
-    let removed = push.clone();
-    peer.connect_pad_removed(move |_, pad| {
-        if pad.direction() == gst::PadDirection::Src {
-            removed(Event::PadRemoved(pad.clone()));
-        }
-    });
-    let bus = graph.bus().ok_or(MediaStartError::Internal)?;
-    bus.set_sync_handler(move |_, message| {
-        if let gst::MessageView::Error(error) = message.view() {
-            diagnostics::graph_error(error);
-            push(Event::Failure(message.src().cloned()));
-        }
-        gst::BusSyncReply::Drop
-    });
     Ok(())
 }

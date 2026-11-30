@@ -5,7 +5,10 @@ use std::fmt;
 
 use super::{
     media_port::{AudioRoute, VideoSlotBinding},
-    model::{AudioTarget, CallAttemptId, CameraFacing, PlaybackSettings, VideoCodec},
+    model::{
+        AudioDeviceKind, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
+        PlaybackSettings, VideoCodec,
+    },
 };
 
 /// WebRTC media transport state reported by the engine.
@@ -110,6 +113,11 @@ pub enum MediaCommand {
         /// Whether the call's output is muted.
         off: bool,
     },
+    /// The device choice or the list of devices changed. The engine reopens a microphone or
+    /// speaker only if what it should use differs from what is open; a muted microphone stays
+    /// closed. The choice itself belongs to the engine's host, never to the SDK. It carries no
+    /// state, so an engine keeps at most one queued: a burst of changes must not fill its queue.
+    DevicesChanged,
     /// Update desired camera publication state.
     SetCamera {
         /// Whether local camera should publish.
@@ -171,6 +179,7 @@ impl fmt::Debug for MediaCommand {
                 .finish(),
             Self::SetMuted { muted } => f.debug_struct("SetMuted").field("muted", muted).finish(),
             Self::SetSoundOff { off } => f.debug_struct("SetSoundOff").field("off", off).finish(),
+            Self::DevicesChanged => f.write_str("DevicesChanged"),
             Self::SetCamera { on } => f.debug_struct("SetCamera").field("on", on).finish(),
             Self::SetCameraFacing { facing } => f
                 .debug_struct("SetCameraFacing")
@@ -244,6 +253,14 @@ pub enum MediaReportKind {
     CameraCapture(CaptureState),
     /// Non-fatal media warning.
     Warning(MediaWarning),
+    /// Whether, and why, the system default stands in for a chosen device. Reported on each
+    /// change; `None` once the chosen device (or no choice) is in use.
+    DeviceFallback {
+        /// The microphone or the speaker.
+        device: AudioDeviceKind,
+        /// Why the default stands in, while it does.
+        reason: Option<FallbackReason>,
+    },
     /// Fatal media failure ending the call.
     Fatal(MediaFatalError),
     /// Teardown complete: outputs revoked, pipelines `NULL`, workers joined, devices released.
@@ -275,6 +292,11 @@ impl fmt::Debug for MediaReportKind {
             Self::MicCapture(state) => f.debug_tuple("MicCapture").field(state).finish(),
             Self::CameraCapture(state) => f.debug_tuple("CameraCapture").field(state).finish(),
             Self::Warning(warning) => f.debug_tuple("Warning").field(warning).finish(),
+            Self::DeviceFallback { device, reason } => f
+                .debug_struct("DeviceFallback")
+                .field("device", device)
+                .field("reason", reason)
+                .finish(),
             Self::Fatal(error) => f.debug_tuple("Fatal").field(error).finish(),
             Self::Drained => f.write_str("Drained"),
         }
