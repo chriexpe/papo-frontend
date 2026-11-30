@@ -14,6 +14,7 @@ benchmark-telemetry = []
 papo-sdk = { path = "../sdk/core" }
 gstreamer = "0.24"
 gstreamer-app = { version = "0.24", features = ["v1_20"] }
+gstreamer-audio = { version = "0.24", features = ["v1_20"] }
 gstreamer-video = { version = "0.24", features = ["v1_20"] }
 gstreamer-webrtc = { version = "0.24", features = ["v1_20"] }
 gstreamer-sdp = "0.24"

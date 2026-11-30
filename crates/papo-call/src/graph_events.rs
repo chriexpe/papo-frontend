@@ -1,11 +1,15 @@
-//! Turns the graph's signals (ICE candidates, transport state, pads, bus errors) into events
-//! queued for the engine. What each event means for the call belongs to `engine.rs`.
+//! Turns the graph's signals (ICE candidates, transport state, pads, bus errors, latency changes)
+//! into events queued for the engine. What each event means for the call belongs to `engine.rs`.
 
 use crate::{diagnostics, negotiation::connect_ice, pipeline::PadProbe};
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc as rtc;
 use papo_sdk::{MediaReportKind, MediaStartError, MediaTransportState};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -14,15 +18,35 @@ pub(crate) enum Event {
     PadAdded(gst::Pad, PadProbe),
     PadRemoved(gst::Pad),
     Failure(Option<gst::Object>),
+    /// An element's latency changed (a jitter buffer or decoder starting, a device's buffering):
+    /// the graph's latency must be worked out again. GStreamer leaves that to the application.
+    LatencyChanged,
+}
+
+/// Works out the graph's latency again after a `LatencyChanged`. On the engine's worker, never
+/// a streaming thread. A failure keeps the previous latency.
+pub(crate) fn recalculate_latency(graph: &gst::Pipeline, latency_queued: &AtomicBool) {
+    // Cleared first: a change during the recalculation queues another.
+    latency_queued.store(false, Ordering::Release);
+    if graph.recalculate_latency().is_err() {
+        diagnostics::latency_unchanged();
+    } else {
+        let mut query = gst::query::Latency::new();
+        if graph.query(&mut query) {
+            diagnostics::latency(query.result().1);
+        }
+    }
 }
 
 /// Queues the graph's signals as events. A full queue cancels `overflow`: the engine fell behind
-/// and ends the call rather than lose an event.
+/// and ends the call rather than lose an event. `latency_queued` is set while a
+/// `LatencyChanged` waits, so a burst of changes takes one slot; the engine clears it first.
 pub(crate) fn connect(
     graph: &gst::Pipeline,
     peer: &gst::Element,
     tx: mpsc::Sender<Event>,
     overflow: CancellationToken,
+    latency_queued: Arc<AtomicBool>,
 ) -> Result<(), MediaStartError> {
     let push = move |event| {
         if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
@@ -58,9 +82,16 @@ pub(crate) fn connect(
     });
     let bus = graph.bus().ok_or(MediaStartError::Internal)?;
     bus.set_sync_handler(move |_, message| {
-        if let gst::MessageView::Error(error) = message.view() {
-            diagnostics::graph_error(error);
-            push(Event::Failure(message.src().cloned()));
+        match message.view() {
+            gst::MessageView::Error(error) => {
+                diagnostics::graph_error(error);
+                push(Event::Failure(message.src().cloned()));
+            }
+            // Posted from a streaming thread, which must not recalculate: the engine does.
+            gst::MessageView::Latency(_) if !latency_queued.swap(true, Ordering::AcqRel) => {
+                push(Event::LatencyChanged);
+            }
+            _ => {}
         }
         gst::BusSyncReply::Drop
     });

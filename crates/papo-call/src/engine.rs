@@ -4,7 +4,7 @@
 use crate::{
     camera::Camera,
     diagnostics,
-    graph_events::{Event, connect},
+    graph_events::{Event, connect, recalculate_latency},
     ice::IceConfig,
     mic::Mic,
     negotiation::{Candidate, Codec, Negotiation, ReceiveTrack, opus_caps, wait_for_rtp},
@@ -48,6 +48,8 @@ pub(crate) struct Engine {
     started: Vec<MediaReportKind>,
     /// Set by the lease while a `DevicesChanged` waits; cleared before one is handled.
     devices_queued: Arc<AtomicBool>,
+    /// Set while a `LatencyChanged` waits; cleared before one is handled.
+    latency_queued: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -73,19 +75,18 @@ impl Engine {
         let peer = element("webrtcbin").map_err(|_| MediaStartError::DeviceUnavailable)?;
         peer.set_property_from_str("bundle-policy", "max-bundle");
         peer.set_property("latency", 120u32);
-        let ice = IceConfig::from_servers(&ice);
-        if let Some(stun) = &ice.stun {
-            peer.set_property("stun-server", stun);
-        }
-        for turn in &ice.turn {
-            if !peer.emit_by_name::<bool>("add-turn-server", &[turn]) {
-                log::warn!("webrtcbin rejected a TURN server configuration");
-            }
-        }
+        IceConfig::from_servers(&ice).apply(&peer);
         graph.add(&peer).map_err(|_| MediaStartError::Internal)?;
         let (tx, events) = mpsc::channel(QUEUE_CAPACITY);
         let overflow = CancellationToken::new();
-        connect(&graph, &peer, tx, overflow.clone())?;
+        let latency_queued = Arc::new(AtomicBool::new(false));
+        connect(
+            &graph,
+            &peer,
+            tx,
+            overflow.clone(),
+            Arc::clone(&latency_queued),
+        )?;
         ensure_start_active(stop)?;
         let volumes = settings.volumes;
         let mic = Mic::new(&graph, &peer, volumes.input_percent)
@@ -115,6 +116,7 @@ impl Engine {
             codec: None,
             started,
             devices_queued,
+            latency_queued,
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -164,6 +166,7 @@ impl Engine {
     async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
         match event {
             Event::Report(report) => return Ok(vec![report]),
+            Event::LatencyChanged => recalculate_latency(&self.graph, &self.latency_queued),
             Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
                 Some(ReceiveTrack::Video {
                     id,
@@ -175,10 +178,7 @@ impl Engine {
                 }
                 Some(ReceiveTrack::Audio(id)) => self.audio.attach(&self.graph, &pad, id)?,
                 None => {
-                    let sink = element("fakesink")?;
-                    sink.set_property("async", false);
-                    sink.set_property("sync", false);
-                    let drain = Branch::attach(&self.graph, vec![sink], Some(&pad), None)?;
+                    let drain = Branch::discard(&self.graph, &pad)?;
                     self.drains.insert(pad, drain);
                 }
             },

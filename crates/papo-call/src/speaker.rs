@@ -1,6 +1,10 @@
 //! The call's output device: the sink at the end of the mixed call audio, on the device the host
 //! chose, swapped mid-call without stopping the mix. What feeds it belongs to `receive_audio.rs`.
 //!
+//! `pulsesink` buffers 200 ms by default, all of it added to the call's latency, so it is asked
+//! for less (`OUTPUT_BUFFER_US`), also when `autoaudiosink` creates it. Other platforms' sinks
+//! keep their own until measured there.
+//!
 //! A swap holds the feed with a blocking probe, so no buffer reaches a sink while it is unlinked
 //! (an unlinked push would stop the feeding queue for good). PipeWire links a `pulsesink` whose
 //! device is gone to the default output itself, without an error; the catalog listing is what
@@ -12,8 +16,14 @@ use crate::{
     diagnostics,
     pipeline::{Branch, MediaResult, PadProbe},
 };
+use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{AudioDeviceKind, MediaFatalError, MediaReportKind};
+
+/// The audio sink's ring buffer: what it holds ahead of the device, and so adds to the call's
+/// latency. Its writes, `OUTPUT_WRITE_US`, are the smallest step it fills by.
+const OUTPUT_BUFFER_US: i64 = 40_000;
+const OUTPUT_WRITE_US: i64 = 10_000;
 
 pub(crate) struct Speaker {
     feed: gst::Pad,
@@ -79,5 +89,23 @@ impl Speaker {
 }
 
 fn attach(graph: &gst::Pipeline, feed: &gst::Pad, sink: gst::Element) -> MediaResult<Branch> {
+    keep_buffer_short(&sink);
     Branch::attach(graph, vec![sink], Some(feed), None)
+}
+
+/// Asks `sink`, or the `pulsesink` it creates inside itself, for the call's short buffer.
+fn keep_buffer_short(sink: &gst::Element) {
+    fn ask(sink: &gst::Element) {
+        let measured = sink
+            .factory()
+            .is_some_and(|factory| factory.name() == "pulsesink");
+        if measured && sink.has_property("buffer-time") && sink.has_property("latency-time") {
+            sink.set_property("buffer-time", OUTPUT_BUFFER_US);
+            sink.set_property("latency-time", OUTPUT_WRITE_US);
+        }
+    }
+    ask(sink);
+    if let Some(wrapper) = sink.downcast_ref::<gst::Bin>() {
+        wrapper.connect_deep_element_added(|_, _, inner| ask(inner));
+    }
 }

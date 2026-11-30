@@ -27,6 +27,17 @@ pub(crate) fn queue(max_buffers: u32, max_time_ns: u64) -> MediaResult<gst::Elem
     Ok(queue)
 }
 
+/// Live silence in 10 ms buffers: a mixer's period. A live source declares one buffer of
+/// latency, and a mixer waits on its slowest input, so `audiotestsrc`'s default 1024 samples
+/// (21.3 ms) made the microphone's line wait 11 ms longer than it needs to before sending.
+pub(crate) fn live_silence() -> MediaResult<gst::Element> {
+    let silence = element("audiotestsrc")?;
+    silence.set_property("is-live", true);
+    silence.set_property_from_str("wave", "silence");
+    silence.set_property("samplesperbuffer", 480i32);
+    Ok(silence)
+}
+
 pub(crate) fn pad(element: &gst::Element, name: &str) -> MediaResult<gst::Pad> {
     element.static_pad(name).ok_or(MediaFatalError::Internal)
 }
@@ -107,6 +118,16 @@ impl Branch {
                 .map_err(|_| MediaFatalError::DeviceError)?;
         }
         Ok(branch)
+    }
+}
+
+impl Branch {
+    /// Takes and drops whatever `source` produces, never holding it up.
+    pub fn discard(graph: &gst::Pipeline, source: &gst::Pad) -> MediaResult<Self> {
+        let sink = element("fakesink")?;
+        sink.set_property("async", false);
+        sink.set_property("sync", false);
+        Self::attach(graph, vec![sink], Some(source), None)
     }
 }
 

@@ -4,8 +4,10 @@
 use crate::{
     MediaDevices,
     audio::AudioMix,
+    diagnostics, jitter_budget,
     mic::{gain, pcm_caps},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, pad, queue},
+    opus_latency,
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad, queue},
     speaker::Speaker,
 };
 use gst::prelude::*;
@@ -61,9 +63,7 @@ impl ReceiveAudio {
         )?;
         // A device-free silence keeps the output flowing while nobody else's audio arrives, so the
         // speaker can be swapped at any time: a swap waits for data to hold the feed.
-        let silence = element("audiotestsrc")?;
-        silence.set_property("is-live", true);
-        silence.set_property_from_str("wave", "silence");
+        let silence = live_silence()?;
         let silence = Branch::attach(
             graph,
             vec![silence, filter(&pcm_caps())?],
@@ -89,9 +89,13 @@ impl ReceiveAudio {
         source: &gst::Pad,
         track: String,
     ) -> MediaResult<()> {
+        if !jitter_budget::set_for_audio(source) {
+            diagnostics::jitter_budget_unset();
+        }
         let decoder = element("opusdec")?;
         decoder.set_property("plc", true);
         decoder.set_property("use-inband-fec", true);
+        opus_latency::follow_packets(&decoder);
         let volume = element("volume")?;
         self.mix.attach(track.clone(), volume.clone());
         let result = Branch::attach(

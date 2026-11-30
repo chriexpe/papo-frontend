@@ -1,6 +1,8 @@
-//! Converts SDK ICE server configuration into the URI form accepted by webrtcbin.
-//! No address or credential is included in diagnostics.
+//! Converts SDK ICE server configuration into the URI form accepted by webrtcbin, and gives it
+//! to the peer. No address or credential is included in diagnostics.
 
+use gst::prelude::*;
+use gstreamer as gst;
 use papo_sdk::IceServerConfig;
 use std::{fmt, fmt::Write as _};
 
@@ -20,6 +22,18 @@ impl fmt::Debug for IceConfig {
 }
 
 impl IceConfig {
+    /// Hands the servers to `peer` (a `webrtcbin`).
+    pub(crate) fn apply(&self, peer: &gst::Element) {
+        if let Some(stun) = &self.stun {
+            peer.set_property("stun-server", stun);
+        }
+        for turn in &self.turn {
+            if !peer.emit_by_name::<bool>("add-turn-server", &[turn]) {
+                log::warn!("webrtcbin rejected a TURN server configuration");
+            }
+        }
+    }
+
     pub(crate) fn from_servers(servers: &[IceServerConfig]) -> Self {
         let mut config = Self::default();
         for server in servers {

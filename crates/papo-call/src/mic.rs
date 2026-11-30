@@ -9,7 +9,7 @@
 use crate::{
     device_route::DeviceRoute,
     negotiation::{opus_caps, sender},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, queue},
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, queue},
     platform::MediaDevices,
 };
 use gst::prelude::*;
@@ -93,9 +93,7 @@ impl Mic {
 
         // A device-free source keeps the RTP caps, Opus timestamps and microphone m-line
         // stable while muted. Receivers can hear audio even if capture fails to open.
-        let silence = element("audiotestsrc")?;
-        silence.set_property("is-live", true);
-        silence.set_property_from_str("wave", "silence");
+        let silence = live_silence()?;
         let silence = Branch::attach(
             graph,
             vec![silence, filter(&pcm_caps())?],
