@@ -9,7 +9,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 
 use super::super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
-use super::super::sound_output::SoundOutputs;
+use super::super::sound_output::{SoundOutput, SoundOutputs};
 use super::super::source::ByteSource;
 use super::super::{
     Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, SeekMode, fitted_frame,
@@ -140,6 +140,10 @@ impl Worker {
                 Command::Muted(muted) => {
                     steering.muted = muted;
                     set_loudness(graph, steering);
+                    // A muted player stayed out of the call; heard again, it may belong there.
+                    if !muted {
+                        steering.reroute = true;
+                    }
                 }
                 Command::Volume(volume) => {
                     steering.volume = volume;
@@ -261,12 +265,15 @@ impl Worker {
     /// Moves the sound to where it should go now, if it isn't there; false once the player
     /// can't go on. Before the first frame the pipeline can't seek, so it waits for it. Until a
     /// sound stream appears the move stays asked for: one whose sink was chosen just before the
-    /// change is moved once it is in place.
+    /// change is moved once it is in place. A muted player isn't moved into a call
+    /// (`SoundOutputs::route_from`), so calls starting and ending cost muted autoplays nothing.
     fn reroute(&self, graph: &Graph, steering: &mut Steering) -> bool {
-        let route = self.outputs.route();
+        let muted = steering.muted;
         let mut sound = graph.sound.lock().unwrap_or_else(PoisonError::into_inner);
         steering.reroute = sound.is_empty();
-        if sound.iter().all(|output| output.route == route) {
+        let misplaced =
+            |output: &SoundOutput| output.route != self.outputs.route_from(output.route, muted);
+        if !sound.iter().any(misplaced) {
             return true;
         }
         // Where it is heard: the sound past it, still in the old sink, is let go.
@@ -276,9 +283,9 @@ impl Worker {
             .map_or(self.lock().position_ms, gst::ClockTime::mseconds);
         let moved = sound
             .iter_mut()
-            .filter(|output| output.route != route)
+            .filter(|output| misplaced(output))
             .try_for_each(|output| {
-                let (route, sink) = self.outputs.sink()?;
+                let (route, sink) = self.outputs.sink(muted)?;
                 output.replace(&graph.pipeline, route, sink)
             });
         drop(sound);

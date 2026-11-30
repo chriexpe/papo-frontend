@@ -1,7 +1,9 @@
 //! Where a player's sound ends: into an open call that takes it (`papo-call`'s
 //! `LocalPlayback`, so the call's echo canceller hears it), else the player's own audio device;
 //! and putting one sink in place of the other while the player runs. A call that couldn't take a
-//! player's sound is never offered it again; the next call is. When to move, and the seek that
+//! player's sound is never offered it again; the next call is. A muted player stays out of a
+//! call it isn't in: it would feed the call silence, and moving it costs a flushing seek, so
+//! calls starting and ending leave muted autoplays alone. When to move, and the seek that
 //! follows, are `gst_engine`'s.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -61,14 +63,29 @@ impl SoundOutputs {
         }
     }
 
-    /// The sink for the sound now, and where it goes.
+    /// Where a sound now at `current` belongs: where [`SoundOutputs::route`] says, except that a
+    /// `muted` one never moves into a call. It stays in the call it is in while that call is
+    /// offered, and goes to its own device otherwise.
+    pub(super) fn route_from(&self, current: PlaybackRoute, muted: bool) -> PlaybackRoute {
+        let route = self.route();
+        if muted && current != route {
+            PlaybackRoute::OWN_DEVICE
+        } else {
+            route
+        }
+    }
+
+    /// The sink for the sound now, and where it goes: the player's own device while `muted`.
     ///
     /// # Errors
     /// The own device's sink is missing.
-    pub(super) fn sink(&self) -> Result<(PlaybackRoute, gst::Element), PlaybackFailure> {
-        let through_call = self
-            .local
-            .call_sink()
+    pub(super) fn sink(
+        &self,
+        muted: bool,
+    ) -> Result<(PlaybackRoute, gst::Element), PlaybackFailure> {
+        let through_call = (!muted)
+            .then(|| self.local.call_sink())
+            .flatten()
             .filter(|(route, _)| Some(*route) != *self.lock_refused());
         match through_call {
             Some(through_call) => Ok(through_call),
