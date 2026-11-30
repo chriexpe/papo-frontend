@@ -1,15 +1,13 @@
 //! The client's one call, wherever it is: on any account, while the person browses anywhere.
 //!
-//! A projection, not an owner. The client-wide call lease says which account and attempt hold
-//! the call; that account's [`CallService`] projection says what the call is; an ended
-//! attempt's own [`CallHandle`] says how it ended. Nothing here keeps call state of its own,
-//! and dismissing an ending ("until you move on") is the client's.
+//! A projection, not an owner. The client-wide call lease publishes who holds the call and how
+//! the last one ended ([`ClientCallStatus`]); the holder's account's [`CallService`] projection
+//! says what a live call is. Nothing here keeps call state of its own, and dismissing an
+//! ending ("until you move on") is the client's.
 
-use super::{ActiveCallView, CallService, CallSubscription};
+use super::{ActiveCallView, CallService, CallSubscription, CallView};
 use futures_util::{Stream, StreamExt, stream};
-use papo_sdk::{
-    AccountId, ActiveCallLease, CallAttemptId, CallEndReason, CallHandle, ClientHandle, Uuid,
-};
+use papo_sdk::{ActiveCallLease, CallAttemptId, CallEnding, ClientCallStatus, ClientHandle};
 use std::pin::Pin;
 use tokio::sync::watch;
 
@@ -19,26 +17,13 @@ use tokio::sync::watch;
 pub enum ClientCall {
     /// A call is under way (preparing, joining or connected) on this account.
     Active(ActiveCallView),
-    /// The last call ended and none has started since.
-    Ended(EndedCall),
-}
-
-/// How the client's last call ended, read from that attempt's own terminal snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EndedCall {
-    /// Account the call was on.
-    pub account: AccountId,
-    /// The attempt that ended; a client's dismissal of this ending is keyed by it.
-    pub attempt: CallAttemptId,
-    /// Voice channel the call was in, to offer joining it again.
-    pub channel: Uuid,
-    /// Why it ended.
-    pub reason: CallEndReason,
+    /// The last call ended and none has started since. A switch to another call never shows.
+    Ended(CallEnding),
 }
 
 /// The current view plus every later change; ends when the client closes.
 pub struct ClientCallSubscription {
-    /// The view when subscribing. `Ended` is only seen for endings observed after this.
+    /// The view when subscribing.
     pub snapshot: Option<ClientCall>,
     /// Subsequent views; equal consecutive views are not repeated.
     pub stream: Pin<Box<dyn Stream<Item = Option<ClientCall>> + Send>>,
@@ -53,23 +38,22 @@ pub struct ClientCallService {
     client: ClientHandle,
 }
 
-/// The holder being followed: its projection, and its handle for reading how it ended.
+/// The holder's attempt, and its account's call projection.
 struct Followed {
     attempt: CallAttemptId,
-    handle: CallHandle,
     calls: CallSubscription,
 }
 
-/// What woke the projection: the lease's holder, or the followed session's own projection
+/// What woke the projection: the lease's status, or the followed account's own projection
 /// (`None` once that session's stream ended).
 enum Change {
-    Holder,
-    Projection(Option<super::CallView>),
+    Status,
+    Projection(Option<CallView>),
 }
 
 struct Projection {
     client: ClientHandle,
-    holder: watch::Receiver<Option<ActiveCallLease>>,
+    status: watch::Receiver<ClientCallStatus>,
     followed: Option<Followed>,
     view: Option<ClientCall>,
 }
@@ -86,13 +70,12 @@ impl ClientCallService {
     pub fn subscribe(&self) -> ClientCallSubscription {
         let mut projection = Projection {
             client: self.client.clone(),
-            holder: self.client.subscribe_call_owner(),
+            status: self.client.subscribe_client_call(),
             followed: None,
             view: None,
         };
-        let holder = *projection.holder.borrow_and_update();
-        projection.follow(holder);
-        projection.view = projection.active_view();
+        let status = *projection.status.borrow_and_update();
+        projection.view = projection.apply(status);
         let snapshot = projection.view.clone();
         let changes = stream::unfold(projection, |mut projection| async move {
             let view = projection.next_view().await?;
@@ -106,40 +89,14 @@ impl ClientCallService {
 }
 
 impl Projection {
-    /// Starts following `holder`'s attempt, unless it is already followed.
-    fn follow(&mut self, holder: Option<ActiveCallLease>) {
-        let Some(lease) = holder else {
-            return;
+    /// Follows `status`'s holder and returns the view it implies: the holder's live call once
+    /// its account's projection shows that attempt, else the last ending.
+    fn apply(&mut self, status: ClientCallStatus) -> Option<ClientCall> {
+        let Some(lease) = status.holder else {
+            self.followed = None;
+            return status.ended.map(ClientCall::Ended);
         };
-        if self
-            .followed
-            .as_ref()
-            .is_some_and(|followed| followed.attempt == lease.attempt)
-        {
-            return;
-        }
-        let Ok(session) = self.client.session(lease.account) else {
-            return;
-        };
-        // The lease is taken inside the coordinator's lock that `active()` also takes, so the
-        // holder's attempt is visible here. Another attempt means this one already ended or was
-        // replaced, and a further holder change follows; it is never a call to show.
-        let Some(handle) = session
-            .calls()
-            .active()
-            .filter(|handle| handle.attempt() == lease.attempt)
-        else {
-            return;
-        };
-        self.followed = Some(Followed {
-            attempt: lease.attempt,
-            handle,
-            calls: CallService::new(session).subscribe(),
-        });
-    }
-
-    /// The followed attempt's live view, while it is the one in its session's projection.
-    fn active_view(&self) -> Option<ClientCall> {
+        self.follow(lease);
         let followed = self.followed.as_ref()?;
         followed
             .calls
@@ -148,6 +105,25 @@ impl Projection {
             .clone()
             .filter(|active| active.attempt == followed.attempt)
             .map(ClientCall::Active)
+    }
+
+    /// Starts following `lease`'s account projection, unless that attempt is followed already.
+    fn follow(&mut self, lease: ActiveCallLease) {
+        if self
+            .followed
+            .as_ref()
+            .is_some_and(|followed| followed.attempt == lease.attempt)
+        {
+            return;
+        }
+        self.followed = self
+            .client
+            .session(lease.account)
+            .ok()
+            .map(|session| Followed {
+                attempt: lease.attempt,
+                calls: CallService::new(session).subscribe(),
+            });
     }
 
     /// Waits for the next distinct view; `None` once the client closes.
@@ -164,7 +140,7 @@ impl Projection {
     /// One change from either source, turned into the view it implies.
     async fn step(&mut self) -> Option<Option<ClientCall>> {
         let Self {
-            holder, followed, ..
+            status, followed, ..
         } = self;
         let projection_changed = async {
             match followed.as_mut() {
@@ -172,62 +148,24 @@ impl Projection {
                 None => std::future::pending().await,
             }
         };
-        let holder_changed = holder.changed();
         let change = tokio::select! {
-            changed = holder_changed => {
+            changed = status.changed() => {
                 changed.ok()?;
-                Change::Holder
+                Change::Status
             }
             view = projection_changed => Change::Projection(view),
         };
         match change {
-            Change::Holder => {
-                let holder = *self.holder.borrow_and_update();
-                if holder.is_none() {
-                    return Some(self.ended_or_kept().await);
-                }
-                self.follow(holder);
-            }
-            // That session closed; its attempt ended with it.
-            Change::Projection(None) => return Some(self.ended_or_kept().await),
+            Change::Status => {}
+            // That session closed; the lease's status says what became of its call.
+            Change::Projection(None) => self.followed = None,
             Change::Projection(Some(view)) => {
                 if let Some(followed) = self.followed.as_mut() {
                     followed.calls.snapshot = view;
                 }
             }
         }
-        Some(self.active_view().or_else(|| self.view.clone()))
-    }
-
-    /// The view once the call is gone: the followed attempt's ending, or the current view when
-    /// nothing is followed (the ending was already read from the other source, which can
-    /// report the same end first).
-    async fn ended_or_kept(&mut self) -> Option<ClientCall> {
-        match self.followed.take() {
-            Some(followed) => ended(followed).await,
-            None => self.view.clone(),
-        }
-    }
-}
-
-/// `followed`'s ending, once its handle publishes it; `None` for a switch.
-async fn ended(followed: Followed) -> Option<ClientCall> {
-    let mut updates = followed.handle.subscribe();
-    loop {
-        let snapshot = updates.borrow_and_update().clone();
-        if let Some(reason) = snapshot.end_reason() {
-            // A switch is followed by the next call, never shown as an ending.
-            if reason == CallEndReason::Switched {
-                return None;
-            }
-            return Some(ClientCall::Ended(EndedCall {
-                account: snapshot.account,
-                attempt: snapshot.attempt,
-                channel: snapshot.channel,
-                reason,
-            }));
-        }
-        // The attempt's cell closes only after publishing its ending.
-        updates.changed().await.ok()?;
+        let status = *self.status.borrow_and_update();
+        Some(self.apply(status))
     }
 }

@@ -14,7 +14,7 @@ mod capability;
 mod client_call;
 
 pub use capability::VoiceCapability;
-pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription, EndedCall};
+pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription};
 
 /// Stable identity key for one participant inside a specific call attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

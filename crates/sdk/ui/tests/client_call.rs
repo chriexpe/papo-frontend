@@ -3,11 +3,11 @@
 
 use futures_util::{Stream, StreamExt};
 use papo_sdk::{
-    Backoff, CallConfig, CallEndReason, CallSettings, Client, ClientConfig, ConnectionState,
-    DataRoot, FakeMediaFactory, LoginRequest, RegisterRequest, Session, UnixMicros, Uuid,
-    secret::test_store::ScriptedSecretStore,
+    Backoff, CallConfig, CallEndReason, CallEnding, CallSettings, Client, ClientConfig,
+    ConnectionState, DataRoot, FakeMediaFactory, FakeStartBehavior, LoginRequest, MediaStartError,
+    RegisterRequest, Session, UnixMicros, Uuid, secret::test_store::ScriptedSecretStore,
 };
-use papo_sdk_ui::{CallService, ClientCall, ClientCallService, EndedCall, VoiceCapability};
+use papo_sdk_ui::{CallService, ClientCall, ClientCallService, VoiceCapability};
 use papo_test_server::{Config, TestServer};
 use std::{error::Error, sync::Arc, time::Duration};
 
@@ -77,7 +77,9 @@ async fn next_matching<T>(
     .await?
 }
 
-fn open() -> Result<(
+fn open(
+    media: FakeMediaFactory,
+) -> Result<(
     tokio::runtime::Runtime,
     TestServer,
     Client,
@@ -97,7 +99,7 @@ fn open() -> Result<(
             maximum: Duration::from_millis(100),
         },
         call: CallConfig::default(),
-        media_engine: Some(Arc::new(FakeMediaFactory::new())),
+        media_engine: Some(Arc::new(media)),
         ..ClientConfig::default()
     };
     let client = Client::open(
@@ -117,7 +119,7 @@ fn close(server_rt: tokio::runtime::Runtime, server: TestServer, mut client: Cli
 
 #[test]
 fn the_client_call_follows_the_one_call_across_accounts_and_says_how_it_ended() -> Result {
-    let (server_rt, server, client, _profile) = open()?;
+    let (server_rt, server, client, _profile) = open(FakeMediaFactory::new())?;
     client.block_on(async {
         let role = Uuid::from_u128(701);
         server.set_voice_role(&role.to_string(), "speaker").await;
@@ -171,7 +173,7 @@ fn the_client_call_follows_the_one_call_across_accounts_and_says_how_it_ended() 
         .await?;
         assert_eq!(
             ended,
-            Some(ClientCall::Ended(EndedCall {
+            Some(ClientCall::Ended(CallEnding {
                 account: second.account(),
                 attempt: moved.attempt(),
                 channel,
@@ -193,7 +195,7 @@ fn the_client_call_follows_the_one_call_across_accounts_and_says_how_it_ended() 
 
 #[test]
 fn voice_access_in_the_call_view_follows_the_admitted_permissions() -> Result {
-    let (server_rt, server, client, _profile) = open()?;
+    let (server_rt, server, client, _profile) = open(FakeMediaFactory::new())?;
     client.block_on(async {
         let role = Uuid::from_u128(702);
         server.set_voice_role(&role.to_string(), "speaker").await;
@@ -253,7 +255,7 @@ fn voice_access_in_the_call_view_follows_the_admitted_permissions() -> Result {
 
 #[test]
 fn a_call_already_under_way_is_in_the_first_view_and_a_logout_ending_stays() -> Result {
-    let (server_rt, server, client, _profile) = open()?;
+    let (server_rt, server, client, _profile) = open(FakeMediaFactory::new())?;
     let stream = client.block_on(async {
         let role = Uuid::from_u128(703);
         server.set_voice_role(&role.to_string(), "speaker").await;
@@ -290,7 +292,7 @@ fn a_call_already_under_way_is_in_the_first_view_and_a_logout_ending_stays() -> 
             .await?;
         assert!(matches!(
             ended,
-            Some(ClientCall::Ended(EndedCall {
+            Some(ClientCall::Ended(CallEnding {
                 reason: CallEndReason::LoggedOut,
                 ..
             }))
@@ -314,4 +316,50 @@ fn a_call_already_under_way_is_in_the_first_view_and_a_logout_ending_stays() -> 
         });
     assert!(rest.is_ok(), "the stream outlived the client");
     Ok(())
+}
+
+#[test]
+fn an_attempt_that_fails_before_the_subscriber_looks_still_leaves_its_ending() -> Result {
+    let media = FakeMediaFactory::new();
+    let (server_rt, server, client, _profile) = open(media.clone())?;
+    client.block_on(async {
+        let role = Uuid::from_u128(704);
+        server.set_voice_role(&role.to_string(), "speaker").await;
+        let channel_id = server.create_voice_channel("attic").await?.id.ok_or("ch")?;
+        server
+            .set_voice_channel_overwrites(&channel_id, vec![(&role.to_string(), true, true)])
+            .await?;
+        let channel: Uuid = channel_id.parse()?;
+        let server_id = client
+            .handle()
+            .add_server(&server.base_url(), UnixMicros(0))
+            .await?
+            .id;
+        let session = speaker(&client, &server, server_id, "unlucky-speaker", role).await?;
+
+        // Subscribed, then not polled while a whole attempt comes and goes: the lease's status
+        // went from no call to this attempt and back, and only the latest is ever observable.
+        let mut subscription = ClientCallService::new(client.handle()).subscribe();
+        assert_eq!(subscription.snapshot, None);
+        media.push_start(FakeStartBehavior::Fail(MediaStartError::DeviceUnavailable));
+        let call = session.calls().join(channel, CallSettings::default())?;
+        let mut attempt = call.subscribe();
+        while attempt.borrow_and_update().end_reason().is_none() {
+            attempt.changed().await?;
+        }
+
+        let first =
+            tokio::time::timeout(Duration::from_secs(5), subscription.stream.next()).await?;
+        assert_eq!(
+            first,
+            Some(Some(ClientCall::Ended(CallEnding {
+                account: session.account(),
+                attempt: call.attempt(),
+                channel,
+                reason: CallEndReason::DeviceUnavailable,
+            })))
+        );
+        Ok::<_, Box<dyn Error>>(())
+    })??;
+    close(server_rt, server, client)
 }

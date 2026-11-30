@@ -7,7 +7,7 @@ use std::sync::{
 };
 use tokio::sync::{Notify, watch};
 
-use super::model::{CallAttemptId, CallError};
+use super::model::{CallAttemptId, CallEndReason, CallError};
 
 /// Who holds the client-wide call: the one account, attempt and channel the client's call is on.
 ///
@@ -20,6 +20,39 @@ pub struct ActiveCallLease {
     pub attempt: CallAttemptId,
     /// Voice channel of the call.
     pub channel: Uuid,
+}
+
+/// How the client's last call ended: the attempt the lease held and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallEnding {
+    /// Account the call was on.
+    pub account: AccountId,
+    /// The attempt that ended; a client's dismissal of this ending is keyed by it.
+    pub attempt: CallAttemptId,
+    /// Voice channel the call was in, to offer joining it again.
+    pub channel: Uuid,
+    /// Why it ended.
+    pub reason: CallEndReason,
+}
+
+/// The client's one call as the lease knows it: who holds it, and how the last one ended.
+///
+/// `ended` is kept until the next attempt takes the lease, so an attempt that fails before
+/// anyone looks still leaves its ending. A switch to another call is never recorded as one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClientCallStatus {
+    /// The account, attempt and channel holding the call, if one is under way.
+    pub holder: Option<ActiveCallLease>,
+    /// The last attempt's ending, until another attempt starts.
+    pub ended: Option<CallEnding>,
+}
+
+/// What a lease transition does to the published ending.
+#[derive(Clone, Copy)]
+enum Ending {
+    Keep,
+    Clear,
+    Record(CallEnding),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,9 +75,9 @@ pub(crate) struct ClientCallLease {
     next_attempt: AtomicU64,
     state: Mutex<LeaseState>,
     drain_notify: Notify,
-    /// `active()` as last published; a read-only view of `state`, sent under its lock.
-    /// Taken when the client closes, so every holder stream ends with it.
-    holder: Mutex<Option<watch::Sender<Option<ActiveCallLease>>>>,
+    /// `active()` and the last ending as published; a read-only view of `state`, sent under
+    /// its lock. Taken when the client closes, so every status stream ends with it.
+    status: Mutex<Option<watch::Sender<ClientCallStatus>>>,
 }
 
 impl Default for ClientCallLease {
@@ -53,7 +86,7 @@ impl Default for ClientCallLease {
             next_attempt: AtomicU64::new(1),
             state: Mutex::new(LeaseState::Free),
             drain_notify: Notify::new(),
-            holder: Mutex::new(Some(watch::Sender::new(None))),
+            status: Mutex::new(Some(watch::Sender::new(ClientCallStatus::default()))),
         }
     }
 }
@@ -81,40 +114,48 @@ impl ClientCallLease {
         holder_of(*guard)
     }
 
-    /// Watches who holds the call: the latest holder, after every lease transition. Once the
+    /// Watches the client's call: the latest status, after every lease transition. Once the
     /// client has closed, the receiver is already closed.
-    pub(crate) fn subscribe_holder(&self) -> watch::Receiver<Option<ActiveCallLease>> {
-        let holder = self
-            .holder
+    pub(crate) fn subscribe_status(&self) -> watch::Receiver<ClientCallStatus> {
+        let status = self
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match holder.as_ref() {
+        match status.as_ref() {
             Some(sender) => sender.subscribe(),
-            None => watch::channel(None).1,
+            None => watch::channel(ClientCallStatus::default()).1,
         }
     }
 
-    /// Closes the holder watch: the client is closing.
-    pub(crate) fn close_holder(&self) {
-        self.holder
+    /// Closes the status watch: the client is closing.
+    pub(crate) fn close_status(&self) {
+        self.status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
     }
 
-    /// Publishes the holder after a transition; called with the state lock held, so updates
+    /// Publishes the status after a transition; called with the state lock held, so updates
     /// can't be reordered between two transitions.
-    fn publish(&self, state: LeaseState) {
+    fn publish(&self, state: LeaseState, ending: Ending) {
         let holder = holder_of(state);
         if let Some(sender) = self
-            .holder
+            .status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
             sender.send_if_modified(|current| {
-                let changed = *current != holder;
-                *current = holder;
+                let next = ClientCallStatus {
+                    holder,
+                    ended: match ending {
+                        Ending::Keep => current.ended,
+                        Ending::Clear => None,
+                        Ending::Record(ended) => Some(ended),
+                    },
+                };
+                let changed = *current != next;
+                *current = next;
                 changed
             });
         }
@@ -165,7 +206,7 @@ impl ClientCallLease {
                 } else {
                     LeaseState::Active(next)
                 };
-                self.publish(*guard);
+                self.publish(*guard, Ending::Clear);
                 Ok((attempt, previous_needs_drain))
             }
             LeaseState::Draining { draining, .. } => {
@@ -180,18 +221,39 @@ impl ClientCallLease {
                     draining: wait_for,
                     active: Some(next),
                 };
-                self.publish(*guard);
+                self.publish(*guard, Ending::Clear);
                 Ok((attempt, Some(wait_for)))
             }
         }
     }
 
     /// Marks an active attempt as ended, transitioning to `Draining` (if media was started) or `Free`.
-    pub(crate) fn begin_end(&self, attempt: CallAttemptId, needs_drain: bool) {
+    /// Records the ending (`reason`) as the client's last, unless it is a switch.
+    pub(crate) fn begin_end(
+        &self,
+        attempt: CallAttemptId,
+        needs_drain: bool,
+        reason: CallEndReason,
+    ) {
         let mut guard = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ended = match *guard {
+            LeaseState::Active(current)
+            | LeaseState::Draining {
+                active: Some(current),
+                ..
+            } if current.attempt == attempt && reason != CallEndReason::Switched => {
+                Ending::Record(CallEnding {
+                    account: current.account,
+                    attempt,
+                    channel: current.channel,
+                    reason,
+                })
+            }
+            _ => Ending::Keep,
+        };
         let notify = match *guard {
             LeaseState::Active(current) if current.attempt == attempt => {
                 *guard = if needs_drain {
@@ -216,7 +278,7 @@ impl ClientCallLease {
             }
             _ => false,
         };
-        self.publish(*guard);
+        self.publish(*guard, ended);
         drop(guard);
         if notify {
             self.drain_notify.notify_waiters();
@@ -243,7 +305,7 @@ impl ClientCallLease {
             }
             _ => false,
         };
-        self.publish(*guard);
+        self.publish(*guard, Ending::Keep);
         drop(guard);
         if changed {
             self.drain_notify.notify_waiters();
@@ -265,7 +327,7 @@ impl ClientCallLease {
             }
             _ => {}
         }
-        self.publish(*guard);
+        self.publish(*guard, Ending::Keep);
         drop(guard);
         self.drain_notify.notify_waiters();
     }
@@ -295,8 +357,8 @@ impl ClientCallLease {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActiveCallLease, ClientCallLease};
-    use crate::{AccountId, ServerAddress, Uuid};
+    use super::{ActiveCallLease, CallEnding, ClientCallLease, ClientCallStatus};
+    use crate::{AccountId, CallEndReason, ServerAddress, Uuid};
 
     fn account(n: u128) -> AccountId {
         let server = ServerAddress::parse("https://voice.example").unwrap().id();
@@ -304,11 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn the_published_holder_follows_every_lease_transition() {
+    fn the_published_status_follows_every_lease_transition() {
         let lease = ClientCallLease::default();
-        let holder = lease.subscribe_holder();
+        let status = lease.subscribe_status();
         let (alice, bob, channel) = (account(1), account(2), Uuid::from_u128(9));
-        assert_eq!(*holder.borrow(), None);
+        assert_eq!(*status.borrow(), ClientCallStatus::default());
 
         let (first, _) = lease.acquire(alice, channel, None).unwrap();
         let held = |attempt| {
@@ -318,29 +380,83 @@ mod tests {
                 channel,
             })
         };
-        assert_eq!(*holder.borrow(), held(first));
+        assert_eq!(status.borrow().holder, held(first));
 
-        // A same-account rejoin is held at once, even while the first call drains.
+        // A same-account rejoin is held at once, even while the first call drains; the first
+        // call's switch is not an ending.
         let (second, wait) = lease.acquire(alice, channel, Some(first)).unwrap();
         assert_eq!(wait, Some(first));
-        assert_eq!(*holder.borrow(), held(second));
+        lease.begin_end(first, true, CallEndReason::Switched);
+        assert_eq!(status.borrow().holder, held(second));
         lease.mark_drained(first);
-        assert_eq!(*holder.borrow(), held(second));
+        assert_eq!(
+            *status.borrow(),
+            ClientCallStatus {
+                holder: held(second),
+                ended: None
+            }
+        );
 
         // Another account can't take it; nothing is published for the refusal.
         assert!(lease.acquire(bob, channel, None).is_err());
-        assert_eq!(*holder.borrow(), held(second));
+        assert_eq!(status.borrow().holder, held(second));
 
-        // Ending clears the holder while media drains, and stays clear once drained.
-        lease.begin_end(second, true);
-        assert_eq!(*holder.borrow(), None);
+        // Ending clears the holder while media drains and records why, and keeps it.
+        lease.begin_end(second, true, CallEndReason::NegotiationFailed);
+        let ended = Some(CallEnding {
+            account: alice,
+            attempt: second,
+            channel,
+            reason: CallEndReason::NegotiationFailed,
+        });
+        assert_eq!(
+            *status.borrow(),
+            ClientCallStatus {
+                holder: None,
+                ended
+            }
+        );
         lease.mark_drained(second);
-        assert_eq!(*holder.borrow(), None);
+        assert_eq!(
+            *status.borrow(),
+            ClientCallStatus {
+                holder: None,
+                ended
+            }
+        );
 
-        // A stuck drain is not a call either.
+        // The next attempt supersedes the ending; a stuck drain is not a call either.
         let (third, _) = lease.acquire(bob, channel, None).unwrap();
-        lease.begin_end(third, true);
+        assert_eq!(status.borrow().ended, None);
+        lease.begin_end(third, true, CallEndReason::LocalLeave);
         lease.mark_release_pending(third);
-        assert_eq!(*holder.borrow(), None);
+        assert_eq!(status.borrow().holder, None);
+        assert_eq!(
+            status.borrow().ended.map(|ending| ending.attempt),
+            Some(third)
+        );
+    }
+
+    #[test]
+    fn a_switched_attempt_never_becomes_the_last_ending() {
+        let lease = ClientCallLease::default();
+        let status = lease.subscribe_status();
+        let channel = Uuid::from_u128(9);
+        let (first, _) = lease.acquire(account(1), channel, None).unwrap();
+        lease.begin_end(first, false, CallEndReason::Switched);
+        assert_eq!(*status.borrow(), ClientCallStatus::default());
+    }
+
+    #[test]
+    fn closing_ends_every_status_stream() {
+        let lease = ClientCallLease::default();
+        let mut before = lease.subscribe_status();
+        lease.close_status();
+        let mut after = lease.subscribe_status();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(rt.block_on(before.changed()).is_err());
+        assert!(rt.block_on(after.changed()).is_err());
     }
 }
