@@ -10,6 +10,10 @@ mod bench_report;
 mod bench_session;
 #[cfg(target_os = "linux")]
 mod devices_proof;
+#[cfg(target_os = "linux")]
+mod echo_proof;
+#[cfg(target_os = "linux")]
+mod echo_room;
 mod endpoint;
 #[cfg(feature = "rune-proof")]
 mod rune_bench;
@@ -451,6 +455,10 @@ async fn main() -> Result {
             return tokio::time::timeout(Duration::from_secs(300), plateau).await?;
         }
         return tokio::time::timeout(Duration::from_secs(60), devices_proof::run(&address)).await?;
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("PAPO_CALL_PROOF_ECHO").is_some() {
+        return tokio::time::timeout(Duration::from_secs(120), echo_proof::run(&address)).await?;
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {

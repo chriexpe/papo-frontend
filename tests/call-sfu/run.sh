@@ -3,9 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 profile=""
+far_speech=""
 args=("$@")
 for ((i=0; i<${#args[@]}; i++)); do
     case "${args[$i]}" in
+        -far-speech)
+            far_speech=1
+            ;;
         -profile)
             if (( i + 1 < ${#args[@]} )); then
                 profile="${args[$((i+1))]}"
@@ -39,6 +43,14 @@ if [[ -z "$profile" ]]; then
         ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=$hz:sample_rate=48000" -t 2 \
             -c:a libopus -ac 2 -page_duration 20000 "$work/$hz.opus"
     done
+    if [[ -n "$far_speech" ]]; then
+        # About 80 s of synthetic speech with natural pauses, looped by the fixture.
+        sentence="The quick brown fox jumps over the lazy dog, and then we talk about the weather \
+for a while, before the meeting starts again with more questions about the budget."
+        espeak-ng -s 150 -w "$work/speech.wav" "$(printf '%s ' "$sentence"{,,,,,,,})"
+        ffmpeg -nostdin -v error -i "$work/speech.wav" -ar 48000 -c:a libopus -ac 2 \
+            -page_duration 20000 "$work/speech.opus"
+    fi
 else
     cache_root="${PAPO_SFU_MEDIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/papo-call-sfu-media}"
     media_dir="$cache_root/$profile"

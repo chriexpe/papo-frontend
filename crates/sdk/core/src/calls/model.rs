@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 pub use super::local_audio::LocalAudio;
+pub use super::processing::AudioProcessing;
 pub use super::volumes::{LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
 
 pub use super::snapshots::{
@@ -184,6 +185,9 @@ pub enum CallEndReason {
 pub enum CallWarning {
     /// No microphone is available; call continues listen-only.
     MicrophoneUnavailable,
+    /// Echo cancellation or noise suppression failed; the microphone goes on without them for
+    /// the rest of the call.
+    AudioProcessingUnavailable,
     /// Camera capture failed; audio continues unaffected.
     CameraUnavailable,
     /// Media engine fell back to a software codec.
@@ -324,4 +328,6 @@ pub struct CallSettings {
     pub camera_facing: CameraFacing,
     /// Input and output volume.
     pub volumes: LocalVolumes,
+    /// Echo cancellation and noise suppression on what the microphone sends.
+    pub processing: AudioProcessing,
 }

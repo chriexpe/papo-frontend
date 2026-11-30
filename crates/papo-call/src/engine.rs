@@ -1,7 +1,9 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
+//! Publishing the camera is `engine/camera_publish.rs`'s.
 
 use crate::{
+    audio_processing::{EchoReference, Processing},
     camera::Camera,
     diagnostics,
     graph_events::{Event, connect, recalculate_latency},
@@ -18,7 +20,8 @@ use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{
     CallAttemptId, CaptureState, IceServerConfig, InitialMediaSettings, MediaCommand,
-    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError, MediaWarning,
+    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
+    MediaTransportState, MediaWarning,
 };
 use std::sync::{
     Arc,
@@ -26,6 +29,8 @@ use std::sync::{
 };
 use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
+
+mod camera_publish;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
 
@@ -89,13 +94,16 @@ impl Engine {
         )?;
         ensure_start_active(stop)?;
         let volumes = settings.volumes;
-        let mic = Mic::new(&graph, &peer, volumes.input_percent)
+        let reference = EchoReference::new();
+        let processing = Processing::new(reference.as_ref(), settings.processing);
+        let mic = Mic::new(&graph, &peer, volumes.input_percent, processing)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let mut audio = ReceiveAudio::new(
             &graph,
             devices.as_ref(),
             settings.sound_off,
             volumes.output_percent,
+            reference.as_ref().map(EchoReference::probe),
         )
         .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let started = audio.speaker_fallback().into_iter().collect();
@@ -165,7 +173,16 @@ impl Engine {
 
     async fn event(&mut self, event: Event) -> MediaResult<Vec<MediaReportKind>> {
         match event {
-            Event::Report(report) => return Ok(vec![report]),
+            Event::Report(report) => {
+                // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
+                if matches!(
+                    report,
+                    MediaReportKind::TransportState(MediaTransportState::Connected)
+                ) {
+                    self.mic.line_flows();
+                }
+                return Ok(vec![report]);
+            }
             Event::LatencyChanged => recalculate_latency(&self.graph, &self.latency_queued),
             Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
                 Some(ReceiveTrack::Video {
@@ -190,7 +207,7 @@ impl Engine {
             Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
                 let mut reports = Vec::new();
                 self.mic
-                    .failed(&self.graph, self.devices.as_ref(), &mut reports);
+                    .failed(&self.graph, self.devices.as_ref(), &source, &mut reports);
                 return Ok(reports);
             }
             Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
@@ -253,6 +270,12 @@ impl Engine {
                 self.mic.set_input_volume(volumes.input_percent);
                 self.audio.set_output_volume(volumes.output_percent);
             }
+            MediaCommand::SetAudioProcessing { processing } => {
+                let devices = self.devices.as_ref();
+                self.mic
+                    .set_processing(&self.graph, devices, processing, &mut reports)
+                    .await;
+            }
             MediaCommand::SetMuted { muted } => {
                 self.settings.muted = muted;
                 self.mic_capture(&mut reports);
@@ -264,13 +287,16 @@ impl Engine {
                     .audio
                     .update_speaker(&self.graph, self.devices.as_ref())
                     .await?;
-                reports.extend(speaker);
+                reports.extend(speaker.fallback);
                 // Before negotiation a closed microphone opens with the offer, as it always has;
                 // a device change never opens it sooner.
                 let closed_until_offer = self.codec.is_none() && !self.mic.is_open();
                 let muted = self.settings.muted || closed_until_offer;
+                let (graph, devices) = (&self.graph, self.devices.as_ref());
+                let moved = speaker.moved;
                 self.mic
-                    .update(&self.graph, self.devices.as_ref(), muted, &mut reports);
+                    .devices_changed(graph, devices, muted, moved, &mut reports)
+                    .await;
             }
             MediaCommand::SetCamera { on } => {
                 self.camera_pending |= self.settings.camera_on != on;
@@ -308,50 +334,6 @@ impl Engine {
             self.settings.muted,
             reports,
         );
-    }
-
-    async fn update_camera(&mut self, reports: &mut Vec<MediaReportKind>) -> MediaResult<()> {
-        if !self.negotiation.established() || self.negotiation.waiting() {
-            return Ok(());
-        }
-        if !self.camera_pending && self.camera.publishing() == self.settings.camera_on {
-            return Ok(());
-        }
-        self.camera_pending = false;
-        let codec = self.codec.ok_or(MediaFatalError::Internal)?;
-        let (state, update) = self.camera.set(
-            &self.graph,
-            &self.negotiation.webrtc,
-            codec,
-            self.settings.camera_on.then_some(self.devices.as_ref()),
-            self.settings.camera_facing,
-        );
-        if update
-            && state == CaptureState::Active
-            && let Some(pad) = self.camera.rtp()
-            && wait_for_rtp(pad).await.is_err()
-        {
-            // The capture device or encoder can fail after accepting Playing.
-            // The unoffered line can stay inactive while audio continues.
-            self.camera.set(
-                &self.graph,
-                &self.negotiation.webrtc,
-                codec,
-                None,
-                self.settings.camera_facing,
-            );
-            reports.push(MediaReportKind::CameraCapture(CaptureState::Unavailable));
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-            return Ok(());
-        }
-        reports.push(MediaReportKind::CameraCapture(state));
-        if state == CaptureState::Unavailable {
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-        }
-        if update {
-            reports.push(self.negotiation.offer().await?);
-        }
-        Ok(())
     }
 
     pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {

@@ -6,8 +6,8 @@ use std::fmt;
 use super::{
     media_port::{AudioRoute, VideoSlotBinding},
     model::{
-        AudioDeviceKind, AudioTarget, CallAttemptId, CameraFacing, FallbackReason, LocalVolumes,
-        PlaybackSettings, VideoCodec,
+        AudioDeviceKind, AudioProcessing, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
+        LocalVolumes, PlaybackSettings, VideoCodec,
     },
 };
 
@@ -55,6 +55,9 @@ pub enum MediaWarning {
     CodecFallback,
     /// ICE temporarily disconnected.
     IceDisconnected,
+    /// Echo cancellation or noise suppression was asked for but failed; the microphone goes on
+    /// without them for the rest of the call.
+    AudioProcessingUnavailable,
 }
 
 /// Fatal media engine failures that terminate the call attempt.
@@ -123,6 +126,12 @@ pub enum MediaCommand {
         /// Both volumes, in percent.
         volumes: LocalVolumes,
     },
+    /// Turn echo cancellation and noise suppression on or off. An engine that can't run them
+    /// ignores it.
+    SetAudioProcessing {
+        /// Both switches.
+        processing: AudioProcessing,
+    },
     /// Update desired camera publication state.
     SetCamera {
         /// Whether local camera should publish.
@@ -188,6 +197,10 @@ impl fmt::Debug for MediaCommand {
             Self::SetVolumes { volumes } => f
                 .debug_struct("SetVolumes")
                 .field("volumes", volumes)
+                .finish(),
+            Self::SetAudioProcessing { processing } => f
+                .debug_struct("SetAudioProcessing")
+                .field("processing", processing)
                 .finish(),
             Self::SetCamera { on } => f.debug_struct("SetCamera").field("on", on).finish(),
             Self::SetCameraFacing { facing } => f

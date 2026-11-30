@@ -4,7 +4,9 @@
 //! playback pipelines and drawing.
 
 mod audio;
+mod audio_processing;
 mod camera;
+mod capture;
 mod cpu_video;
 mod device_catalog;
 mod device_choice;
@@ -30,6 +32,7 @@ mod video_colour;
 mod video_pixels;
 mod video_route;
 
+pub use audio_processing::audio_processing_available;
 pub use cpu_video::{CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
 pub use device_catalog::{
     AudioDevice, AudioDeviceId, DeviceCatalog, DeviceCatalogUnavailable, DeviceChanges,

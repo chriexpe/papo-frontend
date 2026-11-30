@@ -173,6 +173,7 @@ fn begin_media_start(
         camera_on: active.settings.camera_on,
         camera_facing: active.settings.camera_facing,
         volumes: active.settings.volumes,
+        processing: active.settings.processing,
     })
 }
 
@@ -309,6 +310,14 @@ fn sync_pre_start_controls(
             .pending_media_commands
             .push_back(MediaCommand::SetVolumes {
                 volumes: active.settings.volumes,
+            });
+        effects.drain_media = true;
+    }
+    if active.settings.processing != initial_settings.processing {
+        active
+            .pending_media_commands
+            .push_back(MediaCommand::SetAudioProcessing {
+                processing: active.settings.processing,
             });
         effects.drain_media = true;
     }

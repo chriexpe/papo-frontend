@@ -48,6 +48,14 @@ pub(crate) fn latency_unchanged() {
     log::warn!("Call latency could not be recalculated; the previous one stays");
 }
 
+pub(crate) fn processing_unavailable() {
+    log::info!("Echo cancellation and noise suppression unavailable: webrtcdsp is not installed");
+}
+
+pub(crate) fn processing_failed() {
+    log::warn!("Echo cancellation and noise suppression failed; the call goes on without them");
+}
+
 pub(crate) fn speaker_held_back() {
     log::warn!("Call output not moved: its feed never paused; the current output stays");
 }

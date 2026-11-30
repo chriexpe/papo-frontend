@@ -1,5 +1,6 @@
 //! Connects received Opus tracks to one communication output, with per-route gain before mixing
-//! and the call's own output mute (sound off) after it. Which device plays it is `speaker.rs`'s.
+//! and the call's own output mute (sound off) after it, then the echo reference, which sees
+//! exactly what the call plays. Which device plays it is `speaker.rs`'s.
 
 use crate::{
     MediaDevices,
@@ -8,7 +9,7 @@ use crate::{
     mic::{gain, pcm_caps},
     opus_latency,
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad, queue},
-    speaker::Speaker,
+    speaker::{Speaker, SpeakerUpdate},
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -42,6 +43,7 @@ impl ReceiveAudio {
         devices: &dyn MediaDevices,
         sound_off: bool,
         output_volume_percent: u16,
+        echo_reference: Option<gst::Element>,
     ) -> MediaResult<Self> {
         let mixer = element("audiomixer")?;
         mixer.set_property("ignore-inactive-pads", true);
@@ -49,18 +51,17 @@ impl ReceiveAudio {
         output_volume.set_property("mute", sound_off);
         output_volume.set_property("volume", gain(output_volume_percent));
         let feed = queue(0, SPEAKER_FEED_NS)?;
-        let output = Branch::attach(
-            graph,
-            vec![
-                mixer.clone(),
-                output_volume.clone(),
-                element("audioconvert")?,
-                element("audioresample")?,
-                feed.clone(),
-            ],
-            None,
-            None,
-        )?;
+        let mut chain = vec![mixer.clone(), output_volume.clone()];
+        if let Some(probe) = echo_reference {
+            // The processor refuses a reference at another format than its own (measured).
+            chain.extend([filter(&pcm_caps())?, probe]);
+        }
+        chain.extend([
+            element("audioconvert")?,
+            element("audioresample")?,
+            feed.clone(),
+        ]);
+        let output = Branch::attach(graph, chain, None, None)?;
         // A device-free silence keeps the output flowing while nobody else's audio arrives, so the
         // speaker can be swapped at any time: a swap waits for data to hold the feed.
         let silence = live_silence()?;
@@ -157,7 +158,7 @@ impl ReceiveAudio {
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
-    ) -> MediaResult<Option<MediaReportKind>> {
+    ) -> MediaResult<SpeakerUpdate> {
         self.speaker.update(graph, devices).await
     }
 
@@ -187,7 +188,7 @@ mod tests {
     fn output_volume_and_sound_off_are_independent() {
         gst::init().unwrap();
         let graph = gst::Pipeline::new();
-        let audio = ReceiveAudio::new(&graph, &FakeOutput, false, 150).unwrap();
+        let audio = ReceiveAudio::new(&graph, &FakeOutput, false, 150, None).unwrap();
         // The element keeps its factor in single precision.
         let factor = || audio.output_volume.property::<f64>("volume");
         assert!((factor() - 1.5).abs() < 1e-6);
@@ -203,7 +204,7 @@ mod tests {
     fn sound_off_mutes_the_call_output_from_the_start_and_on_command() {
         gst::init().unwrap();
         let graph = gst::Pipeline::new();
-        let audio = ReceiveAudio::new(&graph, &FakeOutput, true, 100).unwrap();
+        let audio = ReceiveAudio::new(&graph, &FakeOutput, true, 100, None).unwrap();
         assert!(audio.output_volume.property::<bool>("mute"));
         audio.set_sound_off(false);
         assert!(!audio.output_volume.property::<bool>("mute"));
