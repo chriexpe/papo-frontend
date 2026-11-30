@@ -188,6 +188,7 @@ const fn map_media_warning(warning: MediaWarning) -> CallWarning {
         MediaWarning::CameraUnavailable => CallWarning::CameraUnavailable,
         MediaWarning::CodecFallback => CallWarning::CodecFallback,
         MediaWarning::IceDisconnected => CallWarning::IceDisconnected,
+        MediaWarning::AudioProcessingUnavailable => CallWarning::AudioProcessingUnavailable,
     }
 }
 

@@ -4,7 +4,7 @@
 use super::{
     coordinator_tests::{FakeIceFetcher, Harness, id},
     fake_media::FakeStartBehavior,
-    media_port::{MediaCommand, MediaReportKind},
+    media_port::{CaptureState, MediaCommand, MediaReportKind, MediaWarning},
     model::{
         AudioDeviceKind, AudioProcessing, CallError, CallSettings, CallWarning, FallbackReason,
         LocalVolumes,
@@ -257,4 +257,23 @@ async fn processing_changed_while_media_starts_reaches_the_lease() {
             noise_suppression: false,
         }]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn processing_that_fails_is_a_warning_for_the_rest_of_the_call() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&h, c1, me);
+    lease.emit(MediaReportKind::Warning(
+        MediaWarning::AudioProcessingUnavailable,
+    ));
+    lease.emit(MediaReportKind::MicCapture(CaptureState::Active));
+    tokio::task::yield_now().await;
+    let snapshot = call.snapshot();
+    assert_eq!(snapshot.warnings, [CallWarning::AudioProcessingUnavailable]);
+    assert_eq!(snapshot.mic_capture, CaptureState::Active);
 }

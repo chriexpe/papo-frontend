@@ -85,6 +85,19 @@ impl Branch {
         source: Option<&gst::Pad>,
         target: Option<RequestedPad>,
     ) -> MediaResult<Self> {
+        let branch = Self::assemble(graph, elements, source, target)?;
+        branch.start()?;
+        Ok(branch)
+    }
+
+    /// Like [`Branch::attach`], but leaves the elements stopped until [`Branch::start`]: a live
+    /// source must not push before what it feeds is linked.
+    pub fn assemble(
+        graph: &gst::Pipeline,
+        elements: Vec<gst::Element>,
+        source: Option<&gst::Pad>,
+        target: Option<RequestedPad>,
+    ) -> MediaResult<Self> {
         let mut branch = Self {
             graph: graph.clone(),
             elements: Vec::with_capacity(elements.len()),
@@ -112,12 +125,23 @@ impl Branch {
                 .map_err(|_| MediaFatalError::DeviceError)?;
             branch.inlet = Some((source.clone(), sink));
         }
-        for element in branch.elements.iter().rev() {
+        Ok(branch)
+    }
+
+    /// Brings the elements to the graph's state, downstream first.
+    pub fn start(&self) -> MediaResult<()> {
+        for element in self.elements.iter().rev() {
             element
                 .sync_state_with_parent()
                 .map_err(|_| MediaFatalError::DeviceError)?;
         }
-        Ok(branch)
+        Ok(())
+    }
+
+    /// The last element's output, for a branch that continues it.
+    pub fn output(&self) -> MediaResult<gst::Pad> {
+        let last = self.elements.last().ok_or(MediaFatalError::Internal)?;
+        pad(last, "src")
     }
 }
 

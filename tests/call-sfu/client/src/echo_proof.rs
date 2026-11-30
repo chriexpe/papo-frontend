@@ -81,7 +81,8 @@ async fn record(client: &mut Endpoint, address: &str, duration: Duration) -> Res
 }
 
 /// Waits for the next report of an open microphone after `opened` of them, then 60 ms for what a
-/// closed capture still had in flight. Callers send only commands that reopen the microphone.
+/// replaced processor still had in flight. Callers send only commands that open the microphone
+/// or give it a fresh processor.
 async fn new_capture(client: &mut Endpoint, opened: u32) -> Result {
     until(client, "the microphone again", |client| {
         Ok(client.active_reports > opened)
@@ -97,7 +98,7 @@ async fn new_capture(client: &mut Endpoint, opened: u32) -> Result {
     Ok(())
 }
 
-/// Switches processing, which opens the microphone anew, and waits for the new capture.
+/// Switches processing, which gives the open microphone a fresh processor, and waits for it.
 async fn process(client: &mut Endpoint, processing: AudioProcessing) -> Result {
     let opened = client.active_reports;
     client

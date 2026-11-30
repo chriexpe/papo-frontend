@@ -9,7 +9,7 @@ use crate::{
     mic::{gain, pcm_caps},
     opus_latency,
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad, queue},
-    speaker::Speaker,
+    speaker::{Speaker, SpeakerUpdate},
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -158,7 +158,7 @@ impl ReceiveAudio {
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
-    ) -> MediaResult<Option<MediaReportKind>> {
+    ) -> MediaResult<SpeakerUpdate> {
         self.speaker.update(graph, devices).await
     }
 

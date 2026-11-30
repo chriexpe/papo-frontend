@@ -1,12 +1,14 @@
 //! Echo cancellation and noise suppression through a running lease, without devices: what each
-//! microphone capture is built with, and what a change of setting reopens.
+//! microphone capture is built with, and what a change of setting rebuilds. These calls never
+//! negotiate, so a change opens the microphone anew; in a negotiated call the device stays open
+//! (`tests/call-sfu`, the echo proof).
 
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_call::{GstreamerMediaFactory, MediaDevices, ReceiveSlots};
 use papo_sdk::{
     AudioProcessing, CallAttemptId, CaptureState, InitialMediaSettings, MediaCommand,
-    MediaEngineFactory, MediaLease, MediaReportKind, MediaReportSink,
+    MediaEngineFactory, MediaLease, MediaReportKind, MediaReportSink, MediaWarning,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -140,12 +142,12 @@ async fn the_microphone_is_processed_against_its_own_calls_reference() {
 }
 
 #[tokio::test]
-async fn a_change_of_processing_reopens_an_open_microphone_only() {
+async fn a_change_of_processing_rebuilds_an_open_microphone_only() {
     papo_call::init_gstreamer().unwrap();
     let host = Arc::new(Host::default());
     let mut call = Call::start(&host, AudioProcessing::default()).await;
 
-    // Muted: nothing to reopen, nothing opened.
+    // Muted: nothing to rebuild, nothing opened.
     call.settle(MediaCommand::SetAudioProcessing {
         processing: ECHO_ONLY,
     })
@@ -202,9 +204,12 @@ async fn a_failing_processor_costs_the_processing_not_the_microphone() {
     assert!(
         matches!(
             seen.as_slice(),
-            [MediaReportKind::MicCapture(CaptureState::Active)]
+            [
+                MediaReportKind::Warning(MediaWarning::AudioProcessingUnavailable),
+                MediaReportKind::MicCapture(CaptureState::Active),
+            ]
         ),
-        "no fallback, no warning: {seen:?}"
+        "the processing warning, no fallback: {seen:?}"
     );
     assert_eq!(host.opened(), 2, "the same microphone, opened again");
     assert!(made_by(&host.graph(), "webrtcdsp").is_empty());

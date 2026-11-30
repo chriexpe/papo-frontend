@@ -25,6 +25,14 @@ use papo_sdk::{AudioDeviceKind, MediaFatalError, MediaReportKind};
 const OUTPUT_BUFFER_US: i64 = 40_000;
 const OUTPUT_WRITE_US: i64 = 10_000;
 
+/// What a speaker update did.
+pub(crate) struct SpeakerUpdate {
+    /// The call's sound now plays on another device.
+    pub moved: bool,
+    /// The change of fallback, if any.
+    pub fallback: Option<MediaReportKind>,
+}
+
 pub(crate) struct Speaker {
     feed: gst::Pad,
     sink: Option<Branch>,
@@ -48,9 +56,9 @@ impl Speaker {
     }
 
     /// After the host's device notification: moves to the device its choice says, if that is
-    /// not the open one, and returns the fallback report if it changed. When the feed never
-    /// holds (the old sink stopped taking data), the old sink stays and the next notification
-    /// tries again.
+    /// not the open one, and says whether it moved and how the fallback changed. When the feed
+    /// never holds (the old sink stopped taking data), the old sink stays and the next
+    /// notification tries again.
     ///
     /// # Errors
     /// `DeviceError` when the old sink is gone and no output could be opened.
@@ -58,13 +66,19 @@ impl Speaker {
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
-    ) -> MediaResult<Option<MediaReportKind>> {
+    ) -> MediaResult<SpeakerUpdate> {
         if !self.route.needs_reopen(devices) {
-            return Ok(self.route.fallback_change());
+            return Ok(SpeakerUpdate {
+                moved: false,
+                fallback: self.route.fallback_change(),
+            });
         }
         let Ok(held) = PadProbe::blocked(&self.feed).await else {
             diagnostics::speaker_held_back();
-            return Ok(None);
+            return Ok(SpeakerUpdate {
+                moved: false,
+                fallback: None,
+            });
         };
         self.sink = None;
         self.route.closed();
@@ -74,7 +88,10 @@ impl Speaker {
         if self.sink.is_none() {
             return Err(MediaFatalError::DeviceError);
         }
-        Ok(self.route.fallback_change())
+        Ok(SpeakerUpdate {
+            moved: true,
+            fallback: self.route.fallback_change(),
+        })
     }
 
     /// The report for a fallback made while opening the first output.

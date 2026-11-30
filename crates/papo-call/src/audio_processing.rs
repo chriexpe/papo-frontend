@@ -4,13 +4,15 @@
 //! them.
 //!
 //! The reference lives for the whole call, on the output after the output volume, so it is what
-//! the call plays. The processor lives in each microphone capture and starts fresh with each
-//! open. In a call, a fresh one takes 11–36 dB off the echo in the first half second after an
-//! unmute and 35 dB after that. One kept across a mute was measured only outside a call, where
-//! it let nearly all the echo through for about 200 ms after unmute. The processor also reads
-//! noise suppression only when it starts (measured), so a change of setting reopens the capture.
-//! Gain control, voice detection and the high-pass filter stay off: measured so far, gain control
-//! raised quiet speech and the noise between words alike, and nothing needs voice detection yet.
+//! the call plays. The processor lives in each microphone capture and starts fresh when the
+//! microphone opens, when the speaker changes and when a switch changes (it reads noise
+//! suppression only when it starts; measured). In a call, a fresh one takes 11–36 dB off the
+//! echo in the first half second after an unmute and 35 dB after that; after a speaker switch,
+//! 33–41 dB from the start, where one kept through it let most of the echo through for 3 s. One
+//! kept across a mute was measured only outside a call, where it let nearly all the echo through
+//! for about 200 ms after unmute. Gain control, voice detection and the high-pass filter stay
+//! off: measured so far, gain control raised quiet speech and the noise between words alike, and
+//! nothing needs voice detection yet.
 
 use crate::{
     diagnostics,
@@ -162,6 +164,11 @@ impl Processing {
         changed
     }
 
+    /// Whether a capture's processor cancels echo.
+    pub fn cancels_echo(&self) -> bool {
+        self.reference.is_some() && self.settings.echo_cancellation
+    }
+
     /// Stops processing for the rest of the call, after it failed: the microphone matters more.
     pub fn give_up(&mut self) {
         self.reference = None;
@@ -184,6 +191,9 @@ impl Processing {
         processor.set_property("probe", reference);
         processor.set_property("echo-cancel", echo_cancellation);
         processor.set_property("noise-suppression", noise_suppression);
+        // The default, chosen by measurement: stronger levels take more noise from the pauses,
+        // but what they do to speech is a matter of listening.
+        processor.set_property_from_str("noise-suppression-level", "moderate");
         // On by default in `webrtcdsp`; nothing has shown they help yet.
         processor.set_property("gain-control", false);
         processor.set_property("high-pass-filter", false);

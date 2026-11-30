@@ -1,19 +1,20 @@
 //! Owns the permanent send-only Opus line and the microphone source opened only while unmuted,
 //! on the device the host chose (`device_route.rs` decides which).
 //!
-//! A capture, in order: the device, conversion to the line's format, and audio processing (echo
-//! cancellation, noise suppression; `audio_processing.rs`), which opens and closes with the
-//! device. The line: the mixer (capture and a device-free silence), the input volume (the
+//! A capture (`capture.rs`) is the device, conversion to the line's format, and audio processing
+//! (echo cancellation, noise suppression; `audio_processing.rs`), which closes with the device
+//! and starts fresh when it opens, when the speaker changes and when a switch does. The line: the mixer (capture and a device-free silence), the input volume (the
 //! person's gain), `level` (the RFC 6464 level reflects what is sent), Opus, RTP. The input
 //! volume comes after processing, so a gain above 100 % that clips never reaches the echo
 //! canceller, whose model of the echo is linear.
 
 use crate::{
     audio_processing::Processing,
+    capture::Capture,
     device_route::DeviceRoute,
     diagnostics,
     negotiation::{opus_caps, sender},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, queue},
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence},
     platform::MediaDevices,
 };
 use gst::prelude::*;
@@ -24,8 +25,6 @@ use papo_sdk::{
 };
 use rtp::prelude::*;
 
-const CAPTURE_QUEUE_NS: u64 = 80_000_000;
-
 pub(crate) struct Mic {
     input: gst::Element,
     pub rtp: gst::Pad,
@@ -34,15 +33,13 @@ pub(crate) struct Mic {
     input_volume: gst::Element,
     /// What each capture's processing is built with.
     processing: Processing,
+    /// Processing failed and the microphone went on without it; reported once.
+    processing_lost: bool,
+    /// The peer takes the line's sound: negotiation is done.
+    line_flowing: bool,
     route: DeviceRoute,
     _line: Branch,
     _silence: Branch,
-}
-
-/// An open microphone: its branch, and the processor in it, if any.
-struct Capture {
-    branch: Branch,
-    processor: Option<gst::Element>,
 }
 
 pub(crate) fn pcm_caps() -> gst::Caps {
@@ -121,6 +118,8 @@ impl Mic {
             capture: None,
             input_volume,
             processing,
+            processing_lost: false,
+            line_flowing: false,
             route: DeviceRoute::new(AudioDeviceKind::Microphone),
             _line: line,
             _silence: silence,
@@ -129,20 +128,22 @@ impl Mic {
 
     /// Closes the microphone while `muted`; otherwise keeps it open on the device the host's
     /// choice says, reopening only when that changed. Reports the capture state, a missing
-    /// microphone, and any change of fallback.
+    /// microphone, and any change of fallback; returns whether it opened a capture.
     pub fn update(
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
         muted: bool,
         reports: &mut Vec<MediaReportKind>,
-    ) {
+    ) -> bool {
+        let reopen = !muted && (self.capture.is_none() || self.route.needs_reopen(devices));
         if muted {
             self.release();
-        } else if self.capture.is_none() || self.route.needs_reopen(devices) {
+        } else if reopen {
             self.reopen(graph, devices);
         }
         self.report(muted, reports);
+        reopen
     }
 
     /// Part of the open microphone, `source`, failed while running. If it was the processor, the
@@ -155,9 +156,12 @@ impl Mic {
         source: &gst::Object,
         reports: &mut Vec<MediaReportKind>,
     ) {
-        if self.owns_processor(source) {
-            diagnostics::processing_failed();
-            self.processing.give_up();
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.owns_processor(source))
+        {
+            self.lose_processing();
             self.reopen(graph, devices);
         } else {
             self.capture = None;
@@ -168,9 +172,9 @@ impl Mic {
         self.report(false, reports);
     }
 
-    /// Turns echo cancellation or noise suppression on or off. An open microphone reopens on the
-    /// same device, since processing is set up as a capture opens; a closed one uses it next time.
-    pub fn set_processing(
+    /// Turns echo cancellation or noise suppression on or off. An open microphone gets a fresh
+    /// processor, since processing is set up as it starts; a closed one uses it next time.
+    pub async fn set_processing(
         &mut self,
         graph: &gst::Pipeline,
         devices: &dyn MediaDevices,
@@ -178,9 +182,72 @@ impl Mic {
         reports: &mut Vec<MediaReportKind>,
     ) {
         if self.processing.change(settings) && self.capture.is_some() {
-            self.reopen(graph, devices);
+            self.refresh(graph, devices).await;
             self.report(false, reports);
         }
+    }
+
+    /// After the host's device notification: follows the microphone choice as [`Mic::update`]
+    /// does. If the call's sound moved to another speaker, the echo the processor learnt is no
+    /// longer the room's, and a fresh one learns the new one faster (measured): an open
+    /// microphone gets one, unless it was just opened.
+    pub async fn devices_changed(
+        &mut self,
+        graph: &gst::Pipeline,
+        devices: &dyn MediaDevices,
+        muted: bool,
+        speaker_moved: bool,
+        reports: &mut Vec<MediaReportKind>,
+    ) {
+        let reopened = self.update(graph, devices, muted, reports);
+        if speaker_moved && !reopened {
+            self.speaker_changed(graph, devices, reports).await;
+        }
+    }
+
+    /// A fresh processor for an open microphone that cancels echo.
+    async fn speaker_changed(
+        &mut self,
+        graph: &gst::Pipeline,
+        devices: &dyn MediaDevices,
+        reports: &mut Vec<MediaReportKind>,
+    ) {
+        if self.capture.is_some() && self.processing.cancels_echo() {
+            self.refresh(graph, devices).await;
+            self.report(false, reports);
+        }
+    }
+
+    /// Gives the open microphone a fresh processor. While the line flows the device stays open;
+    /// before then, or if its sound never holds, the device opens anew, as a mute and unmute
+    /// would (a parked line holds the device's sound in place).
+    async fn refresh(&mut self, graph: &gst::Pipeline, devices: &dyn MediaDevices) {
+        let mut processor_failed = false;
+        let renewed = match &mut self.capture {
+            Some(capture) if self.line_flowing => capture
+                .renew(graph, &self.input, &self.processing, &mut processor_failed)
+                .await
+                .is_ok(),
+            _ => false,
+        };
+        if processor_failed {
+            self.lose_processing();
+        }
+        if !renewed {
+            self.reopen(graph, devices);
+        }
+    }
+
+    /// Negotiation is done: the line's sound flows from now on.
+    pub fn line_flows(&mut self) {
+        self.line_flowing = true;
+    }
+
+    /// The call goes on without processing; the next report says so.
+    fn lose_processing(&mut self) {
+        diagnostics::processing_failed();
+        self.processing.give_up();
+        self.processing_lost = true;
     }
 
     fn reopen(&mut self, graph: &gst::Pipeline, devices: &dyn MediaDevices) {
@@ -191,11 +258,10 @@ impl Mic {
         let processing = &self.processing;
         let mut processor_failed = false;
         self.capture = self.route.open(devices, |source| {
-            open_capture(graph, &input, source, processing, &mut processor_failed)
+            Capture::open(graph, &input, source, processing, &mut processor_failed)
         });
         if processor_failed {
-            diagnostics::processing_failed();
-            self.processing.give_up();
+            self.lose_processing();
         }
     }
 
@@ -209,6 +275,11 @@ impl Mic {
         };
         // The capture state comes last: it closes every microphone update.
         reports.extend(self.route.fallback_change());
+        if std::mem::take(&mut self.processing_lost) {
+            reports.push(MediaReportKind::Warning(
+                MediaWarning::AudioProcessingUnavailable,
+            ));
+        }
         if state == CaptureState::Unavailable {
             reports.push(MediaReportKind::Warning(
                 MediaWarning::MicrophoneUnavailable,
@@ -228,79 +299,13 @@ impl Mic {
     pub fn owns_capture(&self, source: &gst::Object) -> bool {
         self.capture
             .as_ref()
-            .is_some_and(|capture| capture.branch.owns(source))
-    }
-
-    fn owns_processor(&self, source: &gst::Object) -> bool {
-        let processor = self.capture.as_ref().and_then(|c| c.processor.as_ref());
-        processor.is_some_and(|processor| {
-            source == processor.upcast_ref::<gst::Object>() || source.has_as_ancestor(processor)
-        })
+            .is_some_and(|capture| capture.owns(source))
     }
 
     pub fn release(&mut self) {
         self.capture = None;
         self.route.closed();
     }
-}
-
-/// Opens `source` with processing. If only the processor fails, the microphone opens without
-/// it and `processor_failed` says so: a device must not count as failed for an optional feature.
-fn open_capture(
-    graph: &gst::Pipeline,
-    input: &gst::Element,
-    source: gst::Element,
-    processing: &Processing,
-    processor_failed: &mut bool,
-) -> MediaResult<Capture> {
-    let processor = processing.processor().unwrap_or_else(|_| {
-        *processor_failed = true;
-        None
-    });
-    let Some(processor) = processor else {
-        return attach_capture(graph, input, source, None);
-    };
-    let retry = source.clone();
-    match attach_capture(graph, input, source, Some(processor)) {
-        Ok(capture) => Ok(capture),
-        Err(error) => {
-            // The failed branch left the source stopped and locked.
-            retry.set_locked_state(false);
-            let capture = attach_capture(graph, input, retry, None).map_err(|_| error)?;
-            *processor_failed = true;
-            Ok(capture)
-        }
-    }
-}
-
-fn attach_capture(
-    graph: &gst::Pipeline,
-    input: &gst::Element,
-    source: gst::Element,
-    processor: Option<gst::Element>,
-) -> MediaResult<Capture> {
-    if source.has_property("preset") {
-        source.set_property_from_str("preset", "voice-communication");
-    }
-    if source.has_property("do-timestamp") {
-        source.set_property("do-timestamp", true);
-    }
-    let mut elements = vec![
-        source,
-        queue(0, CAPTURE_QUEUE_NS)?,
-        element("audioconvert")?,
-        element("audioresample")?,
-        // The processor runs at the echo reference's format, which is this one.
-        filter(&pcm_caps())?,
-    ];
-    elements.extend(processor.clone());
-    let branch = Branch::attach(
-        graph,
-        elements,
-        None,
-        Some(RequestedPad::new(input, "sink_%u")?),
-    )?;
-    Ok(Capture { branch, processor })
 }
 
 /// A volume in percent as the `volume` element's linear factor (`100` → `1.0`).

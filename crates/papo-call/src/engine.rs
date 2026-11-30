@@ -239,6 +239,7 @@ impl Engine {
                 let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
                 let codec = self.codec.ok_or(MediaFatalError::NegotiationFailed)?;
                 reports.extend(self.negotiation.apply_remote(sdp, is_offer, codec).await?);
+                self.mic.line_flows();
                 self.update_camera(&mut reports).await?;
             }
             MediaCommand::RemoteIceCandidate {
@@ -258,12 +259,10 @@ impl Engine {
                 self.audio.set_output_volume(volumes.output_percent);
             }
             MediaCommand::SetAudioProcessing { processing } => {
-                self.mic.set_processing(
-                    &self.graph,
-                    self.devices.as_ref(),
-                    processing,
-                    &mut reports,
-                );
+                let devices = self.devices.as_ref();
+                self.mic
+                    .set_processing(&self.graph, devices, processing, &mut reports)
+                    .await;
             }
             MediaCommand::SetMuted { muted } => {
                 self.settings.muted = muted;
@@ -276,13 +275,16 @@ impl Engine {
                     .audio
                     .update_speaker(&self.graph, self.devices.as_ref())
                     .await?;
-                reports.extend(speaker);
+                reports.extend(speaker.fallback);
                 // Before negotiation a closed microphone opens with the offer, as it always has;
                 // a device change never opens it sooner.
                 let closed_until_offer = self.codec.is_none() && !self.mic.is_open();
                 let muted = self.settings.muted || closed_until_offer;
+                let (graph, devices) = (&self.graph, self.devices.as_ref());
+                let moved = speaker.moved;
                 self.mic
-                    .update(&self.graph, self.devices.as_ref(), muted, &mut reports);
+                    .devices_changed(graph, devices, muted, moved, &mut reports)
+                    .await;
             }
             MediaCommand::SetCamera { on } => {
                 self.camera_pending |= self.settings.camera_on != on;

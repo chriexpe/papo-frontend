@@ -123,7 +123,7 @@ appsink, and what it plays reaches an appsrc microphone 60 ms later at half
 amplitude, so nothing is played or captured on the host. From the RFC 6464
 level the fixture receives upstream it reports the echo with and without
 cancellation from a fresh start, right after an unmute and after a switch to
-a speaker farther away, then steady noise and speech over it with and without
+a speaker farther away (the processor starts fresh), then steady noise and speech over it with and without
 noise suppression. It fails if cancellation settles below 20 dB or suppression
 below 6 dB.
 

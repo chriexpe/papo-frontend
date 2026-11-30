@@ -6,6 +6,7 @@
 mod audio;
 mod audio_processing;
 mod camera;
+mod capture;
 mod cpu_video;
 mod device_catalog;
 mod device_choice;

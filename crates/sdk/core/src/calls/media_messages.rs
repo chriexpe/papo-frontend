@@ -55,6 +55,9 @@ pub enum MediaWarning {
     CodecFallback,
     /// ICE temporarily disconnected.
     IceDisconnected,
+    /// Echo cancellation or noise suppression was asked for but failed; the microphone goes on
+    /// without them for the rest of the call.
+    AudioProcessingUnavailable,
 }
 
 /// Fatal media engine failures that terminate the call attempt.
