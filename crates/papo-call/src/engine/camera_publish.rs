@@ -1,7 +1,6 @@
-//! The engine's side of the call's camera (`camera.rs`): keeping it in step after each command
-//! or negotiation step, the offer a change of its publication needs, and failing a publication
-//! the server never announces. What should be open is
-//! the camera's; when to look again, the engine's.
+//! The engine's side of the call's camera (`camera.rs`): keeping it in step after each command or
+//! negotiation step, the offer a change of its publication needs, and failing a publication the
+//! server never announces. What should be open is the camera's; when to look again, the engine's.
 
 use super::Engine;
 use crate::{camera::Host, pipeline::MediaResult};

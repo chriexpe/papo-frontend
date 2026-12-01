@@ -323,3 +323,43 @@ fn a_picture_arriving_turns_a_square_avatar_tile_into_the_picture_s_shape() {
     rt.update(|shell, _| changed.set(shell.poll_call_videos()));
     assert!(!changed.get());
 }
+
+/// The portal grants access.
+fn granted(rt: &mut Runtime<Shell>) {
+    rt.update(|shell, tx| {
+        let remote = std::os::unix::net::UnixStream::pair().unwrap().0.into();
+        shell.camera_access_answered(CameraAccess::Granted(remote), tx);
+    });
+    rt.frame(FRAME_S);
+}
+
+#[test]
+fn every_press_made_while_access_is_asked_for_is_done_with_the_answer() {
+    let (mut rt, mut inbox) = with_camera(false);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, false, false));
+    sent(&mut inbox);
+    rt.update(|shell, _| shell.start_camera_test());
+    click(&mut rt, CAMERA_KEY);
+    granted(&mut rt);
+    let said_now = said(&mut inbox);
+    assert!(
+        said_now.contains(&"Camera(true)".to_owned()),
+        "{said_now:?}"
+    );
+    assert!(
+        rt.state.camera_test_in_call(),
+        "the test runs through the call, not left asking"
+    );
+}
+
+#[test]
+fn join_pressed_before_access_came_leaves_the_next_join_s_camera_off() {
+    let (mut rt, mut inbox) = with_camera(false);
+    open_hangout(&mut rt);
+    click(&mut rt, CAMERA_KEY);
+    click(&mut rt, crate::call_stage::JOIN_KEY);
+    sent(&mut inbox);
+    granted(&mut rt);
+    assert!(!rt.state.call.join_camera(), "the wish went with that Join");
+}

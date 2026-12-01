@@ -4,10 +4,12 @@
 //!
 //! A publication counts as received once announced. Until then the network can't suspend it
 //! (`congestion.rs`): its packets are what makes the server announce it. And it can't stay
-//! unannounced for good: [`CONFIRM_TIMEOUT`] after the answer to the offer that published it,
+//! unannounced for good: [`CONFIRM_TIMEOUT`] of connected transport after the answer to the offer
+//! that published it (or after the server withdrew an announcement it hadn't been asked to),
 //! still unannounced, the camera fails like any camera that can't be sent, so nobody keeps a
-//! camera on that nobody receives. The deadline is checked on the engine's statistics tick;
-//! it adds no timer.
+//! camera on that nobody receives. The time counts only while the transport is connected, and
+//! starts over when it connects again: a slow or dropped connection is the transport's to say,
+//! not the camera's. The deadline is checked on the engine's statistics tick; it adds no timer.
 //!
 //! An announcement belongs to one publication: stopping publication forgets it, so the next
 //! publication waits for its own. A server that announces the intent (`voice_camera`) rather
@@ -27,32 +29,65 @@ pub(crate) const CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) struct Confirmation {
     /// The server announces the camera now.
     announced: bool,
-    /// When an unannounced publication fails, from the answer to its offer.
+    /// A publication waits for its announcement (its offer was answered, or the server withdrew
+    /// it unasked).
+    awaited: bool,
+    /// The transport is connected: the deadline runs.
+    connected: bool,
+    /// When an unannounced publication fails; `None` while nothing is awaited or the transport
+    /// isn't connected.
     deadline: Option<Instant>,
 }
 
 impl Confirmation {
     /// Publication stopped: what the server said was about that one.
     pub(super) fn forget(&mut self) {
-        *self = Confirmation::default();
+        *self = Confirmation {
+            connected: self.connected,
+            ..Confirmation::default()
+        };
+    }
+
+    /// Waits for the announcement from `now`, while connected, unless already waiting.
+    fn await_from(&mut self, now: Instant) {
+        self.awaited = true;
+        if self.connected && self.deadline.is_none() {
+            self.deadline = Some(now + CONFIRM_TIMEOUT);
+        }
     }
 }
 
 impl Camera {
-    /// The server announces this peer's camera as `announced`, now.
-    pub fn announced(&mut self, announced: bool) {
+    /// The server announces this peer's camera as `announced`, at `now`. A withdrawal of a
+    /// publication still sent (none was asked for) waits for the next announcement, with a
+    /// deadline.
+    pub fn announced(&mut self, announced: bool, now: Instant) {
         self.confirmation.announced = announced;
         if announced {
+            self.confirmation.awaited = false;
             self.confirmation.deadline = None;
+        } else if self.published {
+            self.confirmation.await_from(now);
         }
     }
 
     /// An answer arrived at `now`. Call it before the camera reconciles for that answer: an
     /// unannounced publication made before this answer was published by the offer it answers,
-    /// so its deadline starts here; one made after waits for the next answer.
+    /// so it waits from here; one made after waits for the next answer.
     pub fn answered(&mut self, now: Instant) {
-        if self.published && !self.confirmation.announced && self.confirmation.deadline.is_none() {
-            self.confirmation.deadline = Some(now + CONFIRM_TIMEOUT);
+        if self.published && !self.confirmation.announced {
+            self.confirmation.await_from(now);
+        }
+    }
+
+    /// The transport connected (`true`) or dropped, at `now`: an awaited announcement's
+    /// deadline runs only while connected, from the moment it connects.
+    pub fn transport_connected(&mut self, connected: bool, now: Instant) {
+        self.confirmation.connected = connected;
+        if !connected {
+            self.confirmation.deadline = None;
+        } else if self.confirmation.awaited && !self.confirmation.announced {
+            self.confirmation.await_from(now);
         }
     }
 

@@ -3,9 +3,7 @@
 //! there: 64 pt, "Nobody's in the call" and the join controls. People there, or you in a
 //! voice-only call: the 112 pt strip of their avatars, then what to say and the controls.
 //!
-//! Joined, with anyone's video on: the video stage, 45 % of the conversation (240 pt at least,
-//! 70 % at most), its tiles (`tiles`) and under them the controls in their own 64 pt row, never
-//! over a face.
+//! Joined, with anyone's video on: the video stage (`video`).
 //!
 //! A glass panel like the header pills, in the theme's tokens (Christian, 2026-11-30: one
 //! surface family for the stage, the call pill and the call's video). Share screen, Hide chat,
@@ -20,14 +18,14 @@ use rune::{El, col, el, icon, row, text};
 
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::Setback;
-use crate::call::shown::{JoinControls, Person, PersonAudio, Stage, YourCamera};
+use crate::call::shown::{JoinControls, Person, PersonAudio, Stage};
 use crate::call_videos::CallVideos;
 use crate::design::Surfaces;
 use crate::design::{
     AVATAR_STRIP, CONTROL_GAP_PT, Look, RADIUS_PILL, ROW_ICON_PT, SPACE_LG, STAGE_EMPTY_HEIGHT_PT,
     STAGE_MARK_RADIUS, STAGE_MARK_TILE_PT, STAGE_PAD_PT, STAGE_STRIP_HEIGHT_PT, STRIP_COLUMN_PT,
     STRIP_GAP_PT, STRIP_NAME_GAP_PT, STRIP_RING_PT, STRIP_RING_REACH_PT, StageInk,
-    TYPE_BODY_STRONG, TYPE_CAPTION, VIDEO_CONTROLS_ROW_PT, VIDEO_STAGE_PAD_PT,
+    TYPE_BODY_STRONG, TYPE_CAPTION,
 };
 use crate::icons::{MIC_OFF, SPEAKER};
 use crate::person_avatar::person_avatar;
@@ -36,6 +34,7 @@ use crate::strings;
 
 mod controls;
 mod tiles;
+mod video;
 
 use controls::{call_controls, connecting, join_controls, leave};
 
@@ -101,7 +100,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
     } = shown.stage
         && shown.stage.has_video()
     {
-        return video_stage(shown, people, *waiting, *audio, *camera, &ink, look);
+        return video::stage(shown, people, *waiting, *audio, *camera, &ink, look);
     }
     let (people, height) = match shown.stage {
         Stage::Outside { people, .. } if people.is_empty() => (people, STAGE_EMPTY_HEIGHT_PT),
@@ -157,59 +156,6 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
             shell.stage_measured(StagePart::Stage, rect[2]);
         })
         .child(body)
-}
-
-/// The video stage: everyone's tiles, then the controls in their own row under them.
-fn video_stage(
-    shown: &Shown<'_>,
-    people: &[Person],
-    waiting: bool,
-    audio: papo_sdk::LocalAudio,
-    camera: YourCamera,
-    ink: &StageInk,
-    look: &Look,
-) -> El {
-    let height = shown.video_height_pt;
-    let room = crate::call_layout::Room {
-        width_pt: shown.widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
-        height_pt: height - VIDEO_STAGE_PAD_PT - VIDEO_CONTROLS_ROW_PT,
-    };
-    let controls = row()
-        .key(CONTROLS_KEY)
-        .gap(CONTROL_GAP_PT)
-        .center_y()
-        .children(waiting.then(|| connecting(look)))
-        .child(call_controls(audio, camera, ink, look));
-    el().key(STAGE_KEY)
-        .w_full()
-        .h(height)
-        .radius(look.radius(RADIUS_PILL))
-        .pill_surface(look)
-        .role("region")
-        .label(strings::call_stage_label(shown.channel, people.len()))
-        .on_layout(|shell: &mut Shell, rect: [f32; 4]| {
-            shell.stage_measured(StagePart::Stage, rect[2]);
-        })
-        .child(
-            col()
-                .w_full()
-                .h_full()
-                .child(
-                    el().w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .px(VIDEO_STAGE_PAD_PT)
-                        .pt(VIDEO_STAGE_PAD_PT)
-                        .child(tiles::grid(shown, people, camera, room, look)),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .h(VIDEO_CONTROLS_ROW_PT)
-                        .center()
-                        .child(controls),
-                ),
-        )
 }
 
 /// Nobody in the call: the speaker mark, the two lines, the join controls.

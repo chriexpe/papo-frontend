@@ -72,6 +72,13 @@ pub(crate) fn camera_format(format: &str) {
     log::info!("Call camera captured as {format}");
 }
 
+pub(crate) fn camera_announced(announced: bool) {
+    log::info!(
+        "Call camera: the server announces it {}",
+        if announced { "on" } else { "off" }
+    );
+}
+
 pub(crate) fn camera_unannounced() {
     log::warn!(
         "Call camera: the server never announced its publication within {} s; turning it off",

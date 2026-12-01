@@ -6,8 +6,9 @@
 //! of its own. Either way it is drawn as others see it, the right way round.
 //!
 //! It ends on Stop the test, leaving the page, closing the panel, a search typed over the page,
-//! the window going off screen, and quitting; when the camera fails (a notice says why); and
-//! when the call it ran through ends. A test outside a call goes on when a call starts, until
+//! the window going off screen, and quitting; when the camera fails (a notice says why, the
+//! call's own through a call); and when the call it ran through ends. Another camera chosen
+//! starts its own capture again with that one. A test outside a call goes on when a call starts, until
 //! the call opens its camera: then `papo-call` ends it and it goes on through the call's own
 //! preview, so the camera is never open twice.
 //!
@@ -16,7 +17,7 @@
 use std::sync::Arc;
 
 use papo_call::{CameraTestEnd, CpuVideoDestination};
-use papo_sdk::{CameraFailure, Uuid, VideoDestinationId, VideoKind, VideoTarget};
+use papo_sdk::{CallWarning, CameraFailure, Uuid, VideoDestinationId, VideoKind, VideoTarget};
 
 use super::Shell;
 use super::call_camera::CameraWish;
@@ -115,10 +116,13 @@ impl Shell {
         }
         self.voice.camera_test = None;
         match end {
-            // The call has the camera now: the test goes on through it.
+            // The call has the camera now: the test goes on through it. A call already ending
+            // (none shown) ends the test instead: starting again would only be taken again.
             CameraTestEnd::CallTookIt => {
-                self.voice.camera_test = Some(CameraTest::Asking);
-                self.camera_test_may_start();
+                if self.call.active().is_some() {
+                    self.voice.camera_test = Some(CameraTest::Asking);
+                    self.camera_test_may_start();
+                }
             }
             CameraTestEnd::Failed(failure) => {
                 let busy = failure == CameraFailure::Busy;
@@ -140,11 +144,17 @@ impl Shell {
             .settings
             .as_ref()
             .is_some_and(|panel| panel.page() == PageId::Voice && panel.query().is_empty());
+        // Through a call: over with the call, or with its camera failing (the call says why).
         let call_over = match test {
-            CameraTest::InCall(attempt) => self
-                .call
-                .active()
-                .is_none_or(|active| active.attempt != *attempt),
+            CameraTest::InCall(attempt) => self.call.active().is_none_or(|active| {
+                active.attempt != *attempt
+                    || active.warnings.iter().any(|warning| {
+                        matches!(
+                            warning,
+                            CallWarning::CameraBusy | CallWarning::CameraUnavailable
+                        )
+                    })
+            }),
             CameraTest::Asking | CameraTest::Own { .. } => false,
         };
         if shown && !call_over {
@@ -152,6 +162,15 @@ impl Shell {
         }
         self.stop_camera_test();
         true
+    }
+
+    /// Another camera was chosen: Test camera's own capture starts again with it (one through
+    /// the call reopens with the call's).
+    pub(super) fn restart_own_camera_test(&mut self) {
+        if matches!(self.voice.camera_test, Some(CameraTest::Own { .. })) {
+            self.voice.camera_test = Some(CameraTest::Asking);
+            self.camera_test_may_start();
+        }
     }
 
     /// Test camera runs through the call's own preview.

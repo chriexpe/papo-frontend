@@ -108,7 +108,8 @@ accounts) fill the grid. The server must run the SDK's protocol pin (B-043 for
 cameras turned off and on again). Against a disposable local backend
 (`target/papo-backend-proof` with `DATABASE_URL` as above, its address in the
 file named by `PAPO_PROOF_ADDRESS_FILE`), add `PAPO_PEER_REGISTER=1` to create the
-peer's account first.
+peer's account first; media still reaches the backend over the host's own network
+address, as in the Rune proof.
 
 What this covers: the desktop's camera controls, preview, tiles, presenters and
 publication against a real SFU, with synthetic sources. It doesn't cover a

@@ -55,9 +55,15 @@ impl CameraTest {
         ended: Box<dyn FnOnce(CameraTestEnd) + Send>,
     ) -> Self {
         let (stop, stopped) = mpsc::channel();
+        // Shared with the thread, so a thread that never starts still ends the test.
+        let finish = Arc::new(std::sync::Mutex::new(Some((destination, ended))));
+        let on_thread = Arc::clone(&finish);
         let spawned = std::thread::Builder::new()
             .name("papo-camera-test".into())
             .spawn(move || {
+                let Some((destination, ended)) = take(&on_thread) else {
+                    return;
+                };
                 let end = run(&session, &destination, &stopped);
                 destination.revoke();
                 if let Some(end) = end {
@@ -66,9 +72,27 @@ impl CameraTest {
             });
         if spawned.is_err() {
             log::warn!("Test camera couldn't start its thread");
+            if let Some((destination, ended)) = take(&finish) {
+                destination.revoke();
+                ended(CameraTestEnd::Failed(CameraFailure::Unavailable));
+            }
         }
         Self { _stop: stop }
     }
+}
+
+/// What a test hands its thread: its destination and what to tell when it ends by itself.
+type Finish = (
+    Arc<dyn VideoDestination>,
+    Box<dyn FnOnce(CameraTestEnd) + Send>,
+);
+
+/// Takes what the test hands over, once.
+fn take(finish: &std::sync::Mutex<Option<Finish>>) -> Option<Finish> {
+    finish
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
 }
 
 /// Runs the test until it is dropped (`None`) or ends by itself.
@@ -77,11 +101,12 @@ fn run(
     destination: &Arc<dyn VideoDestination>,
     stopped: &mpsc::Receiver<()>,
 ) -> Option<CameraTestEnd> {
+    // Counted before looking whether a call wants the camera, and until after it closed: a call
+    // that wants it either sees the count and waits, or is seen here.
+    let _held = session.calls.own_camera();
     if session.calls.call_wants_camera() {
         return Some(CameraTestEnd::CallTookIt);
     }
-    // Counted before the device opens, until after it closed.
-    let _held = session.calls.own_camera();
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()

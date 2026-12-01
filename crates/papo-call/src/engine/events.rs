@@ -21,6 +21,10 @@ impl Engine {
                 if let MediaReportKind::TransportState(state) = report {
                     self.round_trip.transport(state);
                     self.transport_metrics.transport(state);
+                    self.camera.transport_connected(
+                        state == MediaTransportState::Connected,
+                        std::time::Instant::now(),
+                    );
                 }
                 // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
                 if matches!(

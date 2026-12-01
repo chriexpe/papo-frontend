@@ -57,7 +57,7 @@ pub(crate) fn tile_aspect(picture: Option<f32>) -> f32 {
 /// on a tie), each row's tiles kept in order and as even in width as they can be.
 pub(crate) fn layout(aspects: &[f32], room: Room) -> Layout {
     let mut best = Layout {
-        rows: vec![0..aspects.len()],
+        rows: std::iter::once(0..aspects.len()).collect(),
         height_pt: 0.0,
     };
     for count in 1..=aspects.len() {
@@ -93,7 +93,7 @@ fn balanced_rows(aspects: &[f32], count: usize) -> Vec<Range<usize>> {
     let n = aspects.len();
     let count = count.clamp(1, n.max(1));
     if n == 0 {
-        return vec![0..0];
+        return std::iter::once(0..0).collect();
     }
     let prefix: Vec<f32> = std::iter::once(0.0)
         .chain(aspects.iter().scan(0.0, |sum, aspect| {
@@ -179,7 +179,7 @@ mod tests {
         let laid = layout(&[WIDE, portrait, WIDE], room(1200.0, 300.0));
         assert_eq!(
             laid.rows,
-            [0..3],
+            std::iter::once(0..3).collect::<Vec<_>>(),
             "one row: the portrait tile takes little width"
         );
         // (1200 - 2 gaps) / (16/9 + 9/16 + 16/9) = 287.9…

@@ -23,6 +23,7 @@
 
 mod confirmation;
 mod congestion;
+mod wanted;
 
 pub(crate) use confirmation::CONFIRM_TIMEOUT;
 
@@ -170,8 +171,7 @@ impl Camera {
     /// Opens, attaches, detaches and closes what the camera needs now.
     pub async fn reconcile(&mut self, host: &Host<'_>) -> Steps {
         let mut steps = Steps::default();
-        let wanted = self.publish || self.preview.is_some();
-        if !wanted {
+        if !self.wanted() {
             self.capture = None;
             self.report(CaptureState::Inactive, &mut steps);
         } else if !self.failed
@@ -373,19 +373,6 @@ impl Camera {
             .as_ref()
             .is_some_and(|open| open.capture.owns(source))
             || self.line.as_ref().is_some_and(|line| line.owns(source))
-    }
-
-    /// The next reconcile will open the device: the camera is wanted and nothing holds it back.
-    pub fn will_open(&self) -> bool {
-        (self.publish || self.preview.is_some())
-            && self.capture.is_none()
-            && !self.failed
-            && matches!(self.encoder, Encoder::Chosen { .. })
-    }
-
-    /// The camera is wanted: published or previewed.
-    pub fn wanted(&self) -> bool {
-        self.publish || self.preview.is_some()
     }
 
     /// The call is ending: the preview gets no more frames and the device is let go.

@@ -48,8 +48,8 @@ pub(crate) struct CallSide {
     pub(super) go_waiting: Option<(AccountId, Uuid)>,
     /// The call's presenters (`call_videos`).
     pub(super) videos: crate::call_videos::CallVideos,
-    /// What a press asked the camera's access for, until the portal answers (`call_camera`).
-    pub(super) camera_wish: Option<super::call_camera::CameraWish>,
+    /// What presses asked the camera's access for, until the portal answers (`call_camera`).
+    pub(super) camera_wishes: Vec<super::call_camera::CameraWish>,
 }
 
 impl Shell {
@@ -150,6 +150,7 @@ impl Shell {
 
     /// Join, on the shown call channel's stage.
     pub(crate) fn call_join_pressed(&mut self) {
+        self.join_camera_settled();
         let Some(key) = self.shown_call_channel() else {
             return;
         };

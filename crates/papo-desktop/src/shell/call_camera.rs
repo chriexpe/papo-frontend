@@ -4,8 +4,8 @@
 //!
 //! Turning the camera on needs access first: a press without it asks the portal and remembers
 //! what it was for (the call's camera, the camera beside Join, Test camera, the cameras' menu);
-//! the answer does it, if that still makes sense (the same call, the same stage), or says why
-//! not in a notice and leaves the camera off. Nothing else asks: opening a page, a conversation
+//! the answer does each, if it still makes sense (the call it was pressed in, a Join not yet
+//! pressed), or says why not in a notice and leaves the camera off. Nothing else asks: opening a page, a conversation
 //! or a call never turns a camera on. Turning it off never waits.
 //!
 //! Owns these transitions; the access and the camera's source are `camera_source`'s, the call's
@@ -71,26 +71,31 @@ impl Shell {
         self.with_camera(CameraWish::Join);
     }
 
-    /// Does `wish` now if the camera may be opened, else asks for access first.
+    /// Does `wish` now if the camera may be opened, else asks for access first; every wish made
+    /// while it is asked for is done (or refused) with the answer.
     pub(super) fn with_camera(&mut self, wish: CameraWish) {
-        let Some(source) = self.voice.media.as_ref().map(|media| &media.devices) else {
+        let Some(media) = &self.voice.media else {
             // No engine (tests without one): nothing can open a camera.
+            self.camera_wish_refused(&wish);
             return;
         };
-        match source.camera().readiness() {
-            Readiness::Ready => self.camera_wish_granted(wish),
-            Readiness::Asking => self.calls.camera_wish = Some(wish),
-            Readiness::Ask => {
-                self.calls.camera_wish = Some(wish);
-                if source.camera().begin_asking() {
-                    self.ask_camera_access();
-                }
-            }
+        if media.devices.camera().readiness() == Readiness::Ready {
+            self.camera_wish_granted(wish);
+            return;
+        }
+        if !self.calls.camera_wishes.contains(&wish) {
+            self.calls.camera_wishes.push(wish);
+        }
+        // Only a request that is made marks the access as asked for, so a press before the SDK
+        // opened is asked again on the next one rather than waiting for good.
+        let asks = self.sdk.is_some() && media.devices.camera().begin_asking();
+        if asks {
+            self.ask_camera_access();
         }
     }
 
     /// Asks the Camera portal, on the SDK's runtime: an unanswered dialog never holds the window
-    /// or quitting up.
+    /// or quitting up. Only called with the SDK open.
     fn ask_camera_access(&self) {
         let Some(sdk) = &self.sdk else {
             return;
@@ -108,28 +113,42 @@ impl Shell {
         });
     }
 
-    /// The portal answered: the wish waiting for it is done, or a notice says why not.
+    /// The portal answered: every wish waiting for it is done, or a notice says why not.
     pub(super) fn camera_access_answered(&mut self, access: CameraAccess, tx: &mut Tx) -> bool {
         let Some(media) = &self.voice.media else {
             return false;
         };
         let answer = media.devices.camera().answered(access);
-        let Some(wish) = self.calls.camera_wish.take() else {
-            return false;
-        };
+        let wishes = std::mem::take(&mut self.calls.camera_wishes);
         match answer {
             Ok(()) => {
-                self.camera_wish_granted(wish);
-                true
+                for wish in wishes {
+                    self.camera_wish_granted(wish);
+                }
             }
             Err(refusal) => {
-                if wish == CameraWish::Test {
-                    self.voice.camera_test = None;
+                for wish in &wishes {
+                    self.camera_wish_refused(wish);
                 }
                 self.call_notice(CallNotice::CameraRefused(refusal), tx);
-                true
             }
         }
+        true
+    }
+
+    /// `wish` can't be done: what waited for it stops waiting.
+    fn camera_wish_refused(&mut self, wish: &CameraWish) {
+        if *wish == CameraWish::Test {
+            self.voice.camera_test = None;
+        }
+    }
+
+    /// Join was pressed: the camera beside it goes as it is, so a wish to turn it on, still
+    /// waiting for access, is dropped (it would turn the camera on for a later Join).
+    pub(super) fn join_camera_settled(&mut self) {
+        self.calls
+            .camera_wishes
+            .retain(|wish| *wish != CameraWish::Join);
     }
 
     /// `wish`, now that the camera may be opened, if it still makes sense.
@@ -158,8 +177,8 @@ impl Shell {
     }
 
     /// The stage's ⌄ beside the camera, the card's Camera ›, or Voice and video's Camera row:
-    /// the cameras, once
-    /// listed (listing needs access, so opening the menu is a press that may ask).
+    /// the cameras, once listed (listing needs access, so opening the menu is a press that may
+    /// ask).
     pub(crate) fn open_camera_menu(&mut self, trigger: String, tx: &mut Tx) {
         // A settings row's menu hangs under its end, the stage's under its ⌄, the card's
         // beside its row (§1).
@@ -307,6 +326,8 @@ impl Shell {
         let mut next = self.voice.store.settings().clone();
         next.camera = picked;
         self.set_voice(next, Some(RowId::Camera), tx);
+        // A call's camera reopens with it; Test camera's own capture starts again with it.
         self.call_press(Event::DevicesChanged);
+        self.restart_own_camera_test();
     }
 }

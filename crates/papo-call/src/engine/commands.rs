@@ -107,7 +107,8 @@ impl Engine {
                 self.update_camera(&mut reports).await?;
             }
             MediaCommand::CameraAnnounced { announced } => {
-                self.camera.announced(announced);
+                crate::diagnostics::camera_announced(announced);
+                self.camera.announced(announced, std::time::Instant::now());
                 // Announced, the publication may be suspended, and is shown as sent.
                 self.fit_camera(&mut reports).await?;
             }

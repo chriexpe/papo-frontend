@@ -171,15 +171,22 @@ impl CameraSource {
         if self.synthetic {
             return papo_call::synthetic_camera();
         }
-        let state = self.lock();
-        match &state.access {
-            Access::Granted(remote) => {
-                papo_call::open_camera(remote.as_fd(), state.chosen.as_ref())
+        // The element is made off the lock: the first one may load GStreamer's registry, and the
+        // interface thread takes the lock on every press.
+        let (remote, chosen, system) = {
+            let state = self.lock();
+            match &state.access {
+                Access::Granted(remote) => (Some(Arc::clone(remote)), state.chosen.clone(), false),
+                Access::NoPortal if !self.sandboxed => (None, None, true),
+                Access::NotAsked | Access::Asking | Access::NoPortal | Access::Refused => {
+                    (None, None, false)
+                }
             }
-            Access::NoPortal if !self.sandboxed => {
-                papo_call::platform::system_camera(papo_sdk::CameraFacing::Front)
-            }
-            Access::NotAsked | Access::Asking | Access::NoPortal | Access::Refused => None,
+        };
+        match remote {
+            Some(remote) => papo_call::open_camera(remote.as_fd(), chosen.as_ref()),
+            None if system => papo_call::platform::system_camera(papo_sdk::CameraFacing::Front),
+            None => None,
         }
     }
 

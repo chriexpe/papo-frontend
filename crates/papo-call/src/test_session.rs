@@ -1,13 +1,13 @@
 //! The device test session of Settings › Voice and video: Test microphone's level meter
-//! (`microphone_test.rs`), Play a test sound (`test_sound.rs`) and Test camera
-//! (`camera_test.rs`), on the devices the media factory uses. This module owns the handle a client keeps, and what a running call and the
-//! tests share: the call's microphone line, whose sent level the meter shows while the call's
-//! microphone is open, rather than open the device a second time; and whether a test holds the
-//! device itself, which the call lets go first before it opens the microphone (some devices
-//! can't be open twice), and likewise a Test camera's capture, which lets go for a call that
-//! opens its camera. One call is offered at a time, the newest: a call whose start fails
-//! while an older one still runs leaves the older one unoffered (the SDK starts a call only
-//! once the previous one drained).
+//! (`microphone_test.rs`), Play a test sound (`test_sound.rs`) and Test camera (`camera_test.rs`),
+//! on the devices the media factory uses. This module owns the handle a client keeps, and what a
+//! running call and the tests share: the call's microphone line, whose sent level the meter shows
+//! while the call's microphone is open, rather than open the device a second time; and whether a
+//! test holds the device itself, which the call lets go first before it opens the microphone (some
+//! devices can't be open twice), and likewise a Test camera's capture, which lets go for a call
+//! that opens its camera. One call is offered at a time, the newest: a call whose start fails while
+//! an older one still runs leaves the older one unoffered (the SDK starts a call only once the
+//! previous one drained).
 
 use crate::{
     LocalPlayback, MediaDevices,
@@ -154,7 +154,10 @@ impl CallLines {
 
     /// Counts a test's own capture of the camera until the guard is dropped.
     pub fn own_camera(&self) -> OwnCaptureHeld {
-        self.own_cameras.fetch_add(1, Ordering::AcqRel);
+        // SeqCst with `call_wants_camera` and the call's side: a test that counts itself first
+        // and then looks, against a call that says it wants the camera and then looks, never
+        // both miss each other.
+        self.own_cameras.fetch_add(1, Ordering::SeqCst);
         OwnCaptureHeld {
             own_captures: Arc::clone(&self.own_cameras),
         }
@@ -162,7 +165,7 @@ impl CallLines {
 
     /// Whether a call wants the camera now: a test's own capture of it lets go.
     pub fn call_wants_camera(&self) -> bool {
-        self.call_wants_camera.load(Ordering::Acquire)
+        self.call_wants_camera.load(Ordering::SeqCst)
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<CallLine>> {
