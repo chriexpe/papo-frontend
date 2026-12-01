@@ -72,6 +72,13 @@ pub(crate) fn camera_format(format: &str) {
     log::info!("Call camera captured as {format}");
 }
 
+pub(crate) fn camera_unannounced() {
+    log::warn!(
+        "Call camera: the server never announced its publication within {} s; turning it off",
+        crate::camera::CONFIRM_TIMEOUT.as_secs()
+    );
+}
+
 pub(crate) fn preview_destination_unsupported() {
     log::warn!("Call camera preview not shown: its destination isn't one this engine fills");
 }

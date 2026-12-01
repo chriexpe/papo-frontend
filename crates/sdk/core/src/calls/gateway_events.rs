@@ -53,17 +53,7 @@ impl SessionCalls {
                     Self::handle_voice_ice_locked(&mut guard, payload, &mut effects);
                 }
                 KnownEvent::VoiceStateUpdate(payload) => {
-                    if let Some((channel, _)) = guard.reducer.apply_state_update(payload) {
-                        self.publish_rooms_locked(&mut guard);
-                        if guard
-                            .active
-                            .as_ref()
-                            .is_some_and(|active| active.channel == channel)
-                        {
-                            self.reconcile_subscriptions_locked(&mut guard, &mut effects);
-                            self.publish_active_locked(&mut guard);
-                        }
-                    }
+                    self.handle_voice_state_update_locked(&mut guard, payload, &mut effects);
                 }
                 KnownEvent::VoiceLeave(payload) => {
                     self.handle_voice_leave_locked(&mut guard, payload, &mut effects);
@@ -121,6 +111,32 @@ impl SessionCalls {
             }
         }
         self.execute_effects(effects, runtime);
+    }
+
+    /// Someone's microphone, camera or share changed: the rooms show it, and in the call's
+    /// channel so do its subscriptions and, for this peer's own camera, the engine.
+    fn handle_voice_state_update_locked(
+        &self,
+        guard: &mut CoordinatorState,
+        payload: &papo_api::gateway::VoiceStateUpdateEvent,
+        effects: &mut SideEffects,
+    ) {
+        let Some((channel, user)) = guard.reducer.apply_state_update(payload) else {
+            return;
+        };
+        self.publish_rooms_locked(guard);
+        let in_call = guard
+            .active
+            .as_ref()
+            .is_some_and(|active| active.channel == channel);
+        if !in_call {
+            return;
+        }
+        if user == self.account.user() {
+            Self::note_camera_announced_locked(guard, payload.camera_on, effects);
+        }
+        self.reconcile_subscriptions_locked(guard, effects);
+        self.publish_active_locked(guard);
     }
 
     fn handle_voice_joined_locked(

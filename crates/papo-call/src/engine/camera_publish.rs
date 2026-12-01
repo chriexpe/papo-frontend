@@ -1,5 +1,6 @@
 //! The engine's side of the call's camera (`camera.rs`): keeping it in step after each command
-//! or negotiation step, and the offer a change of its publication needs. What should be open is
+//! or negotiation step, the offer a change of its publication needs, and failing a publication
+//! the server never announces. What should be open is
 //! the camera's; when to look again, the engine's.
 
 use super::Engine;
@@ -39,6 +40,19 @@ impl Engine {
             reports.push(self.negotiation.offer().await?);
         }
         Ok(reports)
+    }
+
+    /// A publication the server still doesn't announce at `now`, past its deadline
+    /// (`camera/confirmation.rs`), fails the camera: it is never left on with nobody receiving it.
+    pub(super) async fn camera_unannounced(
+        &mut self,
+        now: std::time::Instant,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        if !self.camera.unannounced_at(now) {
+            return Ok(Vec::new());
+        }
+        crate::diagnostics::camera_unannounced();
+        self.camera_failed(None).await
     }
 
     /// Whether an offer can be made now: the first answer arrived and none is awaited.

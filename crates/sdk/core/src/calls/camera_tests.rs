@@ -1,4 +1,5 @@
-//! The local camera through the coordinator: intent and the server's flag, a failure that turns
+//! The local camera through the coordinator: intent and the server's flag, the server's
+//! announcement told to the engine, a failure that turns
 //! the camera off only for the request it belongs to, its warnings, and the local preview's
 //! binding, replacement and revocation across the attempt's life.
 
@@ -14,7 +15,7 @@ use super::{
     model::{CallEndReason, CallError, CallSettings, CallWarning},
 };
 use crate::ChannelKind;
-use papo_api::gateway::{Command, KnownEvent, VoiceJoinedEvent, VoiceState};
+use papo_api::gateway::{Command, KnownEvent, VoiceJoinedEvent, VoiceState, VoiceStateUpdateEvent};
 
 /// Takes the `voice_join` the call sent, then admits it, as the server would.
 async fn joined(h: &mut Harness, channel: crate::Uuid, me: crate::Uuid) {
@@ -66,6 +67,29 @@ fn preview_commands(commands: &[MediaCommand]) -> Vec<Option<VideoDestinationId>
             _ => None,
         })
         .collect()
+}
+
+/// What each `CameraAnnounced` told the engine, in order.
+fn announcements(commands: &[MediaCommand]) -> Vec<bool> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            MediaCommand::CameraAnnounced { announced } => Some(*announced),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The server's state of `user` in `channel`, with the camera as `camera_on`.
+fn camera_state(channel: crate::Uuid, user: crate::Uuid, camera_on: bool) -> KnownEvent {
+    KnownEvent::VoiceStateUpdate(Box::new(VoiceStateUpdateEvent {
+        channel_id: channel.to_string(),
+        user_id: user.to_string(),
+        muted: true,
+        camera_on,
+        screen_sharing: false,
+        screen_audio: false,
+    }))
 }
 
 fn destination(raw: u64) -> Arc<FakeVideoDestination> {
@@ -293,4 +317,26 @@ async fn the_end_of_a_call_revokes_its_preview_whatever_ended_it() {
             "{reason:?}"
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_engine_hears_each_change_of_the_server_announcing_its_own_camera_only() {
+    let (me, role, c1, other) = (id(10), id(20), id(30), id(40));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    call.set_camera(true).unwrap();
+
+    // Someone else's camera, and a repeat of the same state, tell the engine nothing.
+    h.deliver(camera_state(c1, other, true));
+    h.deliver(camera_state(c1, me, false));
+    h.deliver(camera_state(c1, me, true));
+    h.deliver(camera_state(c1, me, true));
+    h.deliver(camera_state(c1, me, false));
+    tokio::task::yield_now().await;
+
+    assert_eq!(announcements(&lease.commands()), [true, false]);
 }

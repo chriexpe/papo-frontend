@@ -18,7 +18,11 @@ pub enum SendAdaptation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CameraTransmission {
-    /// Sent, at whatever quality the connection carries.
+    /// Sent, but the server hasn't said yet that it receives it: nobody else sees it until it
+    /// does. A publication the server never confirms fails the camera
+    /// (`CallWarning::CameraUnavailable`) rather than stay on with nobody receiving it.
+    Starting,
+    /// Sent and received by the server, at whatever quality the connection carries.
     Sending,
     /// The connection can't carry even the camera's lowest quality: nothing is sent until it
     /// can, and the camera stays on.

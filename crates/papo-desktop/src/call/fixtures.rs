@@ -118,6 +118,7 @@ pub(crate) fn active(
         transport: MediaTransportState::Connected,
         round_trip_ms: None,
         connection_quality: None,
+        camera_transmission: None,
         warnings: Vec::new(),
         participants,
         audio_routes_known: true,

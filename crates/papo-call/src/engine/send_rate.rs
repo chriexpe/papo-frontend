@@ -56,7 +56,9 @@ impl Engine {
     /// Says whether the published camera is sent now, when that changed.
     fn report_transmission(&mut self, reports: &mut Vec<MediaReportKind>) {
         let now = self.rate_source.map(|_| {
-            if self.camera.suspended() {
+            if !self.camera.received() {
+                CameraTransmission::Starting
+            } else if self.camera.suspended() {
                 CameraTransmission::SuspendedForBandwidth
             } else {
                 CameraTransmission::Sending

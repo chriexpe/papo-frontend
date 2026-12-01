@@ -2,8 +2,9 @@
 //! line sends at, and suspension when the budget can't carry even the lowest step. Suspension is
 //! the network's decision, not the person's: the camera stays on (no `voice_camera`, no offer),
 //! the capture and any preview stay open, and only the line's arm comes off, until the budget
-//! comes back and a keyframe restarts the picture. It never applies before the camera's first
-//! publication: that one's frames must go out for the offer to carry the line.
+//! comes back and a keyframe restarts the picture. It never applies before the server announces
+//! the publication (`confirmation.rs`): its frames must reach the server for the offer to carry
+//! the line and for the server to announce it.
 
 use super::Camera;
 use crate::send_rate::{CameraTarget, Size};
@@ -46,8 +47,8 @@ impl Camera {
                 }
                 std::mem::take(&mut self.congestion.suspended)
             }
-            // The first publication's frames go out whatever the budget.
-            CameraTarget::Suspended if !self.published => false,
+            // A publication's frames go out whatever the budget until the server announces it.
+            CameraTarget::Suspended if !self.confirmed() => false,
             CameraTarget::Suspended => !std::mem::replace(&mut self.congestion.suspended, true),
         }
     }
