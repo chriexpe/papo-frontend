@@ -49,7 +49,7 @@ mod video_pixels;
 mod video_route;
 
 pub use audio_processing::audio_processing_available;
-pub use cpu_video::{CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
+pub use cpu_video::{ArrivalClock, CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
 pub use device_catalog::{
     AudioDevice, AudioDeviceId, DeviceCatalog, DeviceCatalogUnavailable, DeviceChanges,
 };

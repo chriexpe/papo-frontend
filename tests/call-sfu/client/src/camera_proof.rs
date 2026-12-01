@@ -85,7 +85,11 @@ async fn numbers_over(
     while tokio::time::Instant::now() < until {
         pump(client, Duration::from_millis(10)).await?;
         if let Some(frame) = destination.take() {
-            numbers.push(synthetic_frame_number(&frame).ok_or("an unstamped frame")?);
+            numbers.push(
+                frame
+                    .with_planes(synthetic_frame_number)?
+                    .ok_or("an unstamped frame")?,
+            );
         }
     }
     Ok(numbers)

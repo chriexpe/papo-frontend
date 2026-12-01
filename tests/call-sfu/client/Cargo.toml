@@ -6,7 +6,12 @@ rust-version.workspace = true
 publish = false
 
 [features]
-rune-proof = ["dep:rune", "papo-call/benchmark-telemetry"]
+rune-proof = [
+    "dep:rune",
+    "dep:papo-desktop",
+    "papo-call/benchmark-telemetry",
+    "papo-call/test-support",
+]
 # The adaptation proof's checks of what papo-call sent (`adaptation_proof.rs`).
 telemetry = ["papo-call/benchmark-telemetry"]
 
@@ -17,5 +22,7 @@ rune = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642
 log = "0.4"
 papo-api = { path = "../../../crates/sdk/api" }
 papo-call = { path = "../../../crates/papo-call" }
+# The production call-video presenter the Rune proof measures (`rune_proof.rs`).
+papo-desktop = { path = "../../../crates/papo-desktop", optional = true }
 papo-sdk = { path = "../../../crates/sdk/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

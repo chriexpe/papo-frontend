@@ -130,6 +130,12 @@ pub(super) struct Endpoint {
     pub(super) connected: bool,
     pub(super) answer_count: u32,
     pub(super) route_revision: u64,
+    /// The newest video slot plan sent to the engine (revision-free) and the revision it went
+    /// with: the server's revisions and local rebinds share this one increasing count.
+    video_plan: (u64, Vec<VideoSlotBinding>),
+    /// Destinations replaced so far, for each replacement's own id.
+    #[cfg(feature = "rune-proof")]
+    replaced: u64,
     pub(super) audio_revision: u64,
     pub(super) video: Publishers,
     pub(super) rejected_subscriptions: u32,
@@ -235,6 +241,9 @@ impl Endpoint {
             codec: None,
             answer_count: 0,
             route_revision: 0,
+            video_plan: (0, Vec::new()),
+            #[cfg(feature = "rune-proof")]
+            replaced: 0,
             audio_revision: 0,
             video: HashMap::new(),
             rejected_subscriptions: 0,
@@ -423,18 +432,12 @@ impl Endpoint {
                                 }
                                 _ => None,
                             },
-                            destination: self
-                                .video
-                                .get(&(participant, kind))
-                                .cloned()
-                                .map(|dest| dest as Arc<_>),
+                            // Filled from `video` as the plan is sent.
+                            destination: None,
                         })
                     })
                     .collect::<Result<_>>()?;
-                MediaCommand::SetVideoSlotPlan {
-                    revision: event.revision,
-                    slots,
-                }
+                return self.send_video_plan(slots);
             }
             KnownEvent::VoiceStateUpdate(event) => {
                 self.cameras_on
@@ -457,6 +460,51 @@ impl Endpoint {
         };
         self.lease.send(command)?;
         Ok(())
+    }
+
+    /// Sends `slots` (destinations filled from `video`) as the engine's next plan.
+    fn send_video_plan(&mut self, slots: Vec<VideoSlotBinding>) -> Result {
+        let revision = self.video_plan.0 + 1;
+        let slots: Vec<VideoSlotBinding> = slots
+            .into_iter()
+            .map(|mut slot| {
+                slot.destination = self
+                    .video
+                    .get(&(slot.participant, slot.kind))
+                    .cloned()
+                    .map(|dest| dest as Arc<_>);
+                slot
+            })
+            .collect();
+        self.video_plan = (revision, slots.clone());
+        self.lease
+            .send(MediaCommand::SetVideoSlotPlan { revision, slots })?;
+        Ok(())
+    }
+
+    #[cfg(feature = "rune-proof")]
+    /// Binds a new destination to `(who, kind)` in place of the old one, as a host replacing
+    /// its presenter does, and returns it; the old one is revoked.
+    pub(super) fn replace_destination(
+        &mut self,
+        who: Uuid,
+        kind: VideoKind,
+    ) -> Result<Arc<CpuVideoDestination>> {
+        self.replaced += 1;
+        let id = VideoDestinationId::from_raw(1_000 + self.replaced);
+        let fresh = Arc::new(CpuVideoDestination::new(
+            id,
+            VideoTarget {
+                participant: who,
+                kind,
+            },
+        ));
+        if let Some(old) = self.video.insert((who, kind), Arc::clone(&fresh)) {
+            papo_sdk::VideoDestination::revoke(old.as_ref());
+        }
+        let slots = self.video_plan.1.clone();
+        self.send_video_plan(slots)?;
+        Ok(fresh)
     }
 
     fn is_peer(&self, peer: &str) -> bool {

@@ -6,10 +6,12 @@ use super::{
     bench_profile::{LatchWriter, profile_spec},
     bench_report::{BenchReport, RunTimings, write_report},
     bench_session::receive,
-    rune_proof::pack,
 };
-use papo_call::{CpuVideoDestination, telemetry};
-use rune::native_surface::Format;
+use papo_call::{
+    ColourMatrix, ColourRange, ColourTransfer, CpuVideoDestination, CpuVideoFrame, VideoColour,
+    VideoRotation, telemetry,
+};
+use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
 use rune::{App, AppSpec, Cx, El, NativeSurface, SurfaceFit, Tx, col, el, row, text};
 use std::{
     sync::{Arc, Mutex},
@@ -291,10 +293,10 @@ impl State {
                     if !lease.is_current() {
                         continue;
                     }
-                    let Some(bytes) = pack(&lease) else {
+                    let Some(bytes) = lease.to_frame().ok().as_ref().and_then(pack) else {
                         continue;
                     };
-                    let pts_ns = lease.pts_ns;
+                    let pts_ns = lease.pts_ns();
                     let is_bgra = matches!(bytes.format, Format::Bgra);
                     let still_current = lease.is_current();
                     drop(lease);
@@ -388,4 +390,89 @@ fn view(state: &State, cx: &mut Cx<State>) -> El {
         el().w_full().h_full()
     };
     col().w_full().h_full().fill(theme.bg).child(body)
+}
+
+fn pack(frame: &CpuVideoFrame) -> Option<ByteFrame> {
+    let transfer = match frame.colour.transfer {
+        ColourTransfer::Bt709 => Transfer::Bt709,
+        ColourTransfer::Srgb => Transfer::Srgb,
+        ColourTransfer::Other => return None,
+    };
+    if frame.width_px.is_multiple_of(2)
+        && frame.height_px.is_multiple_of(2)
+        && let Some((format, color)) = nv12_color(frame.colour, transfer)
+        && let Ok(nv12) = frame.pack_nv12()
+    {
+        return Some(ByteFrame {
+            width: nv12.size_px[0],
+            height: nv12.size_px[1],
+            format,
+            color,
+            planes: nv12.planes,
+        });
+    }
+    let bgra = frame.pack_bgra(VideoRotation::Upright).ok()?;
+    Some(ByteFrame {
+        width: bgra.size_px[0],
+        height: bgra.size_px[1],
+        format: Format::Bgra,
+        color: ColorInfo {
+            transfer,
+            ..ColorInfo::default()
+        },
+        planes: [bgra.bytes, Vec::new()],
+    })
+}
+
+fn nv12_color(colour: VideoColour, transfer: Transfer) -> Option<(Format, ColorInfo)> {
+    let matrix = match colour.matrix {
+        ColourMatrix::Bt601 => Matrix::Bt601,
+        ColourMatrix::Bt709 => Matrix::Bt709,
+        ColourMatrix::Bt2020 | ColourMatrix::Unknown => return None,
+    };
+    let format = match colour.range {
+        ColourRange::Full => Format::Nv12Full,
+        ColourRange::Limited => Format::Nv12Video,
+        ColourRange::Unknown => return None,
+    };
+    Some((format, ColorInfo { matrix, transfer }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(width_px: u32) -> CpuVideoFrame {
+        CpuVideoFrame {
+            width_px,
+            height_px: 2,
+            offsets: [1, 8],
+            strides: [3, 2],
+            colour: VideoColour {
+                matrix: ColourMatrix::Bt601,
+                range: ColourRange::Limited,
+                transfer: ColourTransfer::Bt709,
+            },
+            pts_ns: None,
+            bytes: vec![0, 16, 16, 0, 16, 16, 0, 0, 128, 128],
+        }
+    }
+
+    #[test]
+    fn even_frame_preserves_nv12_range_matrix_and_packed_planes() {
+        let image = pack(&frame(2)).unwrap();
+        assert_eq!(image.format, Format::Nv12Video);
+        assert_eq!(image.color.matrix, Matrix::Bt601);
+        assert_eq!(image.color.transfer, Transfer::Bt709);
+        assert_eq!(image.planes, [vec![16; 4], vec![128; 2]]);
+    }
+
+    #[test]
+    fn odd_frame_uses_checked_bgra_instead_of_invalid_nv12() {
+        let image = pack(&frame(1)).unwrap();
+        assert_eq!(image.format, Format::Bgra);
+        assert_eq!(image.color.transfer, Transfer::Bt709);
+        assert_eq!([image.width, image.height], [1, 2]);
+        assert_eq!(image.planes, [vec![0, 0, 0, 255, 0, 0, 0, 255], vec![]]);
+    }
 }

@@ -85,7 +85,8 @@ pub(super) async fn run(address: &str, password: &str, seconds: u64) -> Result {
         }
         if let Some(frame) = decoded {
             frames += 1;
-            size = (frame.width_px, frame.height_px);
+            let [width_px, height_px] = frame.size_px();
+            size = (width_px, height_px);
             if let (Some(before), None) = (last_frame_at, suspended_since) {
                 let gap = now - before;
                 if gap > FREEZE {
@@ -95,7 +96,7 @@ pub(super) async fn run(address: &str, password: &str, seconds: u64) -> Result {
             }
             last_frame_at = Some(now);
             last_decoded = Some(now);
-            let number = synthetic_frame_number(&frame);
+            let number = frame.with_planes(synthetic_frame_number)?;
             if let (Some(number), Some(last)) = (number, last_number)
                 && number.wrapping_sub(last) >= 1000
             {
@@ -181,36 +182,10 @@ pub(super) async fn run(address: &str, password: &str, seconds: u64) -> Result {
     Ok(())
 }
 
-/// This process's resident memory and the GPU memory its DRM clients hold, in MiB; 0 where it
-/// can't be read.
+/// This process's resident memory and the GPU memory its DRM clients hold, in MiB.
 fn memory() -> (u64, u64) {
-    let kib = |text: &str, key: &str| -> u64 {
-        text.lines()
-            .find_map(|line| line.strip_prefix(key))
-            .and_then(|rest| rest.split_whitespace().next())
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(0)
-    };
-    let rss =
-        std::fs::read_to_string("/proc/self/status").map_or(0, |status| kib(&status, "VmRSS:"));
-    // One DRM client can have several descriptors (libdrm shares a device): count each once.
-    let mut clients = std::collections::BTreeMap::new();
-    for entry in std::fs::read_dir("/proc/self/fdinfo")
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let Ok(info) = std::fs::read_to_string(entry.path()) else {
-            continue;
-        };
-        if let Some(client) = info
-            .lines()
-            .find_map(|line| line.strip_prefix("drm-client-id:"))
-        {
-            clients.insert(client.trim().to_owned(), kib(&info, "drm-memory-vram:"));
-        }
-    }
-    (rss / 1024, clients.values().sum::<u64>() / 1024)
+    let usage = super::process_usage::sample();
+    (usage.rss_mib, usage.vram_mib)
 }
 
 /// One endpoint's last statistics window, compactly: round trip, loss sent and received (‰),

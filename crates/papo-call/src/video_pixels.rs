@@ -169,8 +169,11 @@ impl CpuVideoFrame {
         checked_planes([self.width_px, self.height_px], [y, uv], self.strides)
     }
 
-    /// Packs the two planes without converting color or assuming even dimensions.
-    pub fn pack_nv12(&self) -> Result<PackedNv12, VideoPixelsError> {
+    /// The frame's two planes, borrowed.
+    ///
+    /// # Errors
+    /// [`VideoPixelsError::InvalidLayout`] when the offsets lie outside the bytes.
+    pub fn planes(&self) -> Result<Nv12Planes<'_>, VideoPixelsError> {
         let [y_start, uv_start] = self.offsets;
         let planes = [
             self.bytes
@@ -180,13 +183,21 @@ impl CpuVideoFrame {
                 .get(uv_start..)
                 .ok_or(VideoPixelsError::InvalidLayout)?,
         ];
-        Nv12Planes {
+        Ok(Nv12Planes {
             size_px: [self.width_px, self.height_px],
             planes,
             strides: self.strides,
             colour: self.colour,
-        }
-        .pack()
+        })
+    }
+
+    /// Packs the two planes without converting color or assuming even dimensions.
+    ///
+    /// # Errors
+    /// [`VideoPixelsError::InvalidLayout`] for an inconsistent layout;
+    /// [`VideoPixelsError::OutputTooLarge`] when the packed planes can't be allocated.
+    pub fn pack_nv12(&self) -> Result<PackedNv12, VideoPixelsError> {
+        self.planes()?.pack()
     }
 
     /// Converts the admitted YCbCr matrix and range into opaque BGRA, and rotates clockwise.

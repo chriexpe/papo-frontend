@@ -1,15 +1,12 @@
 //! Decoded NV12 samples into `papo-call`'s packed frames, handed to each player's sink.
 //!
-//! Every player's frames are packed on one thread of the process (`papo-packer`): the planes are
-//! copied once, straight from GStreamer's mapped buffer, by `papo-call`'s packing. One thread
-//! keeps the allocator to one arena for all frames: packed on each player's streaming thread and
-//! freed on Rune's, they left an arena per thread holding freed frames (about 150 MiB with three
-//! videos playing). Each player keeps only its newest unpacked sample, so a packer that falls
-//! behind drops stale frames instead of queueing them.
+//! Every player's frames are packed on the process's packer thread (`packer`): the planes are
+//! copied once, straight from GStreamer's mapped buffer, by `papo-call`'s packing. Each player
+//! keeps only its newest unpacked sample, so a packer that falls behind drops stale frames
+//! instead of queueing them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gstreamer as gst;
 use gstreamer_video as gst_video;
@@ -17,6 +14,7 @@ use gstreamer_video::prelude::*;
 use papo_call::{Nv12Planes, PackedNv12, VideoColour};
 
 use super::FrameSink;
+use crate::packer::{self, PackJob};
 
 /// What a stream's caps say, read once until they change.
 struct Format {
@@ -66,22 +64,7 @@ impl FrameRelay {
         }
         *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(sample);
         if !self.queued.swap(true, Ordering::AcqRel) {
-            packer().send(Arc::clone(self));
-        }
-    }
-
-    /// Packs the newest sample, if any, and hands it to the sink (on the packer's thread).
-    fn pack_latest(&self) {
-        self.queued.store(false, Ordering::Release);
-        let sample = self
-            .latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(frame) = sample.and_then(|sample| self.pack(&sample))
-            && !self.closed.load(Ordering::Acquire)
-        {
-            self.sink.frame(frame);
+            packer::queue(Arc::clone(self) as Arc<dyn PackJob>);
         }
     }
 
@@ -123,41 +106,19 @@ impl FrameRelay {
     }
 }
 
-/// The packer thread's queue: relays with a sample waiting, each at most once.
-struct Packer {
-    queue: Mutex<mpsc::Sender<Arc<FrameRelay>>>,
-}
-
-impl Packer {
-    fn send(&self, relay: Arc<FrameRelay>) {
-        let sent = self
-            .queue
+impl PackJob for FrameRelay {
+    /// Packs the newest sample, if any, and hands it to the sink.
+    fn pack_latest(&self) {
+        self.queued.store(false, Ordering::Release);
+        let sample = self
+            .latest
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .send(relay);
-        if sent.is_err() {
-            log::warn!("The video frame packer stopped");
+            .take();
+        if let Some(frame) = sample.and_then(|sample| self.pack(&sample))
+            && !self.closed.load(Ordering::Acquire)
+        {
+            self.sink.frame(frame);
         }
     }
-}
-
-/// The process's packer, started the first time a frame comes.
-fn packer() -> &'static Packer {
-    static PACKER: OnceLock<Packer> = OnceLock::new();
-    PACKER.get_or_init(|| {
-        let (queue, inbox) = mpsc::channel::<Arc<FrameRelay>>();
-        let started = std::thread::Builder::new()
-            .name("papo-packer".into())
-            .spawn(move || {
-                for relay in inbox {
-                    relay.pack_latest();
-                }
-            });
-        if started.is_err() {
-            log::warn!("The video frame packer couldn't start");
-        }
-        Packer {
-            queue: Mutex::new(queue),
-        }
-    })
 }

@@ -109,10 +109,12 @@ impl Pair {
         while Instant::now() < until {
             self.drive().await?;
             if let Some(frame) = preview.and_then(CpuVideoDestination::take) {
-                shown = synthetic_frame_number(&frame);
+                shown = frame.with_planes(synthetic_frame_number)?;
             }
             if let Some(frame) = self.decoded().and_then(CpuVideoDestination::take) {
-                let number = synthetic_frame_number(&frame).ok_or("an unstamped decoded frame")?;
+                let number = frame
+                    .with_planes(synthetic_frame_number)?
+                    .ok_or("an unstamped decoded frame")?;
                 numbers.push(number);
                 if let Some(shown) = shown {
                     lags.push(shown.wrapping_sub(number));

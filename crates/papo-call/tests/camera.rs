@@ -24,8 +24,8 @@ async fn the_preview_shows_live_frames_before_anyone_receives_the_call() {
     call.send(show(&destination));
     assert_eq!(call.camera_state().await, CaptureState::Active);
     let first = next_frame(&destination).await;
-    assert_eq!((first.width_px, first.height_px), (640, 360));
-    let first_pts = first.pts_ns.expect("a timestamped frame");
+    assert_eq!(first.size_px(), [640, 360]);
+    let first_pts = first.pts_ns().expect("a timestamped frame");
     drop(first);
     let numbers = numbers_over(&destination, Duration::from_secs(1)).await;
 
@@ -36,7 +36,7 @@ async fn the_preview_shows_live_frames_before_anyone_receives_the_call() {
         "{numbers:?}"
     );
     let last = next_frame(&destination).await;
-    assert!(last.pts_ns.expect("a timestamped frame") > first_pts);
+    assert!(last.pts_ns().expect("a timestamped frame") > first_pts);
     drop(last);
     // A preview alone publishes nothing: no new offer, no camera line.
     let later = call.reports_within(Duration::from_millis(300)).await;
@@ -142,7 +142,13 @@ async fn a_camera_taken_mid_call_says_so_and_opens_again_only_when_asked() {
         request: 5,
     });
     assert_eq!(call.camera_state().await, CaptureState::Active);
-    assert!(synthetic_frame_number(&*next_frame(&destination).await).is_some());
+    assert!(
+        next_frame(&destination)
+            .await
+            .with_planes(synthetic_frame_number)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(cameras.opened(), 2);
     call.drain().await;
 }
