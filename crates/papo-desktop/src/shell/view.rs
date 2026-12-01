@@ -198,7 +198,10 @@ fn with_dialogs(
         };
         app = app.child(crate::image_editor::view::dialog(&shown, &look));
     }
-    if shell.leaving.is_some() {
+    if shell.leaving_call.is_some() {
+        let (channel, server) = shell.call_place_names();
+        app = app.child(crate::quit_ask::call_view(channel, server, &look));
+    } else if shell.leaving.is_some() {
         app = app.child(crate::quit_ask::view(&look));
     }
     if let Some(target) = shell.drop_target() {

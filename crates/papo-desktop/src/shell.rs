@@ -159,6 +159,10 @@ pub(crate) struct Shell {
     unsent_reads: unsent::UnsentReads,
     /// A quit or close waiting for "Quit while uploading?".
     pub(crate) leaving: Option<crate::quit_ask::Leaving>,
+    /// A quit or close waiting for "Leave the call and quit?".
+    pub(crate) leaving_call: Option<crate::quit_ask::Leaving>,
+    /// Whether this device was told that closing to the tray keeps a call going.
+    call_tray_notice: crate::tray_call_notice::TrayCallNotice,
     /// The image editor, while open (`shell/editing.rs`).
     pub(crate) editor: Option<editing::OpenEditor>,
     /// Editor openings this run, so a read lands only on the one that
@@ -331,6 +335,7 @@ impl Default for Shell {
             window: WindowState {
                 presence: Presence::Shown,
                 focused: false,
+                quitting: false,
             },
             seen: tokio::sync::watch::channel(None).0,
             notified: Arc::default(),
@@ -357,6 +362,8 @@ impl Default for Shell {
             unsent: crate::unsent_media::UnsentMedia::default(),
             unsent_reads: unsent::UnsentReads::default(),
             leaving: None,
+            leaving_call: None,
+            call_tray_notice: crate::tray_call_notice::TrayCallNotice::default(),
             editor: None,
             editor_openings: 0,
             profile_pictures: profile_pictures::ProfilePictures::default(),
@@ -410,6 +417,8 @@ pub(crate) struct WindowState {
     presence: Presence,
     /// It has the keyboard.
     focused: bool,
+    /// The app is quitting: the window closing now isn't a close to the tray.
+    quitting: bool,
 }
 
 impl WindowState {
@@ -483,6 +492,7 @@ impl Shell {
         self.calls.volumes = volumes;
         self.call.remember_volumes(kept);
         self.read_voice(&prefs);
+        self.call_tray_notice = crate::tray_call_notice::TrayCallNotice::read(&prefs);
         self.players.settings = crate::embedded_players::EmbeddedPlayers::read(&prefs);
     }
 
@@ -536,6 +546,7 @@ mod call_go;
 mod call_notice;
 mod call_person;
 mod call_pill;
+mod call_quit;
 mod calls;
 mod composer;
 mod composer_input;

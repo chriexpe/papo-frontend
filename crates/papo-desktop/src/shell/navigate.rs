@@ -89,7 +89,8 @@ impl Shell {
         self.sync_timeline(Some(tx));
         self.notified_account_shown(tx);
         self.call_go_account_shown(tx);
-        self.sync_tray_badge();
+        // The call's names in the tray's menu may have changed.
+        self.tray_follows_call();
         true
     }
 

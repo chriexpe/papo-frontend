@@ -221,7 +221,7 @@ impl Shell {
 
     /// The names of `account`'s call channel `channel` and its server, as the list says them;
     /// empty for one no longer listed.
-    fn call_names(&self, account: AccountId, channel: Uuid) -> (&str, &str) {
+    pub(super) fn call_names(&self, account: AccountId, channel: Uuid) -> (&str, &str) {
         let Some(server) = self.nav.servers().get(account.server()) else {
             return ("", "");
         };

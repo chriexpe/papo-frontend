@@ -1,7 +1,9 @@
 //! The system tray's icon (`docs/design.md` §8, D9 additions): Papo's icon
 //! with the unread badge (`tray_icon`), its tooltip, and a menu of Open
-//! Papo (Hide Papo while the window shows), a separator and Quit. A primary
-//! click shows the window, or hides it when it shows and has the keyboard.
+//! Papo (Hide Papo while the window shows), a separator and Quit. In a call
+//! (§17.8) the menu starts with "In {channel} · {server}", Turn off (on)
+//! microphone and Leave call, and the tooltip says so. A primary click
+//! shows the window, or hides it when it shows and has the keyboard.
 //!
 //! Owns making the `rune::Tray` and its icon's pixels. Rune runs it on its
 //! own thread (`StatusNotifierItem` and dbusmenu on Linux), so it answers while
@@ -23,6 +25,21 @@ use crate::window::APP_ID;
 pub(crate) const OPEN_ID: &str = "open";
 pub(crate) const HIDE_ID: &str = "hide";
 pub(crate) const QUIT_ID: &str = "quit";
+/// The call's items: its place (a label), its microphone and Leave call.
+pub(crate) const CALL_PLACE_ID: &str = "call-place";
+pub(crate) const CALL_MIC_ID: &str = "call-mic";
+pub(crate) const CALL_LEAVE_ID: &str = "call-leave";
+
+/// The call as the tray's menu shows it: the one its items act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrayCall {
+    pub(crate) account: papo_sdk::AccountId,
+    pub(crate) attempt: papo_sdk::CallAttemptId,
+    pub(crate) channel: papo_sdk::Uuid,
+    /// "In {channel} · {server}".
+    pub(crate) place: String,
+    pub(crate) mic_on: bool,
+}
 
 /// Papo's icon at [`ICON_PX`], straight RGBA; none when it can't be read.
 static ICON: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
@@ -59,8 +76,12 @@ pub(crate) fn icon(mark: &Mark) -> Option<TrayIcon> {
     Some(TrayIcon::rgba(ICON_PX, ICON_PX, pixels))
 }
 
-/// The tooltip for `mark`: "Papo", or with the count.
-pub(crate) fn tooltip(mark: &Mark) -> String {
+/// The tooltip for `mark`: "Papo", or with the count; in a call, "Papo · In a call" (the icon
+/// keeps its badge).
+pub(crate) fn tooltip(mark: &Mark, in_call: bool) -> String {
+    if in_call {
+        return strings::tray_tooltip_call().to_owned();
+    }
     match mark {
         Mark::Nothing => strings::tray_tooltip().to_owned(),
         Mark::Dot => strings::tray_tooltip_unread().to_owned(),
@@ -70,19 +91,27 @@ pub(crate) fn tooltip(mark: &Mark) -> String {
     }
 }
 
-/// The menu: Open Papo while the window is hidden, Hide Papo while it
-/// shows; then Quit.
-pub(crate) fn menu(window_shown: bool) -> Vec<TrayItem> {
-    let first = if window_shown {
+/// The menu: in a call, its place, its microphone and Leave call first; then Open Papo while
+/// the window is hidden, Hide Papo while it shows; then Quit.
+pub(crate) fn menu(window_shown: bool, call: Option<&TrayCall>) -> Vec<TrayItem> {
+    let mut items = Vec::new();
+    if let Some(call) = call {
+        items.push(TrayItem::action(CALL_PLACE_ID, call.place.clone()).enabled(false));
+        items.push(TrayItem::action(
+            CALL_MIC_ID,
+            strings::call_mic(call.mic_on),
+        ));
+        items.push(TrayItem::action(CALL_LEAVE_ID, strings::call_leave()));
+        items.push(TrayItem::Separator);
+    }
+    items.push(if window_shown {
         TrayItem::action(HIDE_ID, strings::tray_hide())
     } else {
         TrayItem::action(OPEN_ID, strings::tray_open())
-    };
-    vec![
-        first,
-        TrayItem::Separator,
-        TrayItem::action(QUIT_ID, strings::shortcuts_quit()),
-    ]
+    });
+    items.push(TrayItem::Separator);
+    items.push(TrayItem::action(QUIT_ID, strings::shortcuts_quit()));
+    items
 }
 
 /// Papo's tray icon, its events handed to the shell through `app`; none
@@ -91,8 +120,8 @@ pub(crate) fn menu(window_shown: bool) -> Vec<TrayItem> {
 pub(crate) fn start(app: &AppHandle<Shell>) -> Option<Tray> {
     let icon = icon(&Mark::Nothing)?;
     let spec = TraySpec::new(APP_ID, strings::window_title(), icon)
-        .tooltip(tooltip(&Mark::Nothing))
-        .menu(menu(true));
+        .tooltip(tooltip(&Mark::Nothing, false))
+        .menu(menu(true, None));
     let handle = app.clone();
     let made = Tray::new(spec, move |event| {
         let app = handle.clone();
@@ -112,6 +141,10 @@ pub(crate) enum Asked {
     Open,
     Hide,
     Quit,
+    /// The call's Turn off (on) microphone.
+    CallMic,
+    /// The call's Leave call.
+    CallLeave,
     /// A menu item this app does not have.
     Nothing,
 }
@@ -123,6 +156,8 @@ pub(crate) fn asked(event: &TrayEvent) -> Asked {
         TrayEvent::Menu(id) if id == OPEN_ID => Asked::Open,
         TrayEvent::Menu(id) if id == HIDE_ID => Asked::Hide,
         TrayEvent::Menu(id) if id == QUIT_ID => Asked::Quit,
+        TrayEvent::Menu(id) if id == CALL_MIC_ID => Asked::CallMic,
+        TrayEvent::Menu(id) if id == CALL_LEAVE_ID => Asked::CallLeave,
         _ => Asked::Nothing,
     }
 }

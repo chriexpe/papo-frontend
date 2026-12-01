@@ -1,8 +1,10 @@
 //! The strings of the system tray and of General › System (`docs/design.md`
 //! §8, D9 additions): the tray's tooltip and menu, Close to tray and its
 //! line without a tray, Start at login and Start in the tray, and the tray
-//! counter's row. The catalog entries are
-//! `tray.*` and the rows' keys.
+//! counter's row; and a call's on leaving the app (§17.8): the tray in a
+//! call, "Leave the call and quit?" and the first close to the tray. The
+//! catalog entries are `tray.*`, `call.quit_*`, `call.tray_*` and the rows'
+//! keys.
 
 use super::{I18N, Key, catalog};
 
@@ -93,4 +95,36 @@ pub(crate) fn settings_tray_counter_sub() -> &'static str {
 /// The Notifications nav line while notifications and the counter are on.
 pub(crate) fn settings_notifications_summary_tray() -> &'static str {
     text!("settings.notifications_summary_tray")
+}
+
+/// The tray menu's first line in a call: "In {channel} · {server}" (§17.8).
+pub(crate) fn tray_in_call(channel: &str, server: &str) -> String {
+    template!("tray.in_call", "channel" => channel, "server" => server)
+}
+
+/// The tray's tooltip while Papo is in a call.
+pub(crate) fn tray_tooltip_call() -> &'static str {
+    text!("tray.tooltip_call")
+}
+
+/// "Leave the call and quit?" (§17.8): its title, its line and its action.
+pub(crate) fn call_quit_title() -> &'static str {
+    text!("call.quit_title")
+}
+
+pub(crate) fn call_quit_body(channel: &str, server: &str) -> String {
+    template!("call.quit_body", "channel" => channel, "server" => server)
+}
+
+pub(crate) fn call_quit_action() -> &'static str {
+    text!("call.quit_action")
+}
+
+/// The notification the first time the window closes to the tray during a call (§17.8).
+pub(crate) fn call_tray_title() -> &'static str {
+    text!("call.tray_title")
+}
+
+pub(crate) fn call_tray_body(channel: &str) -> String {
+    template!("call.tray_body", "channel" => channel)
 }

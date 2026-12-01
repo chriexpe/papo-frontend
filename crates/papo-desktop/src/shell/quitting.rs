@@ -14,6 +14,8 @@ use super::Shell;
 impl Shell {
     /// The app quits: it saves what closing the window saves.
     pub(crate) fn app_quitting(&mut self, tx: &mut Tx) {
+        // The window that closes now goes with the app, not to the tray.
+        self.window.quitting = true;
         self.window_closing(tx);
     }
 }
