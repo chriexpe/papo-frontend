@@ -53,6 +53,8 @@ impl Shell {
             .map(|key| (key.account, key.channel));
         let (_, from) = std::mem::replace(&mut self.calls.place, (now, stage));
         self.call_press(Event::MovedOn { from });
+        // The stage came or went: its videos are received, or no longer.
+        self.follow_call_videos();
         self.card_follows_pill();
         // The pill may show here what the stage didn't: who spoke lately, to wait out.
         if let Some(tx) = tx {
@@ -164,6 +166,7 @@ impl Shell {
                 photos: &self.avatar_photos(),
                 microphone: device_name(self.chosen_device(AudioDeviceKind::Microphone)),
                 speaker: device_name(self.chosen_device(AudioDeviceKind::Speaker)),
+                camera: device_name(self.voice_settings().camera.as_ref()),
             },
             look,
         )

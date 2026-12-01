@@ -11,8 +11,7 @@
 //!
 //! Owns the choice handed to the engine and the catalog's start; what was chosen, and its name,
 //! is `voice_settings`'; telling a running call is the shell's, through the fenced control path.
-//! The camera is the system's; a development build with the `synthetic-camera` feature uses
-//! `papo-call`'s synthetic camera instead when `PAPO_SYNTHETIC_CAMERA=1`.
+//! The camera comes from `camera_source`, held here so the engine reaches it as a device.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -21,6 +20,8 @@ use papo_call::{
     AudioDeviceId, DeviceCatalog, DeviceChanges, DeviceChoice, MediaDevices, SelectedDevices,
 };
 use papo_sdk::AudioDeviceKind;
+
+use crate::camera_source::CameraSource;
 
 /// A microphone or speaker as the menus list it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,11 +49,12 @@ impl DeviceLists {
     }
 }
 
-/// The choice and, once started, the catalog it is made over.
+/// The choice and, once started, the catalog it is made over; and the camera's source.
 pub(crate) struct CallDevices {
     state: Mutex<State>,
     /// Held by the one start that runs; a second waits for it.
     starting: Mutex<()>,
+    camera: CameraSource,
 }
 
 enum State {
@@ -68,14 +70,34 @@ enum State {
 
 impl CallDevices {
     /// The choice saved on this device (stable ids; none for the system default).
-    pub(crate) fn new(microphone: Option<String>, speaker: Option<String>) -> CallDevices {
+    pub(crate) fn new(
+        microphone: Option<String>,
+        speaker: Option<String>,
+        camera: Option<String>,
+    ) -> CallDevices {
         CallDevices {
             state: Mutex::new(State::NotStarted {
                 microphone: microphone.map(AudioDeviceId::from_stored),
                 speaker: speaker.map(AudioDeviceId::from_stored),
             }),
             starting: Mutex::new(()),
+            camera: CameraSource::new(camera),
         }
+    }
+
+    /// Devices for tests: the system's, with `camera` as the camera's source.
+    #[cfg(test)]
+    pub(crate) fn with_camera(camera: CameraSource) -> CallDevices {
+        CallDevices {
+            state: Mutex::new(State::Unavailable),
+            starting: Mutex::new(()),
+            camera,
+        }
+    }
+
+    /// Where the camera comes from, and whether it may be opened.
+    pub(crate) fn camera(&self) -> &CameraSource {
+        &self.camera
     }
 
     /// Starts the catalog unless it runs or could not start; blocks while the system lists its
@@ -172,17 +194,14 @@ pub(crate) fn changes(selected: &SelectedDevices) -> DeviceChanges {
 }
 
 impl MediaDevices for CallDevices {
-    // The system's devices and camera are the trait's own defaults.
+    // The system's microphone and speaker are the trait's own defaults.
 
-    /// Development builds with the `synthetic-camera` feature: the synthetic camera when
-    /// `PAPO_SYNTHETIC_CAMERA=1`, else the system's. Without the feature this isn't compiled.
-    #[cfg(feature = "synthetic-camera")]
-    fn camera(&self, facing: papo_sdk::CameraFacing) -> Option<Element> {
-        if std::env::var_os("PAPO_SYNTHETIC_CAMERA").is_some_and(|value| value == "1") {
-            log::info!("Calls use the synthetic camera (PAPO_SYNTHETIC_CAMERA=1)");
-            return papo_call::synthetic_camera();
-        }
-        papo_call::platform::system_camera(facing)
+    fn camera(&self, _facing: papo_sdk::CameraFacing) -> Option<Element> {
+        self.camera.open()
+    }
+
+    fn camera_selection(&self) -> u64 {
+        self.camera.selection()
     }
 
     fn chosen(&self, kind: AudioDeviceKind) -> DeviceChoice {

@@ -31,6 +31,13 @@ impl Shell {
         match notice {
             CallNotice::NoMicrophone => Some(strings::call_no_mic().to_owned()),
             CallNotice::ProcessingOff => Some(strings::call_processing_off().to_owned()),
+            CallNotice::CameraFailed { busy: true } => Some(strings::call_camera_busy().to_owned()),
+            CallNotice::CameraFailed { busy: false } => {
+                Some(strings::call_camera_failed().to_owned())
+            }
+            CallNotice::CameraRefused(refusal) => {
+                Some(strings::call_camera_refused(refusal).to_owned())
+            }
             CallNotice::FellBack { device, reason } => {
                 let name = self.fallen_back_name(device)?;
                 Some(match reason {

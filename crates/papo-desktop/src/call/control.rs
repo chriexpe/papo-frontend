@@ -1,6 +1,7 @@
 //! Runs the call's presses on the SDK runtime, one at a time in the order made: a Join (the
 //! client's call moved with `switch_call`, which also covers a Join on the same account), and
-//! the controls of a call under way, each acting only on the account and attempt the press saw.
+//! the controls and video bindings of a call under way, each acting only on the account and
+//! attempt the press saw.
 //!
 //! Owns the order and the fence, not the call: a Join on its way is given up by dropping its
 //! future (the SDK then leaves a call it had already started), one whose switch already finished
@@ -14,6 +15,7 @@ use papo_sdk::{AccountId, CallAttemptId, CallError, CallHandle, CallSettings, Cl
 use tokio::sync::mpsc;
 
 use super::Control;
+use crate::call_videos::VideoCommand;
 use crate::sdk_bridge::Updates;
 
 /// A press for the call, in the order made.
@@ -33,6 +35,12 @@ pub(crate) enum Command {
         account: AccountId,
         attempt: CallAttemptId,
         control: Control,
+    },
+    /// A video binding or interest for the call `account` and `attempt` were.
+    Video {
+        account: AccountId,
+        attempt: CallAttemptId,
+        video: VideoCommand,
     },
 }
 
@@ -81,6 +89,9 @@ pub(crate) async fn run<S: 'static>(
                 Some(Command::Control { account, attempt, control }) => {
                     apply(&client, account, attempt, control);
                 }
+                Some(Command::Video { account, attempt, video }) => {
+                    apply_video(&client, account, attempt, video);
+                }
             },
             result = async {
                 match pending.as_mut() {
@@ -104,18 +115,52 @@ pub(crate) async fn run<S: 'static>(
     }
 }
 
-/// Applies `control` to the client's call if it is still `account`'s `attempt`.
-fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, control: Control) {
-    let Some((holder, handle)) = client.active_call() else {
+/// The client's call, if it is still `account`'s `attempt`.
+fn fenced(client: &ClientHandle, account: AccountId, attempt: CallAttemptId) -> Option<CallHandle> {
+    let (holder, handle) = client.active_call()?;
+    if holder != account || handle.attempt() != attempt {
+        log::debug!("a call press for an earlier call was dropped");
+        return None;
+    }
+    Some(handle)
+}
+
+/// Applies `video` to the client's call if it is still `account`'s `attempt`. A destination for
+/// a call that is over is never bound: it stays unfilled, and its presenter is let go.
+fn apply_video(
+    client: &ClientHandle,
+    account: AccountId,
+    attempt: CallAttemptId,
+    video: VideoCommand,
+) {
+    let Some(handle) = fenced(client, account, attempt) else {
         return;
     };
-    if holder != account || handle.attempt() != attempt {
-        log::debug!("a call control for an earlier call was dropped");
-        return;
+    let done = match video {
+        VideoCommand::Bind {
+            participant,
+            kind,
+            destination,
+        } => handle.bind_video(participant, kind, destination),
+        VideoCommand::Unbind { participant, kind } => handle.unbind_video(participant, kind),
+        VideoCommand::Interest(targets) => handle.set_video_interest(targets),
+        VideoCommand::Preview(Some(destination)) => handle.bind_local_preview(destination),
+        VideoCommand::Preview(None) => handle.unbind_local_preview(),
+    };
+    if let Err(error) = done {
+        log::debug!("a call video did nothing: {error}");
     }
+}
+
+/// Applies `control` to the client's call if it is still `account`'s `attempt`.
+fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, control: Control) {
+    let Some(handle) = fenced(client, account, attempt) else {
+        return;
+    };
     let done = match control {
         Control::Mute(muted) => handle.set_muted(muted),
         Control::SoundOff(off) => handle.set_sound_off(off),
+        Control::Camera(on) => handle.set_camera(on),
         Control::Leave => {
             handle.leave();
             Ok(())

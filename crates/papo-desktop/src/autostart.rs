@@ -72,7 +72,10 @@ impl From<zbus::Error> for AutostartError {
 /// Where this process sets starting at login; none when it has nowhere to
 /// (outside Flatpak, without a configuration folder).
 pub(crate) fn place() -> Option<Place> {
-    place_from(in_flatpak(), crate::config_dir::config_dir())
+    place_from(
+        crate::sandbox::in_flatpak(),
+        crate::config_dir::config_dir(),
+    )
 }
 
 /// [`place`] from whether the process runs in Flatpak and its
@@ -82,12 +85,6 @@ fn place_from(flatpak: bool, config: Option<PathBuf>) -> Option<Place> {
         return Some(Place::Portal);
     }
     config.map(|config| Place::Entry(entry::path_in(&config)))
-}
-
-/// Flatpak's own mark inside every sandbox: an environment variable can be
-/// inherited outside one, this file can't.
-fn in_flatpak() -> bool {
-    Path::new("/.flatpak-info").exists()
 }
 
 /// Whether the autostart entry at `path` starts Papo: there, and not turned

@@ -28,6 +28,12 @@ pub(crate) enum Event {
     },
     /// The stage's microphone before Join: how the call will be joined.
     JoinMicPressed,
+    /// The stage's camera before Join: whether the call is joined with it on. Turning it on
+    /// needs the camera's access, which the shell asks for first.
+    JoinCameraPressed,
+    /// The call's camera control. Turning it on needs the camera's access, which the shell has
+    /// by the time it steps this.
+    CameraPressed,
     /// The call's microphone control.
     MicPressed,
     /// The call's sound control.
@@ -95,6 +101,8 @@ pub(crate) enum Control {
     Mute(bool),
     /// Turn the call's sound off (`true`) or on.
     SoundOff(bool),
+    /// Turn the camera on (`true`) or off.
+    Camera(bool),
     /// Leave the call.
     Leave,
     /// Play a person's microphone at this gain and mute for you.

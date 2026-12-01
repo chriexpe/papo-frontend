@@ -61,7 +61,13 @@ fn a_room_seen_from_outside_offers_join_and_nothing_else() {
     else {
         panic!("not outside");
     };
-    assert_eq!(join, Some(JoinControls { mic_on: true }));
+    assert_eq!(
+        join,
+        Some(JoinControls {
+            mic_on: true,
+            camera_on: false
+        })
+    );
     assert_eq!(setback, None);
     let names: Vec<_> = people.iter().map(|person| person.name.as_deref()).collect();
     assert_eq!(names, [Some("p2"), Some("p3")]);

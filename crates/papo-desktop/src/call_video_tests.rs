@@ -171,3 +171,29 @@ fn your_camera_is_mirrored_on_the_surface_only() {
     video.set_mirrored(true);
     assert!(video.surface().is_mirrored());
 }
+
+#[test]
+fn a_view_draws_the_picture_only_while_it_is_the_current_route_s() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    assert!(!video.has_picture(), "nothing came yet");
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(16, 16)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    assert!(video.has_picture());
+
+    // A new route hides the picture at once, before the packer clears the surface.
+    let _next = destination.start_route();
+    assert!(!video.has_picture());
+}
+
+#[test]
+fn a_revoked_destination_has_no_picture_at_once() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(16, 16)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    destination.revoke();
+    assert!(!video.has_picture());
+}

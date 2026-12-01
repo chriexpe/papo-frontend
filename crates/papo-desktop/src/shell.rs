@@ -473,6 +473,7 @@ impl Shell {
     pub(crate) fn setup(&mut self, waker: rune::Waker) {
         self.videos.set_waker(Arc::clone(&waker));
         self.players.set_waker(Arc::clone(&waker));
+        self.calls.videos.set_waker(Arc::clone(&waker));
         let images = ImageCache::new(waker);
         self.grain = Some(crate::grain::GrainTiles::new(&images));
         self.images = Some(Arc::new(images));
@@ -541,13 +542,16 @@ mod audio_presses;
 mod audio_reads;
 mod audio_sources;
 mod avatar_reads;
+pub(crate) mod call_camera;
 mod call_drawn;
 mod call_go;
 mod call_notice;
 mod call_person;
 mod call_pill;
 mod call_quit;
+mod call_videos;
 mod calls;
+mod camera_test;
 mod composer;
 mod composer_input;
 mod content;

@@ -220,6 +220,16 @@ line_icon!(
     "headphones-off"
 );
 line_icon!(
+    /// The camera on (§17.2): the call's Camera control while it is on, Join with it.
+    CAMERA,
+    "camera"
+);
+line_icon!(
+    /// The camera off (§17.2): the call's Camera control while it is off.
+    CAMERA_OFF,
+    "camera-off"
+);
+line_icon!(
     /// Leave the call: a handset put down (§17.2).
     LEAVE_CALL,
     "leave-call"

@@ -67,6 +67,7 @@ impl CallVideo {
                 generation: None,
                 next_frame_id: 1,
             }),
+            shown_generation: std::sync::atomic::AtomicU64::new(NO_PICTURE),
             observer: Mutex::new(None),
         });
         let woken = Arc::clone(&relay);
@@ -100,6 +101,18 @@ impl CallVideo {
         self.destination.last_frame_at()
     }
 
+    /// Whether the surface holds a frame of the destination's current route: what a view may
+    /// draw. Read synchronously against the destination, so a new route or a revocation hides
+    /// the picture at once, before the packer clears the surface. The window's poll compares
+    /// it, so a tile turns from avatar to picture (and back) without redrawing per frame.
+    #[must_use]
+    pub fn has_picture(&self) -> bool {
+        let shown = self.relay.shown_generation.load(Ordering::Acquire);
+        shown != NO_PICTURE
+            && !self.destination.is_revoked()
+            && shown == self.destination.generation()
+    }
+
     /// Mirrors the picture at draw time, for your own camera (§17.2 "Your camera").
     pub fn set_mirrored(&self, mirrored: bool) {
         self.relay.surface.set_mirrored(mirrored);
@@ -128,6 +141,9 @@ struct Shown {
     next_frame_id: u64,
 }
 
+/// `Relay::shown_generation` while the surface holds nothing.
+const NO_PICTURE: u64 = u64::MAX;
+
 /// The presenter's side that the destination's waker and the packer reach.
 struct Relay {
     // Weak: the destination holds the waker, which holds this.
@@ -136,6 +152,8 @@ struct Relay {
     /// Waiting on the packer's queue.
     queued: AtomicBool,
     shown: Mutex<Shown>,
+    /// `Shown::generation` for readers that don't take the lock; [`NO_PICTURE`] for none.
+    shown_generation: std::sync::atomic::AtomicU64,
     observer: Mutex<Option<PushObserver>>,
 }
 
@@ -178,6 +196,8 @@ impl Relay {
                 return;
             }
             shown.generation = Some(lease.generation());
+            self.shown_generation
+                .store(lease.generation(), Ordering::Release);
             frame_id
         };
         let observer = lock(&self.observer).clone();
@@ -195,6 +215,7 @@ impl Relay {
     fn forget_all(&self) {
         let mut shown = lock(&self.shown);
         shown.generation = None;
+        self.shown_generation.store(NO_PICTURE, Ordering::Release);
         self.surface.clear();
     }
 
@@ -203,6 +224,7 @@ impl Relay {
         let mut shown = lock(&self.shown);
         if shown.generation.is_some_and(|shown| shown != current) {
             shown.generation = None;
+            self.shown_generation.store(NO_PICTURE, Ordering::Release);
             self.surface.clear();
         }
     }

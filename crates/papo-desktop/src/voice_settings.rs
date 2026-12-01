@@ -1,5 +1,5 @@
-//! The Voice and video settings (`docs/design.md` §17.9), slice A's rows: the microphone and the
-//! speaker calls use, the input and output volume, noise suppression and echo cancellation,
+//! The Voice and video settings (`docs/design.md` §17.9): the microphone, speaker and camera
+//! calls use, the input and output volume, noise suppression and echo cancellation,
 //! where the call controls sit (§17.3) and whether a Join starts with the microphone off. All are
 //! this device's.
 //!
@@ -19,6 +19,8 @@ use papo_sdk::{AudioProcessing, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
 const MICROPHONE_KEY: &str = "call_microphone";
 /// "Speaker", as Microphone.
 const SPEAKER_KEY: &str = "call_speaker";
+/// "Camera", as Microphone.
+const CAMERA_KEY: &str = "call_camera";
 /// "Input volume", 0–200 %.
 const INPUT_VOLUME_KEY: &str = "call_input_volume";
 /// "Output volume", 0–200 %.
@@ -75,6 +77,8 @@ pub(crate) struct VoiceSettings {
     pub(crate) microphone: Option<ChosenDevice>,
     /// None for the system default.
     pub(crate) speaker: Option<ChosenDevice>,
+    /// The camera chosen for calls and Test camera; none for the system's default.
+    pub(crate) camera: Option<ChosenDevice>,
     /// The microphone's gain before anything is sent, 0–200 %.
     pub(crate) input_percent: u16,
     /// The call's sound as a whole, 0–200 %.
@@ -94,6 +98,7 @@ impl Default for VoiceSettings {
         VoiceSettings {
             microphone: None,
             speaker: None,
+            camera: None,
             input_percent: 100,
             output_percent: 100,
             echo_cancellation: processing.echo_cancellation,
@@ -149,6 +154,9 @@ impl VoiceStore {
                 .and_then(|value| device(&value)),
             speaker: prefs
                 .get::<Value>(SPEAKER_KEY)
+                .and_then(|value| device(&value)),
+            camera: prefs
+                .get::<Value>(CAMERA_KEY)
                 .and_then(|value| device(&value)),
             input_percent: percent(INPUT_VOLUME_KEY, defaults.input_percent),
             output_percent: percent(OUTPUT_VOLUME_KEY, defaults.output_percent),
@@ -222,6 +230,7 @@ fn entries(settings: &VoiceSettings) -> Vec<(&'static str, Value)> {
     vec![
         (MICROPHONE_KEY, device(&settings.microphone)),
         (SPEAKER_KEY, device(&settings.speaker)),
+        (CAMERA_KEY, device(&settings.camera)),
         (INPUT_VOLUME_KEY, json!(settings.input_percent)),
         (OUTPUT_VOLUME_KEY, json!(settings.output_percent)),
         (ECHO_KEY, json!(settings.echo_cancellation)),
@@ -260,6 +269,7 @@ mod tests {
                 name: "Yeti Stereo Microphone".to_owned(),
             }),
             speaker: None,
+            camera: None,
             input_percent: 72,
             output_percent: 150,
             echo_cancellation: false,

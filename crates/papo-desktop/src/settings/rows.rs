@@ -38,7 +38,8 @@ pub(crate) use conversations::{
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
 pub(crate) use voice::{
-    Meter, VoiceFacts, call_controls_name, device_kind, device_name, voice_summary, volume_percent,
+    CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name, voice_summary,
+    volume_percent,
 };
 
 /// A group of rows: one block of tiles, with an optional title.
@@ -103,6 +104,8 @@ pub(crate) enum Kind {
     Action,
     /// Level (Voice and video): the meter, with Test microphone or Stop the test.
     Meter(Meter),
+    /// Voice and video's preview of what others see, with Test camera or Stop the test.
+    CameraPreview(CameraPreview),
     /// Opens something outside the panel (Channel notifications: the
     /// server card), drawn as a sub-page row is, with ›.
     Opens,
@@ -284,6 +287,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::PasswordForm
         | Kind::Info
         | Kind::Meter(_)
+        | Kind::CameraPreview(_)
         | Kind::Action
         | Kind::Opens
         | Kind::Folder

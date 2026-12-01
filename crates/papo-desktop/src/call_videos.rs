@@ -1,0 +1,283 @@
+//! The client's call's videos on screen (`docs/design.md` §17.2, §17.9): one presenter
+//! (`call_video::CallVideo`) per person's camera or screen in the call, and one for your own
+//! camera's preview, which your tile and an in-call Test camera share. Every view of a video
+//! draws its presenter's one surface, so moving a video between views never restarts it.
+//!
+//! - A person's video is bound through the SDK once, when they first have it on in this call, and
+//!   kept until they leave the call or the call ends (the SDK revokes it then): turning their
+//!   camera off and on again reuses it. Receiving it is the interest's, which follows what is on
+//!   screen (`set_video_interest`), never the binding: a video nobody shows isn't received.
+//! - Your preview is bound only while something shows it (your tile while your camera is on, or
+//!   Test camera): a bound preview holds the camera open. Each binding is a new destination: a
+//!   revoked one never takes frames again.
+//!
+//! Every command names the call it was made for; the control task drops it if that call is no
+//! longer the client's. Owns the presenters and what is asked of the SDK for them; what shows
+//! where, and so what is wanted, is the views' and the shell's.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use papo_call::CpuVideoDestination;
+use papo_sdk::{
+    AccountId, CallAttemptId, Uuid, VideoDestination, VideoDestinationId, VideoKind, VideoTarget,
+};
+use papo_sdk_ui::ActiveCallView;
+
+use crate::call_video::CallVideo;
+
+/// What is asked of the SDK for the call's videos.
+#[derive(Clone)]
+pub(crate) enum VideoCommand {
+    /// Show `participant`'s `kind` in `destination`.
+    Bind {
+        participant: Uuid,
+        kind: VideoKind,
+        destination: Arc<dyn VideoDestination>,
+    },
+    /// Stop showing `participant`'s `kind` (they left the call).
+    Unbind { participant: Uuid, kind: VideoKind },
+    /// Receive these videos, and no others.
+    Interest(Vec<VideoTarget>),
+    /// Show your camera in `destination`, or stop (`None`).
+    Preview(Option<Arc<dyn VideoDestination>>),
+}
+
+impl std::fmt::Debug for VideoCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VideoCommand::Bind {
+                participant,
+                kind,
+                destination,
+            } => f
+                .debug_struct("Bind")
+                .field("participant", participant)
+                .field("kind", kind)
+                .field("destination", &destination.id())
+                .finish(),
+            VideoCommand::Unbind { participant, kind } => f
+                .debug_struct("Unbind")
+                .field("participant", participant)
+                .field("kind", kind)
+                .finish(),
+            VideoCommand::Interest(targets) => f.debug_tuple("Interest").field(targets).finish(),
+            VideoCommand::Preview(destination) => f
+                .debug_tuple("Preview")
+                .field(&destination.as_ref().map(|destination| destination.id()))
+                .finish(),
+        }
+    }
+}
+
+/// A video command for the call `account` and `attempt` were.
+pub(crate) type FencedVideoCommand = (AccountId, CallAttemptId, VideoCommand);
+
+/// What the views want of the call's videos now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    /// Something shows your camera: your tile, or Test camera.
+    pub(crate) preview: bool,
+    /// Your camera drawn as a mirror (your tile) rather than as others see it (Test camera's
+    /// "What others see").
+    pub(crate) mirrored: bool,
+    /// The people's videos on screen, in the views' order.
+    pub(crate) interest: Vec<VideoTarget>,
+}
+
+/// One of the call's videos, as the views name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum VideoKey {
+    /// A person's camera or screen.
+    Person(Uuid, VideoKind),
+    /// Your camera.
+    Preview,
+}
+
+/// The call's presenters.
+#[derive(Default)]
+pub(crate) struct CallVideos {
+    /// The call they belong to.
+    call: Option<(AccountId, CallAttemptId)>,
+    people: BTreeMap<(Uuid, VideoKind), CallVideo>,
+    preview: Option<CallVideo>,
+    /// The interest last asked for.
+    interest: Option<Vec<VideoTarget>>,
+    /// Numbers destinations, so each is told apart in the SDK's views and logs.
+    destinations_made: u64,
+    /// Whether each presenter had a picture when the views last drew it.
+    drawn: BTreeMap<VideoKey, bool>,
+    waker: Option<rune::Waker>,
+}
+
+impl CallVideos {
+    /// The window starts: a frame landing on a surface redraws it.
+    pub(crate) fn set_waker(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+    }
+
+    /// What redraws the window when a frame lands, once the window started.
+    pub(crate) fn waker(&self) -> Option<rune::Waker> {
+        self.waker.clone()
+    }
+
+    /// The presenter of `key`, if there is one.
+    pub(crate) fn video(&self, key: VideoKey) -> Option<&CallVideo> {
+        match key {
+            VideoKey::Person(user, kind) => self.people.get(&(user, kind)),
+            VideoKey::Preview => self.preview.as_ref(),
+        }
+    }
+
+    /// Brings the presenters in step with the client's call (`active`, `None` when there is
+    /// none) and with what the views want; returns what to ask of the SDK, in order.
+    pub(crate) fn reconcile(
+        &mut self,
+        active: Option<&ActiveCallView>,
+        wanted: &Wanted,
+    ) -> Vec<FencedVideoCommand> {
+        let Some(active) = active else {
+            self.forget_call();
+            return Vec::new();
+        };
+        let call = (active.account, active.attempt);
+        if self.call != Some(call) {
+            // The SDK revoked the earlier call's destinations at its end; a call starts wanting
+            // no video.
+            self.forget_call();
+            self.call = Some(call);
+            self.interest = Some(Vec::new());
+        }
+        let mut commands = Vec::new();
+        self.people_in_step(active, &mut commands);
+        self.preview_in_step(wanted, &mut commands);
+        // Only what is bound can be received; the order is the views'.
+        let interest: Vec<VideoTarget> = wanted
+            .interest
+            .iter()
+            .copied()
+            .filter(|target| self.people.contains_key(&(target.participant, target.kind)))
+            .collect();
+        if self.interest.as_ref() != Some(&interest) {
+            self.interest = Some(interest.clone());
+            commands.push(VideoCommand::Interest(interest));
+        }
+        commands
+            .into_iter()
+            .map(|command| (call.0, call.1, command))
+            .collect()
+    }
+
+    /// The window's poll: whether a presenter's picture came or went since the views last drew.
+    pub(crate) fn pictures_changed(&mut self) -> bool {
+        let now: BTreeMap<VideoKey, bool> = self
+            .people
+            .iter()
+            .map(|(&(user, kind), video)| (VideoKey::Person(user, kind), video.has_picture()))
+            .chain(
+                self.preview
+                    .as_ref()
+                    .map(|video| (VideoKey::Preview, video.has_picture())),
+            )
+            .collect();
+        if now == self.drawn {
+            return false;
+        }
+        self.drawn = now;
+        true
+    }
+
+    /// A presenter for each person's video that is on, kept until they leave.
+    fn people_in_step(&mut self, active: &ActiveCallView, commands: &mut Vec<VideoCommand>) {
+        let me = active.account.user();
+        let present: Vec<Uuid> = active
+            .participants
+            .iter()
+            .map(|participant| participant.user)
+            .collect();
+        let gone: Vec<(Uuid, VideoKind)> = self
+            .people
+            .keys()
+            .copied()
+            .filter(|(user, _)| !present.contains(user))
+            .collect();
+        for (participant, kind) in gone {
+            self.people.remove(&(participant, kind));
+            commands.push(VideoCommand::Unbind { participant, kind });
+        }
+        for participant in &active.participants {
+            if participant.user == me {
+                continue;
+            }
+            let Some(device) = participant.device else {
+                continue;
+            };
+            let on = [
+                (VideoKind::Camera, device.camera_on),
+                (VideoKind::Screen, device.screen_sharing),
+            ];
+            for (kind, _) in on.into_iter().filter(|(_, on)| *on) {
+                if self.people.contains_key(&(participant.user, kind)) {
+                    continue;
+                }
+                let (video, destination) = self.presenter(participant.user, kind);
+                self.people.insert((participant.user, kind), video);
+                commands.push(VideoCommand::Bind {
+                    participant: participant.user,
+                    kind,
+                    destination,
+                });
+            }
+        }
+    }
+
+    /// Your preview, bound while wanted and drawn mirrored or not as wanted.
+    fn preview_in_step(&mut self, wanted: &Wanted, commands: &mut Vec<VideoCommand>) {
+        match (&self.preview, wanted.preview) {
+            (None, true) => {
+                let me = self.call.map_or(Uuid::nil(), |(account, _)| account.user());
+                let (video, destination) = self.presenter(me, VideoKind::Camera);
+                self.preview = Some(video);
+                commands.push(VideoCommand::Preview(Some(destination)));
+            }
+            (Some(_), false) => {
+                self.preview = None;
+                commands.push(VideoCommand::Preview(None));
+            }
+            (Some(_), true) | (None, false) => {}
+        }
+        if let Some(preview) = &self.preview {
+            preview.set_mirrored(wanted.mirrored);
+        }
+    }
+
+    /// A new presenter for `participant`'s `kind`, and the destination to bind it with.
+    fn presenter(
+        &mut self,
+        participant: Uuid,
+        kind: VideoKind,
+    ) -> (CallVideo, Arc<dyn VideoDestination>) {
+        self.destinations_made += 1;
+        let destination = Arc::new(CpuVideoDestination::new(
+            VideoDestinationId::from_raw(self.destinations_made),
+            VideoTarget { participant, kind },
+        ));
+        let video = CallVideo::new(Arc::clone(&destination));
+        if let Some(waker) = &self.waker {
+            video.surface().set_waker(Arc::clone(waker));
+        }
+        (video, destination)
+    }
+
+    /// The call ended or another began: its presenters go (the SDK revoked their destinations).
+    fn forget_call(&mut self) {
+        self.call = None;
+        self.people.clear();
+        self.preview = None;
+        self.interest = None;
+    }
+}
+
+#[cfg(test)]
+#[path = "call_videos_tests.rs"]
+mod tests;

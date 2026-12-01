@@ -33,6 +33,8 @@ pub(crate) enum SettingChoice {
     RemoveBanner,
     /// A devices menu's device of a kind (keyed as `device_menu` keys it), or the system default.
     Device(papo_sdk::AudioDeviceKind, Option<u64>),
+    /// The cameras' menu's camera (keyed as `call_camera` keys it), or the system default.
+    Camera(Option<u64>),
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     /// The stage's devices menu: Voice and video settings.
@@ -45,6 +47,10 @@ impl Shell {
     pub(crate) fn settings_choice(&mut self, row: RowId, drawn: Theme, tx: &mut Tx) {
         if let Some(kind) = crate::settings::rows::device_kind(row) {
             self.open_device_menu(kind, row.key(), tx);
+            return;
+        }
+        if row == RowId::Camera {
+            self.open_camera_menu(row.key(), tx);
             return;
         }
         let appearance = self.shown_appearance();
@@ -147,13 +153,14 @@ impl Shell {
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
+            SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),
         };
         self.settings_change(change, tx);
     }
 
     /// The stage's devices menu's Voice and video settings: the panel opens on that page.
-    fn open_voice_settings(&mut self, tx: &mut Tx) {
+    pub(super) fn open_voice_settings(&mut self, tx: &mut Tx) {
         if self.settings.is_none() {
             self.settings = Some(SettingsPanel::new());
         }

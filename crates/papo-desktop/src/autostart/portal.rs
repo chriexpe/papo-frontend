@@ -1,19 +1,18 @@
 //! The Background portal inside Flatpak (`org.freedesktop.portal.Background`):
 //! `RequestBackground` with `autostart` and the command line
 //! `papo-desktop --at-login`. The answer comes as the Response signal of a
-//! Request object.
+//! Request object (`portal_request`).
 //!
-//! Owns the request and reading its answer. The answer can be missed or
-//! never come (the portal restarts, or the person leaves the dialog open),
-//! so it is waited for at most [`ANSWER_WAIT`].
+//! Owns the request and what its answer means. The answer can be missed or
+//! never come, so it is waited for at most [`ANSWER_WAIT`].
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use futures_util::StreamExt;
-use zbus::{OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::{AT_LOGIN_ARG, AutostartError};
+use crate::portal_request::{Answer, Pending, Unanswered};
 
 /// How long the portal's answer is waited for; long enough for a person to
 /// read its dialog.
@@ -39,25 +38,6 @@ trait Background {
     ) -> zbus::Result<OwnedObjectPath>;
 }
 
-#[zbus::proxy(interface = "org.freedesktop.portal.Request")]
-trait Request {
-    #[zbus(signal)]
-    fn response(&self, response: u32, results: HashMap<String, OwnedVariant>) -> zbus::Result<()>;
-}
-
-/// The Response signals of the request at `path`.
-async fn responses(
-    connection: &zbus::Connection,
-    path: &str,
-) -> Result<ResponseStream, AutostartError> {
-    let request = RequestProxy::builder(connection)
-        .destination("org.freedesktop.portal.Desktop")
-        .path(path.to_owned())
-        .build()
-        .await?;
-    Ok(request.receive_response().await?)
-}
-
 /// Asks the Background portal to start Papo at login (`on`) or not; what it
 /// granted. A person who declines leaves it off.
 ///
@@ -77,11 +57,10 @@ async fn request_background_within(
     on: bool,
     wait: Duration,
 ) -> Result<bool, AutostartError> {
-    let predicted = request_path(connection);
-    let mut answers = responses(connection, &predicted).await?;
+    let pending = Pending::subscribe(connection, REQUEST_TOKEN).await?;
     let commandline = vec![SANDBOX_COMMAND.to_owned(), AT_LOGIN_ARG.to_owned()];
     let options = HashMap::from([
-        ("handle_token", Variant::from(REQUEST_TOKEN)),
+        ("handle_token", Variant::from(pending.token())),
         ("autostart", Variant::from(on)),
         ("commandline", Variant::from(commandline)),
         ("dbus-activatable", Variant::from(false)),
@@ -90,32 +69,19 @@ async fn request_background_within(
         .await?
         .request_background("", options)
         .await?;
-    if handle.as_str() != predicted {
-        answers = responses(connection, handle.as_str()).await?;
+    match pending.answer(connection, &handle, wait).await {
+        Ok(answer) => granted(&answer),
+        Err(Unanswered::Bus(error)) => Err(AutostartError::Portal(error)),
+        Err(Unanswered::Silent) => Err(AutostartError::PortalSilent),
     }
-    let answer = tokio::time::timeout(wait, answers.next())
-        .await
-        .map_err(|_| AutostartError::PortalSilent)?
-        .ok_or(AutostartError::PortalSilent)?;
-    granted(&answer.args()?)
-}
-
-/// The Request path the portal gives this connection's request: the
-/// sender's unique name without its `:`, dots as underscores.
-fn request_path(connection: &zbus::Connection) -> String {
-    let sender = connection
-        .unique_name()
-        .map(|name| name.trim_start_matches(':').replace('.', "_"))
-        .unwrap_or_default();
-    format!("/org/freedesktop/portal/desktop/request/{sender}/{REQUEST_TOKEN}")
 }
 
 /// What a Response says holds: 0 is granted (with what holds), 1 the
 /// person declined (off), anything else a failure.
-fn granted(answer: &ResponseArgs<'_>) -> Result<bool, AutostartError> {
-    match *answer.response() {
+fn granted(answer: &Answer) -> Result<bool, AutostartError> {
+    match answer.response {
         0 => answer
-            .results()
+            .results
             .get("autostart")
             .and_then(|value| bool::try_from(value).ok())
             .ok_or(AutostartError::PortalFailed),
@@ -130,6 +96,7 @@ mod tests {
 
     use super::*;
     use crate::private_bus::PrivateBus;
+    use zbus::OwnedVariant;
 
     /// How the fake portal answers.
     #[derive(Clone, Copy)]
@@ -163,19 +130,11 @@ mod tests {
         ) -> OwnedObjectPath {
             // A request from the settings, which has no window handle to give.
             assert_eq!(parent_window, "");
-            let sender = header
-                .sender()
-                .map(|name| name.trim_start_matches(':').replace('.', "_"))
-                .unwrap_or_default();
-            let token = options
-                .get("handle_token")
-                .and_then(|value| String::try_from(value.clone()).ok())
-                .unwrap_or_default();
+            let path = crate::portal_request::fake_request_path(&header, &options);
             let autostart = options
                 .get("autostart")
                 .and_then(|value| bool::try_from(value).ok())
                 .unwrap_or(false);
-            let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
             let reply = match self.answer {
                 Answer::Grant => Some((0u32, Some(autostart))),
                 Answer::GrantSilently => Some((0, None)),

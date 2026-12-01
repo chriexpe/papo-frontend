@@ -46,6 +46,10 @@ pub(crate) struct CallSide {
     pub(super) place: (Option<TimelineKey>, Option<(AccountId, Uuid)>),
     /// The card's Go to, waiting for its account to show on its server (`call_go`).
     pub(super) go_waiting: Option<(AccountId, Uuid)>,
+    /// The call's presenters (`call_videos`).
+    pub(super) videos: crate::call_videos::CallVideos,
+    /// What a press asked the camera's access for, until the portal answers (`call_camera`).
+    pub(super) camera_wish: Option<super::call_camera::CameraWish>,
 }
 
 impl Shell {
@@ -89,6 +93,7 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        self.follow_call_videos();
         self.tray_follows_call();
         let question_gone = self.call_ended_while_asking(tx);
         self.card_follows_pill();
@@ -253,6 +258,8 @@ impl Shell {
             channel,
             photos: &self.avatar_photos(),
             widths: self.calls.stage_widths,
+            videos: &self.calls.videos,
+            video_height_pt: crate::design::video_stage_height(self.conversation_rect[3]),
         };
         Some(
             el().w_full()

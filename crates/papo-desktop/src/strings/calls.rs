@@ -10,15 +10,6 @@ pub(crate) fn call_join() -> &'static str {
     text!("call.join")
 }
 
-/// Join's spoken name: how you arrive. The camera isn't said: calls are voice only for now.
-pub(crate) fn call_join_label(mic_on: bool) -> &'static str {
-    if mic_on {
-        text!("call.join_label.on")
-    } else {
-        text!("call.join_label.off")
-    }
-}
-
 /// The stage's microphone before Join, named for what pressing it chooses.
 pub(crate) fn call_join_mic(now_on: bool) -> &'static str {
     if now_on {

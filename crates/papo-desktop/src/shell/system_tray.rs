@@ -229,8 +229,11 @@ impl Shell {
     /// draws a new viewport (Wayland makes a new one).
     pub(crate) fn window_left(&mut self) {
         self.window.presence = Presence::Closed;
-        // Nobody sees the meter: the microphone closes.
+        // Nobody sees the meter or the preview: the microphone and the camera close, and no
+        // video is received.
         self.stop_microphone_test();
+        self.stop_camera_test();
+        self.follow_call_videos();
         if let Some(open) = self.tabs.shown_mut() {
             open.hide();
         }
@@ -249,6 +252,7 @@ impl Shell {
         if let Some(open) = self.tabs.shown_mut() {
             open.shown_again();
         }
+        self.follow_call_videos();
         self.sync_tray_menu();
         true
     }

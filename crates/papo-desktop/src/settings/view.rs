@@ -78,7 +78,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         reduced_motion: panel.reduced_motion,
         pictures: panel.pictures,
         system: panel.system,
-        voice: panel.voice,
+        voice: panel.voice.clone(),
     };
     // One margin from the window on three sides, the pill's own inset; the
     // bottom edge one gap above the account pill.
