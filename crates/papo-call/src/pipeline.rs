@@ -191,6 +191,22 @@ pub(crate) fn ready_codec(name: &str, direction: &str, caps: &gst::Caps) -> Opti
     usable.then_some(codec)
 }
 
+/// How long an idle or blocking probe waits for the pad.
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The Android hardware codecs whose factory name starts with `prefix` (`amcvidenc-`,
+/// `amcviddec-`), H.264 only, best first as the registry lists them.
+pub(crate) fn android_codecs(prefix: &str) -> impl Iterator<Item = String> {
+    gst::Registry::get()
+        .features(gst::ElementFactory::static_type())
+        .into_iter()
+        .filter_map(move |feature| {
+            let name = feature.name();
+            (name.starts_with(prefix) && name.contains("avc") && feature.rank() != gst::Rank::NONE)
+                .then(|| name.to_string())
+        })
+}
+
 pub(crate) struct PadProbe {
     pad: gst::Pad,
     id: Option<gst::PadProbeId>,
@@ -209,16 +225,26 @@ impl PadProbe {
     }
 
     pub async fn idle(pad: &gst::Pad) -> MediaResult<Self> {
-        Self::engaged(pad, gst::PadProbeType::IDLE).await
+        Self::engaged(pad, gst::PadProbeType::IDLE, PROBE_WAIT).await
     }
 
     /// Holds `pad`'s data flow once a buffer or event is stopped on it, so what lies downstream
     /// can be unlinked and replaced. Needs data flowing (a live branch); waits 2 s at most.
     pub async fn blocked(pad: &gst::Pad) -> MediaResult<Self> {
-        Self::engaged(pad, gst::PadProbeType::BLOCK_DOWNSTREAM).await
+        Self::engaged(pad, gst::PadProbeType::BLOCK_DOWNSTREAM, PROBE_WAIT).await
     }
 
-    async fn engaged(pad: &gst::Pad, kind: gst::PadProbeType) -> MediaResult<Self> {
+    /// Returns once a buffer passes `pad`, letting it through; fails after `within`.
+    pub async fn flowing(pad: &gst::Pad, within: std::time::Duration) -> MediaResult<()> {
+        let kind = gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST;
+        Self::engaged(pad, kind, within).await.map(drop)
+    }
+
+    async fn engaged(
+        pad: &gst::Pad,
+        kind: gst::PadProbeType,
+        within: std::time::Duration,
+    ) -> MediaResult<Self> {
         let (send, ready) = tokio::sync::oneshot::channel();
         let send = std::sync::Mutex::new(Some(send));
         let id = pad.add_probe(kind, move |_, _| {
@@ -235,7 +261,7 @@ impl PadProbe {
             pad: pad.clone(),
             id,
         };
-        tokio::time::timeout(std::time::Duration::from_secs(2), ready)
+        tokio::time::timeout(within, ready)
             .await
             .map_err(|_| MediaFatalError::DeviceError)?
             .map_err(|_| MediaFatalError::DeviceError)?;

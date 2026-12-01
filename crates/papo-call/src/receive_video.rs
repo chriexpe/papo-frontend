@@ -2,12 +2,12 @@
 //! discard the old decoder; each branch only accepts packets for its own assignment.
 
 use crate::{
-    camera::android_codecs,
     cpu_video::CpuVideoDestination,
     diagnostics,
     negotiation::Codec,
     pipeline::{
-        Branch, MediaResult, PadProbe, RequestedPad, element, filter, pad, queue, ready_codec,
+        Branch, MediaResult, PadProbe, RequestedPad, android_codecs, element, filter, pad, queue,
+        ready_codec,
     },
     video_route::gate_decoder_input,
 };
@@ -187,7 +187,7 @@ fn equivalent(previous: Option<&VideoSlotBinding>, next: Option<&VideoSlotBindin
 }
 
 fn cpu_destination(destination: &dyn VideoDestination) -> Option<&CpuVideoDestination> {
-    destination.as_any().downcast_ref()
+    CpuVideoDestination::of(destination)
 }
 
 fn clear(binding: Option<&VideoSlotBinding>) {

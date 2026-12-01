@@ -1,249 +1,346 @@
-//! Camera capture is separable from the negotiated send line, so camera-off releases the device.
+//! The call's camera: what is asked of it (published or not, which way it faces, a local
+//! preview) and what is open for it (the capture, the send line), kept in step by
+//! [`Camera::reconcile`].
+//!
+//! - The capture is open while the camera is published or previewed, once the room's codec
+//!   (so the encoder and the capture's format) is known. Publishing and previewing share it;
+//!   turning either on or off attaches or detaches an arm and never reopens the device.
+//! - Publication needs negotiation: the send line is made the first time and then stays
+//!   negotiated as sending for the rest of the call. Turning publication off detaches the
+//!   capture from it, so nothing is sent, and on attaches it again; each turn is told to the
+//!   server by `voice_camera` and an offer (the engine's, `engine/camera_publish.rs`), which
+//!   announces the camera again once its packets arrive. Turning on offers only once the
+//!   encoder's first frame is out, so the offer carries the line's SSRC. Changing the line's direction instead
+//!   would make the server's peer stop its receiver, and a new m-line per turn would grow the
+//!   offer without bound. A preview alone never touches the line or the offer.
+//! - A failure (the device, the capture or the send line) closes the capture, stops
+//!   publication and holds the camera closed until a new request: turning it on, a new facing
+//!   or a new preview. Audio is never touched.
 
 use crate::{
+    camera_capture::{CameraCapture, failure_of, raw_caps},
+    camera_send::SendLine,
+    cpu_video::CpuVideoDestination,
     diagnostics,
-    negotiation::{Codec, sender},
-    pipeline::{Branch, MediaResult, element, filter, queue},
+    graph_events::Event,
+    negotiation::Codec,
     platform::MediaDevices,
+    video_encoder::VideoEncoder,
 };
-use gst::prelude::*;
 use gstreamer as gst;
-use gstreamer_app as app;
-use gstreamer_webrtc as rtc;
-use papo_sdk::{CameraFacing, CaptureState, MediaFatalError};
+use papo_sdk::{
+    CameraFacing, CameraFailure, CaptureState, InitialMediaSettings, MediaReportKind,
+    VideoDestination,
+};
+use std::sync::Arc;
+use tokio::sync::mpsc;
 
-const WIDTH_PX: i32 = 640;
-const HEIGHT_PX: i32 = 360;
-const BITRATE_BPS: u32 = 600_000;
-
-#[derive(Default)]
 pub(crate) struct Camera {
-    capture: Option<Branch>,
+    publish: bool,
+    facing: CameraFacing,
+    preview: Option<Arc<dyn VideoDestination>>,
+    /// The latest `SetCamera` request, named by a failure.
+    request: u64,
+    /// Set by a failure; nothing opens until a new request clears it.
+    failed: bool,
+    encoder: Encoder,
+    // Before the line: a capture's send arm feeds the line's input.
+    capture: Option<OpenCapture>,
     line: Option<SendLine>,
+    /// Numbers each attach of the capture to the line, so a late `CameraFlowing` is ignored.
+    watch: u64,
+    /// The encoder put out a frame from the capture attached under `watch`.
+    flowing: bool,
+    /// Where the line's watch says the first frame came.
+    events: mpsc::Sender<Event>,
+    /// The last offer went with the camera published: a change needs a new offer.
+    published: bool,
+    /// The capture state last reported.
+    reported: CaptureState,
 }
 
-struct SendLine {
-    transceiver: rtc::WebRTCRTPTransceiver,
-    input: app::AppSrc,
-    rtp: gst::Pad,
-    branch: Branch,
+enum Encoder {
+    /// The room's codec isn't known yet.
+    NotYet,
+    Chosen {
+        codec: Codec,
+        encoder: VideoEncoder,
+        raw: gst::Caps,
+    },
+    /// No encoder for the room's codec here: the camera can't be used in this call.
+    Missing,
+}
+
+struct OpenCapture {
+    capture: CameraCapture,
+    facing: CameraFacing,
+}
+
+/// What keeping the camera in step asks of the engine.
+#[derive(Default)]
+pub(crate) struct Steps {
+    pub reports: Vec<MediaReportKind>,
+    /// Publication started or stopped, or the line was made: the engine offers anew.
+    pub offer: bool,
+}
+
+/// Where the camera opens and the graph it opens in.
+pub(crate) struct Host<'a> {
+    pub graph: &'a gst::Pipeline,
+    pub peer: &'a gst::Element,
+    pub devices: &'a dyn MediaDevices,
+    /// Negotiation allows an offer now (an answer isn't awaited).
+    pub negotiated: bool,
 }
 
 impl Camera {
-    pub fn rtp(&self) -> Option<&gst::Pad> {
-        self.line.as_ref().map(|line| &line.rtp)
+    pub fn new(settings: &InitialMediaSettings, events: mpsc::Sender<Event>) -> Self {
+        Self {
+            publish: settings.camera_on,
+            facing: settings.camera_facing,
+            preview: None,
+            request: 0,
+            failed: false,
+            encoder: Encoder::NotYet,
+            capture: None,
+            line: None,
+            watch: 0,
+            flowing: false,
+            events,
+            published: false,
+            reported: CaptureState::Inactive,
+        }
     }
 
-    pub fn publishing(&self) -> bool {
-        self.capture.is_some()
-    }
-
-    pub fn set(
-        &mut self,
-        graph: &gst::Pipeline,
-        peer: &gst::Element,
-        codec: Codec,
-        device: Option<&dyn MediaDevices>,
-        facing: CameraFacing,
-    ) -> (CaptureState, bool) {
-        self.release();
-        let was_active = self.line.as_ref().is_some_and(|line| {
-            line.transceiver.direction() == rtc::WebRTCRTPTransceiverDirection::Sendonly
-        });
-        let available = if let Some(devices) = device {
-            self.start(graph, peer, codec, devices, facing).is_ok()
-        } else {
-            false
+    /// The room's codec is known: chooses its encoder and so the capture's format.
+    pub fn set_codec(&mut self, codec: Codec) {
+        self.encoder = match VideoEncoder::choose(codec) {
+            Ok(encoder) => Encoder::Chosen {
+                codec,
+                raw: raw_caps(encoder.raw_format()),
+                encoder,
+            },
+            Err(_) => Encoder::Missing,
         };
-        if let Some(line) = &self.line {
-            line.transceiver.set_direction(if available {
-                rtc::WebRTCRTPTransceiverDirection::Sendonly
-            } else {
-                rtc::WebRTCRTPTransceiverDirection::Inactive
+    }
+
+    pub fn set_publish(&mut self, on: bool, request: u64) {
+        self.request = request;
+        self.publish = on;
+        if on {
+            self.failed = false;
+        }
+    }
+
+    pub fn set_facing(&mut self, facing: CameraFacing) {
+        if self.facing != facing {
+            self.facing = facing;
+            self.failed = false;
+        }
+    }
+
+    /// Shows the camera in `destination`, or stops; the previous destination is the SDK's to
+    /// revoke. A destination this engine can't fill is left empty, with a diagnostic, and
+    /// doesn't keep the camera open.
+    pub fn set_preview(&mut self, destination: Option<Arc<dyn VideoDestination>>) {
+        let destination = destination.filter(|destination| {
+            let fillable = CpuVideoDestination::of(destination.as_ref()).is_some();
+            if !fillable {
+                diagnostics::preview_destination_unsupported();
+            }
+            fillable
+        });
+        if destination.is_some() {
+            self.failed = false;
+        }
+        self.preview = destination;
+    }
+
+    /// Opens, attaches, detaches and closes what the camera needs now.
+    pub async fn reconcile(&mut self, host: &Host<'_>) -> Steps {
+        let mut steps = Steps::default();
+        let wanted = self.publish || self.preview.is_some();
+        if !wanted {
+            self.capture = None;
+            self.report(CaptureState::Inactive, &mut steps);
+        } else if !self.failed
+            && let Err(failure) = self.open(host, &mut steps).await
+        {
+            return self.fail(failure, host.negotiated, steps);
+        }
+        if !self.publish {
+            // At once, even while an answer is awaited: nothing is sent while turned off.
+            self.stop_publication(host.negotiated, &mut steps).await;
+        } else if host.negotiated
+            && let Err(failure) = self.publication(host, &mut steps)
+        {
+            return self.fail(failure, host.negotiated, steps);
+        }
+        steps
+    }
+
+    /// Opens the capture for the current facing and gives the preview its arm.
+    async fn open(&mut self, host: &Host<'_>, steps: &mut Steps) -> Result<(), CameraFailure> {
+        let raw = match &self.encoder {
+            Encoder::Chosen { raw, .. } => raw,
+            Encoder::Missing => return Err(CameraFailure::Unavailable),
+            // The capture's format comes with the codec: it waits for it.
+            Encoder::NotYet => return Ok(()),
+        };
+        // A new facing is another device.
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|open| open.facing != self.facing)
+        {
+            self.capture = None;
+        }
+        if self.capture.is_none() {
+            let source = host
+                .devices
+                .camera(self.facing)
+                .ok_or(CameraFailure::Unavailable)?;
+            self.capture = Some(OpenCapture {
+                capture: CameraCapture::open(host.graph, source, raw)?,
+                facing: self.facing,
+            });
+            self.report(CaptureState::Active, steps);
+        }
+        let Some(open) = self.capture.as_mut() else {
+            return Ok(());
+        };
+        match &self.preview {
+            Some(destination) => open
+                .capture
+                .preview_to(host.graph, Arc::clone(destination))
+                .await
+                .map_err(|_| CameraFailure::Unavailable),
+            None => {
+                open.capture.stop_preview().await;
+                Ok(())
+            }
+        }
+    }
+
+    /// Detaches the capture from the line; the server hears of it once an offer is allowed.
+    async fn stop_publication(&mut self, negotiated: bool, steps: &mut Steps) {
+        if let Some(open) = self.capture.as_mut() {
+            open.capture.stop_publishing().await;
+        }
+        if let Some(line) = self.line.as_mut() {
+            line.stop_expecting();
+        }
+        self.flowing = false;
+        if negotiated && std::mem::take(&mut self.published) {
+            steps.offer = true;
+        }
+    }
+
+    /// Publishes the capture; only once negotiation allows an offer. The offer waits for the
+    /// encoder's first frame (`frames_flowing`): by then the line's format and SSRC are known
+    /// and go in the offer, which the server needs to tell the camera's packets apart. A
+    /// capture that never reaches the encoder fails through the line's watch instead.
+    fn publication(&mut self, host: &Host<'_>, steps: &mut Steps) -> Result<(), CameraFailure> {
+        let Some(open) = self.capture.as_mut() else {
+            // Not open yet (the codec is awaited) or failed: nothing to publish.
+            return Ok(());
+        };
+        let Encoder::Chosen {
+            codec,
+            encoder,
+            raw,
+        } = &self.encoder
+        else {
+            return Err(CameraFailure::Unavailable);
+        };
+        let line = match &mut self.line {
+            Some(line) => line,
+            empty => {
+                let line = SendLine::new(host.graph, host.peer, *codec, encoder, raw)
+                    .map_err(|_| CameraFailure::Unavailable)?;
+                empty.insert(line)
+            }
+        };
+        if !open.capture.publishing() {
+            open.capture
+                .publish_to(host.graph, line.input())
+                .map_err(|_| CameraFailure::Unavailable)?;
+            // The device or encoder can fail after accepting Playing.
+            self.watch += 1;
+            self.flowing = false;
+            let (events, watch) = (self.events.clone(), self.watch);
+            line.expect_frames(move || {
+                // A full queue has already ended the call (the engine's overflow).
+                let _ = events.try_send(Event::CameraFlowing(watch));
             });
         }
-        let state = if available {
-            CaptureState::Active
-        } else if device.is_some() {
-            CaptureState::Unavailable
-        } else {
-            CaptureState::Inactive
-        };
-        (state, was_active != available)
-    }
-
-    fn start(
-        &mut self,
-        graph: &gst::Pipeline,
-        peer: &gst::Element,
-        codec: Codec,
-        devices: &dyn MediaDevices,
-        facing: CameraFacing,
-    ) -> MediaResult<()> {
-        let device = devices.camera(facing).ok_or(MediaFatalError::DeviceError)?;
-        if self.line.is_none() {
-            self.line = Some(SendLine::new(graph, peer, codec)?);
+        if self.flowing && !std::mem::replace(&mut self.published, true) {
+            steps.offer = true;
         }
-        let line = self.line.as_ref().ok_or(MediaFatalError::Internal)?;
-        let input = line.input.clone();
-        let sink = app::AppSink::builder()
-            .sync(false)
-            .async_(false)
-            .max_buffers(1)
-            .drop(true)
-            .callbacks(
-                app::AppSinkCallbacks::builder()
-                    .new_sample(move |sink| {
-                        let sample = sink.pull_sample().map_err(|_| gst::FlowError::Flushing)?;
-                        let mut buffer = sample.buffer_owned().ok_or(gst::FlowError::Error)?;
-                        let writable = buffer.make_mut();
-                        writable.set_pts(None);
-                        writable.set_dts(None);
-                        input.push_buffer(buffer)
-                    })
-                    .build(),
-            )
-            .build();
-        self.capture = Some(Branch::attach(
-            graph,
-            vec![
-                device,
-                queue(2, 0)?,
-                element("videoconvert")?,
-                element("videoscale")?,
-                element("videorate")?,
-                filter(&raw_caps())?,
-                sink.upcast(),
-            ],
-            None,
-            None,
-        )?);
         Ok(())
     }
 
-    pub fn owns_capture(&self, source: &gst::Object) -> bool {
-        self.capture
-            .as_ref()
-            .is_some_and(|branch| branch.owns(source))
-            || self
-                .line
-                .as_ref()
-                .is_some_and(|line| line.branch.owns(source))
+    /// The line's watch saw the first frame of the capture attached under `watch`; returns
+    /// whether that is still the current one, so the camera is reconciled (and offered).
+    pub fn frames_flowing(&mut self, watch: u64) -> bool {
+        let current = watch == self.watch && self.publish && !self.failed;
+        if current {
+            self.flowing = true;
+        }
+        current
     }
 
+    /// An element of the capture or the send line failed, with `error` if it said why.
+    pub fn failed(&mut self, error: Option<&gst::glib::Error>, negotiated: bool) -> Steps {
+        let failure = error.map_or(CameraFailure::Unavailable, failure_of);
+        self.fail(failure, negotiated, Steps::default())
+    }
+
+    /// Closes the capture and stops publication after a failure, keeping the `steps` made so
+    /// far (an offer already due stays due).
+    fn fail(&mut self, failure: CameraFailure, negotiated: bool, mut steps: Steps) -> Steps {
+        self.capture = None;
+        if let Some(line) = self.line.as_mut() {
+            line.stop_expecting();
+        }
+        self.flowing = false;
+        self.failed = true;
+        self.publish = false;
+        // Waiting for an answer, the line stops at the next reconcile instead.
+        if negotiated && std::mem::take(&mut self.published) {
+            steps.offer = true;
+        }
+        self.report(CaptureState::Unavailable, &mut steps);
+        steps.reports.push(MediaReportKind::CameraFailed {
+            failure,
+            request: self.request,
+        });
+        steps
+    }
+
+    fn report(&mut self, state: CaptureState, steps: &mut Steps) {
+        if self.reported != state {
+            self.reported = state;
+            steps.reports.push(MediaReportKind::CameraCapture(state));
+        }
+    }
+
+    pub fn owns(&self, source: &gst::Object) -> bool {
+        self.capture
+            .as_ref()
+            .is_some_and(|open| open.capture.owns(source))
+            || self.line.as_ref().is_some_and(|line| line.owns(source))
+    }
+
+    /// The call is ending: the preview gets no more frames and the device is let go.
     pub fn release(&mut self) {
+        if let Some(destination) = self.preview.take() {
+            destination.revoke();
+        }
         self.capture = None;
     }
 }
 
-impl SendLine {
-    fn new(graph: &gst::Pipeline, peer: &gst::Element, codec: Codec) -> MediaResult<Self> {
-        let input = app::AppSrc::builder()
-            .caps(&raw_caps())
-            .format(gst::Format::Time)
-            .is_live(true)
-            .do_timestamp(true)
-            .max_buffers(2)
-            .leaky_type(app::AppLeakyType::Downstream)
-            .build();
-        let caps = codec.caps();
-        let (target, transceiver) = sender(peer, &caps)?;
-        let rtp = target.pad.clone();
-        let mut elements = vec![input.clone().upcast(), queue(2, 0)?];
-        let encoder = match codec {
-            Codec::Vp8 => {
-                let encoder = element("vp8enc")?;
-                encoder.set_property("deadline", 1i64);
-                encoder.set_property(
-                    "target-bitrate",
-                    i32::try_from(BITRATE_BPS).unwrap_or(600_000),
-                );
-                encoder.set_property("keyframe-max-dist", 30i32);
-                let pay = element("rtpvp8pay")?;
-                pay.set_property("pt", 96u32);
-                pay.set_property_from_str("picture-id-mode", "15-bit");
-                elements.extend([encoder.clone(), pay]);
-                encoder
-            }
-            Codec::H264 => {
-                let encoder = h264_encoder()?;
-                let pay = element("rtph264pay")?;
-                let advertised = element("capssetter")?;
-                // The room advertises Main level 5.0 with level asymmetry. Encoders may
-                // write a lower level and different constraint flags in their SPS.
-                advertised.set_property("caps", &caps);
-                pay.set_property("pt", 96u32);
-                pay.set_property("config-interval", -1i32);
-                pay.set_property_from_str("aggregate-mode", "zero-latency");
-                elements.extend([
-                    element("videoconvert")?,
-                    encoder.clone(),
-                    element("h264parse")?,
-                    filter(
-                        &gst::Caps::builder("video/x-h264")
-                            .field("profile", "main")
-                            .build(),
-                    )?,
-                    pay,
-                    advertised,
-                ]);
-                encoder
-            }
-        };
-        // Negotiated codec preferences supply the send line's format before the first frame.
-        let branch = Branch::attach(graph, elements, None, Some(target))?;
-        diagnostics::codec_selected(&encoder, "encoder");
-        Ok(Self {
-            transceiver,
-            input,
-            rtp,
-            branch,
-        })
-    }
-}
-
-fn h264_encoder() -> MediaResult<gst::Element> {
-    let main = gst::Caps::builder("video/x-h264")
-        .field("profile", "main")
-        .build();
-    let names = [
-        "vah264enc",
-        "vaapih264enc",
-        "vtenc_h264_hw",
-        "mfh264enc",
-        "d3d11h264enc",
-    ];
-    for name in names
-        .into_iter()
-        .map(str::to_owned)
-        .chain(android_codecs("amcvidenc-"))
-    {
-        if let Some(encoder) = crate::pipeline::ready_codec(&name, "src", &main) {
-            return Ok(encoder);
-        }
-    }
-    let encoder = element("openh264enc")?;
-    encoder.set_property("bitrate", BITRATE_BPS);
-    encoder.set_property("gop-size", 30u32);
-    Ok(encoder)
-}
-
-pub(crate) fn android_codecs(prefix: &str) -> impl Iterator<Item = String> {
-    gst::Registry::get()
-        .features(gst::ElementFactory::static_type())
-        .into_iter()
-        .filter_map(move |feature| {
-            let name = feature.name();
-            (name.starts_with(prefix) && name.contains("avc") && feature.rank() != gst::Rank::NONE)
-                .then(|| name.to_string())
-        })
-}
-
-fn raw_caps() -> gst::Caps {
-    gst::Caps::builder("video/x-raw")
-        .field("format", "I420")
-        .field("width", WIDTH_PX)
-        .field("height", HEIGHT_PX)
-        .field("framerate", gst::Fraction::new(30, 1))
-        .build()
-}
+#[cfg(test)]
+#[path = "camera_tests.rs"]
+mod tests;

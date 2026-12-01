@@ -60,7 +60,6 @@ pub(crate) struct Engine {
     events: mpsc::Receiver<Event>,
     overflow: CancellationToken,
     settings: InitialMediaSettings,
-    camera_pending: bool,
     slots: ReceiveSlots,
     codec: Option<Codec>,
     /// Reports from construction, sent once `run` has a sink.
@@ -104,6 +103,7 @@ impl Engine {
         IceConfig::from_servers(&ice).apply(&peer);
         graph.add(&peer).map_err(|_| MediaStartError::Internal)?;
         let (tx, events) = mpsc::channel(QUEUE_CAPACITY);
+        let camera_events = tx.clone();
         let overflow = CancellationToken::new();
         let latency_queued = Arc::new(AtomicBool::new(false));
         connect(
@@ -141,12 +141,11 @@ impl Engine {
             audio,
             events,
             overflow,
+            camera: Camera::new(&settings, camera_events),
             settings,
             slots,
-            camera: Camera::default(),
             video: ReceiveVideo::default(),
             drains: Default::default(),
-            camera_pending: false,
             codec: None,
             started,
             devices_queued,
@@ -220,6 +219,7 @@ impl Engine {
                 }
                 let codec = Codec::try_from(video_codec)?;
                 self.codec = Some(codec);
+                self.camera.set_codec(codec);
                 for _ in 0..self.slots.video {
                     self.negotiation.receive_line(&codec.receive_caps())?;
                 }
@@ -229,6 +229,8 @@ impl Engine {
                 self.mic_capture(&mut reports);
                 wait_for_rtp(&self.mic.rtp).await?;
                 reports.push(self.negotiation.offer().await?);
+                // A preview can open now; publication waits for the answer.
+                self.update_camera(&mut reports).await?;
             }
             MediaCommand::RemoteAnswer { ref sdp } | MediaCommand::RemoteOffer { ref sdp } => {
                 let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
@@ -280,18 +282,16 @@ impl Engine {
                     .devices_changed(graph, devices, muted, moved, &mut reports)
                     .await;
             }
-            MediaCommand::SetCamera { on } => {
-                self.camera_pending |= self.settings.camera_on != on;
-                self.settings.camera_on = on;
-                if !on {
-                    self.camera.release();
-                }
+            MediaCommand::SetCamera { on, request } => {
+                self.camera.set_publish(on, request);
                 self.update_camera(&mut reports).await?;
             }
             MediaCommand::SetCameraFacing { facing } => {
-                self.camera_pending |=
-                    self.settings.camera_on && self.settings.camera_facing != facing;
-                self.settings.camera_facing = facing;
+                self.camera.set_facing(facing);
+                self.update_camera(&mut reports).await?;
+            }
+            MediaCommand::SetLocalPreview { destination } => {
+                self.camera.set_preview(destination);
                 self.update_camera(&mut reports).await?;
             }
             MediaCommand::SetPlayback { target, playback } => {

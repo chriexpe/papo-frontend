@@ -32,6 +32,14 @@ pub(crate) fn codec_selected(element: &gst::Element, direction: &str) {
     }
 }
 
+pub(crate) fn camera_format(format: &str) {
+    log::info!("Call camera captured as {format}");
+}
+
+pub(crate) fn preview_destination_unsupported() {
+    log::warn!("Call camera preview not shown: its destination isn't one this engine fills");
+}
+
 pub(crate) fn video_destination_mismatch() {
     log::warn!("Call video destination rejected: target does not match the route");
 }
