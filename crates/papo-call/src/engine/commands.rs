@@ -99,6 +99,8 @@ impl Engine {
                 self.mic
                     .devices_changed(graph, devices, muted, moved, &mut reports)
                     .await;
+                // Another camera chosen reopens an open camera.
+                self.update_camera(&mut reports).await?;
             }
             MediaCommand::SetCamera { on, request } => {
                 self.camera.set_publish(on, request);

@@ -105,6 +105,14 @@ pub trait MediaDevices: Send + Sync + 'static {
         system_camera(facing)
     }
 
+    /// Changes each time the host's camera choice changes, the same camera chosen again
+    /// included: an open camera is reopened from [`MediaDevices::camera`] when it differs from
+    /// the one it was opened under. Read when the engine reconciles the camera, and after
+    /// [`papo_sdk::MediaCommand::DevicesChanged`].
+    fn camera_selection(&self) -> u64 {
+        0
+    }
+
     /// Creates the single communication output for mixed audio.
     fn speaker(&self) -> Option<Element> {
         first_available(audio_sink_candidates_for(current_platform()))

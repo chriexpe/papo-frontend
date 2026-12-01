@@ -26,6 +26,8 @@ use tokio::sync::mpsc;
 pub struct Cameras {
     pub missing: AtomicBool,
     pub opened: AtomicUsize,
+    /// The host's camera choice, as `MediaDevices::camera_selection`.
+    pub selection: std::sync::atomic::AtomicU64,
     pub latest: Mutex<Option<gst::Element>>,
 }
 
@@ -56,6 +58,10 @@ impl MediaDevices for Cameras {
 
     fn microphone(&self) -> Option<gst::Element> {
         None
+    }
+
+    fn camera_selection(&self) -> u64 {
+        self.selection.load(Ordering::Relaxed)
     }
 
     fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {

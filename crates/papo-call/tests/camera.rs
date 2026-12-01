@@ -299,3 +299,34 @@ async fn a_test_camera_lets_the_camera_go_before_the_call_opens_it() {
     drop(test);
     call.drain().await;
 }
+
+#[tokio::test]
+async fn another_camera_chosen_reopens_an_open_camera_and_nothing_else_does() {
+    let cameras = Arc::new(Cameras::default());
+    let mut call = Call::start(&cameras).await;
+    let destination = preview(1);
+    call.send(show(&destination));
+    assert_eq!(call.camera_state().await, CaptureState::Active);
+    next_frame(&destination).await;
+
+    // A device change that isn't the camera's leaves it open.
+    call.send(MediaCommand::DevicesChanged);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(cameras.opened(), 1);
+
+    cameras
+        .selection
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    call.send(MediaCommand::DevicesChanged);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cameras.opened() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("reopened within 5 s");
+    let _ = destination.take();
+    next_frame(&destination).await;
+    assert_eq!(cameras.opened(), 2);
+    call.drain().await;
+}

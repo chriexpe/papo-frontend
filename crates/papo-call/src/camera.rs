@@ -85,6 +85,8 @@ enum Encoder {
 struct OpenCapture {
     capture: CameraCapture,
     facing: CameraFacing,
+    /// The host's camera choice it was opened under (`MediaDevices::camera_selection`).
+    selection: u64,
 }
 
 /// What keeping the camera in step asks of the engine.
@@ -198,11 +200,12 @@ impl Camera {
             // The capture's format comes with the codec: it waits for it.
             Encoder::NotYet => return Ok(()),
         };
-        // A new facing is another device.
+        // A new facing, or another camera chosen, is another device.
+        let selection = host.devices.camera_selection();
         if self
             .capture
             .as_ref()
-            .is_some_and(|open| open.facing != self.facing)
+            .is_some_and(|open| open.facing != self.facing || open.selection != selection)
         {
             self.capture = None;
         }
@@ -214,6 +217,7 @@ impl Camera {
             self.capture = Some(OpenCapture {
                 capture: CameraCapture::open(host.graph, source, format)?,
                 facing: self.facing,
+                selection,
             });
             self.report(CaptureState::Active, steps);
         }
