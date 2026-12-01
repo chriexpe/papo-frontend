@@ -371,6 +371,19 @@ impl Camera {
             || self.line.as_ref().is_some_and(|line| line.owns(source))
     }
 
+    /// The next reconcile will open the device: the camera is wanted and nothing holds it back.
+    pub fn will_open(&self) -> bool {
+        (self.publish || self.preview.is_some())
+            && self.capture.is_none()
+            && !self.failed
+            && matches!(self.encoder, Encoder::Chosen { .. })
+    }
+
+    /// The camera is wanted: published or previewed.
+    pub fn wanted(&self) -> bool {
+        self.publish || self.preview.is_some()
+    }
+
     /// The call is ending: the preview gets no more frames and the device is let go.
     pub fn release(&mut self) {
         if let Some(destination) = self.preview.take() {

@@ -13,6 +13,7 @@ impl Engine {
         &mut self,
         reports: &mut Vec<MediaReportKind>,
     ) -> MediaResult<()> {
+        self.yield_test_camera().await;
         let host = Host {
             graph: &self.graph,
             peer: &self.negotiation.webrtc,
@@ -53,6 +54,23 @@ impl Engine {
         }
         crate::diagnostics::camera_unannounced();
         self.camera_failed(None).await
+    }
+
+    /// Tells the device tests whether this call wants its camera, and before it opens it lets a
+    /// Test camera's own capture go first, `TEST_YIELD` at most: a camera open twice reads as
+    /// busy.
+    async fn yield_test_camera(&self) {
+        let Some(line) = &self.test_line else {
+            return;
+        };
+        line.camera_wanted(self.camera.wanted());
+        if !self.camera.will_open() {
+            return;
+        }
+        let until = tokio::time::Instant::now() + super::TEST_YIELD;
+        while line.test_holds_camera() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     /// Whether an offer can be made now: the first answer arrived and none is awaited.

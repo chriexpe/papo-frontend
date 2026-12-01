@@ -69,6 +69,14 @@ impl MediaDevices for Cameras {
     }
 }
 
+/// The media factory over `cameras`.
+pub fn factory(cameras: &Arc<Cameras>) -> GstreamerMediaFactory {
+    GstreamerMediaFactory::new(
+        Arc::clone(cameras) as Arc<dyn MediaDevices>,
+        ReceiveSlots::default(),
+    )
+}
+
 pub struct Call {
     pub lease: Box<dyn MediaLease>,
     pub reports: mpsc::Receiver<MediaReport>,
@@ -78,10 +86,11 @@ impl Call {
     /// A call whose room codec is known and whose offer went out, with no answer: nobody
     /// receives anything from it.
     pub async fn start(cameras: &Arc<Cameras>) -> Self {
-        let factory = GstreamerMediaFactory::new(
-            Arc::clone(cameras) as Arc<dyn MediaDevices>,
-            ReceiveSlots::default(),
-        );
+        Self::start_from(&factory(cameras)).await
+    }
+
+    /// As [`Call::start`], from `factory` (whose device tests a test also uses).
+    pub async fn start_from(factory: &GstreamerMediaFactory) -> Self {
         let (sink, reports) = MediaReportSink::channel(256);
         let lease = factory
             .start(

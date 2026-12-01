@@ -1,19 +1,22 @@
 //! The device test session of Settings › Voice and video: Test microphone's level meter
-//! (`microphone_test.rs`) and Play a test sound (`test_sound.rs`), on the devices the media
-//! factory uses. This module owns the handle a client keeps, and what a running call and the
+//! (`microphone_test.rs`), Play a test sound (`test_sound.rs`) and Test camera
+//! (`camera_test.rs`), on the devices the media factory uses. This module owns the handle a client keeps, and what a running call and the
 //! tests share: the call's microphone line, whose sent level the meter shows while the call's
 //! microphone is open, rather than open the device a second time; and whether a test holds the
 //! device itself, which the call lets go first before it opens the microphone (some devices
-//! can't be open twice). One call is offered at a time, the newest: a call whose start fails
+//! can't be open twice), and likewise a Test camera's capture, which lets go for a call that
+//! opens its camera. One call is offered at a time, the newest: a call whose start fails
 //! while an older one still runs leaves the older one unoffered (the SDK starts a call only
 //! once the previous one drained).
 
 use crate::{
     LocalPlayback, MediaDevices,
+    camera_test::{CameraTest, CameraTestEnd},
     microphone_test::{MicrophoneTest, MicrophoneTestSettings},
     test_sound::{TestSound, TestSoundUnavailable},
 };
 use gstreamer as gst;
+use papo_sdk::VideoDestination;
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
@@ -53,6 +56,20 @@ impl DeviceTests {
         MicrophoneTest::start(self.clone(), settings, Box::new(level_dbov))
     }
 
+    /// Starts Test camera outside a call: the chosen camera shown in `destination` until the
+    /// test is dropped, which revokes it. `ended` is called on the test's thread if the test
+    /// ends by itself: the camera couldn't open or stopped, or a call opened its camera. During
+    /// a call, show the call's own preview instead (the SDK's `bind_local_preview`): one
+    /// capture. See [`CameraTest`].
+    #[must_use]
+    pub fn test_camera(
+        &self,
+        destination: Arc<dyn VideoDestination>,
+        ended: impl FnOnce(CameraTestEnd) + Send + 'static,
+    ) -> CameraTest {
+        CameraTest::start(self.clone(), destination, Box::new(ended))
+    }
+
     /// Plays the test sound once at `output_volume_percent` (0–200): through the open call
     /// that takes Papo's sound, else on the chosen speaker. Returns at once: the sound starts on
     /// a thread of its own. `finished` is called on that thread when the sound ends by itself
@@ -70,12 +87,17 @@ impl DeviceTests {
     }
 }
 
-/// The running call's microphone line, as the engine offers it to tests.
+/// The running call's microphone line, as the engine offers it to tests, and the camera both
+/// may want.
 #[derive(Clone, Default)]
 pub(crate) struct CallLines {
     hub: Arc<Mutex<Option<CallLine>>>,
     /// How many tests hold a microphone themselves.
     own_captures: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many tests hold a camera themselves.
+    own_cameras: Arc<std::sync::atomic::AtomicUsize>,
+    /// A call is about to open its camera, or has it open: a test's own capture lets go.
+    call_wants_camera: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -130,6 +152,19 @@ impl CallLines {
         }
     }
 
+    /// Counts a test's own capture of the camera until the guard is dropped.
+    pub fn own_camera(&self) -> OwnCaptureHeld {
+        self.own_cameras.fetch_add(1, Ordering::AcqRel);
+        OwnCaptureHeld {
+            own_captures: Arc::clone(&self.own_cameras),
+        }
+    }
+
+    /// Whether a call wants the camera now: a test's own capture of it lets go.
+    pub fn call_wants_camera(&self) -> bool {
+        self.call_wants_camera.load(Ordering::Acquire)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<CallLine>> {
         self.hub.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -152,9 +187,21 @@ impl CallLineRegistration {
     pub fn test_holds_microphone(&self) -> bool {
         self.lines.own_captures.load(Ordering::Acquire) > 0
     }
+
+    /// Whether this call wants its camera (about to open it, or has it open).
+    pub fn camera_wanted(&self, wanted: bool) {
+        self.lines
+            .call_wants_camera
+            .store(wanted, Ordering::Release);
+    }
+
+    /// Whether a test still holds a camera itself.
+    pub fn test_holds_camera(&self) -> bool {
+        self.lines.own_cameras.load(Ordering::Acquire) > 0
+    }
 }
 
-/// A test's own capture of the microphone, counted while this lives.
+/// A test's own capture of a device, counted while this lives.
 pub(crate) struct OwnCaptureHeld {
     own_captures: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -170,6 +217,8 @@ impl Drop for CallLineRegistration {
         let mut line = self.lines.lock();
         if line.as_ref().is_some_and(|line| line.id == self.id) {
             *line = None;
+            // An ended call no longer wants the camera; a newer call says so itself.
+            self.lines.call_wants_camera.store(false, Ordering::Release);
         }
     }
 }
