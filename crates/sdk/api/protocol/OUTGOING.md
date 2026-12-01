@@ -2,9 +2,11 @@
 
 Reviewed against papo-backend at the revision in `backend-commit`: PR #48
 (voice peer identity and video routes) merged with upstream main, which brings
-screen-share audio (#49) and push apps (#50, #51). The OpenAPI and gateway
-drift checks enforce that same revision. It does not include unmerged
-plugin/app work.
+screen-share audio (#49) and push apps (#50, #51), plus the fork's republish
+fix (chriexpe/papo-backend#21: a camera, screen or screen audio turned on again
+on the same m-line is announced from its fresh RTP; no wire change). The
+OpenAPI and gateway drift checks enforce that same revision. It does not
+include unmerged plugin/app work.
 
 | Concern | Production contract | SDK consequence |
 | --- | --- | --- |
