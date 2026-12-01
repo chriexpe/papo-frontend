@@ -20,6 +20,8 @@ static SITES: std::collections::BTreeSet<papo_sdk_ui::PlayerProvider> =
     std::collections::BTreeSet::new();
 static DIAGNOSTICS: std::sync::LazyLock<DiagnosticsFacts> =
     std::sync::LazyLock::new(DiagnosticsFacts::default);
+static VOICE: std::sync::LazyLock<crate::voice_settings::VoiceSettings> =
+    std::sync::LazyLock::new(crate::voice_settings::VoiceSettings::default);
 
 fn context(appearance: &Appearance) -> Context<'_> {
     Context {
@@ -39,6 +41,13 @@ fn context(appearance: &Appearance) -> Context<'_> {
             tray_shown: true,
             start_at_login: Some(false),
             at_login_note: None,
+        },
+        voice: super::rows::VoiceFacts {
+            settings: &VOICE,
+            tests_ready: true,
+            devices_unavailable: false,
+            processing_available: false,
+            meter: super::rows::Meter::Off,
         },
     }
 }
@@ -218,4 +227,81 @@ fn clear_media_cache_asks_in_its_row_first() {
     };
     assert!(*asking);
     assert_eq!(question, "Clear the cache?");
+}
+
+/// Voice and video's rows, by id, where processing runs or not.
+fn voice_rows(processing_available: bool) -> Vec<RowId> {
+    let appearance = Appearance::default();
+    let base = context(&appearance);
+    let cx = Context {
+        voice: super::rows::VoiceFacts {
+            processing_available,
+            ..base.voice
+        },
+        ..base
+    };
+    page(PageId::Voice, &cx)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .map(|row| row.id)
+        .collect()
+}
+
+#[test]
+fn voice_and_video_has_slice_a_s_rows_and_the_processing_switches_only_where_they_run() {
+    let without = voice_rows(false);
+    assert_eq!(
+        without,
+        [
+            RowId::Microphone,
+            RowId::InputVolume,
+            RowId::MicLevel,
+            RowId::Speaker,
+            RowId::OutputVolume,
+            RowId::TestSound,
+            RowId::CallControls,
+            RowId::JoinMicOff,
+        ]
+    );
+    let with = voice_rows(true);
+    assert!(with.contains(&RowId::NoiseSuppression) && with.contains(&RowId::EchoCancellation));
+    assert_eq!(
+        PageId::NAV[3],
+        PageId::Voice,
+        "between Notifications and General"
+    );
+}
+
+#[test]
+fn without_a_device_catalog_the_device_rows_say_the_system_s_are_used() {
+    let appearance = Appearance::default();
+    let base = context(&appearance);
+    let cx = Context {
+        voice: super::rows::VoiceFacts {
+            devices_unavailable: true,
+            tests_ready: false,
+            ..base.voice
+        },
+        ..base
+    };
+    let rows: Vec<_> = page(PageId::Voice, &cx)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .collect();
+    let microphone = rows.iter().find(|row| row.id == RowId::Microphone).unwrap();
+    assert!(
+        matches!(microphone.kind, Kind::Value(_)),
+        "no menu to wait on"
+    );
+    assert!(
+        microphone
+            .sub
+            .as_deref()
+            .is_some_and(|sub| sub.contains("Calls use the system's"))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.id == RowId::MicLevel || row.id == RowId::TestSound)
+    );
 }

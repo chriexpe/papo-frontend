@@ -61,6 +61,7 @@ impl Shell {
             self.recent_jumps.pending_write(),
             self.videos.volume.pending_write(),
             self.calls.volumes.pending_write(),
+            self.voice_pending_write(),
         ];
         for write in waiting.into_iter().flatten() {
             match &self.sdk {

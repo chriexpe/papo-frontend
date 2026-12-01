@@ -33,7 +33,7 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shel
     let stage = shell.stage(look);
     // The header's room is read only while a call pill shows.
     let call = shell
-        .call_pill()
+        .floating_pill()
         .is_some()
         .then(|| super::call_pill::pill_room(cx, look))
         .and_then(|room| shell.call_pill_view(&room, look));

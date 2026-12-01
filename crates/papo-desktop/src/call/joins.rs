@@ -54,6 +54,8 @@ impl CallState {
                 audio,
                 // The camera always starts off (§17.2).
                 camera_on: false,
+                volumes: self.voice.volumes,
+                processing: self.voice.processing,
                 ..CallSettings::default()
             },
         });

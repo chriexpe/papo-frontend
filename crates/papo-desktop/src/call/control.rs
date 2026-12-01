@@ -123,6 +123,12 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
         Control::Playback { target, playback } => {
             handle.set_playback(target, playback.gain_percent, playback.muted)
         }
+        Control::InputVolume(percent) => handle.set_input_volume(percent),
+        Control::OutputVolume(percent) => handle.set_output_volume(percent),
+        Control::Processing(processing) => handle
+            .set_echo_cancellation(processing.echo_cancellation)
+            .and_then(|()| handle.set_noise_suppression(processing.noise_suppression)),
+        Control::DevicesChanged => handle.devices_changed(),
     };
     if let Err(error) = done {
         log::debug!("a call control did nothing: {error}");

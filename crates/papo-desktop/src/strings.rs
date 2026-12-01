@@ -166,6 +166,7 @@ mod system_tray;
 mod timeline;
 mod uploading;
 mod video;
+mod voice;
 
 pub(crate) use account::*;
 pub(crate) use appearance_names::*;
@@ -197,6 +198,7 @@ pub(crate) use system_tray::*;
 pub(crate) use timeline::*;
 pub(crate) use uploading::*;
 pub(crate) use video::*;
+pub(crate) use voice::*;
 
 #[cfg(test)]
 mod tests {

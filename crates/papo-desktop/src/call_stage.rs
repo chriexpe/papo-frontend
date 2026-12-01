@@ -42,6 +42,8 @@ pub(crate) const MIC_KEY: &str = "call-mic";
 pub(crate) const SOUND_KEY: &str = "call-sound";
 /// Leave's key.
 pub(crate) const LEAVE_KEY: &str = "call-leave";
+/// The stage's controls: a call's notices sit one gap above them (§17.6).
+pub(crate) const CONTROLS_KEY: &str = "call-controls";
 
 /// What the stage of one channel draws.
 pub(crate) struct Shown<'a> {
@@ -226,7 +228,9 @@ fn strip_row(
         .child(strip)
         .children(room.map(|room| measured(room, StagePart::Line)))
         .child(el().grow(1.0))
-        .children(controls.map(|controls| measured(controls, StagePart::Controls)))
+        .children(
+            controls.map(|controls| measured(controls.key(CONTROLS_KEY), StagePart::Controls)),
+        )
 }
 
 /// `part`, reporting its width to the shell at each layout.

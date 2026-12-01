@@ -44,6 +44,8 @@ pub(crate) struct CallSide {
     /// The conversation shown, and the call channel whose stage that was, if one: moving on
     /// from it puts a seen ending away.
     pub(super) place: (Option<TimelineKey>, Option<(AccountId, Uuid)>),
+    /// The card's Go to, waiting for its account to show on its server (`call_go`).
+    pub(super) go_waiting: Option<(AccountId, Uuid)>,
 }
 
 impl Shell {
@@ -73,7 +75,11 @@ impl Shell {
     pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
         call::trace::changed(self.call.client(), view.as_ref());
         let before = self.call_drawn();
+        let notice_before = self.notice.clone();
         if let Some(ClientCall::Active(active)) = &view {
+            // A call that started elsewhere (a Rejoin, another device's switch) follows the
+            // devices as they come and go too.
+            self.want_devices();
             self.want_avatars(
                 active.account,
                 active
@@ -85,7 +91,8 @@ impl Shell {
         self.call_step(Event::ClientPosted(view), tx);
         self.card_follows_pill();
         self.close_gone_person_menu();
-        before != self.call_drawn()
+        // A notice the call raised is drawn too.
+        before != self.call_drawn() || notice_before != self.notice
     }
 
     /// `account`'s rooms and voice access now; `None` once its session closed.
@@ -129,7 +136,8 @@ impl Shell {
         let effects = self
             .call
             .step(Event::JoinAnswered { join, result }, (self.instants)());
-        self.run_call_effects(effects);
+        // Only the call's own view raises a notice.
+        let _ = self.run_call_effects(effects);
         true
     }
 
@@ -138,6 +146,8 @@ impl Shell {
         let Some(key) = self.shown_call_channel() else {
             return;
         };
+        // The devices are listed while the call starts, so a chosen one is found in time.
+        self.want_devices();
         self.call_press(Event::JoinPressed {
             account: key.account,
             channel: key.channel,
@@ -276,16 +286,25 @@ impl Shell {
 
     pub(super) fn call_press(&mut self, event: Event) {
         let effects = self.call.step(event, (self.instants)());
-        self.run_call_effects(effects);
+        // Only the call's own view raises a notice, and it never comes through a press.
+        let _ = self.run_call_effects(effects);
     }
 
-    fn call_step(&mut self, event: Event, tx: &mut Tx) {
+    pub(super) fn call_step(&mut self, event: Event, tx: &mut Tx) {
         let effects = self.call.step(event, (self.instants)());
-        self.run_call_effects(effects);
+        if let Some(notice) = self.run_call_effects(effects) {
+            self.call_notice(notice, tx);
+        }
         self.schedule_call_wake(tx);
     }
 
-    fn run_call_effects(&mut self, effects: rune::machine::Effects<Effect>) {
+    /// Runs `effects`; the notice they call for that says most, which needs the window's
+    /// clock.
+    fn run_call_effects(
+        &mut self,
+        effects: rune::machine::Effects<Effect>,
+    ) -> Option<call::CallNotice> {
+        let mut notice = None;
         for effect in effects {
             let command = match effect {
                 Effect::Join {
@@ -315,6 +334,13 @@ impl Shell {
                     self.quiet_players();
                     continue;
                 }
+                Effect::Notice(said) => {
+                    // One pill: the notice that says most is the one said.
+                    if notice.is_none_or(|kept: call::CallNotice| said.rank() < kept.rank()) {
+                        notice = Some(said);
+                    }
+                    continue;
+                }
             };
             match &self.calls.commands {
                 Some(commands) => {
@@ -325,13 +351,15 @@ impl Shell {
                 None => log::debug!("a call press before the SDK opened was dropped"),
             }
         }
+        notice
     }
 
     /// Asks to wake when a ring on screen next goes by itself, or, while the pill shows who
     /// talked lately, when one of them goes.
     pub(super) fn schedule_call_wake(&mut self, tx: &mut Tx) {
+        // Only the floating pill shows who talked lately.
         let recent_shown = matches!(
-            self.call_pill(),
+            self.floating_pill(),
             Some(Pill::Call(call)) if call.problem.is_none()
         );
         let Some(at) = self.call.next_change(self.shown_account(), recent_shown) else {

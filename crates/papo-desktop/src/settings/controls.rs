@@ -20,7 +20,7 @@ use crate::design::settings::{
 };
 use crate::design::{
     FIELD_OUTLINE_PT, FOCUS_RING_PT, Look, ROW_ICON_PT, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
-    TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_SMALL, TYPE_SMALL_MEDIUM,
+    TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_SMALL_MEDIUM,
 };
 use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::shell::Shell;
@@ -89,6 +89,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     let refused = matches!(setting.kind, Kind::DomainField) && cx.domain_refused;
     let body = match setting.kind {
         Kind::Slider(slider) => super::slider::view(&setting, slider, cx),
+        Kind::Meter(meter) => super::meter::view(&setting, meter, look),
         Kind::ColourField => colour_field::view(cx.appearance, cx.colour, look),
         Kind::Directions(current) => directions(&setting, current, look),
         Kind::DomainField => super::domain_field::view(cx.domain, look),
@@ -136,13 +137,13 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         .fill(look.palette.surface_tile)
         .child(body.corners(corners));
     let line = if refused {
-        Some(refused_line(look))
+        Some(super::lines::refused_line(look))
     } else if failed {
-        Some(failed_line(setting_id, look))
+        Some(super::lines::failed_line(setting_id, look))
     } else {
         cx.at_login_note
             .filter(|_| setting_id == RowId::StartAtLogin)
-            .map(|note| at_login_line(note, look))
+            .map(|note| super::lines::at_login_line(note, look))
     };
     match line {
         Some(line) => col()
@@ -152,56 +153,6 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
             .child(line),
         None => tile,
     }
-}
-
-/// Trusted domains' line when what its field held was refused.
-fn refused_line(look: &Look) -> El {
-    el().px(ROW_INSET_PT).role("alert").child(
-        text(strings::settings_trusted_invalid())
-            .font(look.font(TYPE_SMALL))
-            .color(look.palette.danger),
-    )
-}
-
-/// The danger line of a row whose save failed, with Try again.
-fn failed_line(setting_id: RowId, look: &Look) -> El {
-    row()
-        .px(ROW_INSET_PT)
-        .gap(look.space(SPACE_MD))
-        .role("alert")
-        .child(
-            text(match setting_id {
-                RowId::ClearCache => strings::settings_clear_cache_failed(),
-                RowId::StartAtLogin => strings::settings_start_at_login_failed(),
-                _ => strings::settings_save_failed(),
-            })
-            .font(look.font(TYPE_SMALL))
-            .color(look.palette.danger),
-        )
-        .child(
-            text(strings::settings_save_retry())
-                .key("settings-retry")
-                .font(look.font(TYPE_SMALL_MEDIUM))
-                .color(look.palette.danger)
-                .role("button")
-                .focusable(true)
-                .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-                .on_press_tx(|shell: &mut Shell, tx| shell.settings_retry(tx)),
-        )
-}
-
-/// Start at login's line while the system asks, or after the person said
-/// no: their choice, not a fault, so muted and without Try again.
-fn at_login_line(note: AtLoginNote, look: &Look) -> El {
-    let line = match note {
-        AtLoginNote::Waiting => strings::settings_start_at_login_waiting(),
-        AtLoginNote::Declined => strings::settings_start_at_login_declined(),
-    };
-    el().px(ROW_INSET_PT).role("status").child(
-        text(line)
-            .font(look.font(TYPE_SMALL))
-            .color(look.palette.text_muted),
-    )
 }
 
 /// A row's title, and its line under it when it has one.
@@ -308,6 +259,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
                     .color(look.palette.link),
             ),
         Kind::Slider(_)
+        | Kind::Meter(_)
         | Kind::ColourField
         | Kind::Directions(_)
         | Kind::DomainField

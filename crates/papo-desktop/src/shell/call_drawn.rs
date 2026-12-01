@@ -1,7 +1,9 @@
 //! What the window draws of the client's call (`docs/design.md` §17): the pill, the card while
 //! open, the stage of the channel shown, the people under the call's channel, the rings in the
-//! rooms the list shows and the rail's disc, so a post the window doesn't show (a speaker change nobody draws, a round trip while
-//! no pill shows) redraws nothing; and closing a person's menu once they left the call.
+//! rooms the list shows and the rail's disc, so a post the window doesn't show redraws nothing:
+//! a speaker change nobody draws, who talks while the pill above the account shows (it shows
+//! nobody talking), a round trip while neither that pill nor the card shows it. And closing a
+//! person's menu once they left the call.
 //!
 //! Owns only that comparison; what each part shows is `call`'s.
 
@@ -20,8 +22,13 @@ impl Shell {
             .active()
             .filter(|active| Some(active.account) == shown)
             .map(|active| self.call.people(active.account, active.channel));
+        let place = self.shown_pill_place();
         CallDrawn {
-            pill: self.call_pill(),
+            pill: self.call_pill().map(|pill| match place {
+                // The pill above the account shows nobody talking.
+                Some(super::call_pill::CardFrom::Account) => pill.without_talkers(),
+                _ => pill,
+            }),
             card: self.call_card_open().then(|| self.call.card()).flatten(),
             stage: self
                 .shown_call_channel()
@@ -31,11 +38,11 @@ impl Shell {
             rooms: shown
                 .map(|account| self.call.room_rings(account))
                 .unwrap_or_default(),
-            // The pill above the account says the round trip.
-            round_trip_ms: self
-                .call_pill()
-                .and_then(|_| self.call.active())
-                .and_then(|active| active.round_trip_ms),
+            // Only the pill above the account says the round trip; the card's own is the
+            // card's.
+            round_trip_ms: (place == Some(super::call_pill::CardFrom::Account))
+                .then(|| self.call.active().and_then(|active| active.round_trip_ms))
+                .flatten(),
             menu_volume: self
                 .nav
                 .menu

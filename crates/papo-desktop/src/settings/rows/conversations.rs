@@ -183,6 +183,7 @@ fn size_rows(title: &str, sub: Option<&str>, size: SizeSetting) -> Vec<Row> {
                 max: f32::from(*range.end()),
                 step: f32::from(CUSTOM_STEP_PT),
                 track: Track::Plain,
+                says_sub: false,
             }),
         };
         rows.push(slider(

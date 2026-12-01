@@ -17,7 +17,7 @@ use crate::design::settings::{
     SLIDER_TRACK_PT,
 };
 use crate::design::{
-    FIELD_OUTLINE_PT, FOCUS_RING_PT, SPACE_MD, SPACE_SM, TYPE_BODY, TYPE_BODY_MEDIUM,
+    FIELD_OUTLINE_PT, FOCUS_RING_PT, SPACE_MD, SPACE_SM, TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION,
 };
 use crate::shell::Shell;
 
@@ -98,12 +98,19 @@ pub(super) fn view(setting: &Row, slider: Slider, cx: &Ctx<'_>) -> El {
                 .child(track)
                 .child(rail.absolute(0.0, -(SLIDER_THUMB_PT - SLIDER_TRACK_PT) / 2.0)),
         );
+    // A line under the head says what else to know (Output volume's).
+    let sub = setting.sub.clone().filter(|_| slider.says_sub).map(|sub| {
+        text(sub)
+            .font(look.font(TYPE_CAPTION))
+            .color(look.palette.text_muted)
+    });
     col()
         .w_full()
         .py(look.space(ROW_PADDING))
         .px(ROW_INSET_PT)
         .gap(look.space(SPACE_SM))
         .child(head)
+        .children(sub)
         .child(control)
 }
 

@@ -1,7 +1,8 @@
 //! The stage's controls (`docs/design.md` §17.2): 40 pt squircles, white at 10 % at rest; off
 //! where you'd expect on (microphone, sound) in washed `danger`; Leave the one solid red; Join
-//! in the accent, after the microphone you arrive with; the ring and "Connecting…" before them
-//! until the call answers. Each press goes to the shell (`shell/calls.rs`).
+//! in the accent, after the microphone you arrive with; the microphone's ⌄ for the devices; the
+//! ring and "Connecting…" before them until the call answers. Each press goes to the shell
+//! (`shell/calls.rs`, `shell/device_menu.rs`).
 
 use papo_sdk::LocalAudio;
 use rune::{El, Icon, LoopSpec, el, icon, row, text};
@@ -10,11 +11,13 @@ use super::{JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY};
 use crate::call::shown::JoinControls;
 use crate::design::{
     CONTROL_DIVIDER_MARGIN_PT, CONTROL_DIVIDER_PT, CONTROL_GAP_PT, CONTROL_ICON_PT, CONTROL_PT,
-    CONTROL_RADIUS, FOCUS_RING_PT, JOIN_PAD_PT, LEAVE_WIDTH_PT, Look, ROW_ICON_PT, SPACE_MD,
-    SPACE_SM, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG, TYPE_SMALL,
+    CONTROL_RADIUS, DEVICES_CARET_ICON_PT, DEVICES_CARET_PT, DEVICES_SPLIT_PT, FOCUS_RING_PT,
+    JOIN_PAD_PT, LEAVE_WIDTH_PT, Look, ROW_ICON_PT, SPACE_MD, SPACE_SM, SPINNER_PERIOD_S, StageInk,
+    TYPE_BODY_STRONG, TYPE_SMALL,
 };
-use crate::icons::{HEADPHONES, HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPINNER};
+use crate::icons::{CHEVRON_DOWN, HEADPHONES, HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPINNER};
 use crate::shell::Shell;
+use crate::shell::device_menu::STAGE_DEVICES_KEY;
 use crate::strings;
 
 /// The ring and "Connecting…", before the controls until the call answers.
@@ -47,6 +50,7 @@ pub(super) fn join_controls(join: JoinControls, ink: &StageInk, look: &Look) -> 
     let mic = control(MIC_KEY, mark, off, ink, look)
         .label(strings::call_join_mic(join.mic_on))
         .on_press(|shell: &mut Shell| shell.call_join_mic_pressed());
+    let mic = with_devices(mic, off, ink, look);
     let join_button = row()
         .key(JOIN_KEY)
         .h(CONTROL_PT)
@@ -78,9 +82,43 @@ pub(super) fn join_controls(join: JoinControls, ink: &StageInk, look: &Look) -> 
 pub(super) fn mic_control(audio: LocalAudio, ink: &StageInk, look: &Look) -> El {
     let on = !audio.mic_muted();
     let mark = if on { &MIC } else { &MIC_OFF };
-    control(MIC_KEY, mark, !on, ink, look)
+    let mic = control(MIC_KEY, mark, !on, ink, look)
         .label(strings::call_mic(on))
-        .on_press(|shell: &mut Shell| shell.call_mic_pressed())
+        .on_press(|shell: &mut Shell| shell.call_mic_pressed());
+    with_devices(mic, !on, ink, look)
+}
+
+/// `mic` with the ⌄ at its right edge (§17.2): one squircle split in two, the ⌄ opening the
+/// devices menu below it (§17.6). It wears the microphone's state, so the pair reads as one.
+fn with_devices(mic: El, off: bool, ink: &StageInk, look: &Look) -> El {
+    let (fill, hover, ink_colour) = if off {
+        (ink.off, ink.off, ink.off_ink)
+    } else {
+        (ink.control, ink.control_hover, ink.icon)
+    };
+    let radius = look.radius(CONTROL_RADIUS);
+    let devices = row()
+        .key(STAGE_DEVICES_KEY)
+        .size(DEVICES_CARET_PT, CONTROL_PT)
+        .center()
+        .corners([0.0, radius, radius, 0.0])
+        .fill(fill)
+        .hover_fill(hover)
+        .role("button")
+        .label(strings::call_devices())
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+        .on_press_tx(|shell: &mut Shell, tx| shell.open_stage_devices(tx))
+        .child(
+            icon(&CHEVRON_DOWN, DEVICES_CARET_ICON_PT)
+                .color(ink_colour)
+                .a11y_hidden(),
+        );
+    row()
+        .gap(DEVICES_SPLIT_PT)
+        .center_y()
+        .child(mic.corners([radius, 0.0, 0.0, radius]))
+        .child(devices)
 }
 
 /// The call's sound: off turns the microphone off too (the SDK's rule).

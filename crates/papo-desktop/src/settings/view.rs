@@ -55,6 +55,8 @@ pub(crate) struct PanelView<'a> {
     pub(crate) pictures: Option<&'a crate::shell::Pictures>,
     /// General › System's facts from outside the settings files.
     pub(crate) system: rows::SystemFacts,
+    /// Voice and video's settings and facts.
+    pub(crate) voice: rows::VoiceFacts<'a>,
 }
 
 /// The panel over the app, with `preview` over the Profile page's rows
@@ -76,6 +78,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         reduced_motion: panel.reduced_motion,
         pictures: panel.pictures,
         system: panel.system,
+        voice: panel.voice,
     };
     // One margin from the window on three sides, the pill's own inset; the
     // bottom edge one gap above the account pill.

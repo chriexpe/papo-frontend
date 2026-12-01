@@ -97,6 +97,7 @@ impl Shell {
             RowId::SignOut => self.sign_out_subject(),
             RowId::SaveMediaTo => self.choose_media_folder(tx),
             RowId::ChannelNotifications => self.open_channel_notifications(tx),
+            RowId::TestSound => self.play_test_sound(),
             _ => {}
         }
     }

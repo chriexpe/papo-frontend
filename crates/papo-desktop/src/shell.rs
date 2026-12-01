@@ -251,6 +251,10 @@ pub(crate) struct Shell {
     pub(crate) call: crate::call::CallState,
     /// What the shell keeps for calls beyond that (`shell/calls.rs`).
     calls: calls::CallSide,
+    /// Voice and video, and the devices calls use (`shell/voice.rs`).
+    voice: voice::VoiceSide,
+    /// The devices menu open, if one is (`shell/device_menu.rs`).
+    voice_menu: Option<device_menu::DeviceMenu>,
     /// The instant the call state reads its rings at: the real clock in the app.
     instants: fn() -> std::time::Instant,
 }
@@ -393,6 +397,8 @@ impl Default for Shell {
             // can say otherwise.
             call: crate::call::CallState::new(true, calls::now()),
             calls: calls::CallSide::default(),
+            voice: voice::VoiceSide::default(),
+            voice_menu: None,
             instants: calls::now,
         }
     }
@@ -476,6 +482,7 @@ impl Shell {
         let (volumes, kept) = crate::call_volumes::CallVolumes::read(&prefs);
         self.calls.volumes = volumes;
         self.call.remember_volumes(kept);
+        self.read_voice(&prefs);
         self.players.settings = crate::embedded_players::EmbeddedPlayers::read(&prefs);
     }
 
@@ -525,6 +532,8 @@ mod audio_reads;
 mod audio_sources;
 mod avatar_reads;
 mod call_drawn;
+mod call_go;
+mod call_notice;
 mod call_person;
 mod call_pill;
 mod calls;
@@ -534,6 +543,7 @@ mod content;
 mod copies;
 pub(crate) mod deleting;
 mod description;
+pub(crate) mod device_menu;
 pub(crate) mod direct;
 mod draft_writes;
 mod editing;
@@ -593,6 +603,7 @@ mod search_run;
 mod server_card;
 mod settings;
 mod settings_account;
+mod settings_choices;
 mod settings_colours;
 mod settings_conversations;
 mod settings_diagnostics;
@@ -601,6 +612,7 @@ mod settings_general;
 mod settings_notifications;
 mod settings_password;
 mod settings_players;
+mod settings_voice;
 mod sign_in_flow;
 mod staged_files;
 mod start_at_login;
@@ -621,11 +633,12 @@ mod viewer_input;
 mod viewer_items;
 mod viewer_video;
 mod viewer_view;
+mod voice;
 mod window_size;
 
 pub(crate) use new_message::{
     DIRECT_PILL_KEY, FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, candidate_key,
 };
 pub(crate) use profile_pictures::Pictures;
-pub(crate) use settings::SettingChoice;
+pub(crate) use settings_choices::SettingChoice;
 pub(crate) use view::view;

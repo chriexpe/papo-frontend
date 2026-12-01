@@ -127,6 +127,7 @@ impl Shell {
     pub(crate) fn select_direct(&mut self, tx: &mut Tx) {
         self.worked_outside();
         self.waiting_notified = None;
+        self.calls.go_waiting = None;
         self.awaited_dm = None;
         self.nav.select_direct();
         // The list builds only the rows on screen: the picked one, the
@@ -141,6 +142,7 @@ impl Shell {
     pub(crate) fn pick_dm(&mut self, row: Arc<DirectMessageItem>, tx: &mut Tx) {
         self.worked_outside();
         self.awaited_dm = None;
+        self.calls.go_waiting = None;
         // Each pick asks the backend afresh (`check_picked_dm`).
         self.dm_access.remove(&row.id);
         let (key, user) = (
