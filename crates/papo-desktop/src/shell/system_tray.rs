@@ -194,20 +194,26 @@ impl Shell {
                     show(app, None);
                 }
             }
-            Asked::CallMic | Asked::CallLeave => {
-                // The items act on the call the menu was made for, if it still is the call.
-                let Some(call) = self.tray.menu.as_ref().and_then(|(_, call)| call.clone()) else {
-                    return false;
-                };
-                if asked(event) == Asked::CallMic {
-                    self.tray_call_mic(&call);
-                } else {
-                    self.tray_call_leave(&call);
-                }
-            }
+            Asked::CallMic(attempt) => match self.tray_menu_call(attempt) {
+                Some(call) => self.tray_call_mic(&call),
+                None => return false,
+            },
+            Asked::CallLeave(attempt) => match self.tray_menu_call(attempt) {
+                Some(call) => self.tray_call_leave(&call),
+                None => return false,
+            },
             Asked::Nothing => return false,
         }
         true
+    }
+
+    /// The call the tray's menu was set for, if it was set for `attempt`.
+    fn tray_menu_call(&self, attempt: papo_sdk::CallAttemptId) -> Option<TrayCall> {
+        self.tray
+            .menu
+            .as_ref()
+            .and_then(|(_, call)| call.clone())
+            .filter(|call| call.attempt == attempt)
     }
 
     /// Hides the window to the tray, while one shows the icon; the app and

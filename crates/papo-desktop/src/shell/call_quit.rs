@@ -1,8 +1,9 @@
 //! A call while the window goes (`docs/design.md` §17.8): the names "Leave the call and quit?"
 //! says, the system notification the first time on this device that the window closes to the
-//! tray during a call ("Papo is still in the call"), and the tray's call items: "In {channel} ·
-//! {server}", Turn off (on) microphone and Leave call, each acting only on the call the menu was
-//! made for, through the fenced control path.
+//! tray during a call ("Papo is still in the call"; the device counts as told once it showed),
+//! and the tray's call items: "In {channel} · {server}", Turn off (on) microphone and Leave call,
+//! each acting only on the attempt its menu was made for (the id carries it), through the
+//! fenced control path.
 //!
 //! The call itself goes on with the window closed: it is the SDK's, never the window's. Owns
 //! these; the questions are `quit_ask`'s, the tray's menu and icon `system_tray`'s.
@@ -30,9 +31,10 @@ impl Shell {
     }
 
     /// The window closed to the tray: the first time on this device that a call goes on
-    /// without it, a system notification says so.
+    /// without it, a system notification says so. The device counts as told once it showed.
     pub(super) fn call_left_to_tray(&mut self) {
-        if self.window.quitting
+        let quitting = self.window.quitting || rune::quitting();
+        if quitting
             || !self.hides_to_tray()
             || self.call.active().is_none()
             || self.call_tray_notice.told()
@@ -43,43 +45,43 @@ impl Shell {
         let notification =
             rune_notify::Notification::new(TRAY_NOTICE_ID, crate::strings::call_tray_title())
                 .body(crate::strings::call_tray_body(channel));
-        if let Some(sdk) = &self.sdk {
-            // Posting waits on the session bus: never on the UI thread.
-            sdk.run(move |_client| async move {
-                let posted =
-                    tokio::task::spawn_blocking(move || rune_notify::post(&notification)).await;
-                if !matches!(posted, Ok(true)) {
-                    log::debug!("the call's tray notification was not shown");
-                }
-            });
-        }
-        if let Some(write) = self.call_tray_notice.tell() {
-            self.write_call_tray_notice(write);
-        }
-    }
-
-    /// Writes that the device was told, and whatever change waited for it. Off the UI thread
-    /// without a frame to answer to: the window has just closed.
-    fn write_call_tray_notice(&mut self, write: crate::device_settings::Write) {
         let Some(sdk) = &self.sdk else {
-            let ok = write.run().is_ok();
-            if let Some(next) = self.call_tray_notice.written(ok) {
-                self.write_call_tray_notice(next);
-            }
             return;
         };
         let updates = sdk.updates();
-        sdk.finish(move |_client| async move {
-            let ok = tokio::task::spawn_blocking(move || write.run().is_ok())
-                .await
-                .unwrap_or(false);
-            updates.send(move |shell| {
-                if let Some(next) = shell.call_tray_notice.written(ok) {
-                    shell.write_call_tray_notice(next);
-                }
-                false
-            });
+        // Posting waits on the session bus: never on the UI thread.
+        sdk.run(move |_client| async move {
+            let posted =
+                tokio::task::spawn_blocking(move || rune_notify::post(&notification)).await;
+            if matches!(posted, Ok(true)) {
+                updates.send_tx(|shell, tx| {
+                    shell.call_tray_told(tx);
+                    false
+                });
+            } else {
+                log::debug!("the call's tray notification was not shown");
+            }
         });
+    }
+
+    /// The notification showed: the device is told, for good.
+    pub(super) fn call_tray_told(&mut self, tx: &mut rune::Tx) {
+        if let Some(write) = self.call_tray_notice.tell() {
+            self.write_call_tray_notice(write, tx);
+        }
+    }
+
+    /// Writes that the device was told, and whatever change waited for it.
+    fn write_call_tray_notice(&mut self, write: crate::device_settings::Write, tx: &mut rune::Tx) {
+        self.run_write(
+            write,
+            |shell, ok, tx| {
+                if let Some(next) = shell.call_tray_notice.written(ok) {
+                    shell.write_call_tray_notice(next, tx);
+                }
+            },
+            tx,
+        );
     }
 
     /// The write still waiting, for the window closing.

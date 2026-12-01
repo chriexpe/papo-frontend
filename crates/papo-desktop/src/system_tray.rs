@@ -97,11 +97,16 @@ pub(crate) fn menu(window_shown: bool, call: Option<&TrayCall>) -> Vec<TrayItem>
     let mut items = Vec::new();
     if let Some(call) = call {
         items.push(TrayItem::action(CALL_PLACE_ID, call.place.clone()).enabled(false));
+        // The attempt rides in the ids: a menu still open from an earlier call acts on nothing.
+        let attempt = call.attempt.raw();
         items.push(TrayItem::action(
-            CALL_MIC_ID,
+            format!("{CALL_MIC_ID}:{attempt}"),
             strings::call_mic(call.mic_on),
         ));
-        items.push(TrayItem::action(CALL_LEAVE_ID, strings::call_leave()));
+        items.push(TrayItem::action(
+            format!("{CALL_LEAVE_ID}:{attempt}"),
+            strings::call_leave(),
+        ));
         items.push(TrayItem::Separator);
     }
     items.push(if window_shown {
@@ -141,10 +146,10 @@ pub(crate) enum Asked {
     Open,
     Hide,
     Quit,
-    /// The call's Turn off (on) microphone.
-    CallMic,
-    /// The call's Leave call.
-    CallLeave,
+    /// The call's Turn off (on) microphone, from the menu made for this attempt.
+    CallMic(papo_sdk::CallAttemptId),
+    /// The call's Leave call, from the menu made for this attempt.
+    CallLeave(papo_sdk::CallAttemptId),
     /// A menu item this app does not have.
     Nothing,
 }
@@ -156,8 +161,18 @@ pub(crate) fn asked(event: &TrayEvent) -> Asked {
         TrayEvent::Menu(id) if id == OPEN_ID => Asked::Open,
         TrayEvent::Menu(id) if id == HIDE_ID => Asked::Hide,
         TrayEvent::Menu(id) if id == QUIT_ID => Asked::Quit,
-        TrayEvent::Menu(id) if id == CALL_MIC_ID => Asked::CallMic,
-        TrayEvent::Menu(id) if id == CALL_LEAVE_ID => Asked::CallLeave,
+        TrayEvent::Menu(id) => call_item(id).unwrap_or(Asked::Nothing),
         _ => Asked::Nothing,
+    }
+}
+
+/// A call item's id, `{item}:{attempt}`, as what it asks.
+fn call_item(id: &str) -> Option<Asked> {
+    let (item, attempt) = id.split_once(':')?;
+    let attempt = papo_sdk::CallAttemptId::from_raw(attempt.parse().ok()?);
+    match item {
+        CALL_MIC_ID => Some(Asked::CallMic(attempt)),
+        CALL_LEAVE_ID => Some(Asked::CallLeave(attempt)),
+        _ => None,
     }
 }

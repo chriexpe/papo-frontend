@@ -50,6 +50,11 @@ fn quitting_in_a_call_asks_and_cancel_keeps_the_app_and_the_call() {
     rt.update(|shell, tx| shell.leave_or_ask(Leaving::Quit, tx));
     rt.frame(FRAME_S);
     assert!(rt.find(CALL_QUIT_KEY).is_some());
+    rt.update(Shell::toggle_shortcuts);
+    assert!(
+        !rt.state.shortcuts_open,
+        "the app's keys wait behind the question"
+    );
     let asked = tree(&rt);
     assert!(asked.contains("Leave the call and quit?"), "{asked}");
     assert!(asked.contains("You're in hangout on Lumen."), "{asked}");
@@ -77,15 +82,20 @@ fn without_a_tray_the_close_button_asks_too() {
 }
 
 #[test]
-fn closing_to_the_tray_asks_nothing_keeps_the_call_and_tells_the_device_once() {
+fn closing_to_the_tray_asks_nothing_keeps_the_call_and_the_device_is_told_once_shown() {
     let (mut rt, mut inbox) = in_call(true);
     rt.update(|shell, tx| assert_eq!(shell.close_requested(tx), CloseResponse::Close));
     rt.update(Shell::window_closing);
     assert_eq!(rt.shell_request, None, "no quit");
     assert!(rt.state.leaving_call.is_none(), "nothing asked");
     assert!(sent(&mut inbox).is_empty(), "the call goes on");
-    assert!(rt.state.call_tray_notice.told(), "told this time");
+    assert!(
+        !rt.state.call_tray_notice.told(),
+        "nothing showed (no notification server here): not told yet"
+    );
     assert!(rt.state.call.active().is_some());
+    rt.update(Shell::call_tray_told);
+    assert!(rt.state.call_tray_notice.told(), "told once it showed");
 }
 
 #[test]
@@ -131,4 +141,39 @@ fn the_tray_s_call_items_act_only_on_their_call() {
             ..
         }]
     ));
+}
+
+#[test]
+fn a_call_that_ends_while_asked_leaves_nothing_to_ask_and_papo_quits_as_asked() {
+    let (mut rt, _inbox) = in_call(true);
+    rt.update(|shell, tx| shell.leave_or_ask(Leaving::Quit, tx));
+    rt.frame(FRAME_S);
+    rt.update(|shell, tx| {
+        shell.client_call_posted(None, tx);
+    });
+    rt.frame(FRAME_S);
+    assert!(rt.find(CALL_QUIT_KEY).is_none());
+    assert_eq!(rt.shell_request, Some(rune::Shell::Quit));
+}
+
+#[test]
+fn a_tray_item_from_an_earlier_call_s_menu_is_nothing() {
+    let (rt, _inbox) = in_call(true);
+    let call = rt.state.tray_call().expect("the call's items");
+    let ids: Vec<String> = crate::system_tray::menu(true, Some(&call))
+        .into_iter()
+        .filter_map(|item| match item {
+            rune::TrayItem::Action { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert!(ids.contains(&"call-mic:7".to_owned()), "{ids:?}");
+    assert_eq!(
+        crate::system_tray::asked(&rune::TrayEvent::Menu("call-leave:7".to_owned())),
+        crate::system_tray::Asked::CallLeave(CallAttemptId::from_raw(7))
+    );
+    assert_eq!(
+        crate::system_tray::asked(&rune::TrayEvent::Menu("call-leave:x".to_owned())),
+        crate::system_tray::Asked::Nothing
+    );
 }

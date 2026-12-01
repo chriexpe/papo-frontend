@@ -18,12 +18,12 @@ use crate::design::Look;
 use crate::shell::Shell;
 use crate::strings;
 
-/// The element key of the question.
+/// The element key of "Quit while uploading?".
 pub(crate) const QUIT_ASK_KEY: &str = "quit-uploading";
 /// The element key of "Leave the call and quit?".
 pub(crate) const CALL_QUIT_KEY: &str = "quit-call";
 
-/// What was asked for while an upload ran.
+/// What was asked for while a question waits: in a call, or while an upload runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaving {
     /// Quit (Ctrl+Q).
@@ -133,16 +133,30 @@ impl Shell {
         self.leaving_call = None;
     }
 
-    /// Leave and quit: the call is left, then Papo leaves as asked, asking first while an upload
-    /// runs.
+    /// Leave and quit: the call is left at once, then Papo quits, asking first while an upload
+    /// runs (Cancel there keeps the app, the call already left: it was answered). A close
+    /// answered so quits even if a tray has come meanwhile: the person chose to leave.
     pub(crate) fn leave_call_and_quit(&mut self, tx: &mut Tx) {
-        let Some(leaving) = self.leaving_call.take() else {
+        if self.leaving_call.take().is_none() {
             return;
-        };
+        }
         if let Some((account, channel)) = self.call.active().map(|a| (a.account, a.channel)) {
             self.call_press(crate::call::Event::LeavePressed { account, channel });
         }
-        self.leave_unless_uploading(leaving, tx);
+        self.leave_unless_uploading(Leaving::Quit, tx);
+    }
+
+    /// The call ended while "Leave the call and quit?" waited: there is nothing left to ask
+    /// about it, so Papo leaves as asked (asking first while an upload runs), as the upload
+    /// question does once its uploads end. Returns whether it did.
+    pub(crate) fn call_ended_while_asking(&mut self, tx: &mut Tx) -> bool {
+        if self.leaving_call.is_none() || self.call.active().is_some() {
+            return false;
+        }
+        if let Some(leaving) = self.leaving_call.take() {
+            self.leave_unless_uploading(leaving, tx);
+        }
+        true
     }
 
     /// Leaves as asked, or asks first while an upload runs.

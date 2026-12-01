@@ -196,8 +196,8 @@ impl Shell {
 
 impl Shell {
     /// Whether a popup is over the app: a menu, a confirmation (removing a
-    /// server, opening a link, sending again) or the server and account
-    /// screens.
+    /// server, opening a link, sending again, a question before quitting)
+    /// or the server and account screens.
     pub(super) fn popup_shown(&self) -> bool {
         let flow = matches!(&self.stage, super::Stage::Running { flow: Some(_), .. });
         flow || self.content.link.is_some()
@@ -208,6 +208,7 @@ impl Shell {
             || self.shortcuts_open
             || self.jump.is_some()
             || self.leaving.is_some()
+            || self.leaving_call.is_some()
             || self.editor.is_some()
             || self.viewer.is_some()
     }
