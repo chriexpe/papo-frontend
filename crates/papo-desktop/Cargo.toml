@@ -15,6 +15,11 @@ path = "src/lib.rs"
 name = "papo-desktop"
 path = "src/main.rs"
 
+[features]
+# Development only, never in a release: with `PAPO_SYNTHETIC_CAMERA=1` in the environment, calls
+# use papo-call's synthetic camera (moving bars, numbered frames) instead of the system's.
+synthetic-camera = []
+
 [dependencies]
 # Rune is pre-release and moves daily. It is pinned to one revision, the
 # same as the workspace [patch] table: upstream `dev` plus Papo's fixes on

@@ -11,6 +11,8 @@
 //!
 //! Owns the choice handed to the engine and the catalog's start; what was chosen, and its name,
 //! is `voice_settings`'; telling a running call is the shell's, through the fenced control path.
+//! The camera is the system's; a development build with the `synthetic-camera` feature uses
+//! `papo-call`'s synthetic camera instead when `PAPO_SYNTHETIC_CAMERA=1`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -171,6 +173,17 @@ pub(crate) fn changes(selected: &SelectedDevices) -> DeviceChanges {
 
 impl MediaDevices for CallDevices {
     // The system's devices and camera are the trait's own defaults.
+
+    /// Development builds with the `synthetic-camera` feature: the synthetic camera when
+    /// `PAPO_SYNTHETIC_CAMERA=1`, else the system's. Without the feature this isn't compiled.
+    #[cfg(feature = "synthetic-camera")]
+    fn camera(&self, facing: papo_sdk::CameraFacing) -> Option<Element> {
+        if std::env::var_os("PAPO_SYNTHETIC_CAMERA").is_some_and(|value| value == "1") {
+            log::info!("Calls use the synthetic camera (PAPO_SYNTHETIC_CAMERA=1)");
+            return papo_call::synthetic_camera();
+        }
+        papo_call::platform::system_camera(facing)
+    }
 
     fn chosen(&self, kind: AudioDeviceKind) -> DeviceChoice {
         let waiting = match &*self.lock() {
