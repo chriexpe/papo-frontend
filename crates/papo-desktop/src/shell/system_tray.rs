@@ -204,6 +204,8 @@ impl Shell {
     /// draws a new viewport (Wayland makes a new one).
     pub(crate) fn window_left(&mut self) {
         self.window.presence = Presence::Closed;
+        // Nobody sees the meter: the microphone closes.
+        self.stop_microphone_test();
         if let Some(open) = self.tabs.shown_mut() {
             open.hide();
         }

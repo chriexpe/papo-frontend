@@ -33,6 +33,7 @@ pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) ->
             PageId::General => rows::general_summary(context),
             PageId::Diagnostics => strings::settings_diagnostics_summary().to_owned(),
             PageId::Notifications => rows::notifications_summary(context),
+            PageId::Voice => rows::voice_summary().to_owned(),
             _ => rows::conversations_summary().to_owned(),
         };
         nav_row(page, &summary, current == Some(page), look)
@@ -112,6 +113,7 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
     match page {
         PageId::Conversations | PageId::Highlights => &CHAT,
         PageId::Notifications => &BELL,
+        PageId::Voice => &crate::icons::MIC,
         PageId::General | PageId::Trusted | PageId::Players => &GLOBE,
         PageId::Diagnostics => &PULSE,
         PageId::Appearance | PageId::Background | PageId::Shape => &PALETTE,

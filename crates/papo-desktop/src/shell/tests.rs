@@ -57,6 +57,7 @@ mod tray;
 mod typing;
 mod unsent_audio;
 mod video;
+mod voice;
 mod writing;
 
 const SIZE_PT: (f32, f32) = (1000.0, 700.0);

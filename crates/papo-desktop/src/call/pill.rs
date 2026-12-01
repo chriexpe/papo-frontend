@@ -25,6 +25,20 @@ pub(crate) enum Pill {
     Ended(PillEnding),
 }
 
+impl Pill {
+    /// The pill as the one above the account draws it: nobody talking, no ring.
+    pub(crate) fn without_talkers(self) -> Pill {
+        match self {
+            Pill::Call(call) => Pill::Call(PillCall {
+                talkers: Vec::new(),
+                ringed: false,
+                ..call
+            }),
+            Pill::Ended(ending) => Pill::Ended(ending),
+        }
+    }
+}
+
 /// The pill of a call under way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PillCall {

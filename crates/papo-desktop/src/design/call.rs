@@ -144,6 +144,13 @@ pub(crate) const CARD_PERSON_ROW_PT: f32 = 32.0;
 pub(crate) const CARD_PEOPLE_MAX_PT: f32 = 8.0 * CARD_PERSON_ROW_PT;
 /// A person's menu (§17.6), with their volume.
 pub(crate) const PERSON_MENU_WIDTH_PT: f32 = 260.0;
+/// The ⌄ at the stage microphone's right edge: its width, its icon and the hairline between
+/// it and the microphone, in points (§17.2).
+pub(crate) const DEVICES_CARET_PT: f32 = 20.0;
+pub(crate) const DEVICES_CARET_ICON_PT: f32 = 14.0;
+pub(crate) const DEVICES_SPLIT_PT: f32 = 1.0;
+/// The devices menu's width, in points (§17.6).
+pub(crate) const DEVICE_MENU_WIDTH_PT: f32 = 280.0;
 /// A person's volume: 0 to 200 %, full in the middle, in steps of 5 %.
 pub(crate) const VOLUME_MAX_PERCENT: u16 = 200;
 pub(crate) const VOLUME_STEP_PERCENT: u16 = 5;

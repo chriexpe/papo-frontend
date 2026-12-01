@@ -1,0 +1,335 @@
+//! Voice and video and the devices in the shell, headless (`docs/design.md` §17.3, §17.6,
+//! §17.9): the page and Test microphone's lifetime, a device picked from a menu (saved with its
+//! name, passed on to the call), a device list change reaching the call, a volume heard while
+//! dragged and saved once let go, a call's notices and where they sit, and the card's Go to on
+//! another account. No SDK, catalog or GStreamer runs: the shell takes the lists and the call's
+//! views by hand and the tests read the commands it sends.
+
+use papo_sdk::{
+    AudioDeviceKind, CallAttemptId, CallPhase, CallWarning, FallbackReason, LocalAudio,
+};
+use papo_sdk_ui::ClientCall;
+use rune::{Runtime, Side};
+
+use super::calls::{hangout, lumen, open_hangout, post_call, sent, with_room};
+use super::composer::channel_id;
+use super::navigation::{ana, click, named};
+use super::settings::open;
+use super::{FRAME_S, Shell, tree};
+use crate::call::Control;
+use crate::call::control::Command;
+use crate::call::fixtures::active;
+use crate::call_card::{CALL_CARD_KEY, CARD_GO_KEY};
+use crate::call_devices::{Device, DeviceLists};
+use crate::call_stage::CONTROLS_KEY;
+use crate::server_list::AccountEntry;
+use crate::settings::{Change, PageId, RowId};
+use crate::shell::SettingChoice;
+use crate::shell::device_menu::STAGE_DEVICES_KEY;
+use crate::voice_settings::ChosenDevice;
+
+fn lists() -> DeviceLists {
+    DeviceLists {
+        microphones: vec![
+            Device {
+                id: "alsa_input.builtin".to_owned(),
+                name: "Built-in Audio".to_owned(),
+            },
+            Device {
+                id: "alsa_input.usb-yeti".to_owned(),
+                name: "Yeti Stereo Microphone".to_owned(),
+            },
+        ],
+        speakers: vec![Device {
+            id: "alsa_output.builtin".to_owned(),
+            name: "Built-in Speakers".to_owned(),
+        }],
+    }
+}
+
+/// The devices listed now, as the catalog posts them (`first`: with its first listing).
+fn listed(rt: &mut Runtime<Shell>, lists: DeviceLists, first: bool) {
+    let processing = first.then_some(true);
+    rt.update(move |shell, tx| {
+        shell.call_devices_listed(lists, processing, tx);
+    });
+    rt.frame(FRAME_S);
+}
+
+fn controls(commands: &[Command]) -> Vec<Control> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Control {
+                account,
+                attempt,
+                control,
+            } => {
+                assert_eq!(
+                    (*account, *attempt),
+                    (lumen(), CallAttemptId::from_raw(7)),
+                    "fenced to the call"
+                );
+                Some(*control)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// In hangout's call, attempt 7, on its stage, with the devices listed.
+fn on_stage() -> (
+    Runtime<Shell>,
+    tokio::sync::mpsc::UnboundedReceiver<Command>,
+) {
+    let (mut rt, mut inbox) = with_room(&[2, 3], &[]);
+    listed(&mut rt, lists(), true);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    open_hangout(&mut rt);
+    sent(&mut inbox);
+    (rt, inbox)
+}
+
+#[test]
+fn test_microphone_runs_only_while_pressed_and_stops_when_its_page_goes() {
+    let mut rt = super::app();
+    open(&mut rt);
+    click(&mut rt, "settings-nav-Voice");
+    assert!(
+        rt.state.voice.mic_test.is_none(),
+        "opening the page opens no microphone"
+    );
+    assert!(tree(&rt).contains("Test microphone"));
+    click(&mut rt, "settings-mic-test");
+    assert!(rt.state.voice.mic_test.is_some());
+    assert!(tree(&rt).contains("Stop the test"));
+    click(&mut rt, "settings-mic-test");
+    assert!(rt.state.voice.mic_test.is_none(), "Stop the test ends it");
+    click(&mut rt, "settings-mic-test");
+    rt.update(|shell, tx| shell.settings_page(PageId::General, tx));
+    assert!(
+        rt.state.voice.mic_test.is_none(),
+        "leaving the page ends it"
+    );
+    rt.update(|shell, tx| shell.settings_page(PageId::Voice, tx));
+    rt.update(|shell, _tx| shell.start_microphone_test());
+    rt.update(|shell, _tx| shell.close_settings());
+    assert!(
+        rt.state.voice.mic_test.is_none(),
+        "closing the panel ends it"
+    );
+}
+
+#[test]
+fn a_device_picked_on_the_stage_is_saved_with_its_name_and_reaches_the_call() {
+    let (mut rt, mut inbox) = on_stage();
+    click(&mut rt, STAGE_DEVICES_KEY);
+    let menu = tree(&rt);
+    for shown in [
+        "Yeti Stereo Microphone",
+        "Built-in Speakers",
+        "Voice and video settings",
+    ] {
+        assert!(menu.contains(shown), "{shown}: {menu}");
+    }
+    let yeti = crate::trusted_domains::host_id("alsa_input.usb-yeti");
+    rt.update(move |shell, tx| {
+        shell.settings_chosen(
+            SettingChoice::Device(AudioDeviceKind::Microphone, Some(yeti)),
+            tx,
+        );
+    });
+    assert_eq!(
+        rt.state.voice_settings().microphone,
+        Some(ChosenDevice {
+            id: "alsa_input.usb-yeti".to_owned(),
+            name: "Yeti Stereo Microphone".to_owned(),
+        })
+    );
+    assert_eq!(controls(&sent(&mut inbox)), [Control::DevicesChanged]);
+}
+
+#[test]
+fn a_chosen_device_that_isn_t_connected_stays_ticked_and_the_list_s_changes_reach_the_call() {
+    let (mut rt, mut inbox) = on_stage();
+    let yeti = crate::trusted_domains::host_id("alsa_input.usb-yeti");
+    rt.update(move |shell, tx| {
+        shell.settings_chosen(
+            SettingChoice::Device(AudioDeviceKind::Microphone, Some(yeti)),
+            tx,
+        );
+    });
+    sent(&mut inbox);
+    let mut unplugged = lists();
+    unplugged.microphones.pop();
+    listed(&mut rt, unplugged, false);
+    assert_eq!(
+        controls(&sent(&mut inbox)),
+        [Control::DevicesChanged],
+        "the call reopens what should change"
+    );
+    click(&mut rt, STAGE_DEVICES_KEY);
+    let menu = tree(&rt);
+    assert!(menu.contains("Yeti Stereo Microphone"), "{menu}");
+    assert!(menu.contains("Not connected"), "{menu}");
+}
+
+#[test]
+fn a_volume_is_heard_while_dragged_and_saved_once_let_go() {
+    let (mut rt, mut inbox) = on_stage();
+    rt.update(|shell, tx| {
+        shell.settings_change(
+            Change::Slider {
+                row: RowId::OutputVolume,
+                value: 1.5,
+                done: false,
+            },
+            tx,
+        );
+    });
+    assert_eq!(controls(&sent(&mut inbox)), [Control::OutputVolume(150)]);
+    assert_eq!(
+        rt.state.voice.store.settings().output_percent,
+        100,
+        "not saved while dragged"
+    );
+    rt.update(|shell, tx| {
+        shell.settings_change(
+            Change::Slider {
+                row: RowId::OutputVolume,
+                value: 1.5,
+                done: true,
+            },
+            tx,
+        );
+    });
+    assert_eq!(rt.state.voice.store.settings().output_percent, 150);
+    // A drag let go of elsewhere puts the volume back.
+    rt.update(|shell, tx| {
+        shell.settings_change(
+            Change::Slider {
+                row: RowId::OutputVolume,
+                value: 0.5,
+                done: false,
+            },
+            tx,
+        );
+    });
+    rt.update(|shell, _tx| shell.settings_drag_cancelled());
+    assert_eq!(rt.state.voice_settings().output_percent, 150);
+}
+
+/// The call, attempt 7 on hangout, holding `warnings`.
+fn warned(rt: &mut Runtime<Shell>, warnings: &[CallWarning]) {
+    let mut call = active(
+        lumen(),
+        7,
+        hangout(),
+        CallPhase::Connected,
+        LocalAudio::Live,
+        &[2, 3],
+        &[],
+    );
+    if let ClientCall::Active(view) = &mut call {
+        view.warnings = warnings.to_vec();
+    }
+    rt.update(move |shell, tx| {
+        shell.client_call_posted(Some(call), tx);
+    });
+    rt.frame(FRAME_S);
+}
+
+#[test]
+fn a_call_s_notice_sits_by_its_controls() {
+    let (mut rt, _inbox) = on_stage();
+    warned(&mut rt, &[CallWarning::MicrophoneUnavailable]);
+    assert!(tree(&rt).contains("No microphone found. You can listen."));
+    let notice = rt.state.notice.clone().expect("a notice");
+    let at = rt.state.notice_at(&notice);
+    assert_eq!(
+        (at.key, at.side),
+        (CONTROLS_KEY, Side::Top),
+        "above the stage's controls"
+    );
+    // Elsewhere, under the floating pill.
+    click(&mut rt, &crate::channel_pane::channel_key(&channel_id(1)));
+    let at = rt.state.notice_at(&notice);
+    assert_eq!(
+        (at.key, at.side),
+        (crate::call_pill::CALL_PILL_KEY, Side::Bottom)
+    );
+}
+
+#[test]
+fn a_chosen_device_s_notice_names_it_as_it_was_chosen() {
+    let (mut rt, _inbox) = on_stage();
+    let yeti = crate::trusted_domains::host_id("alsa_input.usb-yeti");
+    rt.update(move |shell, tx| {
+        shell.settings_chosen(
+            SettingChoice::Device(AudioDeviceKind::Microphone, Some(yeti)),
+            tx,
+        );
+    });
+    warned(
+        &mut rt,
+        &[CallWarning::MicrophoneFellBack(
+            FallbackReason::Disconnected,
+        )],
+    );
+    assert!(tree(&rt).contains("Yeti Stereo Microphone was disconnected."));
+}
+
+fn bia() -> AccountEntry {
+    AccountEntry {
+        id: papo_sdk::AccountId::new(named("Lumen"), papo_sdk::Uuid::from_u128(0xb1a)),
+        name: "Bia".to_owned(),
+        username: "bia".to_owned(),
+    }
+}
+
+/// Lumen's server list showing `shown`, with Ana and Bia saved there.
+fn lumen_showing(rt: &Runtime<Shell>, shown: &AccountEntry) -> crate::server_list::ServerList {
+    let mut list = rt.state.nav.servers().clone();
+    for server in &mut list.servers {
+        if server.id == named("Lumen") {
+            server.account = Some(shown.clone());
+            server.accounts = vec![ana("Lumen"), bia()];
+        }
+    }
+    list
+}
+
+#[test]
+fn go_to_on_another_account_waits_for_it_to_show_and_never_touches_the_call() {
+    let (mut rt, mut inbox) = with_room(&[2, 3], &[]);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    // Bia shows on Lumen now; the call is Ana's.
+    let list = lumen_showing(&rt, &bia());
+    rt.update(move |shell, tx| {
+        shell.servers_changed(list, tx);
+    });
+    rt.frame(FRAME_S);
+    sent(&mut inbox);
+    click(&mut rt, "call-pill-body");
+    assert!(rt.find(CALL_CARD_KEY).is_some());
+    assert!(
+        tree(&rt).contains("Go to hangout"),
+        "one press away, whichever account shows"
+    );
+    click(&mut rt, CARD_GO_KEY);
+    assert_eq!(rt.state.calls.go_waiting, Some((lumen(), hangout())));
+    let list = lumen_showing(&rt, &ana("Lumen"));
+    rt.update(move |shell, tx| {
+        shell.servers_changed(list, tx);
+    });
+    rt.frame(FRAME_S);
+    assert_eq!(
+        rt.state.nav.selected_channel(),
+        Some(channel_id(3).as_str())
+    );
+    assert_eq!(rt.state.calls.go_waiting, None);
+    assert!(
+        sent(&mut inbox).is_empty(),
+        "no Leave, no Join: the call goes on"
+    );
+}

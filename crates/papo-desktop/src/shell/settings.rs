@@ -1,46 +1,24 @@
 //! The shell's side of the settings panel (`docs/design.md` §8): opening
 //! it from the account pill's ⚙ or Ctrl+, and closing it, Escape's order
 //! (a choice's menu closes itself first, then the search clears, then the
-//! panel closes), moving between pages, the choice menus, and each row's
+//! panel closes), moving between pages, and each row's
 //! change applied to the Appearance settings: drawn while a slider or a
 //! colour is dragged, saved when it lets go, and otherwise saved at once.
 //! A save that fails keeps the earlier value and shows the row's danger
 //! line, with Try again.
 //!
-//! Owns these transitions; the panel's look is `settings`', the settings'
-//! storage `appearance`'s.
+//! Owns these transitions; the choice menus are `settings_choices`', the
+//! panel's look `settings`', the settings' storage `appearance`'s.
 
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use super::Shell;
 use crate::appearance::Appearance;
-use crate::design::{Background, Density, Theme};
-use crate::general_settings::Language;
-use crate::image_editor::state::Use;
-use crate::menu::{MenuAction, MenuItem, OpenMenu, Placement};
+use crate::design::Background;
 use crate::settings::colour_field::ColourChange;
-use crate::settings::rows::{density_name, language_name, theme_name};
 use crate::settings::{
-    Change, HeldEvent, PageId, Presence, RowId, SEARCH_KEY, SETTINGS_BUTTON_KEY, SettingsPanel,
-    SizeChoice, SizeSetting, SizedMedia, Target,
+    Change, HeldEvent, PageId, RowId, SEARCH_KEY, SETTINGS_BUTTON_KEY, SettingsPanel, Target,
 };
-
-/// What a choice's menu sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SettingChoice {
-    Theme(Theme),
-    Density(Density),
-    Language(Language),
-    Presence(Presence),
-    /// Image size's, Video size's or Embed size's value.
-    MediaSize(SizeSetting),
-    /// Keep playing when hidden's value.
-    KeepPlaying(crate::keep_playing::KeepPlaying),
-    /// A picture row's Change.
-    ChangePicture(Use),
-    /// The banner row's Remove.
-    RemoveBanner,
-}
 
 impl Shell {
     /// The account pill's ⚙ or Ctrl+,: opens the panel on Appearance, or
@@ -57,9 +35,13 @@ impl Shell {
         tx.instant();
     }
 
-    /// Closes the panel; a drag still running is dropped, not saved.
+    /// Closes the panel; a drag still running is dropped, not saved, and Test microphone
+    /// stops.
     pub(crate) fn close_settings(&mut self) {
-        self.settings = None;
+        if self.settings.take().is_some() {
+            self.stop_microphone_test();
+            self.voice_drag_cancelled();
+        }
     }
 
     /// Escape with nothing left to clear, or a press outside: the panel
@@ -127,129 +109,19 @@ impl Shell {
         let Some(panel) = self.settings.as_mut() else {
             return;
         };
+        let left = panel.page();
         panel.go(page);
+        if left == PageId::Voice && page != PageId::Voice {
+            // The microphone closes when its page goes.
+            self.stop_microphone_test();
+        }
         match page {
+            PageId::Voice => self.want_devices(),
             PageId::Diagnostics => self.measure_media_cache(),
             PageId::Profile => self.read_own_profile(),
             PageId::Players => self.players_page_opened(),
             _ => {}
         }
-    }
-
-    /// A choice row: its menu under it, the current value ticked; `drawn`
-    /// is the theme the window shows (the system's, until one is picked).
-    pub(crate) fn settings_choice(&mut self, row: RowId, drawn: Theme, tx: &mut Tx) {
-        let appearance = self.shown_appearance();
-        let items: Vec<MenuItem> = match row {
-            RowId::Theme => Theme::ALL
-                .into_iter()
-                .map(|theme| {
-                    let chosen = theme == drawn;
-                    MenuItem::plain(
-                        &format!("settings-theme-{theme:?}"),
-                        theme_name(theme),
-                        MenuAction::Setting(SettingChoice::Theme(theme)),
-                        false,
-                    )
-                    .with_radio(chosen)
-                })
-                .collect(),
-            RowId::Density => Density::ALL
-                .into_iter()
-                .map(|density| {
-                    MenuItem::plain(
-                        &format!("settings-density-{density:?}"),
-                        density_name(density),
-                        MenuAction::Setting(SettingChoice::Density(density)),
-                        false,
-                    )
-                    .with_radio(appearance.messages.density == density)
-                })
-                .collect(),
-            RowId::Presence => {
-                let current = crate::settings::rows::account::chosen_presence(
-                    self.account_facts().and_then(|facts| facts.presence),
-                );
-                [Presence::Available, Presence::Away, Presence::Busy]
-                    .into_iter()
-                    .map(|presence| {
-                        MenuItem::plain(
-                            &format!("settings-presence-{presence:?}"),
-                            crate::settings::rows::account::presence_name(presence),
-                            MenuAction::Setting(SettingChoice::Presence(presence)),
-                            false,
-                        )
-                        .with_radio(presence == current)
-                    })
-                    .collect()
-            }
-            RowId::Language => {
-                let current = self.general.settings().language;
-                std::iter::once(Language::System)
-                    .chain(crate::strings::languages().map(|(id, _)| Language::Locale(id)))
-                    .map(|language| {
-                        let key = match language {
-                            Language::System => "settings-language-system".to_owned(),
-                            Language::Locale(id) => format!("settings-language-{id}"),
-                        };
-                        MenuItem::plain(
-                            &key,
-                            language_name(language),
-                            MenuAction::Setting(SettingChoice::Language(language)),
-                            false,
-                        )
-                        .with_radio(language == current)
-                    })
-                    .collect()
-            }
-            RowId::Photo | RowId::Banner => self.picture_menu(row),
-            RowId::ImageSize => size_items(SizeSetting::Images(
-                self.conversations.settings().image_size,
-            )),
-            RowId::VideoSize => size_items(SizeSetting::Videos(
-                self.conversations.settings().video_size,
-            )),
-            RowId::EmbedSize => size_items(SizeSetting::Embeds(
-                self.conversations.settings().embed_size,
-            )),
-            RowId::KeepPlaying => {
-                let current = self.conversations.settings().keep_playing;
-                crate::keep_playing::KeepPlaying::ALL
-                    .into_iter()
-                    .map(|choice| {
-                        MenuItem::plain(
-                            &format!("settings-keep-playing-{}", choice.saved()),
-                            crate::settings::rows::keep_playing_name(choice),
-                            MenuAction::Setting(SettingChoice::KeepPlaying(choice)),
-                            false,
-                        )
-                        .with_radio(choice == current)
-                    })
-                    .collect()
-            }
-            _ => return,
-        };
-        self.nav.menu = Some(OpenMenu::new(
-            Placement::BelowEnd(row.key()),
-            row.key(),
-            items,
-        ));
-        tx.focus(crate::menu::MENU_KEY, true);
-    }
-
-    /// A choice's menu item was picked.
-    pub(crate) fn settings_chosen(&mut self, choice: SettingChoice, tx: &mut Tx) {
-        let change = match choice {
-            SettingChoice::ChangePicture(use_) => return self.pick_profile_picture(use_, tx),
-            SettingChoice::RemoveBanner => return self.remove_banner(),
-            SettingChoice::Theme(theme) => Change::Theme(theme),
-            SettingChoice::Density(density) => Change::Density(density),
-            SettingChoice::Language(language) => Change::Language(language),
-            SettingChoice::Presence(presence) => Change::Presence(presence),
-            SettingChoice::MediaSize(size) => Change::MediaSize(size),
-            SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
-        };
-        self.settings_change(change, tx);
     }
 
     /// A row's change: drawn while a drag runs, else saved.
@@ -270,6 +142,9 @@ impl Shell {
             && let Some(switch) = Self::notification_switch(row, on)
         {
             self.save_notification_switch(row, switch);
+            return;
+        }
+        if self.settings_voice_change(&change, tx) {
             return;
         }
         let Some(panel) = self.settings.as_mut() else {
@@ -326,6 +201,7 @@ impl Shell {
             }
             Target::Conversations(settings) => self.set_conversations(settings, Some(row), tx),
             Target::General(settings) => self.set_general(settings, Some(row), tx),
+            Target::Voice(settings) => self.set_voice(settings, Some(row), tx),
             Target::Players(settings) => self.set_players(settings, Some(row), tx),
             Target::Trusted(hosts) => {
                 self.latest_rows.trusted = Some(row);
@@ -363,6 +239,7 @@ impl Shell {
         if let Some(panel) = self.settings.as_mut() {
             panel.held(HeldEvent::Ended);
         }
+        self.voice_drag_cancelled();
     }
 
     /// The settings drawn: a drag's draft while one runs, else the saved
@@ -434,6 +311,7 @@ fn applied(
         | Change::Language(_)
         | Change::MediaSize(..)
         | Change::KeepPlaying(_)
+        | Change::CallControls(_)
         | Change::Presence(_) => {}
         Change::Colours(colour) => {
             let (background, now) = super::settings_colours::colours_applied(
@@ -447,45 +325,4 @@ fn applied(
         }
     }
     (next, selected)
-}
-
-/// A size row's menu (Image size's, Video size's or Embed size's): each preset with its box,
-/// then Custom (starting at the current box).
-fn size_items(current: SizeSetting) -> Vec<MenuItem> {
-    let (width, height) = current.max_size_pt();
-    let media = match current.media() {
-        SizedMedia::Images => "image",
-        SizedMedia::Videos => "video",
-        SizedMedia::Embeds => "embed",
-    };
-    [
-        SizeChoice::Small,
-        SizeChoice::Medium,
-        SizeChoice::Large,
-        SizeChoice::Custom,
-    ]
-    .into_iter()
-    .map(|choice| {
-        let chosen = choice == current.choice();
-        // Custom keeps its own sizes when it is already chosen.
-        let picked = if chosen {
-            current
-        } else {
-            current.with(choice, width, height)
-        };
-        let dims = (choice != SizeChoice::Custom).then(|| {
-            let (w, h) = picked.max_size_pt();
-            crate::strings::settings_size_dims(w, h)
-        });
-        // Keyed by the choice, not its translated name.
-        MenuItem::plain(
-            &format!("settings-{media}-size-{choice:?}"),
-            crate::settings::rows::size_name(choice),
-            MenuAction::Setting(SettingChoice::MediaSize(picked)),
-            false,
-        )
-        .with_sub(dims)
-        .with_radio(chosen)
-    })
-    .collect()
 }

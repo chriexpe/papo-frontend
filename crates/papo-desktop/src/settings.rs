@@ -2,8 +2,8 @@
 //! ⚙ (or Ctrl+,), a nav of pages with one-line summaries, search across
 //! every row, sub-pages with ←, and rows that save as they change. The
 //! account's pages are Profile and Privacy and security; the App pages are
-//! Appearance, Conversations, General (each with its sub-pages) and
-//! Diagnostics. Notifications comes with D9.
+//! Appearance, Conversations, Notifications, Voice and video, General (each
+//! with its sub-pages) and Diagnostics.
 //!
 //! Owns the panel's own state: the page shown, the search, a slider or the
 //! colour field's value while it is dragged, the row whose save failed,
@@ -18,12 +18,10 @@ use std::collections::BTreeSet;
 
 use rune::TextEdit;
 
-use crate::appearance::presets::Direction;
-use crate::appearance::{Appearance, ShapeValue};
+use crate::appearance::Appearance;
 use crate::conversation_settings::ConversationSettings;
-use crate::design::{Accent, BackgroundColour, Density, Theme};
-use crate::general_settings::{GeneralSettings, Language};
-use papo_sdk::Uuid;
+use crate::design::BackgroundColour;
+use crate::general_settings::GeneralSettings;
 use papo_sdk::operations::profile::ProfileChange;
 
 mod account_forms;
@@ -35,6 +33,9 @@ mod controls;
 pub(crate) use controls::switch;
 pub(crate) mod domain_field;
 mod held;
+mod ids;
+mod lines;
+mod meter;
 mod nav;
 pub(crate) mod password_form;
 mod picture_row;
@@ -49,6 +50,7 @@ pub(crate) mod view;
 
 pub(crate) use account_forms::{PasswordForm, PasswordProblem, Presence};
 pub(crate) use held::{Held, HeldEvent};
+pub(crate) use ids::{Change, RowId};
 pub(crate) use view::view;
 
 /// The open panel's element key.
@@ -80,6 +82,8 @@ pub(crate) enum PageId {
     /// The account's notification switches; channel modes are on the
     /// server card.
     Notifications,
+    /// Voice and video (§17.9): the devices, volumes and calls.
+    Voice,
     General,
     /// General › Trusted domains.
     Trusted,
@@ -91,12 +95,13 @@ pub(crate) enum PageId {
 impl PageId {
     /// Every page, nav pages first and in the nav's order: what the search
     /// looks through.
-    pub(crate) const ALL: [PageId; 14] = [
+    pub(crate) const ALL: [PageId; 15] = [
         PageId::Profile,
         PageId::Privacy,
         PageId::Appearance,
         PageId::Conversations,
         PageId::Notifications,
+        PageId::Voice,
         PageId::General,
         PageId::Diagnostics,
         PageId::Blocked,
@@ -112,10 +117,11 @@ impl PageId {
     pub(crate) const ACCOUNT: [PageId; 2] = [PageId::Profile, PageId::Privacy];
 
     /// The App pages in the nav, in order.
-    pub(crate) const NAV: [PageId; 5] = [
+    pub(crate) const NAV: [PageId; 6] = [
         PageId::Appearance,
         PageId::Conversations,
         PageId::Notifications,
+        PageId::Voice,
         PageId::General,
         PageId::Diagnostics,
     ];
@@ -128,6 +134,7 @@ impl PageId {
             | PageId::Appearance
             | PageId::Conversations
             | PageId::Notifications
+            | PageId::Voice
             | PageId::General
             | PageId::Diagnostics => None,
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
@@ -149,174 +156,6 @@ impl PageId {
     }
 }
 
-/// One row, by what it sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum RowId {
-    /// The profile photo.
-    Photo,
-    /// The profile banner.
-    Banner,
-    /// "Anonymize new attachments".
-    AnonymizeNew,
-    Nickname,
-    Status,
-    About,
-    Presence,
-    TypingPhrase,
-    Blocked,
-    /// A blocked person, by their user id.
-    BlockedPerson(Uuid),
-    Password,
-    /// Change password's form.
-    PasswordForm,
-    SignOut,
-    Theme,
-    Background,
-    Accent,
-    Density,
-    Grouped,
-    Stacked,
-    Shape,
-    SystemFont,
-    Glass,
-    EnterSends,
-    ShowTimes,
-    ShowAvatars,
-    OpenAtNewest,
-    Hourglass,
-    ChannelDescription,
-    Highlights,
-    MentionHue,
-    ReplyHue,
-    /// Media › Image size.
-    ImageSize,
-    /// Media › a Custom Image size's Max width.
-    MediaMaxWidth,
-    /// Media › a Custom Image size's Max height.
-    MediaMaxHeight,
-    /// Media › Video size.
-    VideoSize,
-    /// Media › a Custom Video size's Max width.
-    VideoMaxWidth,
-    /// Media › a Custom Video size's Max height.
-    VideoMaxHeight,
-    /// Media › Embed size.
-    EmbedSize,
-    /// Media › a Custom Embed size's Max width.
-    EmbedMaxWidth,
-    /// Media › a Custom Embed size's Max height.
-    EmbedMaxHeight,
-    /// Show link previews.
-    LinkPreviews,
-    /// Media › Animate GIFs and emoji.
-    AnimateGifs,
-    /// Media › Autoplay videos.
-    AutoplayVideos,
-    /// Media › Keep playing when hidden.
-    KeepPlaying,
-    /// Files › Save media to.
-    SaveMediaTo,
-    /// System › Close to tray.
-    CloseToTray,
-    /// System › Start at login.
-    StartAtLogin,
-    /// System › Start in the tray.
-    StartInTray,
-    /// Notifications › Tray counter.
-    TrayCounter,
-    Language,
-    ConfirmLinks,
-    Trusted,
-    /// Trusted domains' field that adds one.
-    TrustedAdd,
-    /// A trusted domain, by its host's id (`trusted_domains::host_id`).
-    TrustedHost(u64),
-    /// General › Embedded players.
-    Players,
-    /// Play videos and music from other sites.
-    PlayersOn,
-    /// A site on Embedded players' list.
-    PlayersSite(papo_sdk_ui::PlayerProvider),
-    /// The notes under the sites.
-    PlayersNote,
-    /// Notifications › Message notifications (`notifications.enabled`).
-    MessageNotifications,
-    /// Notifications › Notify mentions.
-    NotifyMentions,
-    /// Notifications › Show the message in the notification.
-    ShowMessage,
-    /// Notifications › Sound.
-    NotificationSound,
-    /// The line under the four that says they follow the account.
-    FollowsAccount,
-    /// Notifications › Channel notifications: the server card.
-    ChannelNotifications,
-    Connected,
-    Reconnect,
-    Cache,
-    ClearCache,
-    Version,
-    Field,
-    Strength,
-    Grain,
-    Directions,
-    Slider(ShapeValue),
-}
-
-impl RowId {
-    /// Its element key, unique in the panel.
-    pub(crate) fn key(self) -> String {
-        format!("settings-row-{self:?}")
-    }
-}
-
-/// What a row asks for; the shell applies it (`shell/settings.rs`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Change {
-    Theme(Theme),
-    Density(Density),
-    Switch(RowId, bool),
-    Accent(Accent),
-    Direction(Direction),
-    /// A slider at `value`; `done` when the drag ends or a key moved it,
-    /// which saves it.
-    Slider {
-        row: RowId,
-        value: f32,
-        done: bool,
-    },
-    /// The colour field's colours, strength aside.
-    Colours(colour_field::ColourChange),
-    /// A hue swatch picked, in OKLCH degrees.
-    Hue(RowId, f32),
-    /// Image size's, Video size's or Embed size's menu.
-    MediaSize(SizeSetting),
-    /// Language's menu.
-    Language(Language),
-    /// Presence's menu.
-    Presence(Presence),
-    /// Keep playing when hidden's menu.
-    KeepPlaying(crate::keep_playing::KeepPlaying),
-}
-
-impl Change {
-    /// The row it belongs to, for its danger line.
-    pub(crate) fn row(&self) -> RowId {
-        match self {
-            Change::Theme(_) => RowId::Theme,
-            Change::Density(_) => RowId::Density,
-            Change::Switch(row, _) | Change::Slider { row, .. } | Change::Hue(row, _) => *row,
-            Change::Accent(_) => RowId::Accent,
-            Change::Direction(_) => RowId::Directions,
-            Change::Language(_) => RowId::Language,
-            Change::MediaSize(size) => size.media().row(),
-            Change::Presence(_) => RowId::Presence,
-            Change::KeepPlaying(_) => RowId::KeepPlaying,
-            Change::Colours(_) => RowId::Field,
-        }
-    }
-}
-
 /// The colour field's own state: which colour the arrows move, which page
 /// of presets shows, and the harmony arrangement the next press applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -332,6 +171,8 @@ pub(crate) enum Target {
     Appearance(Appearance),
     Conversations(ConversationSettings),
     General(GeneralSettings),
+    /// Voice and video's settings.
+    Voice(crate::voice_settings::VoiceSettings),
     Trusted(BTreeSet<String>),
     /// Embedded players' switch and allowed sites.
     Players(crate::embedded_players::PlayerSettings),
@@ -373,6 +214,7 @@ impl Target {
             Target::Appearance(_)
                 | Target::Conversations(_)
                 | Target::General(_)
+                | Target::Voice(_)
                 | Target::Trusted(_)
                 | Target::Players(_)
         )

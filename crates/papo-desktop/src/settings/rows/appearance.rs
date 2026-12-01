@@ -70,6 +70,7 @@ pub(super) fn appearance(cx: &Context<'_>) -> Vec<Group> {
             max: 1.0,
             step: 0.05,
             track: Track::Plain,
+            says_sub: false,
         }),
     });
     vec![
@@ -119,6 +120,7 @@ pub(super) fn background(cx: &Context<'_>) -> Vec<Group> {
             max: 1.0,
             step: 0.05,
             track: Track::Strength,
+            says_sub: false,
         }),
     };
     let oled = appearance.theme_or(cx.system_dark) == Theme::Oled;
@@ -132,6 +134,7 @@ pub(super) fn background(cx: &Context<'_>) -> Vec<Group> {
             max: 1.0,
             step: 0.05,
             track: Track::Grain,
+            says_sub: false,
         }),
     };
     vec![
@@ -167,6 +170,7 @@ pub(super) fn shape(cx: &Context<'_>) -> Vec<Group> {
                     max,
                     step: shape_step(value),
                     track: Track::Plain,
+                    says_sub: false,
                 }),
             }
         })

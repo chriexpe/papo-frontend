@@ -1,6 +1,7 @@
 //! The notice pill (`docs/design.md` §14, Refusals): one line saying that
 //! something you asked for did not happen, one gap above the composer's
-//! text pill and left-aligned with it, floating over the conversation. It
+//! text pill and left-aligned with it, floating over the conversation (a
+//! call's notices sit by the call's controls instead, §17.6). It
 //! goes after [`NOTICE_FOR_S`] unless the pointer rests on it; ✕ closes it.
 //! Assistive technology hears it once.
 //!
@@ -53,6 +54,8 @@ pub(crate) enum Refusal {
     Gif,
     /// A GIF favorite added or removed that the device did not keep.
     Favorite,
+    /// A call's device or processing changed under it (`docs/design.md` §17.6), as said.
+    Call(String),
 }
 
 impl Refusal {
@@ -71,6 +74,7 @@ impl Refusal {
             Refusal::Gif => strings::composer_send_failed(),
             Refusal::Favorite => strings::fav_failed(),
             Refusal::Attach(refused) => return strings::attach_refused(refused).into(),
+            Refusal::Call(words) => return words.clone().into(),
         };
         words.into()
     }
@@ -110,9 +114,16 @@ impl Notice {
     }
 }
 
-/// The pill, one gap above the element keyed `above` (the composer's text
-/// pill), from its left edge.
-pub(crate) fn view(notice: &Notice, above: &str, look: &Look) -> El {
+/// Where a notice sits: one gap to `side` of the element keyed `key`, from its left edge. Most
+/// sit above the composer's text pill; a call's sit by the call's controls (§17.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoticeAt {
+    pub(crate) key: &'static str,
+    pub(crate) side: Side,
+}
+
+/// The pill, at `at`.
+pub(crate) fn view(notice: &Notice, at: NoticeAt, look: &Look) -> El {
     let close = row()
         .key("notice-close")
         .size(
@@ -150,5 +161,5 @@ pub(crate) fn view(notice: &Notice, above: &str, look: &Look) -> El {
                 .color(look.palette.text_primary),
         )
         .child(close);
-    pill.anchored(above, Side::Top, Align::Start, look.space(SPACE_MD))
+    pill.anchored(at.key, at.side, Align::Start, look.space(SPACE_MD))
 }

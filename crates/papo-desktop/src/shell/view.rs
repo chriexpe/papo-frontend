@@ -95,7 +95,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                     app = app.child(super::picker::view(shell, picker, &look, cx));
                 }
                 if let Some(notice) = &shell.notice {
-                    app = app.child(notice::view(notice, composer::COMPOSER_PILL_KEY, &look));
+                    app = app.child(notice::view(notice, shell.notice_at(notice), &look));
                 }
                 // Under the menu: a choice's menu opens over the panel.
                 app = app.children(settings_panel(
@@ -270,6 +270,7 @@ fn settings_panel(
             start_at_login: shell.start_at_login(),
             at_login_note: shell.start_at_login_note(),
         },
+        voice: shell.voice_facts(),
     };
     Some(crate::settings::view(&view, preview, look))
 }

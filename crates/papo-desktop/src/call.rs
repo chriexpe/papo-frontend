@@ -18,14 +18,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use papo_sdk::{
-    AccountId, AudioTarget, CallAttemptId, CallEnding, CallError, CallSettings, LocalAudio,
-    PlaybackSettings, Uuid,
+    AccountId, CallAttemptId, CallEnding, CallError, CallWarning, LocalAudio, PlaybackSettings,
+    Uuid,
 };
 use papo_sdk_ui::{ActiveCallView, CallView, ClientCall, Talkers, VoiceCapability};
 use rune::machine::Effects;
 
 pub(crate) mod control;
 mod ending;
+mod events;
 #[cfg(test)]
 pub(crate) mod fixtures;
 mod joins;
@@ -34,10 +35,13 @@ pub(crate) mod shown;
 #[cfg(test)]
 mod tests;
 pub(crate) mod trace;
+mod voice;
 mod volumes;
 pub(crate) mod watch;
 
 pub(crate) use ending::{Ending, Retry, Setback};
+pub(crate) use events::{Control, Effect, Event};
+pub(crate) use voice::{CallNotice, VoicePrefs};
 
 /// What the shell keeps of the client's call and of the rooms it can see.
 pub(crate) struct CallState {
@@ -72,6 +76,10 @@ pub(crate) struct CallState {
     /// Each person's volume for you, remembered on this device (§17.6): only those set apart
     /// from full and unmuted.
     volumes: BTreeMap<Uuid, PlaybackSettings>,
+    /// Voice and video's volumes, processing and Join microphone.
+    voice: VoicePrefs,
+    /// The client's call's warnings as last seen: a notice is said when one appears.
+    warned: Option<(CallAttemptId, Vec<CallWarning>)>,
     /// Who the call pill shows as talking, held while the pointer is on it or its card is
     /// open, so it doesn't grow or shrink under the pointer; their rings stay live.
     held_talkers: Option<Vec<Uuid>>,
@@ -95,92 +103,6 @@ struct Refused {
     error: CallError,
 }
 
-/// What happened, for [`CallState::step`].
-#[derive(Debug)]
-pub(crate) enum Event {
-    /// The client's call now.
-    ClientPosted(Option<ClientCall>),
-    /// An account's rooms and voice access now; `None` once its session closed.
-    AccountPosted(AccountId, Option<CallView>),
-    /// Join was pressed on `channel`'s stage, shown for `account`.
-    JoinPressed { account: AccountId, channel: Uuid },
-    /// The SDK answered Join number `join`: the attempt it started, or why none did.
-    JoinAnswered {
-        join: u64,
-        result: Result<CallAttemptId, CallError>,
-    },
-    /// The stage's microphone before Join: how the call will be joined.
-    JoinMicPressed,
-    /// The call's microphone control.
-    MicPressed,
-    /// The call's sound control.
-    SoundPressed,
-    /// Leave, on `channel`'s stage seen from `account`: the Join on its way there, or the call
-    /// there.
-    LeavePressed { account: AccountId, channel: Uuid },
-    /// Try again or Rejoin on the pill of the ending of `account`'s `attempt`.
-    RetryPressed {
-        account: AccountId,
-        attempt: CallAttemptId,
-    },
-    /// ✕ on the pill of the ending of `account`'s `attempt`.
-    EndingDismissed {
-        account: AccountId,
-        attempt: CallAttemptId,
-    },
-    /// The window moved to another conversation, from call channel `from`'s stage if it was
-    /// one.
-    MovedOn { from: Option<(AccountId, Uuid)> },
-    /// The pointer came onto the call pill or its card opened (`true`), or both are over: who
-    /// it shows as talking holds until then.
-    TalkersHeld(bool),
-    /// A person's volume for you, set in their menu.
-    VolumeSet {
-        user: Uuid,
-        playback: PlaybackSettings,
-    },
-    /// Time passed: a ring's hold or a recent talker's window may have run out.
-    Tick,
-}
-
-/// What the shell does for an event.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Effect {
-    /// Join `channel` on `account`, moving the client's call there (`switch_call`).
-    Join {
-        join: u64,
-        account: AccountId,
-        channel: Uuid,
-        settings: CallSettings,
-    },
-    /// Give up Join number `join`; a call it already started is left.
-    CancelJoin { join: u64 },
-    /// A control for the call `account` and `attempt` were on screen for.
-    Control {
-        account: AccountId,
-        attempt: CallAttemptId,
-        control: Control,
-    },
-    /// A call started: media sound pauses (§17.5).
-    QuietMedia,
-}
-
-/// A control on a call under way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Control {
-    /// Turn the microphone off (`true`) or on.
-    Mute(bool),
-    /// Turn the call's sound off (`true`) or on.
-    SoundOff(bool),
-    /// Leave the call.
-    Leave,
-    /// Play a person's microphone at this gain and mute for you.
-    Playback {
-        target: AudioTarget,
-        playback: PlaybackSettings,
-    },
-}
-
 impl CallState {
     /// Nothing posted yet; a Join arrives with the microphone on unless
     /// `join_mic_default` says off.
@@ -200,6 +122,11 @@ impl CallState {
             dismissed: None,
             last_audio: None,
             volumes: BTreeMap::new(),
+            voice: VoicePrefs {
+                join_mic_off: !join_mic_default,
+                ..VoicePrefs::default()
+            },
+            warned: None,
             held_talkers: None,
         }
     }
@@ -243,6 +170,8 @@ impl CallState {
                 };
                 Effects::none()
             }
+            Event::VoiceSet(prefs) => self.voice_set(prefs),
+            Event::DevicesChanged => self.devices_changed(),
             Event::Tick => Effects::none(),
         }
     }
@@ -319,6 +248,8 @@ impl CallState {
                 self.talkers.observe(active, self.now);
                 self.last_audio = Some((active.attempt, active.settings.audio));
                 effects.extend(self.volumes_for(active));
+                effects.extend(self.voice_for(active));
+                effects.extend(self.notices_for(active));
                 if self.seen_attempt != Some(active.attempt) {
                     self.seen_attempt = Some(active.attempt);
                     // A hold never outlives its call.

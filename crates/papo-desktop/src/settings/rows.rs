@@ -2,8 +2,8 @@
 //! rows, each a title, an optional summary and its control, built from the
 //! current settings. The pages draw these, and the search reads the same
 //! rows, so a row is described once. Each nav page's rows are its own
-//! module's (`account`, `appearance`, `conversations`, `general`,
-//! `diagnostics`).
+//! module's (`account`, `appearance`, `conversations`, `notifications`,
+//! `voice`, `general`, `diagnostics`).
 //!
 //! Owns the description's shape and which module describes a page. Drawing
 //! is `controls`'; what a change does is the shell's (`shell/settings.rs`).
@@ -27,6 +27,7 @@ mod conversations;
 mod diagnostics;
 mod general;
 mod notifications;
+mod voice;
 
 pub(crate) use appearance::{
     accent_name, appearance_summary, density_name, direction_name, slider_value, theme_name,
@@ -36,6 +37,9 @@ pub(crate) use conversations::{
 };
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
+pub(crate) use voice::{
+    Meter, VoiceFacts, call_controls_name, device_kind, device_name, voice_summary, volume_percent,
+};
 
 /// A group of rows: one block of tiles, with an optional title.
 pub(crate) struct Group {
@@ -97,6 +101,8 @@ pub(crate) enum Kind {
     Value(String),
     /// Runs at once.
     Action,
+    /// Level (Voice and video): the meter, with Test microphone or Stop the test.
+    Meter(Meter),
     /// Opens something outside the panel (Channel notifications: the
     /// server card), drawn as a sub-page row is, with ›.
     Opens,
@@ -135,6 +141,9 @@ pub(crate) struct Slider {
     pub(crate) step: f32,
     /// What its track shows.
     pub(crate) track: Track,
+    /// Its row's summary shows under the title (Output volume's); other sliders keep theirs
+    /// for the search alone.
+    pub(crate) says_sub: bool,
 }
 
 /// What a slider's track draws.
@@ -170,6 +179,8 @@ pub(crate) struct Context<'a> {
     pub(crate) pictures: Option<&'a crate::shell::Pictures>,
     /// General › System's facts from outside the settings files.
     pub(crate) system: SystemFacts,
+    /// Voice and video's settings and facts.
+    pub(crate) voice: VoiceFacts<'a>,
 }
 
 /// What General › System shows that the settings files don't hold.
@@ -219,6 +230,7 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         PageId::Conversations => conversations::conversations(cx),
         PageId::Highlights => conversations::highlights(cx),
         PageId::Notifications => notifications::notifications(cx),
+        PageId::Voice => voice::voice(cx),
         PageId::General => general::general(cx),
         PageId::Trusted => general::trusted(cx),
         PageId::Players => general::players(cx),
@@ -239,6 +251,7 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::Conversations => strings::settings_conversations(),
         PageId::Highlights => strings::settings_highlights(),
         PageId::Notifications => strings::settings_notifications(),
+        PageId::Voice => strings::settings_voice(),
         PageId::General => strings::settings_general(),
         PageId::Trusted => strings::settings_trusted(),
         PageId::Players => strings::settings_players(),
@@ -270,6 +283,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Unblock(_)
         | Kind::PasswordForm
         | Kind::Info
+        | Kind::Meter(_)
         | Kind::Action
         | Kind::Opens
         | Kind::Folder

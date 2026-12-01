@@ -1,0 +1,216 @@
+//! The Voice and video page (`docs/design.md` §17.9), slice A's rows: Microphone (the device,
+//! Input volume, Level with Test microphone, then Noise suppression and Echo cancellation where
+//! `papo-call` runs them); Speaker (the device, Output volume, Play a test sound); Calls (Call
+//! controls, Join with the microphone off).
+//!
+//! Left out until their slices, never greyed: the camera and its preview (B), Input mode, the
+//! sensitivity and push to talk, and Shortcuts anywhere (D); Join and leave sounds, whose sound is
+//! undecided (§17 Open).
+//!
+//! Owns these rows; the settings are `voice_settings`', the devices `call_devices`'.
+
+use papo_sdk::AudioDeviceKind;
+
+use super::{Context, Group, Kind, Row, Slider, Track};
+use crate::settings::RowId;
+use crate::strings;
+use crate::voice_settings::{CallControls, ChosenDevice, VoiceSettings};
+
+/// What the page shows that its settings don't hold.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VoiceFacts<'a> {
+    /// The settings drawn: a volume's drag while one runs, else the saved ones.
+    pub(crate) settings: &'a VoiceSettings,
+    /// Whether `papo-call` can run noise suppression and echo cancellation here.
+    pub(crate) processing_available: bool,
+    pub(crate) meter: Meter,
+}
+
+/// Test microphone, as the Level row shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Meter {
+    /// Not testing: the microphone is closed.
+    #[default]
+    Off,
+    /// Testing: what the microphone sends, in dBov, while a level is heard.
+    Testing { level_dbov: Option<i8> },
+}
+
+/// The highest volume, as the sliders hold it (1.0 is 100 %).
+const VOLUME_MAX: f32 = 2.0;
+/// A volume slider's step: 5 %.
+const VOLUME_STEP: f32 = 0.05;
+
+pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
+    let voice = &cx.voice;
+    let settings = voice.settings;
+    let mut microphone = vec![
+        device_row(RowId::Microphone, settings.microphone.as_ref()),
+        volume_row(
+            RowId::InputVolume,
+            strings::settings_input_volume(),
+            None,
+            settings.input_percent,
+        ),
+        Row {
+            id: RowId::MicLevel,
+            title: strings::settings_level().to_owned(),
+            sub: Some(strings::settings_level_sub().to_owned()),
+            kind: Kind::Meter(voice.meter),
+        },
+    ];
+    if voice.processing_available {
+        microphone.push(switch_row(
+            RowId::NoiseSuppression,
+            strings::settings_noise(),
+            None,
+            settings.noise_suppression,
+        ));
+        microphone.push(switch_row(
+            RowId::EchoCancellation,
+            strings::settings_echo(),
+            None,
+            settings.echo_cancellation,
+        ));
+    }
+    vec![
+        Group {
+            title: Some(strings::settings_microphone().to_owned()),
+            rows: microphone,
+        },
+        Group {
+            title: Some(strings::settings_speaker().to_owned()),
+            rows: vec![
+                device_row(RowId::Speaker, settings.speaker.as_ref()),
+                volume_row(
+                    RowId::OutputVolume,
+                    strings::settings_output_volume(),
+                    Some(strings::settings_output_volume_sub()),
+                    settings.output_percent,
+                ),
+                Row {
+                    id: RowId::TestSound,
+                    title: strings::settings_test_sound().to_owned(),
+                    sub: None,
+                    kind: Kind::Action,
+                },
+            ],
+        },
+        Group {
+            title: Some(strings::settings_group_calls().to_owned()),
+            rows: vec![
+                Row {
+                    id: RowId::CallControls,
+                    title: strings::settings_call_controls().to_owned(),
+                    sub: Some(strings::settings_call_controls_sub().to_owned()),
+                    kind: Kind::Choice(call_controls_name(settings.controls).to_owned()),
+                },
+                switch_row(
+                    RowId::JoinMicOff,
+                    strings::settings_join_muted(),
+                    Some(strings::settings_join_muted_sub()),
+                    settings.join_mic_off,
+                ),
+            ],
+        },
+    ]
+}
+
+/// The Voice and video nav row's one line.
+pub(crate) fn voice_summary() -> &'static str {
+    strings::settings_voice_summary()
+}
+
+/// Call controls' choices as its row and menu name them.
+pub(crate) fn call_controls_name(controls: CallControls) -> &'static str {
+    match controls {
+        CallControls::Floating => strings::settings_call_controls_floating(),
+        CallControls::AboveAccount => strings::settings_call_controls_account(),
+    }
+}
+
+/// A chosen device's name, or "System default".
+pub(crate) fn device_name(chosen: Option<&ChosenDevice>) -> &str {
+    chosen.map_or(strings::settings_system_default(), |chosen| {
+        chosen.name.as_str()
+    })
+}
+
+/// The kind of device a row chooses.
+pub(crate) fn device_kind(row: RowId) -> Option<AudioDeviceKind> {
+    match row {
+        RowId::Microphone => Some(AudioDeviceKind::Microphone),
+        RowId::Speaker => Some(AudioDeviceKind::Speaker),
+        _ => None,
+    }
+}
+
+/// A volume in percent as its slider holds it.
+fn volume_value(percent: u16) -> f32 {
+    f32::from(percent) / 100.0
+}
+
+/// A volume slider's value in percent, on its 5 % steps.
+pub(crate) fn volume_percent(value: f32) -> u16 {
+    let steps = (value.clamp(0.0, VOLUME_MAX) / VOLUME_STEP).round();
+    // At most 40 steps of 5: the cast can't truncate.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..=40 steps above"
+    )]
+    let steps = steps as u16;
+    steps * 5
+}
+
+fn device_row(id: RowId, chosen: Option<&ChosenDevice>) -> Row {
+    let title = match id {
+        RowId::Speaker => strings::settings_speaker(),
+        _ => strings::settings_microphone(),
+    };
+    Row {
+        id,
+        title: title.to_owned(),
+        sub: None,
+        kind: Kind::Choice(device_name(chosen).to_owned()),
+    }
+}
+
+fn volume_row(id: RowId, title: &str, sub: Option<&str>, percent: u16) -> Row {
+    Row {
+        id,
+        title: title.to_owned(),
+        sub: sub.map(str::to_owned),
+        kind: Kind::Slider(Slider {
+            value: volume_value(percent),
+            min: 0.0,
+            max: VOLUME_MAX,
+            step: VOLUME_STEP,
+            track: Track::Plain,
+            says_sub: sub.is_some(),
+        }),
+    }
+}
+
+fn switch_row(id: RowId, title: &str, sub: Option<&str>, on: bool) -> Row {
+    Row {
+        id,
+        title: title.to_owned(),
+        sub: sub.map(str::to_owned),
+        kind: Kind::Switch(on),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{volume_percent, volume_value};
+
+    #[test]
+    fn a_volume_reads_back_in_5_percent_steps_within_200() {
+        assert_eq!(volume_percent(volume_value(72)), 70);
+        assert_eq!(volume_percent(volume_value(100)), 100);
+        assert_eq!(volume_percent(0.731), 75);
+        assert_eq!(volume_percent(9.0), 200);
+        assert_eq!(volume_percent(-1.0), 0);
+    }
+}

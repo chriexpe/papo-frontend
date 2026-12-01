@@ -88,14 +88,16 @@ impl Shell {
         self.retain_timelines();
         self.sync_timeline(Some(tx));
         self.notified_account_shown(tx);
+        self.call_go_account_shown(tx);
         self.sync_tray_badge();
         true
     }
 
     pub(crate) fn select_server(&mut self, server: ServerId, tx: &mut Tx) {
         self.worked_outside();
-        // Going somewhere drops a click still waiting for its account.
+        // Going somewhere drops a click still waiting for its account, and a Go to.
         self.waiting_notified = None;
+        self.calls.go_waiting = None;
         // A card's Message no longer takes the person back to Direct.
         self.awaited_dm = None;
         self.nav.select_server(server);

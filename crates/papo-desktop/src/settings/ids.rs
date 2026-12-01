@@ -1,0 +1,204 @@
+//! What names a settings row ([`RowId`]) and what a row asks for ([`Change`]).
+//!
+//! Owns these shapes; what each row shows is `rows`', what a change does the shell's.
+
+use papo_sdk::Uuid;
+
+use super::Presence;
+use super::colour_field;
+use super::sizes::SizeSetting;
+use crate::appearance::ShapeValue;
+use crate::appearance::presets::Direction;
+use crate::design::{Accent, Density, Theme};
+use crate::general_settings::Language;
+
+/// One row, by what it sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RowId {
+    /// The profile photo.
+    Photo,
+    /// The profile banner.
+    Banner,
+    /// "Anonymize new attachments".
+    AnonymizeNew,
+    Nickname,
+    Status,
+    About,
+    Presence,
+    TypingPhrase,
+    Blocked,
+    /// A blocked person, by their user id.
+    BlockedPerson(Uuid),
+    Password,
+    /// Change password's form.
+    PasswordForm,
+    SignOut,
+    Theme,
+    Background,
+    Accent,
+    Density,
+    Grouped,
+    Stacked,
+    Shape,
+    SystemFont,
+    Glass,
+    EnterSends,
+    ShowTimes,
+    ShowAvatars,
+    OpenAtNewest,
+    Hourglass,
+    ChannelDescription,
+    Highlights,
+    MentionHue,
+    ReplyHue,
+    /// Media › Image size.
+    ImageSize,
+    /// Media › a Custom Image size's Max width.
+    MediaMaxWidth,
+    /// Media › a Custom Image size's Max height.
+    MediaMaxHeight,
+    /// Media › Video size.
+    VideoSize,
+    /// Media › a Custom Video size's Max width.
+    VideoMaxWidth,
+    /// Media › a Custom Video size's Max height.
+    VideoMaxHeight,
+    /// Media › Embed size.
+    EmbedSize,
+    /// Media › a Custom Embed size's Max width.
+    EmbedMaxWidth,
+    /// Media › a Custom Embed size's Max height.
+    EmbedMaxHeight,
+    /// Show link previews.
+    LinkPreviews,
+    /// Media › Animate GIFs and emoji.
+    AnimateGifs,
+    /// Media › Autoplay videos.
+    AutoplayVideos,
+    /// Media › Keep playing when hidden.
+    KeepPlaying,
+    /// Files › Save media to.
+    SaveMediaTo,
+    /// System › Close to tray.
+    CloseToTray,
+    /// System › Start at login.
+    StartAtLogin,
+    /// System › Start in the tray.
+    StartInTray,
+    /// Notifications › Tray counter.
+    TrayCounter,
+    Language,
+    ConfirmLinks,
+    Trusted,
+    /// Trusted domains' field that adds one.
+    TrustedAdd,
+    /// A trusted domain, by its host's id (`trusted_domains::host_id`).
+    TrustedHost(u64),
+    /// General › Embedded players.
+    Players,
+    /// Play videos and music from other sites.
+    PlayersOn,
+    /// A site on Embedded players' list.
+    PlayersSite(papo_sdk_ui::PlayerProvider),
+    /// The notes under the sites.
+    PlayersNote,
+    /// Notifications › Message notifications (`notifications.enabled`).
+    MessageNotifications,
+    /// Notifications › Notify mentions.
+    NotifyMentions,
+    /// Notifications › Show the message in the notification.
+    ShowMessage,
+    /// Notifications › Sound.
+    NotificationSound,
+    /// The line under the four that says they follow the account.
+    FollowsAccount,
+    /// Notifications › Channel notifications: the server card.
+    ChannelNotifications,
+    /// Voice and video › Microphone.
+    Microphone,
+    /// Voice and video › Input volume.
+    InputVolume,
+    /// Voice and video › Level, with Test microphone.
+    MicLevel,
+    /// Voice and video › Noise suppression.
+    NoiseSuppression,
+    /// Voice and video › Echo cancellation.
+    EchoCancellation,
+    /// Voice and video › Speaker.
+    Speaker,
+    /// Voice and video › Output volume.
+    OutputVolume,
+    /// Voice and video › Play a test sound.
+    TestSound,
+    /// Voice and video › Call controls.
+    CallControls,
+    /// Voice and video › Join with the microphone off.
+    JoinMicOff,
+    Connected,
+    Reconnect,
+    Cache,
+    ClearCache,
+    Version,
+    Field,
+    Strength,
+    Grain,
+    Directions,
+    Slider(ShapeValue),
+}
+
+impl RowId {
+    /// Its element key, unique in the panel.
+    pub(crate) fn key(self) -> String {
+        format!("settings-row-{self:?}")
+    }
+}
+
+/// What a row asks for; the shell applies it (`shell/settings.rs`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Change {
+    Theme(Theme),
+    Density(Density),
+    Switch(RowId, bool),
+    Accent(Accent),
+    Direction(Direction),
+    /// A slider at `value`; `done` when the drag ends or a key moved it,
+    /// which saves it.
+    Slider {
+        row: RowId,
+        value: f32,
+        done: bool,
+    },
+    /// The colour field's colours, strength aside.
+    Colours(colour_field::ColourChange),
+    /// A hue swatch picked, in OKLCH degrees.
+    Hue(RowId, f32),
+    /// Image size's, Video size's or Embed size's menu.
+    MediaSize(SizeSetting),
+    /// Language's menu.
+    Language(Language),
+    /// Presence's menu.
+    Presence(Presence),
+    /// Keep playing when hidden's menu.
+    KeepPlaying(crate::keep_playing::KeepPlaying),
+    /// Call controls' menu.
+    CallControls(crate::voice_settings::CallControls),
+}
+
+impl Change {
+    /// The row it belongs to, for its danger line.
+    pub(crate) fn row(&self) -> RowId {
+        match self {
+            Change::Theme(_) => RowId::Theme,
+            Change::Density(_) => RowId::Density,
+            Change::Switch(row, _) | Change::Slider { row, .. } | Change::Hue(row, _) => *row,
+            Change::Accent(_) => RowId::Accent,
+            Change::Direction(_) => RowId::Directions,
+            Change::Language(_) => RowId::Language,
+            Change::MediaSize(size) => size.media().row(),
+            Change::Presence(_) => RowId::Presence,
+            Change::KeepPlaying(_) => RowId::KeepPlaying,
+            Change::CallControls(_) => RowId::CallControls,
+            Change::Colours(_) => RowId::Field,
+        }
+    }
+}

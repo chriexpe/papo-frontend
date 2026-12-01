@@ -14,7 +14,7 @@
 
 pub(crate) mod person_menu;
 
-use papo_sdk::Uuid;
+use papo_sdk::{AudioDeviceKind, Uuid};
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 
 use crate::account_switch::{choice, divider, section};
@@ -28,7 +28,7 @@ use crate::design::{
     PARTICIPANT_RING_PT, PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces,
     TYPE_BODY, TYPE_CAPTION,
 };
-use crate::icons::{HEADPHONES, HEADPHONES_OFF, JUMP, MIC_OFF};
+use crate::icons::{CHEVRON_RIGHT, HEADPHONES, HEADPHONES_OFF, JUMP, MIC, MIC_OFF};
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -41,6 +41,9 @@ pub(crate) const CARD_PREFIX: &str = "call-card";
 pub(crate) const CARD_SOUND_KEY: &str = "call-card-sound";
 /// The element key of the way back to the call's channel.
 pub(crate) const CARD_GO_KEY: &str = "call-card-go";
+/// The element keys of Microphone › and Speaker ›.
+pub(crate) const CARD_MIC_KEY: &str = "call-card-microphone";
+pub(crate) const CARD_SPEAKER_KEY: &str = "call-card-speaker";
 
 /// The element key of person `user`'s row on the card.
 pub(crate) fn card_person_key(user: Uuid) -> String {
@@ -69,8 +72,9 @@ pub(crate) struct ShownCard<'a> {
     pub(crate) server: &'a str,
     pub(crate) place: CardPlace,
     pub(crate) photos: &'a AvatarPhotos,
-    /// The call's channel is one press away: its account is the one its server shows.
-    pub(crate) go_to: bool,
+    /// The microphone and the speaker chosen for calls, by name ("System default").
+    pub(crate) microphone: &'a str,
+    pub(crate) speaker: &'a str,
 }
 
 /// The card, over everything; none until its pill has been laid out.
@@ -274,7 +278,8 @@ fn person_row(shown: &ShownCard<'_>, person: &Person, look: &Look) -> El {
     row
 }
 
-/// Turn off (on) sound, and the way back to the call's channel.
+/// Turn off (on) sound, Microphone › and Speaker › with their devices, and the way back to the
+/// call's channel.
 fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
     let sound_on = !shown.call.audio.sound_off();
     // The icon says the sound as it is, the words what a press does.
@@ -289,16 +294,56 @@ fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
         .on_press(|shell: &mut Shell| shell.call_sound_pressed())
         .child(icon(mark, ROW_ICON_PT).color(look.palette.text_secondary))
         .child(action_words(words, look));
-    let go = shown.go_to.then(|| {
-        let words = strings::call_go_to(shown.channel);
-        choice(CARD_GO_KEY.to_owned(), look)
-            .role("button")
-            .label(words.as_str())
-            .on_press_tx(|shell: &mut Shell, tx| shell.call_card_go_pressed(tx))
-            .child(icon(&JUMP, ROW_ICON_PT).color(look.palette.text_secondary))
-            .child(action_words(&words, look))
-    });
-    section(look).child(sound).children(go)
+    let words = strings::call_go_to(shown.channel);
+    let go = choice(CARD_GO_KEY.to_owned(), look)
+        .role("button")
+        .label(words.as_str())
+        .on_press_tx(|shell: &mut Shell, tx| shell.call_card_go_pressed(tx))
+        .child(icon(&JUMP, ROW_ICON_PT).color(look.palette.text_secondary))
+        .child(action_words(&words, look));
+    section(look)
+        .child(sound)
+        .child(device_row(
+            AudioDeviceKind::Microphone,
+            shown.microphone,
+            look,
+        ))
+        .child(device_row(AudioDeviceKind::Speaker, shown.speaker, look))
+        .child(go)
+}
+
+/// Microphone › or Speaker ›, its device under it: the devices of its kind beside it.
+fn device_row(kind: AudioDeviceKind, device: &str, look: &Look) -> El {
+    let (key, mark, title) = match kind {
+        AudioDeviceKind::Microphone => (CARD_MIC_KEY, &MIC, strings::settings_microphone()),
+        AudioDeviceKind::Speaker => (CARD_SPEAKER_KEY, &HEADPHONES, strings::settings_speaker()),
+    };
+    choice(key.to_owned(), look)
+        .role("button")
+        .label(format!("{title}, {device}"))
+        .on_press_tx(move |shell: &mut Shell, tx| {
+            shell.open_device_menu(kind, key.to_owned(), tx);
+        })
+        .child(icon(mark, ROW_ICON_PT).color(look.palette.text_secondary))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .a11y_hidden()
+                .child(
+                    text(title)
+                        .font(look.font(TYPE_BODY))
+                        .color(look.palette.text_primary)
+                        .max_lines(1),
+                )
+                .child(
+                    text(device.to_owned())
+                        .font(look.font(TYPE_CAPTION))
+                        .color(look.palette.text_muted)
+                        .max_lines(1),
+                ),
+        )
+        .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
 }
 
 fn action_words(words: &str, look: &Look) -> El {

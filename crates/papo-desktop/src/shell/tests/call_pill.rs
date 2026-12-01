@@ -27,6 +27,7 @@ use crate::call_pill::{CALL_PILL_KEY, PILL_RETRY_KEY};
 use crate::call_stage::STAGE_KEY;
 use crate::channel_pane::channel_key;
 use crate::rail::tile_key;
+use crate::voice_settings::{CallControls, VoiceSettings};
 
 /// The call's attempt 7 on hangout, connected, seen from #general.
 fn in_call_elsewhere() -> (
@@ -120,31 +121,54 @@ fn the_card_opens_from_the_pill_and_goes_back_to_the_call() {
     );
 }
 
+/// Voice and video's Call controls set to `controls`.
+fn place_pill(rt: &mut Runtime<Shell>, controls: CallControls) {
+    rt.update(move |shell, tx| {
+        let settings = VoiceSettings {
+            controls,
+            ..shell.voice_settings().clone()
+        };
+        shell.set_voice(settings, None, tx);
+    });
+    rt.frame(FRAME_S);
+}
+
 #[test]
-fn a_post_that_changes_nothing_drawn_redraws_nothing() {
+fn a_round_trip_redraws_only_where_it_is_drawn() {
     let (mut rt, _inbox) = in_call_elsewhere();
     assert!(
-        posted(&mut rt, with_round_trip(30)),
+        !posted(&mut rt, with_round_trip(30)),
+        "the floating pill doesn't say it, and its card is folded"
+    );
+    click(&mut rt, "call-pill-body");
+    assert!(
+        posted(&mut rt, with_round_trip(31)),
+        "the open card says it"
+    );
+    click(&mut rt, "call-pill-body");
+    place_pill(&mut rt, CallControls::AboveAccount);
+    assert!(
+        posted(&mut rt, with_round_trip(32)),
         "the pill above the account says it"
     );
-    let mut again = with_round_trip(30);
+    let mut again = with_round_trip(32);
     if let ClientCall::Active(view) = &mut again {
         view.version += 1;
     }
     assert!(!posted(&mut rt, again), "a new version saying the same");
     // In the call's own channel no pill shows: the round trip is drawn nowhere.
     open_hangout(&mut rt);
-    assert!(!posted(&mut rt, with_round_trip(31)));
+    assert!(!posted(&mut rt, with_round_trip(33)));
 }
 
 #[test]
-fn both_pills_show_and_each_opens_the_card_from_where_it_is() {
+fn call_controls_places_one_pill_and_each_opens_the_card_from_where_it_is() {
     let (mut rt, _inbox) = in_call_elsewhere();
-    assert!(rt.find(CALL_PILL_KEY).is_some());
-    assert!(
-        rt.find(ACCOUNT_CALL_KEY).is_some(),
-        "above the account too, until A3.3's setting"
-    );
+    assert!(rt.find(CALL_PILL_KEY).is_some(), "floating by default");
+    assert!(rt.find(ACCOUNT_CALL_KEY).is_none());
+    place_pill(&mut rt, CallControls::AboveAccount);
+    assert!(rt.find(CALL_PILL_KEY).is_none());
+    assert!(rt.find(ACCOUNT_CALL_KEY).is_some(), "above the account now");
     click(&mut rt, "call-account-body");
     assert!(
         rt.find(CALL_CARD_KEY).is_some(),

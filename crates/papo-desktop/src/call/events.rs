@@ -1,0 +1,113 @@
+//! What moves [`CallState`](super::CallState) ([`Event`]) and what it asks of the shell
+//! ([`Effect`]), with the controls a call under way takes ([`Control`]), each fenced by the shell
+//! to the account and attempt it was made for (`control`).
+//!
+//! Owns these shapes only; what each does is `call`'s and its parts'.
+
+use papo_sdk::{
+    AccountId, AudioProcessing, AudioTarget, CallAttemptId, CallError, CallSettings,
+    PlaybackSettings, Uuid,
+};
+use papo_sdk_ui::{CallView, ClientCall};
+
+use super::voice::{CallNotice, VoicePrefs};
+
+/// What happened, for [`CallState::step`](super::CallState::step).
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// The client's call now.
+    ClientPosted(Option<ClientCall>),
+    /// An account's rooms and voice access now; `None` once its session closed.
+    AccountPosted(AccountId, Option<CallView>),
+    /// Join was pressed on `channel`'s stage, shown for `account`.
+    JoinPressed { account: AccountId, channel: Uuid },
+    /// The SDK answered Join number `join`: the attempt it started, or why none did.
+    JoinAnswered {
+        join: u64,
+        result: Result<CallAttemptId, CallError>,
+    },
+    /// The stage's microphone before Join: how the call will be joined.
+    JoinMicPressed,
+    /// The call's microphone control.
+    MicPressed,
+    /// The call's sound control.
+    SoundPressed,
+    /// Leave, on `channel`'s stage seen from `account`: the Join on its way there, or the call
+    /// there.
+    LeavePressed { account: AccountId, channel: Uuid },
+    /// Try again or Rejoin on the pill of the ending of `account`'s `attempt`.
+    RetryPressed {
+        account: AccountId,
+        attempt: CallAttemptId,
+    },
+    /// ✕ on the pill of the ending of `account`'s `attempt`.
+    EndingDismissed {
+        account: AccountId,
+        attempt: CallAttemptId,
+    },
+    /// The window moved to another conversation, from call channel `from`'s stage if it was
+    /// one.
+    MovedOn { from: Option<(AccountId, Uuid)> },
+    /// The pointer came onto the call pill or its card opened (`true`), or both are over: who
+    /// it shows as talking holds until then.
+    TalkersHeld(bool),
+    /// A person's volume for you, set in their menu.
+    VolumeSet {
+        user: Uuid,
+        playback: PlaybackSettings,
+    },
+    /// Voice and video's volumes, processing or Join microphone changed.
+    VoiceSet(VoicePrefs),
+    /// The microphone or speaker chosen, or the devices present, changed.
+    DevicesChanged,
+    /// Time passed: a ring's hold or a recent talker's window may have run out.
+    Tick,
+}
+
+/// What the shell does for an event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    /// Join `channel` on `account`, moving the client's call there (`switch_call`).
+    Join {
+        join: u64,
+        account: AccountId,
+        channel: Uuid,
+        settings: CallSettings,
+    },
+    /// Give up Join number `join`; a call it already started is left.
+    CancelJoin { join: u64 },
+    /// A control for the call `account` and `attempt` were on screen for.
+    Control {
+        account: AccountId,
+        attempt: CallAttemptId,
+        control: Control,
+    },
+    /// A call started: media sound pauses (§17.5).
+    QuietMedia,
+    /// A call's warning calls for a notice (§17.6).
+    Notice(CallNotice),
+}
+
+/// A control on a call under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Turn the microphone off (`true`) or on.
+    Mute(bool),
+    /// Turn the call's sound off (`true`) or on.
+    SoundOff(bool),
+    /// Leave the call.
+    Leave,
+    /// Play a person's microphone at this gain and mute for you.
+    Playback {
+        target: AudioTarget,
+        playback: PlaybackSettings,
+    },
+    /// The microphone's gain, 0–200 %.
+    InputVolume(u16),
+    /// The call's sound as a whole, 0–200 %.
+    OutputVolume(u16),
+    /// Echo cancellation and noise suppression.
+    Processing(AudioProcessing),
+    /// The device choice or the devices present changed: the call reopens what should change.
+    DevicesChanged,
+}

@@ -19,6 +19,8 @@ mod avatar_photos;
 mod badges;
 mod call;
 mod call_card;
+mod call_devices;
+mod call_engine;
 mod call_pill;
 mod call_stage;
 mod call_volumes;
@@ -97,6 +99,7 @@ mod video_store;
 mod video_surface;
 mod video_volume;
 mod viewer;
+mod voice_settings;
 mod web_view;
 mod window;
 mod window_size;
@@ -141,6 +144,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // reference (`docs/design.md` §17.5).
     let local_playback = papo_call::LocalPlayback::new();
     let prefs = device_settings::SettingsFile::read();
+    let media = call_engine::CallMedia::new(&prefs, &local_playback);
     let hidden = starts_hidden(&prefs);
     let opening = window_size::WindowSize::read(&prefs).opening(window::MIN_SIZE_PT);
     log::debug!("the window opens as {opening:?}");
@@ -174,6 +178,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let players_playback = local_playback.clone();
     app.handle()
         .update(move |shell, _tx| shell.share_playback(players_playback));
+    let (devices, tests) = (Arc::clone(&media.devices), media.factory.device_tests());
+    app.handle()
+        .update(move |shell, _tx| shell.adopt_call_media(devices, tests));
     if hidden {
         // Before the tray and its watch can answer, so either one finding no
         // tray opens the window.
@@ -193,7 +200,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if hidden {
         // No first frame comes to start it: the accounts connect now, so
         // their notifications and the tray's counter work while hidden.
-        *bridge.borrow_mut() = start_bridge(Arc::clone(&keyring), &post, &local_playback);
+        *bridge.borrow_mut() = start_bridge(Arc::clone(&keyring), &post, &media.factory);
     }
     // Otherwise opening the profile (SQLite, restoring sessions) waits for
     // the first frame. `on_ready` runs again when Wayland recreates the
@@ -201,7 +208,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = app.on_ready(move |_window| {
         let mut slot = starter.borrow_mut();
         if matches!(*slot, BridgeSlot::NotStarted) {
-            *slot = start_bridge(Arc::clone(&secrets), &post, &local_playback);
+            *slot = start_bridge(Arc::clone(&secrets), &post, &media.factory);
         }
         // A window made anew after closing to the tray: the timeline returns
         // to its place.
@@ -289,9 +296,9 @@ enum BridgeSlot {
 fn start_bridge(
     secrets: Arc<Keyring>,
     post: &Arc<rune::AppHandle<Shell>>,
-    local_playback: &papo_call::LocalPlayback,
+    media: &Arc<papo_call::GstreamerMediaFactory>,
 ) -> BridgeSlot {
-    if let Some(bridge) = try_start_bridge(secrets, post, local_playback) {
+    if let Some(bridge) = try_start_bridge(secrets, post, media) {
         return BridgeSlot::Running(bridge);
     }
     post.post(Box::new(|shell: &mut Shell, _tx| {
@@ -305,7 +312,7 @@ fn start_bridge(
 fn try_start_bridge(
     secrets: Arc<Keyring>,
     post: &Arc<rune::AppHandle<Shell>>,
-    local_playback: &papo_call::LocalPlayback,
+    media: &Arc<papo_call::GstreamerMediaFactory>,
 ) -> Option<Bridge> {
     let Some(root) = profile_dir::profile_dir() else {
         log::error!("no profile directory: neither XDG_DATA_HOME nor HOME is set");
@@ -314,7 +321,7 @@ fn try_start_bridge(
     let profile = Profile {
         root: DataRoot::new(root),
         secrets,
-        config: client_config(local_playback),
+        config: client_config(media),
     };
     let post: Arc<dyn Post<Shell>> = Arc::clone(post) as Arc<dyn Post<Shell>>;
     Bridge::start(profile, post)
@@ -322,19 +329,14 @@ fn try_start_bridge(
         .ok()
 }
 
-/// The SDK client's limits and its call engine: GStreamer's, on the system's default
-/// microphone and speaker for now (choosing them is Settings › Voice and video's), offering
-/// each call to the players sharing `local_playback`. Building the factory starts nothing:
-/// GStreamer starts with the first call or the first player. A debug build run with
+/// The SDK client's limits and its call engine (`CallMedia`). A debug build run with
 /// `PAPO_DEV_LOOPBACK=1` lets a server on plain-HTTP loopback (the SDK's test server) keep its
 /// Secure sign-in cookie. While it is set the SDK connects only to loopback servers, so every
 /// other saved server stays unreachable. Release builds never read the variable.
-fn client_config(local_playback: &papo_call::LocalPlayback) -> ClientConfig {
-    let media =
-        papo_call::GstreamerMediaFactory::default().with_local_playback(local_playback.clone());
+fn client_config(media: &Arc<papo_call::GstreamerMediaFactory>) -> ClientConfig {
     let config = ClientConfig {
         giphy: giphy_config(),
-        media_engine: Some(Arc::new(media)),
+        media_engine: Some(Arc::clone(media) as Arc<dyn papo_sdk::MediaEngineFactory>),
         ..ClientConfig::default()
     };
     if cfg!(debug_assertions)

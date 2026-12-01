@@ -19,7 +19,10 @@ use crate::call_card::{self, CARD_PREFIX, CardPlace, ShownCard};
 use crate::call_pill::account::{self, ACCOUNT_CALL_KEY, ShownAccountPill};
 use crate::call_pill::{self, CALL_PILL_KEY, PILL_PREFIX, PillRoom, Shed, ShownPill};
 use crate::design::{Look, SPACE_LG};
+use crate::settings::rows::device_name;
 use crate::timeline::TimelineKey;
+use crate::voice_settings::CallControls;
+use papo_sdk::AudioDeviceKind;
 
 /// Which pill the card grew from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,9 +74,26 @@ impl Shell {
         })
     }
 
+    /// Where the pill shows the call, as Voice and video's Call controls places it (§17.3):
+    /// floating in the header, or above the account; none while no pill shows. The channel
+    /// pane never folds in this window, so the setting alone decides.
+    pub(super) fn shown_pill_place(&self) -> Option<CardFrom> {
+        self.call_pill()?;
+        Some(match self.voice_settings().controls {
+            CallControls::Floating => CardFrom::Header,
+            CallControls::AboveAccount => CardFrom::Account,
+        })
+    }
+
+    /// The floating pill, while Call controls places the call there.
+    pub(super) fn floating_pill(&self) -> Option<Pill> {
+        self.call_pill()
+            .filter(|_| self.voice_settings().controls == CallControls::Floating)
+    }
+
     /// The floating pill's element, for the header.
     pub(super) fn call_pill_view(&self, room: &PillRoom, look: &Look) -> Option<El> {
-        let pill = self.call_pill()?;
+        let pill = self.floating_pill()?;
         let (channel, server) = self.pill_names(&pill);
         let shown = ShownPill {
             pill: &pill,
@@ -88,7 +108,9 @@ impl Shell {
 
     /// The pill above the account, for the pane beside the rail.
     pub(crate) fn call_account_view(&self, look: &Look) -> Option<El> {
-        let pill = self.call_pill()?;
+        let pill = self
+            .call_pill()
+            .filter(|_| self.voice_settings().controls == CallControls::AboveAccount)?;
         let shown = self.shown_account_pill(&pill);
         Some(account::view(&shown, look))
     }
@@ -140,7 +162,8 @@ impl Shell {
                 server,
                 place,
                 photos: &self.avatar_photos(),
-                go_to: self.call_reachable(call.account),
+                microphone: device_name(self.chosen_device(AudioDeviceKind::Microphone)),
+                speaker: device_name(self.chosen_device(AudioDeviceKind::Speaker)),
             },
             look,
         )
@@ -211,16 +234,6 @@ impl Shell {
         (channel, server.name.as_str())
     }
 
-    /// Whether `account`'s channels are the ones its server shows, so its call's channel is
-    /// one press away.
-    fn call_reachable(&self, account: AccountId) -> bool {
-        self.nav
-            .servers()
-            .get(account.server())
-            .and_then(|server| server.account.as_ref())
-            .is_some_and(|shown| shown.id == account)
-    }
-
     /// The floating pill's body, or the collapsed pill: the card opens under it, or folds.
     pub(crate) fn call_pill_body_pressed(&mut self, tx: &mut Tx) {
         self.toggle_call_card(CardFrom::Header, tx);
@@ -266,7 +279,9 @@ impl Shell {
 
     /// Who the pill shows as talking holds while the pointer is on it or its card is open.
     fn hold_talkers(&mut self) {
-        let held = self.calls.pill_hovered || self.call_card_open();
+        // Only the floating pill shows who talks.
+        let floating = self.shown_pill_place() == Some(CardFrom::Header);
+        let held = floating && (self.calls.pill_hovered || self.call_card_open());
         self.call_press(Event::TalkersHeld(held));
     }
 
@@ -284,22 +299,6 @@ impl Shell {
     /// ✕ on an ending's pill.
     pub(crate) fn call_ending_dismissed(&mut self, account: AccountId, attempt: CallAttemptId) {
         self.call_press(Event::EndingDismissed { account, attempt });
-    }
-
-    /// The card's way back: the call's channel opens.
-    pub(crate) fn call_card_go_pressed(&mut self, tx: &mut Tx) {
-        let Some((account, channel)) = self.call.active().map(|a| (a.account, a.channel)) else {
-            return;
-        };
-        if !self.call_reachable(account) {
-            return;
-        }
-        self.close_call_card();
-        self.worked_outside();
-        self.awaited_dm = None;
-        self.nav.select_server(account.server());
-        self.nav.select_channel(&channel.to_string());
-        self.sync_timeline(Some(tx));
     }
 
     /// The pill's name slot showing `slot` was laid out `width_pt` wide.
