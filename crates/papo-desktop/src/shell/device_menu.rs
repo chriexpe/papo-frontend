@@ -6,7 +6,8 @@
 //! ticked, with "Not connected" under it.
 //!
 //! A pick is saved with the device's name, handed to the devices calls open, and passed on to
-//! the call under way, which reopens only what should change. A menu that is open when the list
+//! the call under way, which reopens only what should change; the same device picked again is
+//! tried again. A menu that is open when the list
 //! changes lists the change.
 //!
 //! Owns the menus and the pick; the devices are `call_devices`', the setting `voice_settings`'.
@@ -202,15 +203,19 @@ impl Shell {
             AudioDeviceKind::Microphone => (&mut next.microphone, RowId::Microphone),
             AudioDeviceKind::Speaker => (&mut next.speaker, RowId::Speaker),
         };
+        let again = *slot == picked;
         slot.clone_from(&picked);
-        if let Some(media) = &self.voice.media {
-            media.devices.choose(kind, picked.map(|device| device.id));
-        }
+        // A device changed reaches the devices and the call with the setting (`voice`).
         self.set_voice(next, Some(row), tx);
-        // The same device picked again is tried again, so the call always hears of a pick.
-        self.call_step(Event::DevicesChanged, tx);
-        if kind == AudioDeviceKind::Microphone {
-            self.restart_microphone_test();
+        if again {
+            // The same device picked again is tried again, if it had failed.
+            if let Some(media) = &self.voice.media {
+                media.devices.choose(kind, picked.map(|device| device.id));
+            }
+            self.call_step(Event::DevicesChanged, tx);
+            if kind == AudioDeviceKind::Microphone {
+                self.restart_microphone_test();
+            }
         }
     }
 

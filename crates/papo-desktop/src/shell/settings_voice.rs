@@ -5,9 +5,12 @@
 //! page opens (Christian, 2026-11-29); Stop the test ends it, and so do leaving the page, closing
 //! the panel, hiding the window and quitting. While a call's microphone is open the meter shows
 //! that call's level and the test opens nothing; otherwise the test opens the chosen microphone
-//! itself and lets go of it before a call opens it (`papo-call`'s device tests). A device or
-//! noise suppression change starts the test again, since it picks both when it opens. The level
-//! comes every 50 ms and redraws only when it reads differently.
+//! itself and lets go of it before a call opens it (`papo-call`'s device tests). A microphone
+//! chosen, the chosen one coming or going, or noise suppression changed starts the test again,
+//! since it picks both when it opens. The level comes every 50 ms and redraws only when it
+//! reads differently. Both tests show, and run, only once the devices are listed (`voice`).
+//! The test stops whenever its row no longer shows: its page left, the panel closed, a search
+//! typed over the page (the window's poll looks), the window hidden.
 //!
 //! Owns these transitions; the rows are `settings::rows::voice`'s, the settings `voice`'s.
 
@@ -16,7 +19,7 @@ use rune::Tx;
 use super::{SettingChoice, Shell};
 use crate::menu::{MenuAction, MenuItem};
 use crate::settings::rows::{call_controls_name, volume_percent};
-use crate::settings::{Change, RowId};
+use crate::settings::{Change, PageId, RowId};
 use crate::voice_settings::{CallControls, VoiceSettings};
 
 /// Test microphone, running.
@@ -39,6 +42,10 @@ pub(crate) struct Playing {
 impl Shell {
     /// Test microphone: the meter shows what the microphone sends until it stops.
     pub(crate) fn start_microphone_test(&mut self) {
+        if !self.device_tests_ready() {
+            self.want_devices();
+            return;
+        }
         self.voice.tests_started += 1;
         let number = self.voice.tests_started;
         let settings = self.voice_settings();
@@ -62,10 +69,33 @@ impl Shell {
         });
     }
 
+    /// Whether the device tests can run: the catalog listed the devices, so GStreamer runs (the
+    /// tests' first steps need it, on the UI thread for the test sound).
+    pub(super) fn device_tests_ready(&self) -> bool {
+        self.voice.lists.is_some()
+    }
+
     /// Stop the test, or the page it is on going away: the microphone closes.
     pub(crate) fn stop_microphone_test(&mut self) {
         // Dropping the test lets the microphone go, on the test's own thread.
         self.voice.mic_test = None;
+    }
+
+    /// The window's poll: Test microphone stops once its row no longer shows (the panel
+    /// closed, another page, a search typed over it). Returns whether the view changed.
+    pub(super) fn poll_microphone_test(&mut self) -> bool {
+        if self.voice.mic_test.is_none() {
+            return false;
+        }
+        let shown = self
+            .settings
+            .as_ref()
+            .is_some_and(|panel| panel.page() == PageId::Voice && panel.query().is_empty());
+        if shown {
+            return false;
+        }
+        self.stop_microphone_test();
+        true
     }
 
     /// A level from test `number`. Returns whether the meter reads differently.
@@ -110,6 +140,10 @@ impl Shell {
     /// that takes Papo's sound. A press while it plays does nothing.
     pub(super) fn play_test_sound(&mut self) {
         if self.voice.test_sound.is_some() {
+            return;
+        }
+        if !self.device_tests_ready() {
+            self.want_devices();
             return;
         }
         self.voice.tests_started += 1;
@@ -158,6 +192,7 @@ impl Shell {
             return false;
         };
         let restart = next.noise_suppression != current.noise_suppression;
+        let moved = next.controls != current.controls;
         if let Some(panel) = self.settings.as_mut() {
             panel.held(crate::settings::HeldEvent::Ended);
         }
@@ -167,6 +202,12 @@ impl Shell {
         }
         if restart {
             self.restart_microphone_test();
+        }
+        if moved {
+            // The card grew from the pill that no longer shows; who talks and the wakes follow
+            // the pill that does.
+            self.close_call_card();
+            self.schedule_call_wake(tx);
         }
         true
     }

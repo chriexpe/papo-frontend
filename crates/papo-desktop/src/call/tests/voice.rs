@@ -205,3 +205,29 @@ fn each_attempt_says_its_own_warnings() {
         "a new call says it again"
     );
 }
+
+#[test]
+fn a_volume_or_device_change_keeps_the_microphone_set_on_the_stage_before_join() {
+    let t0 = Instant::now();
+    let mut state = with_room(t0);
+    state.step(Event::JoinMicPressed, t0);
+    assert!(!state.join_mic(), "turned off on the stage");
+    let louder = VoicePrefs {
+        volumes: LocalVolumes::new(100, 150),
+        ..VoicePrefs::default()
+    };
+    state.step(Event::VoiceSet(louder), t0);
+    assert!(!state.join_mic(), "a volume changed keeps it off");
+    state.step(
+        Event::VoiceSet(VoicePrefs {
+            join_mic_off: true,
+            ..louder
+        }),
+        t0,
+    );
+    state.step(Event::VoiceSet(louder), t0);
+    assert!(
+        state.join_mic(),
+        "Join with the microphone off turned off resets it"
+    );
+}

@@ -75,6 +75,7 @@ impl Shell {
     pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
         call::trace::changed(self.call.client(), view.as_ref());
         let before = self.call_drawn();
+        let notice_before = self.notice.clone();
         if let Some(ClientCall::Active(active)) = &view {
             // A call that started elsewhere (a Rejoin, another device's switch) follows the
             // devices as they come and go too.
@@ -90,7 +91,8 @@ impl Shell {
         self.call_step(Event::ClientPosted(view), tx);
         self.card_follows_pill();
         self.close_gone_person_menu();
-        before != self.call_drawn()
+        // A notice the call raised is drawn too.
+        before != self.call_drawn() || notice_before != self.notice
     }
 
     /// `account`'s rooms and voice access now; `None` once its session closed.
@@ -296,7 +298,8 @@ impl Shell {
         self.schedule_call_wake(tx);
     }
 
-    /// Runs `effects`; the last notice they call for, which needs the window's clock.
+    /// Runs `effects`; the notice they call for that says most, which needs the window's
+    /// clock.
     fn run_call_effects(
         &mut self,
         effects: rune::machine::Effects<Effect>,
@@ -332,7 +335,10 @@ impl Shell {
                     continue;
                 }
                 Effect::Notice(said) => {
-                    notice = Some(said);
+                    // One pill: the notice that says most is the one said.
+                    if notice.is_none_or(|kept: call::CallNotice| said.rank() < kept.rank()) {
+                        notice = Some(said);
+                    }
                     continue;
                 }
             };

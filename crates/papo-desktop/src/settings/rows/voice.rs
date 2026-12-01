@@ -21,6 +21,9 @@ use crate::voice_settings::{CallControls, ChosenDevice, VoiceSettings};
 pub(crate) struct VoiceFacts<'a> {
     /// The settings drawn: a volume's drag while one runs, else the saved ones.
     pub(crate) settings: &'a VoiceSettings,
+    /// Whether the device tests can run (the devices are listed): until then Test microphone
+    /// and Play a test sound are left out.
+    pub(crate) tests_ready: bool,
     /// Whether `papo-call` can run noise suppression and echo cancellation here.
     pub(crate) processing_available: bool,
     pub(crate) meter: Meter,
@@ -52,13 +55,15 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             None,
             settings.input_percent,
         ),
-        Row {
+    ];
+    if voice.tests_ready {
+        microphone.push(Row {
             id: RowId::MicLevel,
             title: strings::settings_level().to_owned(),
             sub: Some(strings::settings_level_sub().to_owned()),
             kind: Kind::Meter(voice.meter),
-        },
-    ];
+        });
+    }
     if voice.processing_available {
         microphone.push(switch_row(
             RowId::NoiseSuppression,
@@ -73,6 +78,23 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             settings.echo_cancellation,
         ));
     }
+    let mut speaker = vec![
+        device_row(RowId::Speaker, settings.speaker.as_ref()),
+        volume_row(
+            RowId::OutputVolume,
+            strings::settings_output_volume(),
+            Some(strings::settings_output_volume_sub()),
+            settings.output_percent,
+        ),
+    ];
+    if voice.tests_ready {
+        speaker.push(Row {
+            id: RowId::TestSound,
+            title: strings::settings_test_sound().to_owned(),
+            sub: None,
+            kind: Kind::Action,
+        });
+    }
     vec![
         Group {
             title: Some(strings::settings_microphone().to_owned()),
@@ -80,21 +102,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
         },
         Group {
             title: Some(strings::settings_speaker().to_owned()),
-            rows: vec![
-                device_row(RowId::Speaker, settings.speaker.as_ref()),
-                volume_row(
-                    RowId::OutputVolume,
-                    strings::settings_output_volume(),
-                    Some(strings::settings_output_volume_sub()),
-                    settings.output_percent,
-                ),
-                Row {
-                    id: RowId::TestSound,
-                    title: strings::settings_test_sound().to_owned(),
-                    sub: None,
-                    kind: Kind::Action,
-                },
-            ],
+            rows: speaker,
         },
         Group {
             title: Some(strings::settings_group_calls().to_owned()),

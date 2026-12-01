@@ -41,6 +41,20 @@ pub(crate) enum CallNotice {
 }
 
 impl CallNotice {
+    /// Which says most, when several appear at once (the notice pill holds one): no
+    /// microphone, then a microphone standing in, then a speaker, then processing.
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            CallNotice::NoMicrophone => 0,
+            CallNotice::FellBack {
+                device: AudioDeviceKind::Microphone,
+                ..
+            } => 1,
+            CallNotice::FellBack { .. } => 2,
+            CallNotice::ProcessingOff => 3,
+        }
+    }
+
     fn of(warning: CallWarning) -> Option<CallNotice> {
         match warning {
             CallWarning::MicrophoneUnavailable => Some(CallNotice::NoMicrophone),
@@ -64,9 +78,12 @@ impl CallState {
     /// Voice and video changed: the next Join starts as it says, and the call under way is
     /// brought to it.
     pub(super) fn voice_set(&mut self, prefs: VoicePrefs) -> Effects<Effect> {
+        let join_mic_changed = prefs.join_mic_off != self.voice.join_mic_off;
         self.voice = prefs;
         self.join_mic_default = !prefs.join_mic_off;
-        if self.joining.is_none() {
+        // Only Join with the microphone off resets the stage's choice: a volume or device
+        // changed meanwhile keeps the microphone as it was set there.
+        if join_mic_changed && self.joining.is_none() {
             self.join_mic = self.join_mic_default;
         }
         match self.active() {

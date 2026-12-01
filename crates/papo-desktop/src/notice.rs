@@ -114,12 +114,14 @@ impl Notice {
     }
 }
 
-/// Where a notice sits: one gap to `side` of the element keyed `key`, from its left edge. Most
-/// sit above the composer's text pill; a call's sit by the call's controls (§17.6).
+/// Where a notice sits: one gap to `side` of the element keyed `key`, lined up with its `align`
+/// edge. Most sit above the composer's text pill, from its left edge; a call's sit by the call's
+/// controls (§17.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoticeAt {
     pub(crate) key: &'static str,
     pub(crate) side: Side,
+    pub(crate) align: Align,
 }
 
 /// The pill, at `at`.
@@ -161,5 +163,5 @@ pub(crate) fn view(notice: &Notice, at: NoticeAt, look: &Look) -> El {
                 .color(look.palette.text_primary),
         )
         .child(close);
-    pill.anchored(at.key, at.side, Align::Start, look.space(SPACE_MD))
+    pill.anchored(at.key, at.side, at.align, look.space(SPACE_MD))
 }

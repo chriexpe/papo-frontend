@@ -3,9 +3,11 @@
 //! settings handed to the call state, and the device catalog's start and its listings.
 //!
 //! The catalog starts the first time something needs it (a Join, the Voice and video page, a
-//! devices menu, a call starting), off the UI thread; from then on every change to the list
-//! reaches the call under way through the fenced control path, so a chosen device that comes
-//! back is used again. The page's rows are `settings::rows::voice`'s; the tests and the device
+//! devices menu, a call starting), off the UI thread; its first listing and every change after
+//! it reach the call under way through the fenced control path, so a chosen device that comes
+//! back is used again. A microphone or speaker chosen, by any path, is handed to the devices
+//! calls open and passed on to the call in one place (`voice_in_effect`). The device tests wait
+//! for the first listing: GStreamer runs once the catalog does. The page's rows are `settings::rows::voice`'s; the tests and the device
 //! menus are `settings_voice`' and `device_menu`'s.
 
 use std::sync::Arc;
@@ -73,6 +75,7 @@ impl Shell {
     pub(crate) fn voice_facts(&self) -> VoiceFacts<'_> {
         VoiceFacts {
             settings: self.voice_settings(),
+            tests_ready: self.device_tests_ready(),
             processing_available: self.voice.processing_available,
             meter: self
                 .voice
@@ -104,32 +107,61 @@ impl Shell {
     /// Shows and saves `settings`; `row` is the settings row that asked, if any. The call
     /// under way and the next Join follow at once.
     pub(crate) fn set_voice(&mut self, settings: VoiceSettings, row: Option<RowId>, tx: &mut Tx) {
+        let before = self.voice_settings().clone();
         self.voice.draft = None;
         self.voice.latest_row = row;
         if let Some(next) = self.voice.store.change(settings) {
             self.write_voice(next, row, tx);
         }
-        self.voice_in_effect();
+        self.voice_in_effect(&before);
     }
 
     /// A volume being dragged: heard in the call and the test at once, saved when it lets go.
     pub(super) fn draw_voice(&mut self, settings: VoiceSettings) {
+        let before = self.voice_settings().clone();
         self.voice.draft = Some(settings);
-        self.voice_in_effect();
+        self.voice_in_effect(&before);
     }
 
     /// A volume's drag ended without letting go: what it drew goes.
     pub(super) fn voice_drag_cancelled(&mut self) {
-        if self.voice.draft.take().is_some() {
-            self.voice_in_effect();
+        if let Some(before) = self.voice.draft.take() {
+            self.voice_in_effect(&before);
         }
     }
 
-    /// The settings drawn, in effect: the call state and Test microphone follow them.
-    fn voice_in_effect(&mut self) {
-        let prefs = Self::voice_prefs(self.voice_settings());
+    /// The settings drawn, in effect, after `before`: the call state and Test microphone follow
+    /// them, and a microphone or speaker changed is handed to the devices calls open and passed
+    /// on to the call under way. Every path that changes what is drawn comes here, a failed
+    /// save's way back included, so the devices never part from the setting.
+    fn voice_in_effect(&mut self, before: &VoiceSettings) {
+        let now = self.voice_settings().clone();
+        let prefs = Self::voice_prefs(&now);
         self.call_press(Event::VoiceSet(prefs));
         self.mic_test_volume();
+        let microphone = now.microphone != before.microphone;
+        let speaker = now.speaker != before.speaker;
+        if let Some(media) = &self.voice.media {
+            let id = |chosen: &Option<crate::voice_settings::ChosenDevice>| {
+                chosen.as_ref().map(|device| device.id.clone())
+            };
+            if microphone {
+                media
+                    .devices
+                    .choose(papo_sdk::AudioDeviceKind::Microphone, id(&now.microphone));
+            }
+            if speaker {
+                media
+                    .devices
+                    .choose(papo_sdk::AudioDeviceKind::Speaker, id(&now.speaker));
+            }
+        }
+        if microphone || speaker {
+            self.call_press(Event::DevicesChanged);
+        }
+        if microphone {
+            self.restart_microphone_test();
+        }
     }
 
     fn write_voice(&mut self, settings: VoiceSettings, row: Option<RowId>, tx: &mut Tx) {
@@ -159,8 +191,7 @@ impl Shell {
             panel.saved(row, Target::Voice(settings), ok);
         }
         if !ok {
-            self.devices_follow_settings(&before);
-            self.voice_in_effect();
+            self.voice_in_effect(&before);
         }
         if let Some(next) = next {
             // The change that waited is the latest one: its row hears.
@@ -187,9 +218,9 @@ impl Shell {
         sdk.watch(move |_client, updates| watch_devices(devices, updates));
     }
 
-    /// The devices present now; `processing` once, with the first listing. A later change
-    /// reaches the call under way, and an open devices menu lists it. Returns whether the view
-    /// changed.
+    /// The devices present now; `processing` once, with the first listing. Each listing
+    /// reaches the call under way, an open devices menu lists it, and Test microphone starts
+    /// again when the chosen microphone came or went. Returns whether the view changed.
     pub(crate) fn call_devices_listed(
         &mut self,
         lists: DeviceLists,
@@ -198,37 +229,31 @@ impl Shell {
     ) -> bool {
         if let Some(available) = processing {
             self.voice.processing_available = available;
-        } else {
-            // A device came, went or changed: the call reopens what should change.
-            self.call_step(Event::DevicesChanged, tx);
         }
+        // A device came, went or changed, or the first listing came after a call had opened
+        // the catalog itself: the call reopens what should change.
+        self.call_step(Event::DevicesChanged, tx);
         if self.voice.lists.as_ref() == Some(&lists) && processing.is_none() {
             return false;
         }
+        let chosen = self
+            .voice_settings()
+            .microphone
+            .as_ref()
+            .map(|device| device.id.clone());
+        let present = |lists: &DeviceLists| {
+            chosen
+                .as_ref()
+                .is_some_and(|id| lists.microphones.iter().any(|device| device.id == *id))
+        };
+        let came_or_went = self.voice.lists.as_ref().map(present) != Some(present(&lists));
         self.voice.lists = Some(lists);
         self.device_menu_relisted();
+        if came_or_went {
+            // Test microphone picks its device when it opens: the chosen one came or went.
+            self.restart_microphone_test();
+        }
         true
-    }
-
-    /// The choice handed to the devices is the one `before` held: a choice whose save failed
-    /// is taken back there too.
-    fn devices_follow_settings(&self, before: &VoiceSettings) {
-        let now = self.voice.store.settings();
-        let Some(media) = &self.voice.media else {
-            return;
-        };
-        if now.microphone != before.microphone {
-            media.devices.choose(
-                papo_sdk::AudioDeviceKind::Microphone,
-                now.microphone.as_ref().map(|device| device.id.clone()),
-            );
-        }
-        if now.speaker != before.speaker {
-            media.devices.choose(
-                papo_sdk::AudioDeviceKind::Speaker,
-                now.speaker.as_ref().map(|device| device.id.clone()),
-            );
-        }
     }
 }
 

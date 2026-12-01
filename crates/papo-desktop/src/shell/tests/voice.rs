@@ -96,6 +96,11 @@ fn test_microphone_runs_only_while_pressed_and_stops_when_its_page_goes() {
     open(&mut rt);
     click(&mut rt, "settings-nav-Voice");
     assert!(
+        !tree(&rt).contains("Test microphone"),
+        "the tests wait for the devices to be listed"
+    );
+    listed(&mut rt, lists(), true);
+    assert!(
         rt.state.voice.mic_test.is_none(),
         "opening the page opens no microphone"
     );
@@ -117,6 +122,21 @@ fn test_microphone_runs_only_while_pressed_and_stops_when_its_page_goes() {
     assert!(
         rt.state.voice.mic_test.is_none(),
         "closing the panel ends it"
+    );
+    open(&mut rt);
+    rt.update(|shell, tx| shell.settings_page(PageId::Voice, tx));
+    rt.update(|shell, _tx| shell.start_microphone_test());
+    assert!(rt.state.voice.mic_test.is_some());
+    rt.update(|shell, _tx| {
+        if let Some(panel) = shell.settings.as_mut() {
+            panel.search = rune::TextEdit::new("level");
+        }
+    });
+    rt.poll = Some(Shell::poll);
+    rt.frame(FRAME_S);
+    assert!(
+        rt.state.voice.mic_test.is_none(),
+        "a search typed over its page ends it"
     );
 }
 
@@ -332,4 +352,75 @@ fn go_to_on_another_account_waits_for_it_to_show_and_never_touches_the_call() {
         sent(&mut inbox).is_empty(),
         "no Leave, no Join: the call goes on"
     );
+}
+
+/// Posts the call holding `warnings`, returning whether the window redraws for it.
+fn redraws(rt: &mut Runtime<Shell>, warnings: &[CallWarning]) -> bool {
+    let mut call = active(
+        lumen(),
+        7,
+        hangout(),
+        CallPhase::Connected,
+        LocalAudio::Live,
+        &[2, 3],
+        &[],
+    );
+    if let ClientCall::Active(view) = &mut call {
+        view.warnings = warnings.to_vec();
+    }
+    let changed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&changed);
+    rt.update(move |shell, tx| seen.set(shell.client_call_posted(Some(call), tx)));
+    rt.frame(FRAME_S);
+    changed.get()
+}
+
+#[test]
+fn a_notice_redraws_even_when_nothing_else_drawn_changes_and_the_one_saying_most_wins() {
+    let (mut rt, _inbox) = with_room(&[2, 3], &[]);
+    listed(&mut rt, lists(), true);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    assert!(
+        redraws(
+            &mut rt,
+            &[
+                CallWarning::AudioProcessingUnavailable,
+                CallWarning::MicrophoneUnavailable
+            ]
+        ),
+        "the notice is drawn"
+    );
+    assert!(tree(&rt).contains("No microphone found. You can listen."));
+    assert!(
+        !redraws(
+            &mut rt,
+            &[
+                CallWarning::AudioProcessingUnavailable,
+                CallWarning::MicrophoneUnavailable
+            ]
+        ),
+        "said once"
+    );
+}
+
+#[test]
+fn moving_the_call_controls_folds_the_card_and_drops_a_waiting_go_to_when_going_elsewhere() {
+    let (mut rt, _inbox) = with_room(&[2, 3], &[]);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    click(&mut rt, "call-pill-body");
+    assert!(rt.find(CALL_CARD_KEY).is_some());
+    rt.update(|shell, tx| {
+        shell.settings_change(
+            Change::CallControls(crate::voice_settings::CallControls::AboveAccount),
+            tx,
+        );
+    });
+    rt.frame(FRAME_S);
+    assert!(
+        rt.state.calls.card.is_none(),
+        "the card's pill no longer shows"
+    );
+    rt.state.calls.go_waiting = Some((lumen(), hangout()));
+    click(&mut rt, &crate::channel_pane::channel_key(&channel_id(1)));
+    assert_eq!(rt.state.calls.go_waiting, None);
 }

@@ -2,14 +2,14 @@
 //! device the system default stands in for (not there at Join or when chosen, or disconnected
 //! during the call), and processing that failed for the call. Each is the notice pill's
 //! (§14.1: 4 s, the pointer keeps it, ✕), one gap above the stage's controls in the call's own
-//! channel, else one gap above the call pill over the account, else one gap under the floating
-//! call pill, which sits at the window's top.
+//! channel (ending with them, at the stage's right), else one gap above the call pill over the
+//! account, else one gap under the floating call pill, which sits at the window's top.
 //!
 //! Owns the words and the place; when a notice is said is `call`'s (once each time its warning
 //! appears), and the pill is `notice`'s.
 
 use papo_sdk::{AudioDeviceKind, FallbackReason};
-use rune::{Side, Tx};
+use rune::{Align, Side, Tx};
 
 use super::Shell;
 use crate::call::CallNotice;
@@ -51,6 +51,7 @@ impl Shell {
         let composer = NoticeAt {
             key: crate::composer::COMPOSER_PILL_KEY,
             side: Side::Top,
+            align: Align::Start,
         };
         if !matches!(notice.refusal, Refusal::Call(_)) {
             return composer;
@@ -61,19 +62,23 @@ impl Shell {
             })
         });
         if on_stage {
+            // The controls end the stage on the right: the notice ends with them.
             return NoticeAt {
                 key: crate::call_stage::CONTROLS_KEY,
                 side: Side::Top,
+                align: Align::End,
             };
         }
         match self.shown_pill_place() {
             Some(super::call_pill::CardFrom::Account) => NoticeAt {
                 key: crate::call_pill::account::ACCOUNT_CALL_KEY,
                 side: Side::Top,
+                align: Align::Start,
             },
             Some(super::call_pill::CardFrom::Header) => NoticeAt {
                 key: crate::call_pill::CALL_PILL_KEY,
                 side: Side::Bottom,
+                align: Align::Start,
             },
             None => composer,
         }

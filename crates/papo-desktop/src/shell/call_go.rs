@@ -25,6 +25,7 @@ impl Shell {
             self.open_call_channel(account, channel, tx);
             return;
         }
+        // Every way of going elsewhere drops it (`navigate`, `direct`, `notified`).
         self.calls.go_waiting = Some((account, channel));
         let Some(sdk) = &self.sdk else {
             return;

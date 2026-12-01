@@ -47,6 +47,8 @@ impl Shell {
     /// Opens `notified`: once its account is the one its server shows, else
     /// after switching to it (`notified_account_shown`).
     pub(super) fn open_notified(&mut self, notified: Notified, tx: &mut Tx) -> bool {
+        // A click goes somewhere: a Go to still waiting for its account is dropped.
+        self.calls.go_waiting = None;
         let account = notified.target.account;
         let Some(server) = self.nav.servers().get(account.server()) else {
             return false;

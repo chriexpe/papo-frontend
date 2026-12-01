@@ -268,6 +268,13 @@ impl Shell {
     pub(crate) fn close_call_card(&mut self) {
         self.calls.card = None;
         self.hold_talkers();
+        // A devices menu opened from the card goes with it.
+        let from_card = self.nav.menu.as_ref().is_some_and(|menu| {
+            menu.trigger == call_card::CARD_MIC_KEY || menu.trigger == call_card::CARD_SPEAKER_KEY
+        });
+        if from_card {
+            self.close_menu();
+        }
     }
 
     /// The pointer came onto the floating pill, or left it.

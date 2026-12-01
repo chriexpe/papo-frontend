@@ -106,6 +106,8 @@ impl Shell {
 
     pub(crate) fn select_channel(&mut self, channel: &str, tx: &mut Tx) {
         self.worked_outside();
+        // Going somewhere drops a Go to still waiting for its account.
+        self.calls.go_waiting = None;
         self.nav.select_channel(channel);
         self.sync_timeline(Some(tx));
     }

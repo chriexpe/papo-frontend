@@ -44,6 +44,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
         },
         voice: super::rows::VoiceFacts {
             settings: &VOICE,
+            tests_ready: true,
             processing_available: false,
             meter: super::rows::Meter::Off,
         },
