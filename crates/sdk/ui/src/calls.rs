@@ -4,9 +4,9 @@
 use futures_util::{Stream, StreamExt, stream};
 use papo_sdk::{
     AccountId, CallAttemptId, CallError, CallHandle, CallPhase, CallSettings, CallSnapshot,
-    CallWarning, CaptureState, ConnectionState, ConnectionStatus, Generation, MediaTransportState,
-    ParticipantPlayback, ResourceSnapshot, RoomsSnapshot, Session, SpeakingState, Uuid, VideoCodec,
-    VideoDestinationId, VideoKind, VoiceDeviceState,
+    CallWarning, CaptureState, ConnectionQuality, ConnectionState, ConnectionStatus, Generation,
+    MediaTransportState, ParticipantPlayback, ResourceSnapshot, RoomsSnapshot, Session,
+    SpeakingState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VoiceDeviceState,
 };
 use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 
@@ -122,6 +122,9 @@ pub struct ActiveCallView {
     /// The connection's last measured round trip to the server, in milliseconds, while
     /// connected ("Lumen · 32 ms").
     pub round_trip_ms: Option<u32>,
+    /// How the connection is doing while connected: Weak is "Weak connection". `None` while not
+    /// connected (Reconnecting is `transport`'s) or not yet judged.
+    pub connection_quality: Option<ConnectionQuality>,
     /// Non-fatal warnings.
     pub warnings: Vec<CallWarning>,
     /// Joined participants with admitted names, avatars, speaking state and attached video bindings.
@@ -382,6 +385,7 @@ fn active_view(call: &CallSnapshot, participants: Vec<CallParticipantItem>) -> A
         local_preview: call.local_preview,
         transport: call.transport,
         round_trip_ms: call.round_trip_ms,
+        connection_quality: call.connection_quality,
         warnings: call.warnings.clone(),
         participants,
         audio_routes_known: call.audio_routes_known,

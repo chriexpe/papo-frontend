@@ -114,20 +114,22 @@ fn controls(call: &PillCall, prefix: &str, look: &Look) -> Vec<El> {
     ]
 }
 
-/// The second row of a call under way: "{server} · {ms} ms", or the problem with its ring.
+/// The second row of a call under way: "{server} · {ms} ms", or the problem (with its ring
+/// while something is under way).
 fn call_line(call: &PillCall, shown: &ShownAccountPill<'_>, look: &Look) -> El {
     if let Some(problem) = call.problem {
         let colour = problem_colour(problem, look);
+        let ring = problem.ringed().then(|| {
+            icon(&SPINNER, ACCOUNT_CALL_SPINNER_PT)
+                .color(colour)
+                .looping(LoopSpec::rotation(SPINNER_PERIOD_S))
+                .a11y_hidden()
+        });
         return row()
             .gap(look.space(SPACE_XS))
             .center_y()
             .role("status")
-            .child(
-                icon(&SPINNER, ACCOUNT_CALL_SPINNER_PT)
-                    .color(colour)
-                    .looping(LoopSpec::rotation(SPINNER_PERIOD_S))
-                    .a11y_hidden(),
-            )
+            .children(ring)
             .child(
                 text(super::name_slot(call, shown.channel))
                     .font(look.font(TYPE_CAPTION))

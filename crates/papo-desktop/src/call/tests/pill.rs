@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use papo_sdk::{AccountId, CallPhase, LocalAudio, MediaTransportState, Uuid};
+use papo_sdk::{AccountId, CallPhase, ConnectionQuality, LocalAudio, MediaTransportState, Uuid};
 use papo_sdk_ui::{ClientCall, RECENT_TALKER_WINDOW};
 
 use super::super::fixtures::{active, channel, me, user};
@@ -151,6 +151,23 @@ fn a_problem_replaces_the_talkers_and_the_name() {
         view.phase = CallPhase::Connected;
         view.transport = MediaTransportState::Disconnected;
     }
-    state.step(Event::ClientPosted(Some(call)), t0);
+    state.step(Event::ClientPosted(Some(call.clone())), t0);
     assert_eq!(call_pill(&state, None).problem, Some(Problem::Reconnecting));
+    // Reconnecting says more than a weak connection.
+    if let ClientCall::Active(view) = &mut call {
+        view.connection_quality = Some(ConnectionQuality::Weak);
+    }
+    state.step(Event::ClientPosted(Some(call.clone())), t0);
+    assert_eq!(call_pill(&state, None).problem, Some(Problem::Reconnecting));
+    if let ClientCall::Active(view) = &mut call {
+        view.transport = MediaTransportState::Connected;
+    }
+    state.step(Event::ClientPosted(Some(call.clone())), t0);
+    assert_eq!(call_pill(&state, None).problem, Some(Problem::Weak));
+    assert!(!Problem::Weak.ringed(), "nothing is under way: no ring");
+    if let ClientCall::Active(view) = &mut call {
+        view.connection_quality = Some(ConnectionQuality::Good);
+    }
+    state.step(Event::ClientPosted(Some(call)), t0);
+    assert_eq!(call_pill(&state, None).problem, None);
 }

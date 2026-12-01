@@ -172,7 +172,7 @@ fn people(shown: &ShownCard<'_>, look: &Look) -> El {
             name_slot(shown.call, shown.channel),
             match problem {
                 Problem::Connecting => look.palette.text_muted,
-                Problem::Reconnecting => look.palette.warning,
+                Problem::Reconnecting | Problem::Weak => look.palette.warning,
             },
         ),
         None => (

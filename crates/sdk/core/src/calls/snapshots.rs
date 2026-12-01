@@ -5,6 +5,7 @@ use crate::{AccountId, Generation, Uuid};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
+    connection_quality::{ConnectionMetrics, ConnectionQuality},
     media_port::{CaptureState, MediaTransportState, VideoDestinationId},
     model::{
         AudioSource, CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
@@ -245,6 +246,12 @@ pub struct CallSnapshot {
     /// The transport's last measured round trip to the server, in milliseconds; only while
     /// `transport` is connected, and none before the first measurement.
     pub round_trip_ms: Option<u32>,
+    /// The last statistics window's measurements; only while `transport` is connected.
+    pub connection_metrics: Option<ConnectionMetrics>,
+    /// How the connection is doing across windows (`calls/connection_quality.rs`); only while
+    /// `transport` is connected, and none before a window was clear. A dropped connection is
+    /// `transport`'s to say, not this.
+    pub connection_quality: Option<ConnectionQuality>,
     /// Whether the engine fits what it sends to the network; `None` until it says.
     pub send_adaptation: Option<SendAdaptation>,
     /// Whether the published camera is sent now (it may be suspended for bandwidth while still

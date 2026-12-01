@@ -864,6 +864,7 @@
   "call.unnamed": "Chamada",
   "call.unexpected": "A chamada terminou de forma inesperada",
   "call.reconnecting": "Reconectando…",
+  "call.weak": "Conexão fraca",
   "call.try_again": "Tentar de novo",
   "call.left": "Você saiu de {{channel}}",
   "call.rejoin": "Voltar",

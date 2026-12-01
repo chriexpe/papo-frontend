@@ -99,7 +99,7 @@ impl RoundTrip {
 
 /// The round trip in `stats`, in whole milliseconds, once measured: the audio line's, the
 /// longest if there are several.
-fn round_trip_ms(stats: &gst::StructureRef) -> Option<u32> {
+pub(crate) fn round_trip_ms(stats: &gst::StructureRef) -> Option<u32> {
     stats
         .iter()
         .filter_map(|(_, value)| value.get::<gst::Structure>().ok())

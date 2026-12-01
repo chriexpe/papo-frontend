@@ -28,6 +28,7 @@ use crate::{
     send_rate::{CameraTarget, SendRate, Size},
     slots::ReceiveSlots,
     test_session::{CallLineRegistration, CallLines},
+    transport_metrics::TransportMetrics,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -84,6 +85,8 @@ pub(crate) struct Engine {
     /// The call's output offered to the client's players.
     playback_offer: CallOffer,
     round_trip: RoundTrip,
+    /// The connection's measurements per statistics window, from the round trip's replies.
+    transport_metrics: TransportMetrics,
     /// The microphone line offered to the device tests, with whether its microphone is open.
     test_line: Option<CallLineRegistration>,
 }
@@ -181,6 +184,7 @@ impl Engine {
             latency_queued,
             playback_offer,
             round_trip: RoundTrip::default(),
+            transport_metrics: TransportMetrics::default(),
             test_line,
         };
         ensure_start_active(stop)?;
@@ -219,6 +223,16 @@ impl Engine {
                 }
                 Some(stats) = self.round_trip.reply() => {
                     self.round_trip.deliver(&stats, attempt, reports);
+                    let estimate_bps = (self.adaptation == Some(SendAdaptation::Active))
+                        .then(|| self.send_rate.estimate_bps())
+                        .flatten();
+                    self.transport_metrics.deliver(
+                        &stats,
+                        std::time::Instant::now(),
+                        estimate_bps,
+                        attempt,
+                        reports,
+                    );
                 }
                 event = self.events.recv() => {
                     let Some(event) = event else { return Err(MediaFatalError::Internal) };
