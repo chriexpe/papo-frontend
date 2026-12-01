@@ -1,5 +1,6 @@
 //! Loopback real-media proof. Signalling is typed and intentionally lives outside papo-call.
 
+mod adaptation_proof;
 #[cfg(feature = "rune-proof")]
 mod bench_audio;
 #[cfg(feature = "rune-proof")]
@@ -480,6 +481,10 @@ async fn plateau(address: &str) -> Result {
     Ok(())
 }
 
+/// When the proof started: its log lines say how long after.
+static STARTED: std::sync::LazyLock<std::time::Instant> =
+    std::sync::LazyLock::new(std::time::Instant::now);
+
 struct CodecLog;
 impl log::Log for CodecLog {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
@@ -487,7 +492,11 @@ impl log::Log for CodecLog {
     }
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            eprintln!("{}", record.args());
+            eprintln!(
+                "[{:6.1}] {}",
+                STARTED.elapsed().as_secs_f64(),
+                record.args()
+            );
         }
     }
     fn flush(&self) {}
@@ -495,6 +504,7 @@ impl log::Log for CodecLog {
 
 #[tokio::main]
 async fn main() -> Result {
+    std::sync::LazyLock::force(&STARTED);
     log::set_logger(&CodecLog).map_err(|_| "logger already installed")?;
     log::set_max_level(log::LevelFilter::Info);
     #[cfg(feature = "rune-proof")]
@@ -525,6 +535,12 @@ async fn main() -> Result {
     #[cfg(target_os = "linux")]
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {
         return tokio::time::timeout(Duration::from_secs(150), plateau(&address)).await?;
+    }
+    if let Ok(seconds) = std::env::var("PAPO_CALL_PROOF_ADAPT") {
+        let seconds: u64 = seconds.parse()?;
+        let password = std::env::var("PAPO_PROOF_PASSWORD")?;
+        let run = adaptation_proof::run(&address, &password, seconds);
+        return tokio::time::timeout(Duration::from_secs(seconds + 60), run).await?;
     }
     let camera = std::env::var_os("PAPO_CALL_PROOF_CAMERA").is_some();
     let exercise = async {

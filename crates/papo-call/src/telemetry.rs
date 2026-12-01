@@ -105,6 +105,7 @@ pub fn reset(capacity: usize) {
     CLOCK_UNAVAILABLE.store(false, Ordering::Relaxed);
     *lock(&DECODER_FACTORY) = None;
     *lock(&JITTER_RING) = Some(BoundedJitterRing::with_capacity(capacity));
+    *lock(&SENT_RTP) = (SentRtp::default(), None);
 }
 
 /// Returns all recorded counters and drains the bounded jitter-exit buffer.
@@ -215,4 +216,67 @@ mod tests {
         assert!(!post.overflowed);
         assert!(post.jitter_records.is_empty());
     }
+}
+
+/// The camera's RTP as its payloader sent it: one stream through every size and rate change
+/// means no break in sequence numbers, no timestamp going back, and one SSRC and payload type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SentRtp {
+    pub packets: u64,
+    pub sequence_breaks: u64,
+    pub timestamps_back: u64,
+    pub ssrc_changes: u64,
+    pub payload_type_changes: u64,
+}
+
+/// One RTP packet's sequence number, timestamp, SSRC and payload type.
+type RtpHeader = (u16, u32, u32, u8);
+
+/// What was sent so far, and the last packet's header.
+static SENT_RTP: Mutex<(SentRtp, Option<RtpHeader>)> = Mutex::new((
+    SentRtp {
+        packets: 0,
+        sequence_breaks: 0,
+        timestamps_back: 0,
+        ssrc_changes: 0,
+        payload_type_changes: 0,
+    },
+    None,
+));
+
+/// The camera's sent RTP so far.
+#[must_use]
+pub fn sent_rtp() -> SentRtp {
+    lock(&SENT_RTP).0
+}
+
+/// Records every RTP packet leaving `pad`, the camera line's payloader side.
+pub(crate) fn watch_sent_rtp(pad: &gst::Pad) {
+    pad.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+        |_, info| {
+            let record = |buffer: &gst::BufferRef| {
+                let Ok(rtp) = gstreamer_rtp::RTPBuffer::from_buffer_readable(buffer) else {
+                    return;
+                };
+                let now = (rtp.seq(), rtp.timestamp(), rtp.ssrc(), rtp.payload_type());
+                let mut sent = lock(&SENT_RTP);
+                sent.0.packets += 1;
+                if let Some((seq, timestamp, ssrc, payload_type)) = sent.1 {
+                    sent.0.sequence_breaks += u64::from(now.0 != seq.wrapping_add(1));
+                    sent.0.timestamps_back +=
+                        u64::from(now.1.wrapping_sub(timestamp) > u32::MAX / 2);
+                    sent.0.ssrc_changes += u64::from(now.2 != ssrc);
+                    sent.0.payload_type_changes += u64::from(now.3 != payload_type);
+                }
+                sent.1 = Some(now);
+            };
+            if let Some(buffer) = info.buffer() {
+                record(buffer);
+            } else if let Some(list) = info.buffer_list() {
+                list.iter().for_each(record);
+            }
+            gst::PadProbeReturn::Ok
+        },
+    );
 }

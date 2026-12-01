@@ -10,6 +10,7 @@ use super::{
         AudioSource, CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
         MAX_PLAYBACK_GAIN_PERCENT, VideoCodec, VideoKind,
     },
+    transmission::{CameraTransmission, SendAdaptation},
 };
 
 /// Independent local receiver playback settings for one remote audio track.
@@ -244,6 +245,11 @@ pub struct CallSnapshot {
     /// The transport's last measured round trip to the server, in milliseconds; only while
     /// `transport` is connected, and none before the first measurement.
     pub round_trip_ms: Option<u32>,
+    /// Whether the engine fits what it sends to the network; `None` until it says.
+    pub send_adaptation: Option<SendAdaptation>,
+    /// Whether the published camera is sent now (it may be suspended for bandwidth while still
+    /// on); `None` while the camera isn't published.
+    pub camera_transmission: Option<CameraTransmission>,
     /// Non-fatal call warnings.
     pub warnings: Vec<CallWarning>,
     /// Local playback overrides per audio track identity.

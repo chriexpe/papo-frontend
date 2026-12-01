@@ -7,6 +7,8 @@ publish = false
 
 [features]
 rune-proof = ["dep:rune", "papo-call/benchmark-telemetry"]
+# The adaptation proof's checks of what papo-call sent (`adaptation_proof.rs`).
+telemetry = ["papo-call/benchmark-telemetry"]
 
 [dependencies]
 gstreamer = "0.24"

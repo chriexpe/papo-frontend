@@ -13,12 +13,16 @@
 //!   encoder's first frame is out, so the offer carries the line's SSRC. Changing the line's direction instead
 //!   would make the server's peer stop its receiver, and a new m-line per turn would grow the
 //!   offer without bound. A preview alone never touches the line or the offer.
+//! - The size and rate the line sends at, and suspension when the network can't carry it, are
+//!   the send-rate owner's (`camera/congestion.rs`); suspension is not turning off.
 //! - A failure (the device, the capture or the send line) closes the capture, stops
 //!   publication and holds the camera closed until a new request: turning it on, a new facing
 //!   or a new preview. Audio is never touched.
 
+mod congestion;
+
 use crate::{
-    camera_capture::{CameraCapture, failure_of, raw_caps},
+    camera_capture::{CameraCapture, failure_of},
     camera_send::SendLine,
     cpu_video::CpuVideoDestination,
     diagnostics,
@@ -55,6 +59,7 @@ pub(crate) struct Camera {
     events: mpsc::Sender<Event>,
     /// The last offer went with the camera published: a change needs a new offer.
     published: bool,
+    congestion: congestion::Congestion,
     /// The capture state last reported.
     reported: CaptureState,
 }
@@ -65,7 +70,6 @@ enum Encoder {
     Chosen {
         codec: Codec,
         encoder: VideoEncoder,
-        raw: gst::Caps,
     },
     /// No encoder for the room's codec here: the camera can't be used in this call.
     Missing,
@@ -108,6 +112,7 @@ impl Camera {
             flowing: false,
             events,
             published: false,
+            congestion: congestion::Congestion::default(),
             reported: CaptureState::Inactive,
         }
     }
@@ -115,11 +120,7 @@ impl Camera {
     /// The room's codec is known: chooses its encoder and so the capture's format.
     pub fn set_codec(&mut self, codec: Codec) {
         self.encoder = match VideoEncoder::choose(codec) {
-            Ok(encoder) => Encoder::Chosen {
-                codec,
-                raw: raw_caps(encoder.raw_format()),
-                encoder,
-            },
+            Ok(encoder) => Encoder::Chosen { codec, encoder },
             Err(_) => Encoder::Missing,
         };
     }
@@ -171,6 +172,8 @@ impl Camera {
         if !self.publish {
             // At once, even while an answer is awaited: nothing is sent while turned off.
             self.stop_publication(host.negotiated, &mut steps).await;
+        } else if self.congestion.suspended {
+            self.pause_publication().await;
         } else if host.negotiated
             && let Err(failure) = self.publication(host, &mut steps)
         {
@@ -181,8 +184,8 @@ impl Camera {
 
     /// Opens the capture for the current facing and gives the preview its arm.
     async fn open(&mut self, host: &Host<'_>, steps: &mut Steps) -> Result<(), CameraFailure> {
-        let raw = match &self.encoder {
-            Encoder::Chosen { raw, .. } => raw,
+        let format = match &self.encoder {
+            Encoder::Chosen { encoder, .. } => encoder.raw_format(),
             Encoder::Missing => return Err(CameraFailure::Unavailable),
             // The capture's format comes with the codec: it waits for it.
             Encoder::NotYet => return Ok(()),
@@ -201,7 +204,7 @@ impl Camera {
                 .camera(self.facing)
                 .ok_or(CameraFailure::Unavailable)?;
             self.capture = Some(OpenCapture {
-                capture: CameraCapture::open(host.graph, source, raw)?,
+                capture: CameraCapture::open(host.graph, source, format)?,
                 facing: self.facing,
             });
             self.report(CaptureState::Active, steps);
@@ -231,8 +234,21 @@ impl Camera {
             line.stop_expecting();
         }
         self.flowing = false;
+        // A suspension was for the publication that stopped; the next one starts sending.
+        self.congestion.suspended = false;
         if negotiated && std::mem::take(&mut self.published) {
             steps.offer = true;
+        }
+    }
+
+    /// Detaches the capture from the line for the network, not the person: no offer, and the
+    /// server still has the camera published.
+    async fn pause_publication(&mut self) {
+        if let Some(open) = self.capture.as_mut() {
+            open.capture.stop_publishing().await;
+        }
+        if let Some(line) = self.line.as_mut() {
+            line.stop_expecting();
         }
     }
 
@@ -245,26 +261,38 @@ impl Camera {
             // Not open yet (the codec is awaited) or failed: nothing to publish.
             return Ok(());
         };
-        let Encoder::Chosen {
-            codec,
-            encoder,
-            raw,
-        } = &self.encoder
-        else {
+        let Encoder::Chosen { codec, encoder } = &self.encoder else {
             return Err(CameraFailure::Unavailable);
         };
         let line = match &mut self.line {
             Some(line) => line,
             empty => {
-                let line = SendLine::new(host.graph, host.peer, *codec, encoder, raw)
-                    .map_err(|_| CameraFailure::Unavailable)?;
+                // Until the send-rate owner says otherwise: as captured, at the fixed rate.
+                let start = self
+                    .congestion
+                    .target
+                    .unwrap_or((open.capture.size(), crate::send_rate::FIXED_BPS));
+                let line = SendLine::new(
+                    host.graph,
+                    host.peer,
+                    *codec,
+                    encoder,
+                    open.capture.caps(),
+                    start,
+                )
+                .map_err(|_| CameraFailure::Unavailable)?;
                 empty.insert(line)
             }
         };
         if !open.capture.publishing() {
+            line.take(open.capture.caps());
             open.capture
                 .publish_to(host.graph, line.input())
                 .map_err(|_| CameraFailure::Unavailable)?;
+            if self.published {
+                // Back after a pause for bandwidth: receivers need a picture to start from.
+                line.keyframe();
+            }
             // The device or encoder can fail after accepting Playing.
             self.watch += 1;
             self.flowing = false;
@@ -306,6 +334,7 @@ impl Camera {
         self.flowing = false;
         self.failed = true;
         self.publish = false;
+        self.congestion.suspended = false;
         // Waiting for an answer, the line stops at the next reconcile instead.
         if negotiated && std::mem::take(&mut self.published) {
             steps.offer = true;

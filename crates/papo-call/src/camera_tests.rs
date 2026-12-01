@@ -146,3 +146,28 @@ async fn a_preview_this_engine_cannot_fill_leaves_the_camera_closed() {
     assert!(camera.capture.is_none());
     assert!(steps.reports.is_empty());
 }
+
+#[tokio::test]
+async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turned_on() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    camera.set_publish(true, 1);
+    camera.reconcile(&graph.host(true)).await;
+    let watch = first_frame(&mut events).await;
+    assert!(camera.frames_flowing(watch));
+    assert!(camera.reconcile(&graph.host(true)).await.offer);
+    assert!(camera.apply(crate::send_rate::CameraTarget::Suspended));
+    camera.reconcile(&graph.host(true)).await;
+    assert!(camera.suspended());
+    assert!(!publishing(&camera));
+
+    camera.set_publish(false, 2);
+    camera.reconcile(&graph.host(true)).await;
+    camera.set_publish(true, 3);
+    camera.reconcile(&graph.host(true)).await;
+    assert!(
+        !camera.suspended(),
+        "the suspension was the earlier publication's"
+    );
+    assert!(publishing(&camera));
+}

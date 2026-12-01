@@ -13,6 +13,7 @@
 use crate::{
     cpu_video::CpuVideoDestination,
     pipeline::{Branch, MediaResult, PadProbe, RequestedPad, element, filter, queue},
+    send_rate::Size,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -20,17 +21,25 @@ use gstreamer_app as app;
 use papo_sdk::{CameraFailure, MediaFatalError, VideoDestination};
 use std::sync::Arc;
 
-/// The size and rate the camera is captured at, and published at for now.
-const WIDTH_PX: i32 = 640;
-const HEIGHT_PX: i32 = 360;
+/// The largest the camera is captured at: the top of the send ladder (`send_rate.rs`). A larger
+/// source is scaled down to fit, keeping its shape; a smaller one is never scaled up.
+const LARGEST: Size = Size {
+    width_px: 1280,
+    height_px: 720,
+};
+/// For a source whose sizes can't be read.
+const FALLBACK: Size = Size {
+    width_px: 640,
+    height_px: 360,
+};
 const FRAMES_PER_SECOND: i32 = 30;
 
-/// The camera's frames as captured for a call, in `format`.
-pub(crate) fn raw_caps(format: &str) -> gst::Caps {
+/// The camera's frames as captured for a call: `format` at `size`.
+pub(crate) fn raw_caps(format: &str, size: Size) -> gst::Caps {
     gst::Caps::builder("video/x-raw")
         .field("format", format)
-        .field("width", WIDTH_PX)
-        .field("height", HEIGHT_PX)
+        .field("width", i32::try_from(size.width_px).unwrap_or(i32::MAX))
+        .field("height", i32::try_from(size.height_px).unwrap_or(i32::MAX))
         .field("framerate", gst::Fraction::new(FRAMES_PER_SECOND, 1))
         .build()
 }
@@ -40,6 +49,9 @@ pub(crate) struct CameraCapture {
     publish: Option<Arm>,
     preview: Option<PreviewArm>,
     tee: gst::Element,
+    /// What the capture puts out.
+    raw: gst::Caps,
+    size: Size,
     branch: Branch,
 }
 
@@ -55,13 +67,17 @@ struct PreviewArm {
 }
 
 impl CameraCapture {
-    /// Opens `source` and starts capturing `raw` frames. A source that can't be opened fails
-    /// as [`CameraFailure::Busy`] when another application holds it.
+    /// Opens `source` and starts capturing it in `format`, at the largest size it offers up to
+    /// [`LARGEST`]. A source that can't be opened fails as [`CameraFailure::Busy`] when another
+    /// application holds it.
     pub fn open(
         graph: &gst::Pipeline,
         source: gst::Element,
-        raw: &gst::Caps,
+        format: &str,
     ) -> Result<Self, CameraFailure> {
+        open_device(&source)?;
+        let size = capture_size(&source);
+        let raw = raw_caps(format, size);
         let tee = element("tee").map_err(|_| CameraFailure::Unavailable)?;
         tee.set_property("allow-not-linked", true);
         let chain = || -> MediaResult<Vec<gst::Element>> {
@@ -71,20 +87,30 @@ impl CameraCapture {
                 element("videoconvert")?,
                 element("videoscale")?,
                 element("videorate")?,
-                filter(raw)?,
+                filter(&raw)?,
                 tee.clone(),
             ])
         };
         let elements = chain().map_err(|_| CameraFailure::Unavailable)?;
-        open_device(&source)?;
         let branch =
             Branch::attach(graph, elements, None, None).map_err(|_| CameraFailure::Unavailable)?;
         Ok(Self {
             publish: None,
             preview: None,
             tee,
+            raw,
+            size,
             branch,
         })
+    }
+
+    /// What the capture puts out: its format, size and rate.
+    pub fn caps(&self) -> &gst::Caps {
+        &self.raw
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
     }
 
     pub fn publishing(&self) -> bool {
@@ -241,6 +267,69 @@ fn open_device(source: &gst::Element) -> Result<(), CameraFailure> {
     Err(failure)
 }
 
+/// The size to capture an open `source` at: the largest it offers as raw video at 30 frames a
+/// second or more, fitted within [`LARGEST`] with its shape kept; [`FALLBACK`] when its sizes
+/// can't be read.
+fn capture_size(source: &gst::Element) -> Size {
+    let offered = source
+        .static_pad("src")
+        .and_then(|pad| largest_live(&pad.query_caps(None)));
+    let Some((width_px, height_px)) = offered else {
+        return FALLBACK;
+    };
+    fit(Size {
+        width_px,
+        height_px,
+    })
+}
+
+/// The largest size `caps` offers as raw video at 30 frames a second or more. The capture takes
+/// raw frames (no decoder), and a camera often offers its larger sizes only compressed or at a
+/// few frames a second, which would be duplicated up to the call's rate.
+fn largest_live(caps: &gst::CapsRef) -> Option<(u32, u32)> {
+    let live = gst::Caps::builder("video/x-raw")
+        .field(
+            "framerate",
+            gst::FractionRange::new(gst::Fraction::new(30, 1), gst::Fraction::new(1000, 1)),
+        )
+        .build();
+    caps.iter()
+        .filter(|fields| fields.name() == "video/x-raw")
+        .filter(|fields| gst::Caps::from_iter([(*fields).to_owned()]).can_intersect(&live))
+        .filter_map(|fields| Some((largest(fields, "width")?, largest(fields, "height")?)))
+        .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+}
+
+/// The largest value a caps field allows: a fixed value or a range's top.
+fn largest(fields: &gst::StructureRef, name: &str) -> Option<u32> {
+    let value = fields.get::<i32>(name).ok().or_else(|| {
+        fields
+            .get::<gst::IntRange<i32>>(name)
+            .ok()
+            .map(|range| range.max())
+    })?;
+    u32::try_from(value).ok().filter(|value| *value > 0)
+}
+
+/// `size` scaled down to fit within [`LARGEST`], keeping its shape, with even sides.
+fn fit(size: Size) -> Size {
+    let scale = f64::min(
+        f64::from(LARGEST.width_px) / f64::from(size.width_px),
+        f64::from(LARGEST.height_px) / f64::from(size.height_px),
+    )
+    .min(1.0);
+    let side = |value: u32| {
+        // Positive and no larger than the source's side.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let scaled = (f64::from(value) * scale).round() as u32;
+        (scaled & !1).max(2)
+    };
+    Size {
+        width_px: side(size.width_px),
+        height_px: side(size.height_px),
+    }
+}
+
 /// What a camera's error means to the person: busy when another application holds it.
 pub(crate) fn failure_of(error: &gst::glib::Error) -> CameraFailure {
     if error.kind::<gst::ResourceError>() == Some(gst::ResourceError::Busy) {
@@ -253,6 +342,45 @@ pub(crate) fn failure_of(error: &gst::glib::Error) -> CameraFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_source_is_fitted_and_a_small_one_kept() {
+        let size = |width_px, height_px| Size {
+            width_px,
+            height_px,
+        };
+        assert_eq!(fit(size(1920, 1080)), size(1280, 720));
+        assert_eq!(fit(size(1600, 1200)), size(960, 720));
+        assert_eq!(fit(size(640, 480)), size(640, 480));
+        assert_eq!(fit(size(1280, 720)), size(1280, 720));
+    }
+
+    /// A webcam's offer (as `v4l2src` reports a common one): 1080p only as MJPEG, 720p raw at
+    /// 10 frames a second, 480p raw at 30.
+    #[test]
+    fn the_capture_takes_the_largest_raw_size_at_the_call_s_rate() {
+        crate::init_gstreamer().unwrap();
+        let offer = |name: &str, width: i32, height: i32, rate: i32| {
+            gst::Structure::builder(name)
+                .field("width", width)
+                .field("height", height)
+                .field("framerate", gst::Fraction::new(rate, 1))
+                .build()
+        };
+        let caps = gst::Caps::from_iter([
+            offer("image/jpeg", 1920, 1080, 30),
+            offer("video/x-raw", 1280, 720, 10),
+            offer("video/x-raw", 640, 480, 30),
+        ]);
+        assert_eq!(largest_live(&caps), Some((640, 480)));
+        let any_rate = gst::Caps::builder("video/x-raw")
+            .field("width", gst::IntRange::new(1, 1920))
+            .field("height", gst::IntRange::new(1, 1080))
+            .build();
+        assert_eq!(largest_live(&any_rate), Some((1920, 1080)));
+        let compressed_only = gst::Caps::from_iter([offer("image/jpeg", 1920, 1080, 30)]);
+        assert_eq!(largest_live(&compressed_only), None);
+    }
 
     #[test]
     fn only_a_busy_resource_reads_as_busy() {

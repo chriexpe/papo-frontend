@@ -23,7 +23,7 @@ impl Engine {
         if steps.offer {
             reports.push(self.negotiation.offer().await?);
         }
-        Ok(())
+        self.fit_camera(reports).await
     }
 
     /// Something the camera owns failed (`error` says why, if it did): it closes, and its publication
@@ -42,7 +42,7 @@ impl Engine {
     }
 
     /// Whether an offer can be made now: the first answer arrived and none is awaited.
-    fn negotiable(&self) -> bool {
+    pub(super) fn negotiable(&self) -> bool {
         self.negotiation.established() && !self.negotiation.waiting()
     }
 }

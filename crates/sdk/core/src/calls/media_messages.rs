@@ -9,6 +9,7 @@ use super::{
         AudioDeviceKind, AudioProcessing, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
         LocalVolumes, PlaybackSettings, VideoCodec,
     },
+    transmission::{CameraTransmission, SendAdaptation},
 };
 
 /// WebRTC media transport state reported by the engine.
@@ -331,6 +332,11 @@ pub enum MediaReportKind {
         /// Round trip in milliseconds, rounded.
         round_trip_ms: u32,
     },
+    /// Whether the engine adapts what it sends: `Unavailable` once known, `Active` once the
+    /// server's feedback first moved its estimate.
+    SendAdaptation(SendAdaptation),
+    /// The published camera is being sent, or suspended for bandwidth. Sent on each change.
+    CameraTransmission(CameraTransmission),
     /// Fatal media failure ending the call.
     Fatal(MediaFatalError),
     /// Teardown complete: outputs revoked, pipelines `NULL`, workers joined, devices released.
@@ -375,6 +381,13 @@ impl fmt::Debug for MediaReportKind {
             Self::RoundTrip { round_trip_ms } => f
                 .debug_struct("RoundTrip")
                 .field("round_trip_ms", round_trip_ms)
+                .finish(),
+            Self::SendAdaptation(adaptation) => {
+                f.debug_tuple("SendAdaptation").field(adaptation).finish()
+            }
+            Self::CameraTransmission(transmission) => f
+                .debug_tuple("CameraTransmission")
+                .field(transmission)
                 .finish(),
             Self::Fatal(error) => f.debug_tuple("Fatal").field(error).finish(),
             Self::Drained => f.write_str("Drained"),

@@ -13,10 +13,10 @@ use papo_call::{
 };
 use papo_sdk::{
     AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, CallAttemptId, CameraFacing,
-    CameraFailure, CaptureState, FallbackReason, InitialMediaSettings, MediaCommand,
-    MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
-    MediaTransportState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence,
-    VideoSlotBinding, VideoTarget,
+    CameraFailure, CameraTransmission, CaptureState, FallbackReason, InitialMediaSettings,
+    MediaCommand, MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
+    MediaTransportState, SendAdaptation, Uuid, VideoCodec, VideoDestinationId, VideoKind,
+    VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use std::{
     collections::HashMap,
@@ -31,6 +31,8 @@ type Publishers = HashMap<(Uuid, VideoKind), Arc<CpuVideoDestination>>;
 
 /// The camera pattern that stands for papo-call's synthetic camera rather than a test colour.
 pub(super) const SYNTHETIC: &str = "synthetic";
+/// The synthetic camera at 720p with a busy picture, for bandwidth adaptation.
+pub(super) const SYNTHETIC_HD: &str = "synthetic-hd";
 
 struct Devices {
     tone_hz: f64,
@@ -56,6 +58,12 @@ impl MediaDevices for Devices {
         self.cameras_opened.fetch_add(1, Ordering::Relaxed);
         let camera = if self.pattern == SYNTHETIC {
             papo_call::synthetic_camera()
+        } else if self.pattern == SYNTHETIC_HD {
+            papo_call::synthetic_camera_with(papo_call::SyntheticCamera {
+                width_px: 1280,
+                height_px: 720,
+                detail: papo_call::SyntheticDetail::Busy,
+            })
         } else {
             gst::ElementFactory::make("videotestsrc")
                 .property("is-live", true)
@@ -138,6 +146,10 @@ pub(super) struct Endpoint {
     camera_request: u64,
     /// The camera state the engine last reported.
     pub(super) camera_capture: CaptureState,
+    /// Whether the published camera is sent now, as the engine last said.
+    pub(super) camera_transmission: Option<CameraTransmission>,
+    /// Whether the engine adapts what it sends, once it said.
+    pub(super) send_adaptation: Option<SendAdaptation>,
     /// The camera failures the engine reported, in order.
     pub(super) camera_failures: Vec<CameraFailure>,
     /// Offers the engine made.
@@ -231,6 +243,8 @@ impl Endpoint {
             device_tests,
             camera_request: 0,
             camera_capture: CaptureState::Inactive,
+            camera_transmission: None,
+            send_adaptation: None,
             camera_failures: Vec::new(),
             offers: 0,
             offer_lines: Vec::new(),
@@ -312,6 +326,14 @@ impl Endpoint {
             }
             MediaReportKind::CameraFailed { failure, .. } => {
                 self.camera_failures.push(failure);
+                return Ok(None);
+            }
+            MediaReportKind::CameraTransmission(transmission) => {
+                self.camera_transmission = Some(transmission);
+                return Ok(None);
+            }
+            MediaReportKind::SendAdaptation(adaptation) => {
+                self.send_adaptation = Some(adaptation);
                 return Ok(None);
             }
             MediaReportKind::RoundTrip { round_trip_ms } => {

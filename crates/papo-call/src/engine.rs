@@ -1,6 +1,7 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
 //! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
-//! Publishing the camera is `engine/camera_publish.rs`'s. The round trip is read on a timer
+//! The SDK's commands are `engine/commands.rs`'s, the graph's events `engine/events.rs`'s,
+//! publishing the camera `engine/camera_publish.rs`'s. The round trip is read on a timer
 //! while connected (`round_trip.rs`) and reported only when it changes; a report that finds the
 //! sink full is dropped, never ending the call, and the next reading offers it again. A call with an echo reference offers
 //! its output to the client's players (`local_playback.rs`) once its latency is known. When it
@@ -10,6 +11,7 @@
 
 use crate::{
     audio_processing::{EchoReference, Processing},
+    bandwidth_estimate::BandwidthEstimate,
     call_input::CallInputs,
     camera::Camera,
     diagnostics,
@@ -17,30 +19,31 @@ use crate::{
     ice::IceConfig,
     local_playback::{CallOffer, LocalPlayback},
     mic::Mic,
-    negotiation::{Candidate, Codec, Negotiation, opus_caps, wait_for_rtp},
+    negotiation::{Codec, Negotiation},
     pipeline::{Branch, MediaResult, element},
     platform::MediaDevices,
     receive_audio::ReceiveAudio,
     receive_video::ReceiveVideo,
     round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
+    send_rate::{CameraTarget, SendRate, Size},
     slots::ReceiveSlots,
     test_session::{CallLineRegistration, CallLines},
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{
-    CallAttemptId, IceServerConfig, InitialMediaSettings, MediaCommand, MediaFatalError,
-    MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
+    CallAttemptId, CameraTransmission, IceServerConfig, InitialMediaSettings, MediaCommand,
+    MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
+    SendAdaptation,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
 mod camera_publish;
+mod commands;
 mod events;
+mod send_rate;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
 
@@ -54,6 +57,16 @@ pub(crate) struct Engine {
     devices: Arc<dyn MediaDevices>,
     mic: Mic,
     camera: Camera,
+    /// The uplink's estimator, when this host has one.
+    estimate: BandwidthEstimate,
+    /// The one owner of what the call sends.
+    send_rate: SendRate,
+    /// The camera source the owner fits, and what it last asked of the camera.
+    rate_source: Option<Size>,
+    camera_target: Option<CameraTarget>,
+    /// What was last reported: the camera's transmission, and whether the call adapts.
+    transmission: Option<CameraTransmission>,
+    adaptation: Option<SendAdaptation>,
     audio: ReceiveAudio,
     video: ReceiveVideo,
     drains: std::collections::HashMap<gst::Pad, Branch>,
@@ -105,6 +118,16 @@ impl Engine {
         let (tx, events) = mpsc::channel(QUEUE_CAPACITY);
         let camera_events = tx.clone();
         let overflow = CancellationToken::new();
+        let estimate = {
+            let (tx, overflow) = (tx.clone(), overflow.clone());
+            BandwidthEstimate::attach(&peer, move || {
+                if let Err(mpsc::error::TrySendError::Full(_)) =
+                    tx.try_send(Event::BandwidthEstimated)
+                {
+                    overflow.cancel();
+                }
+            })
+        };
         let latency_queued = Arc::new(AtomicBool::new(false));
         connect(
             &graph,
@@ -142,6 +165,12 @@ impl Engine {
             events,
             overflow,
             camera: Camera::new(&settings, camera_events),
+            send_rate: SendRate::new(estimate.available()),
+            rate_source: None,
+            camera_target: None,
+            transmission: None,
+            adaptation: None,
+            estimate,
             settings,
             slots,
             video: ReceiveVideo::default(),
@@ -182,7 +211,12 @@ impl Engine {
                 biased;
                 () = stop.cancelled() => return Ok(()),
                 () = overflow.cancelled() => return Err(MediaFatalError::Internal),
-                _ = round_trip_timer.tick() => self.round_trip.ask(&self.negotiation.webrtc),
+                _ = round_trip_timer.tick() => {
+                    self.round_trip.ask(&self.negotiation.webrtc);
+                    let mut fitted = Vec::new();
+                    self.fit_camera(&mut fitted).await?;
+                    send_reports(reports, attempt, fitted)?;
+                }
                 Some(stats) = self.round_trip.reply() => {
                     self.round_trip.deliver(&stats, attempt, reports);
                 }
@@ -204,143 +238,6 @@ impl Engine {
                     self.share_capture_state();
                 }
             }
-        }
-    }
-
-    async fn command(&mut self, command: MediaCommand) -> MediaResult<Vec<MediaReportKind>> {
-        if self.opens_microphone(&command) {
-            self.yield_test_microphone().await;
-        }
-        let mut reports = Vec::new();
-        match command {
-            MediaCommand::StartNegotiation { video_codec } => {
-                if self.codec.is_some() {
-                    return Err(MediaFatalError::NegotiationFailed);
-                }
-                let codec = Codec::try_from(video_codec)?;
-                self.codec = Some(codec);
-                self.camera.set_codec(codec);
-                for _ in 0..self.slots.video {
-                    self.negotiation.receive_line(&codec.receive_caps())?;
-                }
-                for _ in 0..self.slots.audio {
-                    self.negotiation.receive_line(&opus_caps())?;
-                }
-                self.mic_capture(&mut reports);
-                wait_for_rtp(&self.mic.rtp).await?;
-                reports.push(self.negotiation.offer().await?);
-                // A preview can open now; publication waits for the answer.
-                self.update_camera(&mut reports).await?;
-            }
-            MediaCommand::RemoteAnswer { ref sdp } | MediaCommand::RemoteOffer { ref sdp } => {
-                let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
-                let codec = self.codec.ok_or(MediaFatalError::NegotiationFailed)?;
-                reports.extend(self.negotiation.apply_remote(sdp, is_offer, codec).await?);
-                self.update_camera(&mut reports).await?;
-            }
-            MediaCommand::RemoteIceCandidate {
-                candidate,
-                sdp_mid,
-                sdp_mline_index,
-            } => {
-                self.negotiation.candidate(Candidate {
-                    text: candidate,
-                    mid: sdp_mid,
-                    index: sdp_mline_index,
-                })?;
-            }
-            MediaCommand::SetSoundOff { off } => self.audio.set_sound_off(off),
-            MediaCommand::SetVolumes { volumes } => {
-                self.mic.set_input_volume(volumes.input_percent);
-                self.audio.set_output_volume(volumes.output_percent);
-            }
-            MediaCommand::SetAudioProcessing { processing } => {
-                let devices = self.devices.as_ref();
-                self.mic
-                    .set_processing(&self.graph, devices, processing, &mut reports)
-                    .await;
-            }
-            MediaCommand::SetMuted { muted } => {
-                self.settings.muted = muted;
-                self.mic_capture(&mut reports);
-            }
-            MediaCommand::DevicesChanged => {
-                // Cleared first: a change while this one is handled queues another.
-                self.devices_queued.store(false, Ordering::Release);
-                let speaker = self
-                    .audio
-                    .update_speaker(&self.graph, self.devices.as_ref())
-                    .await?;
-                reports.extend(speaker.fallback);
-                // Before negotiation a closed microphone opens with the offer, as it always has;
-                // a device change never opens it sooner.
-                let closed_until_offer = self.codec.is_none() && !self.mic.is_open();
-                let muted = self.settings.muted || closed_until_offer;
-                let (graph, devices) = (&self.graph, self.devices.as_ref());
-                let moved = speaker.moved;
-                self.mic
-                    .devices_changed(graph, devices, muted, moved, &mut reports)
-                    .await;
-            }
-            MediaCommand::SetCamera { on, request } => {
-                self.camera.set_publish(on, request);
-                self.update_camera(&mut reports).await?;
-            }
-            MediaCommand::SetCameraFacing { facing } => {
-                self.camera.set_facing(facing);
-                self.update_camera(&mut reports).await?;
-            }
-            MediaCommand::SetLocalPreview { destination } => {
-                self.camera.set_preview(destination);
-                self.update_camera(&mut reports).await?;
-            }
-            MediaCommand::SetPlayback { target, playback } => {
-                self.audio.playback(target, playback);
-            }
-            MediaCommand::SetAudioRoutes { revision, routes } => self.audio.route(revision, routes),
-            MediaCommand::SetVideoSlotPlan { revision, slots } => {
-                self.video
-                    .plan(&self.graph, self.codec, revision, slots)
-                    .await?;
-            }
-            _ => return Err(MediaFatalError::Internal),
-        }
-        Ok(reports)
-    }
-
-    /// Opens, keeps or closes the microphone for the mute setting and the host's device choice.
-    fn mic_capture(&mut self, reports: &mut Vec<MediaReportKind>) {
-        self.mic.update(
-            &self.graph,
-            self.devices.as_ref(),
-            self.settings.muted,
-            reports,
-        );
-    }
-
-    /// Whether `command` will open the call's microphone.
-    fn opens_microphone(&self, command: &MediaCommand) -> bool {
-        let unmuted = !self.settings.muted;
-        !self.mic.is_open()
-            && match command {
-                MediaCommand::SetMuted { muted } => !muted,
-                MediaCommand::StartNegotiation { .. } => unmuted,
-                MediaCommand::DevicesChanged => unmuted && self.codec.is_some(),
-                _ => false,
-            }
-    }
-
-    /// Before the call opens its microphone: a Test microphone's own capture of it lets go
-    /// first, as some devices can't be open twice. Tells the test the call's microphone is
-    /// opening (the test then reads the call's line) and waits for it, `TEST_YIELD` at most.
-    async fn yield_test_microphone(&self) {
-        let Some(line) = &self.test_line else {
-            return;
-        };
-        line.capture(true);
-        let until = tokio::time::Instant::now() + TEST_YIELD;
-        while line.test_holds_microphone() && tokio::time::Instant::now() < until {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
 
