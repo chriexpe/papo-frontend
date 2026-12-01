@@ -93,7 +93,9 @@ PAPO_SYNTHETIC_CAMERA=1 cargo run --locked -p papo-desktop --features synthetic-
 
 For someone to see, the proof client's peer mode joins a call channel as a
 second account with the synthetic 720p zone plate and a 330 Hz tone, receives
-nobody's video, and leaves on Ctrl+C. Sign the desktop in to the same server as
+every camera the server announces (yours included, as a viewer would), and
+leaves on Ctrl+C. A camera nobody receives is suspended within seconds on the
+pinned backend: its estimate collapses without a subscriber. Sign the desktop in to the same server as
 another account, open the channel, and Join:
 
 ```sh

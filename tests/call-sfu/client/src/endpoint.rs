@@ -197,6 +197,11 @@ impl Endpoint {
         self
     }
 
+    /// This endpoint's own user, once known.
+    pub(super) fn me(&self) -> Option<Uuid> {
+        self.me
+    }
+
     pub(super) async fn rejoin(
         gateway: Gateway,
         channel: &str,
