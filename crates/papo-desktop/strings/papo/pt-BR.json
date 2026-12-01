@@ -905,5 +905,12 @@
   "call.device_gone": "{{device}} foi desconectado.",
   "call.device_missing": "{{device}} não está conectado. Usando o padrão do sistema.",
   "call.processing_off": "A supressão de ruído e o cancelamento de eco foram desligados nesta chamada.",
-  "settings.devices_unavailable": "O Papo não consegue listar os microfones e alto-falantes deste aparelho. As chamadas usam os do sistema."
+  "settings.devices_unavailable": "O Papo não consegue listar os microfones e alto-falantes deste aparelho. As chamadas usam os do sistema.",
+  "call.quit_title": "Sair da chamada e fechar o Papo?",
+  "call.quit_body": "Você está em {{channel}} no {{server}}.",
+  "call.quit_action": "Sair e fechar",
+  "call.tray_title": "O Papo continua na chamada",
+  "call.tray_body": "{{channel}} continua. Saia pela bandeja.",
+  "tray.in_call": "Em {{channel}} · {{server}}",
+  "tray.tooltip_call": "Papo · Em uma chamada"
 }

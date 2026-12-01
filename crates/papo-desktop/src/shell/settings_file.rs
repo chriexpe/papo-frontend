@@ -62,6 +62,7 @@ impl Shell {
             self.videos.volume.pending_write(),
             self.calls.volumes.pending_write(),
             self.voice_pending_write(),
+            self.call_tray_notice_pending(),
         ];
         for write in waiting.into_iter().flatten() {
             match &self.sdk {

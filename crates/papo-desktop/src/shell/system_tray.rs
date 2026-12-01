@@ -5,15 +5,17 @@
 //! process nobody can reach.
 //!
 //! The window hides to the tray only while a tray host shows the icon and
-//! Close to tray is on. Quit always quits, through the exit fence (asking
-//! first while an upload runs, in a window it shows for that).
+//! Close to tray is on; a call goes on (§17.8). Quit always quits, through
+//! the exit fence (asking first while in a call or while an upload runs, in
+//! a window it shows for that). In a call the menu leads with the call's
+//! items and the tooltip says so (`call_quit`).
 
 use rune::{AppHandle, Tray, TrayEvent, Tx};
 
 use super::{Presence, Shell};
 use crate::badges::Badge;
 use crate::quit_ask::Leaving;
-use crate::system_tray::{Asked, asked, icon, menu, tooltip};
+use crate::system_tray::{Asked, TrayCall, asked, icon, menu, tooltip};
 use crate::tray_icon::Mark;
 
 /// The tray as the shell holds it.
@@ -23,10 +25,11 @@ pub(crate) struct TrayState {
     /// Whether a tray host shows the icon now (`lifecycle::tray_host`);
     /// none until the watch first answers.
     host: Option<bool>,
-    /// Whether the menu offers Hide Papo (the window shows) as it was set.
-    menu_shown: Option<bool>,
-    /// The badge the icon carries now.
-    mark: Option<Mark>,
+    /// The menu as it was set: whether it offers Hide Papo (the window shows), and the call
+    /// its items act on.
+    menu: Option<(bool, Option<TrayCall>)>,
+    /// The badge the icon carries now, and whether the tooltip says a call.
+    mark: Option<(Mark, bool)>,
 }
 
 /// Papo's tray icon.
@@ -58,7 +61,7 @@ impl Shell {
             Some(tray) => Icon::Made(Some(tray)),
             None => Icon::Missing,
         };
-        self.tray.menu_shown = None;
+        self.tray.menu = None;
         self.tray.mark = None;
         self.sync_tray_menu();
         self.sync_tray_badge();
@@ -67,7 +70,8 @@ impl Shell {
 
     /// Keeps the icon's badge and tooltip in step with what every account
     /// has unread (mentions and direct messages counted, else a dot), while
-    /// Tray counter is on. The icon is set only when its badge changes.
+    /// Tray counter is on, and the tooltip with a call under way. The icon
+    /// is set only when its badge changes.
     pub(crate) fn sync_tray_badge(&mut self) {
         let Some(tray) = self.tray.tray() else {
             return;
@@ -79,16 +83,19 @@ impl Shell {
         } else {
             Mark::Nothing
         };
-        if self.tray.mark.as_ref() == Some(&mark) {
+        let in_call = self.call.active().is_some();
+        let before = self.tray.mark.as_ref();
+        if before.is_some_and(|(shown, call)| *shown == mark && *call == in_call) {
             return;
         }
-        if let Some(icon) = icon(&mark)
+        if before.is_none_or(|(shown, _)| *shown != mark)
+            && let Some(icon) = icon(&mark)
             && let Err(error) = tray.set_icon(icon)
         {
             log::warn!("the tray icon was not changed: {error}");
         }
-        tray.set_tooltip(tooltip(&mark));
-        self.tray.mark = Some(mark);
+        tray.set_tooltip(tooltip(&mark, in_call));
+        self.tray.mark = Some((mark, in_call));
     }
 
     /// Whether closing the window hides it to the tray now.
@@ -127,7 +134,7 @@ impl Shell {
     /// The language changed: the tooltip and the menu are written again.
     pub(crate) fn tray_language_changed(&mut self) {
         self.tray.mark = None;
-        self.tray.menu_shown = None;
+        self.tray.menu = None;
         self.sync_tray_menu();
         self.sync_tray_badge();
     }
@@ -182,13 +189,31 @@ impl Shell {
             Asked::Quit => {
                 self.leave_or_ask(Leaving::Quit, tx);
                 // The question needs a window in front to be asked in.
-                if self.leaving.is_some() && !(self.window.shown() && self.window.focused) {
+                let asking = self.leaving.is_some() || self.leaving_call.is_some();
+                if asking && !(self.window.shown() && self.window.focused) {
                     show(app, None);
                 }
             }
+            Asked::CallMic(attempt) => match self.tray_menu_call(attempt) {
+                Some(call) => self.tray_call_mic(&call),
+                None => return false,
+            },
+            Asked::CallLeave(attempt) => match self.tray_menu_call(attempt) {
+                Some(call) => self.tray_call_leave(&call),
+                None => return false,
+            },
             Asked::Nothing => return false,
         }
         true
+    }
+
+    /// The call the tray's menu was set for, if it was set for `attempt`.
+    fn tray_menu_call(&self, attempt: papo_sdk::CallAttemptId) -> Option<TrayCall> {
+        self.tray
+            .menu
+            .as_ref()
+            .and_then(|(_, call)| call.clone())
+            .filter(|call| call.attempt == attempt)
     }
 
     /// Hides the window to the tray, while one shows the icon; the app and
@@ -210,6 +235,7 @@ impl Shell {
             open.hide();
         }
         self.sync_tray_menu();
+        self.call_left_to_tray();
     }
 
     /// The window is back after closing (`on_ready` of the window Wayland
@@ -227,17 +253,23 @@ impl Shell {
         true
     }
 
-    /// Keeps the tray menu's first item (Open Papo, Hide Papo) in step with
-    /// the window.
+    /// Keeps the tray menu in step with the window (Open Papo, Hide Papo)
+    /// and the call (its items, its microphone).
     pub(crate) fn sync_tray_menu(&mut self) {
-        let shown = self.window.shown();
-        if self.tray.menu_shown == Some(shown) {
+        let now = (self.window.shown(), self.tray_call());
+        if self.tray.menu.as_ref() == Some(&now) {
             return;
         }
         if let Some(tray) = self.tray.tray() {
-            tray.set_menu(menu(shown));
-            self.tray.menu_shown = Some(shown);
+            tray.set_menu(menu(now.0, now.1.as_ref()));
+            self.tray.menu = Some(now);
         }
+    }
+
+    /// The call changed: the tray's menu and tooltip follow it.
+    pub(super) fn tray_follows_call(&mut self) {
+        self.sync_tray_menu();
+        self.sync_tray_badge();
     }
 }
 

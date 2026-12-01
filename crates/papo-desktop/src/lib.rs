@@ -91,6 +91,7 @@ mod system_font;
 mod system_tray;
 mod tabs;
 mod timeline;
+mod tray_call_notice;
 mod tray_icon;
 mod trusted_domains;
 mod typing_line;
@@ -158,7 +159,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .on_close(Shell::window_closing)
         // A quit doesn't close the window first on Linux (`shell::quitting`).
         .on_quit(Shell::app_quitting)
-        // Closing while an upload runs asks first (`quit_ask`).
+        // Closing while in a call or an upload runs asks first (`quit_ask`).
         .on_close_request(Shell::close_requested)
         // Read reports wait while the window is off screen.
         .on_visibility(Shell::window_visibility)

@@ -905,5 +905,12 @@
   "call.device_gone": "{{device}} was disconnected.",
   "call.device_missing": "{{device}} isn't connected. Using the system default.",
   "call.processing_off": "Noise suppression and echo cancellation are off for this call.",
-  "settings.devices_unavailable": "Papo can't list this device's microphones and speakers. Calls use the system's."
+  "settings.devices_unavailable": "Papo can't list this device's microphones and speakers. Calls use the system's.",
+  "call.quit_title": "Leave the call and quit?",
+  "call.quit_body": "You're in {{channel}} on {{server}}.",
+  "call.quit_action": "Leave and quit",
+  "call.tray_title": "Papo is still in the call",
+  "call.tray_body": "{{channel}} keeps going. Leave it from the tray.",
+  "tray.in_call": "In {{channel}} · {{server}}",
+  "tray.tooltip_call": "Papo · In a call"
 }

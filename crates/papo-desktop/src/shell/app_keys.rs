@@ -18,7 +18,8 @@ use super::appearance::TextSizeStep;
 use crate::quit_ask::Leaving;
 
 /// Ctrl+W, Ctrl+Q, F11: the window's own keys, from anywhere. Closing
-/// and quitting ask first while an upload runs (`quit_ask`).
+/// and quitting ask first while in a call or while an upload runs
+/// (`quit_ask`).
 fn window_key(shell: &mut Shell, key: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = key.mods;
     if key.is_command('w') && primary_only(mods) {

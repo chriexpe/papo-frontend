@@ -16,6 +16,7 @@ mod app_keys;
 mod audio;
 mod avatars;
 mod call_pill;
+mod call_quit;
 mod calls;
 mod channel_keys;
 mod composer;

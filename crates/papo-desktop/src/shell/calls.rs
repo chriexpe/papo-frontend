@@ -89,10 +89,12 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        self.tray_follows_call();
+        let question_gone = self.call_ended_while_asking(tx);
         self.card_follows_pill();
         self.close_gone_person_menu();
-        // A notice the call raised is drawn too.
-        before != self.call_drawn() || notice_before != self.notice
+        // A notice the call raised is drawn too, and a question the call's end took away.
+        question_gone || before != self.call_drawn() || notice_before != self.notice
     }
 
     /// `account`'s rooms and voice access now; `None` once its session closed.
@@ -284,7 +286,7 @@ impl Shell {
         Some(TimelineKey { account, channel })
     }
 
-    pub(super) fn call_press(&mut self, event: Event) {
+    pub(crate) fn call_press(&mut self, event: Event) {
         let effects = self.call.step(event, (self.instants)());
         // Only the call's own view raises a notice, and it never comes through a press.
         let _ = self.run_call_effects(effects);
