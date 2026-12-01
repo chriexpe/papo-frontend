@@ -20,6 +20,7 @@ mod echo_room;
 mod endpoint;
 #[cfg(feature = "rune-proof")]
 mod message_load;
+mod peer;
 mod process_usage;
 #[cfg(feature = "rune-proof")]
 mod rune_bench;
@@ -50,7 +51,21 @@ const FIXTURE_GREEN: &str = "00000000-0000-4000-8000-000000000102";
 const FIXTURE_BLUE: &str = "00000000-0000-4000-8000-000000000103";
 
 async fn login(address: &str, name: &str, password: &str, register: bool) -> Result<RestClient> {
-    let rest = RestClient::loopback(address)?;
+    login_at(address, name, password, register).await
+}
+
+/// Signs in to `address` (a loopback `http://` server, else the normal Secure-cookie rules) as
+/// `name`, registering it first if `register`.
+pub(crate) async fn login_at(
+    address: &str,
+    name: &str,
+    password: &str,
+    register: bool,
+) -> Result<RestClient> {
+    let rest = match RestClient::loopback(address) {
+        Ok(rest) => rest,
+        Err(_) => RestClient::new(address)?,
+    };
     if register {
         rest.register(&RegisterRequest {
             username: name.into(),
@@ -441,10 +456,13 @@ async fn plateau(address: &str) -> Result {
         Ok(std::fs::read_dir(path)?.count())
     }
     let rest = login(address, "fixture", "", false).await?;
+    let me = endpoint::whoami(&rest).await?;
     let mut gateway = papo_api::gateway::Gateway::connect(&rest).await?;
     let mut samples = Vec::new();
     for cycle in 0..110 {
-        let mut client = Endpoint::rejoin(gateway, FIXTURE_CHANNEL, 660.0, "red").await?;
+        let mut client = Endpoint::rejoin(gateway, FIXTURE_CHANNEL, 660.0, "red")
+            .await?
+            .known_as(me);
         while !client.connected {
             client.step().await?;
         }
@@ -516,6 +534,9 @@ async fn main() -> Result {
         return bench_audio::run_audio_starvation_self_test();
     }
     let address = std::env::var("PAPO_CALL_PROOF_ADDRESS")?;
+    if std::env::var_os("PAPO_CALL_PEER").is_some() {
+        return peer::run(&address).await;
+    }
     #[cfg(feature = "rune-proof")]
     if std::env::var_os("PAPO_CALL_BENCH_PROFILE").is_some() {
         return rune_bench::run(address);

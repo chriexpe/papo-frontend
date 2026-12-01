@@ -170,6 +170,8 @@ pub(super) struct Endpoint {
     pub(super) camera: Arc<Mutex<Option<gst::Element>>>,
     /// Each participant's `camera_on`, as the server last published it.
     pub(super) cameras_on: HashMap<Uuid, bool>,
+    /// This endpoint's own user, once known (`known_as`).
+    me: Option<Uuid>,
 }
 
 impl Endpoint {
@@ -179,7 +181,20 @@ impl Endpoint {
         tone_hz: f64,
         pattern: &'static str,
     ) -> Result<Self> {
-        Self::rejoin(Gateway::connect(rest).await?, channel, tone_hz, pattern).await
+        let me = whoami(rest).await?;
+        Ok(
+            Self::rejoin(Gateway::connect(rest).await?, channel, tone_hz, pattern)
+                .await?
+                .known_as(me),
+        )
+    }
+
+    /// This endpoint is user `me`: the server's announcements of its own camera reach the
+    /// engine, as the SDK forwards them, so a publication counts as received. Without it (the
+    /// audio-only proofs' `rejoin_with`) a camera fails once its announcement deadline passes.
+    pub(super) fn known_as(mut self, me: Uuid) -> Self {
+        self.me = Some(me);
+        self
     }
 
     pub(super) async fn rejoin(
@@ -263,6 +278,7 @@ impl Endpoint {
             cameras_opened: Arc::new(AtomicUsize::new(0)),
             camera: Arc::new(Mutex::new(None)),
             cameras_on: HashMap::new(),
+            me: None,
         })
     }
 
@@ -440,8 +456,13 @@ impl Endpoint {
                 return self.send_video_plan(slots);
             }
             KnownEvent::VoiceStateUpdate(event) => {
-                self.cameras_on
-                    .insert(event.user_id.parse()?, event.camera_on);
+                let user: Uuid = event.user_id.parse()?;
+                let before = self.cameras_on.insert(user, event.camera_on);
+                if Some(user) == self.me && before != Some(event.camera_on) {
+                    self.lease.send(MediaCommand::CameraAnnounced {
+                        announced: event.camera_on,
+                    })?;
+                }
                 return Ok(());
             }
             KnownEvent::Error(event) if event.code.as_deref() == Some("voice-not-found") => {
@@ -608,4 +629,14 @@ impl Endpoint {
         }
         Err("media stopped without drain".into())
     }
+}
+
+/// The signed-in user of `rest`.
+pub(super) async fn whoami(rest: &RestClient) -> Result<Uuid> {
+    Ok(rest
+        .whoami()
+        .await?
+        .id
+        .ok_or("user identity missing")?
+        .parse()?)
 }
