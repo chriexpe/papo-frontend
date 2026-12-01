@@ -297,12 +297,14 @@ impl Branches {
         let mut chain = vec![make("queue")?, make("audioconvert")?];
         chain.push(make("audioresample")?);
         let volume = make("volume")?;
-        {
+        let muted = {
             let mut loudness = self.loudness.lock().unwrap_or_else(PoisonError::into_inner);
             loudness.element = Some(volume.clone());
             loudness.apply();
-        }
-        let (route, sink) = outputs.sink()?;
+            loudness.muted
+        };
+        // A muted player (an autoplay) starts on its own device even during a call.
+        let (route, sink) = outputs.sink(muted)?;
         self.sound
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

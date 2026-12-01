@@ -92,14 +92,24 @@ fn alt_arrows_leave_the_channel_alone_behind_the_server_s_accounts() {
 }
 
 #[test]
-fn the_field_gets_the_keyboard_back_after_passing_a_voice_channel() {
+fn a_call_channel_shows_its_conversation_with_the_field_and_joins_nothing() {
     use super::composer::{channel_id, load, writing};
     let mut rt = writing("");
-    assert_eq!(focused(&rt).as_deref(), Some(COMPOSER_KEY));
     alt(&mut rt, Key::Down, false);
     load(&mut rt, "");
     alt(&mut rt, Key::Down, false);
-    assert_eq!(channel(&rt), Some("Lumen-hangout"), "no field there");
+    assert_eq!(
+        channel(&rt),
+        Some(channel_id(3).as_str()),
+        "the call channel"
+    );
+    load(&mut rt, "");
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some(COMPOSER_KEY),
+        "a channel first"
+    );
+    assert!(rt.state.call.active().is_none(), "visiting is not joining");
     alt(&mut rt, Key::Up, false);
     assert_eq!(channel(&rt), Some(channel_id(2).as_str()));
     assert_eq!(focused(&rt).as_deref(), Some(COMPOSER_KEY));

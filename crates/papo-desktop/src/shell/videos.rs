@@ -68,12 +68,19 @@ pub(crate) struct Videos {
 
 impl Default for Videos {
     fn default() -> Videos {
-        // No call takes the players' sound until the desktop opens calls with this handle.
+        // Until `run` hands over the handle the call engine shares (`Shell::share_playback`);
+        // tests keep this one, which no call is offered through.
         Videos::with_engine(crate::playback::engine(papo_call::LocalPlayback::new()))
     }
 }
 
 impl Videos {
+    /// Plays with `engine` from now on; for the shared handle at startup, before any player
+    /// opens (a player already open keeps the engine it was made by).
+    pub(crate) fn use_engine(&mut self, engine: Arc<dyn Engine>) {
+        self.engine = engine;
+    }
+
     /// Videos played by `engine` (GStreamer in the app, a fake in tests).
     pub(crate) fn with_engine(engine: Arc<dyn Engine>) -> Videos {
         Videos {

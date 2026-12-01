@@ -103,7 +103,7 @@ impl Shell {
                     .account
                     .as_ref()
                     .is_some_and(|account| account.id == key.account)
-                    && server.text_channels.iter().any(|text| text.id == channel)
+                    && server.channels.iter().any(|entry| entry.id == channel)
             });
             if !same_server || self.nav.direct_shown() {
                 return false;

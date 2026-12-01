@@ -24,8 +24,8 @@ fn bia() -> AccountEntry {
 /// Lumen, with `shown` as its shown account and Ana and Bia saved there.
 fn lumen(shown: AccountEntry) -> ServerList {
     let mut lumen = entry("Lumen", &["general", "media"]);
-    lumen.text_channels[0].id = GENERAL.to_string();
-    lumen.text_channels[1].id = MEDIA.to_string();
+    lumen.channels[0].id = GENERAL.to_string();
+    lumen.channels[1].id = MEDIA.to_string();
     lumen.account = Some(shown);
     lumen.accounts = vec![ana("Lumen"), bia()];
     ServerList {

@@ -49,7 +49,7 @@ fn three_servers() -> Runtime<Shell> {
     let mut rt = app();
     let mut lumen = entry("Lumen", &["general", "media", "chat", "dev"]);
     for unread in [1, 3] {
-        lumen.text_channels[unread].badge = Badge::new(Some(true), papo_sdk::UnreadCount::Exact(0));
+        lumen.channels[unread].badge = Badge::new(Some(true), papo_sdk::UnreadCount::Exact(0));
     }
     rt.update(move |shell, tx| {
         shell.servers_changed(
@@ -189,7 +189,7 @@ fn ctrl_k_lists_unread_places_first_and_a_jump_shows_the_channel_and_comes_first
     // Real channel ids are UUIDs.
     let id = |n: u128| Uuid::from_u128(0x6100 + n).to_string();
     let mut servers = rt.state.navigation().servers().servers.clone();
-    for (n, channel) in servers[0].text_channels.iter_mut().enumerate() {
+    for (n, channel) in servers[0].channels.iter_mut().enumerate() {
         channel.id = id(n as u128);
     }
     rt.update(move |shell, tx| {
@@ -251,7 +251,7 @@ fn ctrl_k_opens_centred_near_the_top_of_the_window() {
 fn the_unread_and_history_keys_work_from_the_text_field() {
     let mut rt = writing("");
     let mut servers = rt.state.navigation().servers().servers.clone();
-    servers[0].text_channels[1].badge = Badge::Unread;
+    servers[0].channels[1].badge = Badge::Unread;
     rt.update(move |shell, tx| {
         shell.servers_changed(
             ServerList {

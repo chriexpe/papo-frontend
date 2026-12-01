@@ -6,7 +6,6 @@
 use rune::{Cx, El};
 
 use super::Shell;
-use crate::design::Theme;
 use crate::message_media::received::viewer_match_id;
 use crate::viewer::video::VideoShown;
 use crate::viewer::view::{Shown, ViewerVideoShown, view as viewer};
@@ -15,17 +14,7 @@ use crate::viewer::view::{Shown, ViewerVideoShown, view as viewer};
 pub(super) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
     let open = shell.viewer.as_ref()?;
     let item = open.item()?;
-    let system_dark = cx.system_dark();
-    let mut appearance = shell.shown_appearance();
-    if !appearance.theme_or(system_dark).is_dark() {
-        appearance.theme = Some(Theme::Graphite);
-    }
-    let look = super::appearance::look_of(
-        &appearance,
-        shell.conversations.settings().mention_hue_degrees,
-        system_dark,
-        shell.system_font,
-    );
+    let look = shell.dark_look(cx.system_dark());
     let full = open
         .full
         .as_ref()

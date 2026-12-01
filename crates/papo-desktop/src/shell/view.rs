@@ -413,19 +413,14 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         })
         .accepts_drag(|shell: &Shell, _files| shell.takes_drags())
         .on_drop_hover(|shell: &mut Shell, over, _tx| shell.drop_hovered(over))
-        .child(rail::view(&shell.nav, &shell.icons, look))
+        .child(rail::view(
+            &shell.nav,
+            &shell.icons,
+            shell.call.call_server(),
+            look,
+        ))
         .child(edge())
-        .child(if shell.nav.direct_shown() {
-            direct_pane::view(shell, look)
-        } else {
-            channel_pane::view(
-                &shell.nav,
-                &shell.icons,
-                &shell.avatar_photos(),
-                &shell.card_facts(),
-                look,
-            )
-        })
+        .child(side_pane(shell, look))
         .child(edge())
         .child(conversation)
         // A DM's profile pane, past the same hairline as the channel pane.
@@ -434,6 +429,21 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
                 .into_iter()
                 .flat_map(|pane| [edge(), pane]),
         )
+}
+
+/// The pane beside the rail: Direct's list, or the selected server's channels.
+fn side_pane(shell: &Shell, look: &Look) -> El {
+    if shell.nav.direct_shown() {
+        return direct_pane::view(shell, look);
+    }
+    channel_pane::view(
+        &shell.nav,
+        &shell.icons,
+        &shell.avatar_photos(),
+        &shell.card_facts(),
+        &shell.call,
+        look,
+    )
 }
 
 /// "Connected to {server}", floating at the top until dismissed.

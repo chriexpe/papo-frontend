@@ -7,7 +7,8 @@
 //! technology reach on it: arrows move between tiles, Alt+↑ and Alt+↓ move
 //! the focused server, a drag moves it too, and the menu key or a secondary
 //! click opens its menu. An unread server gets a short bar where the
-//! selected bar goes, and mentions a red badge on the tile's corner.
+//! selected bar goes, and mentions a red badge on the tile's corner; the
+//! server you are in a call on, the call disc on the other corner (§17.1).
 
 use std::collections::HashMap;
 
@@ -18,11 +19,12 @@ use crate::badges::Badge;
 use crate::badges::mention_pill;
 use crate::design::{
     ADD_TILE_DASH_PT, ADD_TILE_OUTLINE_PT, FOCUS_RING_PT, Look, MENTION_PILL_OVERHANG_PT,
-    MENTION_PILL_RING_PT, PILL_OUTLINE_PT, RADIUS_ICON, RADIUS_INDICATOR, RAIL_GAP_PT,
+    MENTION_PILL_RING_PT, PILL_OUTLINE_PT, RADIUS_ICON, RADIUS_INDICATOR, RAIL_CALL_DISC_PT,
+    RAIL_CALL_INK, RAIL_CALL_MARK_PT, RAIL_CALL_OVERHANG_PT, RAIL_CALL_RING_PT, RAIL_GAP_PT,
     RAIL_ICON_PT, RAIL_INDICATOR_PT, RAIL_TILE_PT, RAIL_UNREAD_BAR_PT, RAIL_WIDTH_PT, Surfaces,
     TYPE_TITLE,
 };
-use crate::icons::{DIRECT, PLUS};
+use crate::icons::{DIRECT, PLUS, SPEAKER};
 use crate::navigation::Navigation;
 use crate::server_list::ServerEntry;
 use crate::shell::Shell;
@@ -37,7 +39,13 @@ pub(crate) fn tile_key(server: ServerId) -> String {
 pub(crate) const ADD_KEY: &str = "add-server";
 
 /// The rail: the servers, then +.
-pub(crate) fn view(nav: &Navigation, icons: &HashMap<ServerId, Image>, look: &Look) -> El {
+/// `in_call` is the server of the call you are in, whose tile carries the call disc (§17.1).
+pub(crate) fn view(
+    nav: &Navigation,
+    icons: &HashMap<ServerId, Image>,
+    in_call: Option<ServerId>,
+    look: &Look,
+) -> El {
     let selected = nav.selected().map(|server| server.id);
     let tiles = nav.shown().into_iter().map(|server| {
         let tile = Tile {
@@ -45,6 +53,7 @@ pub(crate) fn view(nav: &Navigation, icons: &HashMap<ServerId, Image>, look: &Lo
             selected: selected == Some(server.id),
             icon: icons.get(&server.id),
             offset_pt: nav.drag_offset(server.id),
+            in_call: in_call == Some(server.id),
         };
         tile.view(look)
     });
@@ -95,6 +104,8 @@ struct Tile<'a> {
     icon: Option<&'a Image>,
     /// How far a drag draws it from its place, in points.
     offset_pt: f32,
+    /// You are in a call on this server.
+    in_call: bool,
 }
 
 impl Tile<'_> {
@@ -118,10 +129,15 @@ impl Tile<'_> {
                         .a11y_hidden(),
                 ),
         };
+        let name = if self.in_call {
+            strings::call_rail_in_call(&self.server.name)
+        } else {
+            self.server.name.clone()
+        };
         let face = face
             .key(tile_key(id))
             .role("tab")
-            .label(self.server.badge.label(&self.server.name))
+            .label(self.server.badge.label(&name))
             .description(strings::rail_move_hint())
             .focusable(true)
             .focus_selected(self.selected)
@@ -133,6 +149,11 @@ impl Tile<'_> {
                 shell.open_server_menu_beside(id);
             });
         let face = with_mentions(face, self.server.badge, self.icon.is_none(), look);
+        let face = if self.in_call {
+            with_call_disc(face, self.icon.is_none(), look)
+        } else {
+            face
+        };
         // Keyed by server, so a reorder moves the whole place and a held
         // press on its tile survives the preview.
         place(
@@ -162,6 +183,37 @@ fn with_mentions(face: El, badge: Badge, outlined: bool, look: &Look) -> El {
         ),
         None => face,
     }
+}
+
+/// `face` with the call disc on its bottom-left corner: an 18 pt `call.speaking` disc with
+/// `speaker`, ringed in the rail's colour (§17.1). Mentions keep the bottom right.
+fn with_call_disc(face: El, outlined: bool, look: &Look) -> El {
+    let overhang_pt = RAIL_CALL_OVERHANG_PT + if outlined { PILL_OUTLINE_PT } else { 0.0 };
+    let ring_pt = RAIL_CALL_RING_PT;
+    face.child(
+        el().key("rail-call")
+            .pin(
+                Some(-overhang_pt - ring_pt),
+                None,
+                None,
+                Some(-overhang_pt - ring_pt),
+            )
+            .size(
+                RAIL_CALL_DISC_PT + 2.0 * ring_pt,
+                RAIL_CALL_DISC_PT + 2.0 * ring_pt,
+            )
+            .radius(RAIL_CALL_DISC_PT / 2.0 + ring_pt)
+            .fill(look.palette.surface_rail)
+            .center()
+            .a11y_hidden()
+            .child(
+                el().size(RAIL_CALL_DISC_PT, RAIL_CALL_DISC_PT)
+                    .radius(RAIL_CALL_DISC_PT / 2.0)
+                    .fill(look.palette.call_speaking)
+                    .center()
+                    .child(icon(&SPEAKER, RAIL_CALL_MARK_PT).color(RAIL_CALL_INK)),
+            ),
+    )
 }
 
 /// A tile's place in the rail, with the bar beside the tile: tall when

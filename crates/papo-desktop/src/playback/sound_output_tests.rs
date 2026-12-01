@@ -110,12 +110,19 @@ impl MediaDevices for Speaker {
 struct Rig {
     local: LocalPlayback,
     own: Arc<Heard>,
+    /// How many times the player's own device's sink was made: once, plus once per move back.
+    own_sinks: Arc<std::sync::atomic::AtomicUsize>,
     player: Box<dyn Player>,
 }
 
 impl Rig {
     /// `None`, saying so, where no call can take the sound (no `webrtcdsp`).
     fn new() -> Option<Rig> {
+        Rig::playing(false)
+    }
+
+    /// A playing player, `muted` or not; `None` as [`Rig::new`].
+    fn playing(muted: bool) -> Option<Rig> {
         let here = papo_call::init_gstreamer().is_ok() && papo_call::audio_processing_available();
         if !here {
             #[expect(clippy::print_stderr, reason = "a test that can't run here says so")]
@@ -127,22 +134,34 @@ impl Rig {
         let local = LocalPlayback::new();
         let own = Arc::new(Heard::default());
         let own_device = Arc::clone(&own);
-        let engine =
-            GstEngine::with_own_device(local.clone(), Arc::new(move || Ok(own_device.sink())));
+        let own_sinks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let made = Arc::clone(&own_sinks);
+        let engine = GstEngine::with_own_device(
+            local.clone(),
+            Arc::new(move || {
+                made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(own_device.sink())
+            }),
+        );
         let player = engine.open(
             in_memory(counting_wav(4)),
             PlayerSetup {
                 frame_px: None,
                 playing: true,
                 start_ms: 0,
-                muted: false,
+                muted,
                 volume: 1.0,
                 looping: false,
             },
             None,
             Arc::new(|| {}),
         );
-        Some(Rig { local, own, player })
+        Some(Rig {
+            local,
+            own,
+            own_sinks,
+            player,
+        })
     }
 
     /// Opens a call whose speaker records into `in_call`, once it is offered to the player.
@@ -291,7 +310,7 @@ async fn a_call_that_refused_a_player_is_not_offered_it_again_but_the_next_call_
     assert!(refusing.through_call());
     outputs.refuse(refusing);
     assert_eq!(outputs.route(), papo_call::PlaybackRoute::OWN_DEVICE);
-    let (route, _) = outputs.sink().unwrap();
+    let (route, _) = outputs.sink(false).unwrap();
     assert_eq!(route, papo_call::PlaybackRoute::OWN_DEVICE);
     assert_eq!(own_sinks.load(std::sync::atomic::Ordering::Relaxed), 1);
     // Other players are still offered the call.
@@ -299,6 +318,54 @@ async fn a_call_that_refused_a_player_is_not_offered_it_again_but_the_next_call_
     first.end().await;
     let second = rig.call(&Arc::new(Heard::default())).await;
     assert!(outputs.route().through_call());
-    assert!(outputs.sink().unwrap().0.through_call());
+    assert!(outputs.sink(false).unwrap().0.through_call());
     second.end().await;
+}
+
+#[tokio::test]
+async fn a_muted_player_stays_on_its_own_device_while_a_call_starts_and_ends() {
+    let Some(rig) = Rig::playing(true) else {
+        return;
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let in_call = Arc::new(Heard::default());
+    let call = rig.call(&in_call).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    call.end().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.player.status().state, PlayerState::Playing);
+    drop(rig.player);
+
+    // Never moved: one sink of its own all along, and the call never had its (silent) sound.
+    assert_eq!(rig.own_sinks.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(in_call.frames().len(), 0, "the call never had its sound");
+}
+
+#[tokio::test]
+async fn a_player_unmuted_during_a_call_moves_into_it_and_back_after() {
+    let Some(rig) = Rig::playing(true) else {
+        return;
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let in_call = Arc::new(Heard::default());
+    let call = rig.call(&in_call).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    rig.player.set_muted(false);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let first_in_call = in_call.frames().first().copied();
+    call.end().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    drop(rig.player);
+
+    let Some((joined_at, _)) = first_in_call else {
+        panic!("the call never had the unmuted player's sound");
+    };
+    // Heard only through the call while in it, then on its own device again.
+    let own = rig.own.frames();
+    assert!(
+        own.iter().all(|(at, _)| *at > joined_at),
+        "both played at once"
+    );
+    assert!(!own.is_empty(), "it went back to its own device");
+    assert_eq!(rig.own_sinks.load(std::sync::atomic::Ordering::Relaxed), 2);
 }

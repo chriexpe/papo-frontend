@@ -26,20 +26,22 @@ pub(super) fn channel_id(n: u128) -> String {
     papo_sdk::Uuid::from_u128(n).to_string()
 }
 
-/// The app showing Lumen's #general (#media beside it), its draft still
-/// being read.
+/// The app showing Lumen's #general (#media and the call channel hangout
+/// beside it), its draft still being read.
 pub(super) fn in_general() -> Runtime<Shell> {
     let mut rt = app();
     let mut lumen = entry("Lumen", &[]);
-    lumen.text_channels = ["general", "media"]
+    // A call channel last, as `entry` has one.
+    lumen.channels = [("general", false), ("media", false), ("hangout", true)]
         .iter()
         .zip(1..)
-        .map(|(name, n)| ChannelEntry {
+        .map(|((name, call), n)| ChannelEntry {
             id: channel_id(n),
             name: (*name).to_owned(),
             topic: None,
             badge: crate::badges::Badge::default(),
             notify: Some(crate::server_list::NotifyMode::Mentions),
+            call: *call,
         })
         .collect();
     rt.update(|shell, tx| {

@@ -15,6 +15,11 @@ pub(crate) fn composer_placeholder(channel: &str) -> String {
     template!("composer.placeholder", "channel" => channel)
 }
 
+/// The hint in a call channel's empty field, whose mark isn't `#`: "Message Hangout".
+pub(crate) fn composer_placeholder_call(channel: &str) -> String {
+    template!("composer.placeholder_call", "channel" => channel)
+}
+
 /// The empty field's prompt in a direct conversation: "Message @Lia".
 pub(crate) fn composer_placeholder_direct(name: &str) -> String {
     template!("composer.placeholder_direct", "name" => name)

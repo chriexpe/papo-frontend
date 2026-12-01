@@ -200,6 +200,31 @@ line_icon!(
     "speaker"
 );
 line_icon!(
+    /// The microphone on (§17): the call's Microphone control.
+    MIC,
+    "mic"
+);
+line_icon!(
+    /// The microphone off (§17): the call's control, a person's mark.
+    MIC_OFF,
+    "mic-off"
+);
+line_icon!(
+    /// The call's sound on: its Sound control (§17.2).
+    HEADPHONES,
+    "headphones"
+);
+line_icon!(
+    /// The call's sound off: its Sound control, a person's mark (§17.2).
+    HEADPHONES_OFF,
+    "headphones-off"
+);
+line_icon!(
+    /// Leave the call: a handset put down (§17.2).
+    LEAVE_CALL,
+    "leave-call"
+);
+line_icon!(
     /// Open the unread catch-up block (⌛).
     HOURGLASS,
     "hourglass"

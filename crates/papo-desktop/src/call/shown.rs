@@ -1,0 +1,224 @@
+//! What a call channel's stage and its rows in the channel list show (`docs/design.md` §17.1,
+//! §17.2), read from [`CallState`]: who is in the room, who talks, their marks, whether you are
+//! in, joining or outside, and what to say. Pure; the drawing is `call_stage`'s and
+//! `channel_pane`'s.
+
+use papo_sdk::{AccountId, CallPhase, LocalAudio, ServerId, Uuid};
+use papo_sdk_ui::{ActiveCallView, ClientCall, VoiceCapability};
+
+use super::{CallState, Setback};
+
+/// One person in a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Person {
+    pub(crate) user: Uuid,
+    /// Their nickname, else username, once the account's resources name them.
+    pub(crate) name: Option<String>,
+    /// It is you ("You" on the stage).
+    pub(crate) you: bool,
+    /// Their talking ring shows (held 300 ms after the voice, never on a muted person).
+    pub(crate) talking: bool,
+    /// Whether they can be heard, and hear.
+    pub(crate) audio: PersonAudio,
+}
+
+/// Whether a person can be heard and hear the call, as far as is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PersonAudio {
+    /// Their microphone is on, or not known to be off (cold presence, B-039).
+    Heard,
+    /// Their microphone is off.
+    MicOff,
+    /// Their sound is off, so their microphone is too: yours only, as the server doesn't carry
+    /// anyone else's (B-040).
+    SoundOff,
+}
+
+impl PersonAudio {
+    /// Their microphone is off (also while their sound is).
+    pub(crate) fn mic_off(self) -> bool {
+        self != PersonAudio::Heard
+    }
+
+    /// Their sound is off.
+    pub(crate) fn sound_off(self) -> bool {
+        self == PersonAudio::SoundOff
+    }
+
+    /// Someone else's, from the server's microphone flag.
+    fn of_device(muted: bool) -> PersonAudio {
+        if muted {
+            PersonAudio::MicOff
+        } else {
+            PersonAudio::Heard
+        }
+    }
+}
+
+/// A call channel's stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    /// You are not in it: who is (nobody: the 64 pt stage), Join if you may, and what to say.
+    Outside {
+        people: Vec<Person>,
+        join: Option<JoinControls>,
+        setback: Option<Setback>,
+    },
+    /// A Join on its way, before the call shows: who is there, "Connecting…" and Leave.
+    Joining { people: Vec<Person> },
+    /// You are in it.
+    Inside {
+        people: Vec<Person>,
+        /// Not connected yet: the ring and "Connecting…" before the controls.
+        connecting: bool,
+        /// Your microphone and sound, as you asked for them.
+        audio: LocalAudio,
+    },
+}
+
+/// The controls before Join: how you arrive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JoinControls {
+    /// The call is joined with the microphone on.
+    pub(crate) mic_on: bool,
+}
+
+impl CallState {
+    /// `channel`'s stage, as `account` sees it.
+    pub(crate) fn stage(&self, account: AccountId, channel: Uuid) -> Stage {
+        if let Some(active) = self.active_on(account, channel) {
+            return Stage::Inside {
+                people: self.people(account, channel),
+                connecting: active.phase != CallPhase::Connected,
+                audio: active.settings.audio,
+            };
+        }
+        let people = self.people(account, channel);
+        let joining = self
+            .joining
+            .is_some_and(|joining| joining.account == account && joining.channel == channel);
+        if joining {
+            return Stage::Joining { people };
+        }
+        let access = self
+            .account(account)
+            .and_then(|view| view.voice_access.get(&channel).copied())
+            .unwrap_or(VoiceCapability::Unknown);
+        let join = (access == VoiceCapability::Allowed).then_some(JoinControls {
+            mic_on: self.join_mic,
+        });
+        let setback = if access == VoiceCapability::Denied {
+            Some(Setback::CantJoin)
+        } else {
+            self.setback(account, channel)
+        };
+        Stage::Outside {
+            people,
+            join,
+            setback,
+        }
+    }
+
+    /// Who is in `channel`'s room as `account` sees it, others first and you last; the call's
+    /// own view while you are in it.
+    pub(crate) fn people(&self, account: AccountId, channel: Uuid) -> Vec<Person> {
+        let mut people: Vec<Person> = if let Some(active) = self.active_on(account, channel) {
+            let ringed = self.talkers.ringed(self.now);
+            let audio = active.settings.audio;
+            active
+                .participants
+                .iter()
+                .map(|participant| {
+                    let you = participant.user == account.user();
+                    Person {
+                        user: participant.user,
+                        name: participant
+                            .nickname
+                            .clone()
+                            .or_else(|| participant.username.clone()),
+                        you,
+                        talking: ringed.contains(&participant.user),
+                        audio: match (you, audio) {
+                            (true, LocalAudio::SoundOff { .. }) => PersonAudio::SoundOff,
+                            (true, _) => PersonAudio::of_device(audio.mic_muted()),
+                            (false, _) => PersonAudio::of_device(
+                                participant.device.is_some_and(|device| device.muted),
+                            ),
+                        },
+                    }
+                })
+                .collect()
+        } else {
+            let Some(room) = self
+                .account(account)
+                .and_then(|view| view.rooms.get(&channel))
+            else {
+                return Vec::new();
+            };
+            let ringed = self
+                .room_talkers
+                .get(&(account, channel))
+                .map(|talkers| talkers.ringed(self.now))
+                .unwrap_or_default();
+            room.participants
+                .iter()
+                .map(|participant| Person {
+                    user: participant.user,
+                    name: participant
+                        .nickname
+                        .clone()
+                        .or_else(|| participant.username.clone()),
+                    you: participant.user == account.user(),
+                    talking: ringed.contains(&participant.user),
+                    audio: PersonAudio::of_device(
+                        participant.device.is_some_and(|device| device.muted),
+                    ),
+                })
+                .collect()
+        };
+        // Stable: nobody moves while talking; you go last, as the strip shows you.
+        people.sort_by_key(|person| person.you);
+        people
+    }
+
+    /// How many are in `channel`'s room as `account` sees it (the call's own view while you are
+    /// in it): [`CallState::people`]'s length, without building them.
+    pub(crate) fn count(&self, account: AccountId, channel: Uuid) -> usize {
+        if let Some(active) = self.active_on(account, channel) {
+            return active.participants.len();
+        }
+        self.account(account)
+            .and_then(|view| view.rooms.get(&channel))
+            .map_or(0, |room| room.participants.len())
+    }
+
+    /// The server of the call you are in, for its rail tile's disc.
+    pub(crate) fn call_server(&self) -> Option<ServerId> {
+        self.active().map(|active| active.account.server())
+    }
+
+    /// The call under way on `account` and `channel`, if that is where it is.
+    fn active_on(&self, account: AccountId, channel: Uuid) -> Option<&ActiveCallView> {
+        self.active()
+            .filter(|active| active.account == account && active.channel == channel)
+    }
+
+    /// What to say on `channel`'s stage after a Join there didn't hold: a refusal before any
+    /// call started, else the ending the SDK kept of the client's last call.
+    fn setback(&self, account: AccountId, channel: Uuid) -> Option<Setback> {
+        if let Some(refused) = self
+            .refused
+            .filter(|refused| refused.account == account && refused.channel == channel)
+        {
+            return Setback::of_refusal(refused.error);
+        }
+        match &self.client {
+            Some(ClientCall::Ended(ending))
+                if ending.account == account && ending.channel == channel =>
+            {
+                Setback::of_ending(ending.reason)
+            }
+            _ => None,
+        }
+    }
+}

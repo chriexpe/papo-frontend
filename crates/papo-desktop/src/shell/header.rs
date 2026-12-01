@@ -6,7 +6,7 @@
 //! Owns the header's layout and the header buttons' shared shape; the
 //! panels they open are `search_panel`'s and `pins_panel`'s.
 
-use rune::{El, Transition, icon, row};
+use rune::{El, Transition, col, icon, row};
 
 use super::Shell;
 use super::pins::PINS_BUTTON_KEY;
@@ -17,11 +17,17 @@ use crate::design::{
 };
 use crate::strings;
 
-/// The header row over the conversation: the title pill and the actions
-/// pill. None while no conversation shows.
+/// The header over the conversation: the title pill and the actions pill, and
+/// under them a call channel's stage (§17.2), which the rows make room for as
+/// for the pills. None while no conversation shows.
 pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look) -> Option<El> {
-    shell.tabs.shown()?;
-    let topic = matches!(title, Title::Channel(_))
+    let stage = shell.stage(look);
+    // A call channel's stage shows even before (or without) its conversation: the call isn't
+    // the timeline's.
+    if shell.tabs.shown().is_none() {
+        return stage.map(|stage| header_column(None, Some(stage)));
+    }
+    let topic = matches!(title, Title::Channel { .. })
         .then(|| shell.shown_topic())
         .flatten();
     let strip = topic
@@ -31,22 +37,29 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look) -> Option<El
     // An open panel takes the actions pill's place.
     let panel_open = shell.shown_pins_panel().is_some() || shell.shown_search().is_some();
     let actions = (!panel_open).then(|| actions_pill(false, dm_profile(shell, title), look));
-    Some(
-        row()
-            .key("conversation-header")
-            .w_full()
-            .px(look.space(SPACE_LG))
-            .pt(look.space(SPACE_LG))
-            .transition(Transition::identity())
-            // A title pill stretched by its description stops one gap before
-            // the actions pill.
-            .gap(look.space(SPACE_LG))
-            .on_layout(|shell: &mut Shell, rect: [f32; 4]| shell.header_measured(rect))
-            .center_y()
-            .justify_between()
-            .child(title_pill)
-            .children(actions),
-    )
+    let pills = row()
+        .w_full()
+        .px(look.space(SPACE_LG))
+        .pt(look.space(SPACE_LG))
+        // A title pill stretched by its description stops one gap before
+        // the actions pill.
+        .gap(look.space(SPACE_LG))
+        .on_layout(|shell: &mut Shell, rect: [f32; 4]| shell.header_measured(rect))
+        .center_y()
+        .justify_between()
+        .child(title_pill)
+        .children(actions);
+    Some(header_column(Some(pills), stage))
+}
+
+/// The header's column: the pills, then the stage.
+fn header_column(pills: Option<El>, stage: Option<El>) -> El {
+    col()
+        .key("conversation-header")
+        .w_full()
+        .transition(Transition::identity())
+        .children(pills)
+        .children(stage)
 }
 
 /// In a DM, whether its profile pane shows: the person button is there.

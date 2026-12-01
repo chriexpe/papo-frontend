@@ -137,10 +137,13 @@ fn target_row(shell: &Shell, target: &JumpTarget, chosen: bool, look: &Look) -> 
         look.palette.surface_content
     };
     let lead = match target.kind {
-        JumpKind::Channel { .. } => el()
+        JumpKind::Channel { channel } => el()
             .size(AVATAR_ROW.side_pt, AVATAR_ROW.side_pt)
             .center()
-            .child(icon(&crate::icons::HASH, PILL_ICON_PT).color(look.palette.text_secondary)),
+            .child(
+                icon(channel_mark(shell, target, channel), PILL_ICON_PT)
+                    .color(look.palette.text_secondary),
+            ),
         JumpKind::Direct { peer: user, .. } | JumpKind::Person { user } => {
             let presence = shell
                 .people(target.account)
@@ -219,13 +222,33 @@ fn target_row(shell: &Shell, target: &JumpTarget, chosen: bool, look: &Look) -> 
 
 /// A place's unread badge: a channel's or a conversation's, as the panes
 /// show them; none for people and servers.
+/// A channel place's mark: `speaker` for a call channel (§17.1), `#` for the others.
+fn channel_mark(
+    shell: &Shell,
+    target: &JumpTarget,
+    channel: papo_sdk::Uuid,
+) -> &'static rune::Icon {
+    let id = channel.to_string();
+    let call = shell
+        .navigation()
+        .servers()
+        .get(target.account.server())
+        .and_then(|server| server.channels.iter().find(|entry| entry.id == id))
+        .is_some_and(|entry| entry.call);
+    if call {
+        &crate::icons::SPEAKER
+    } else {
+        &crate::icons::HASH
+    }
+}
+
 fn badge_of(shell: &Shell, target: &JumpTarget) -> Badge {
     let Some(server) = shell.navigation().servers().get(target.account.server()) else {
         return Badge::default();
     };
     match target.kind {
         JumpKind::Channel { channel } => server
-            .text_channels
+            .channels
             .iter()
             .find(|entry| entry.id == channel.to_string())
             .map(|entry| entry.badge)

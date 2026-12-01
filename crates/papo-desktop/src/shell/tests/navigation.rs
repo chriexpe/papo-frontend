@@ -34,7 +34,7 @@ pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
         icon: None,
         account: Some(ana(name)),
         accounts: vec![ana(name)],
-        text_channels: channels
+        channels: channels
             .iter()
             .map(|channel| ChannelEntry {
                 id: format!("{name}-{channel}"),
@@ -42,15 +42,17 @@ pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
                 topic: None,
                 badge: Badge::default(),
                 notify: Some(crate::server_list::NotifyMode::Mentions),
+                call: false,
             })
+            .chain([ChannelEntry {
+                id: format!("{name}-hangout"),
+                name: "hangout".to_owned(),
+                topic: None,
+                badge: Badge::default(),
+                notify: Some(crate::server_list::NotifyMode::Mentions),
+                call: true,
+            }])
             .collect(),
-        voice_channels: vec![ChannelEntry {
-            id: format!("{name}-hangout"),
-            name: "hangout".to_owned(),
-            topic: None,
-            badge: Badge::default(),
-            notify: Some(crate::server_list::NotifyMode::Mentions),
-        }],
         direct_badges: std::collections::BTreeMap::new(),
         blocked: Vec::new(),
         own: None,
@@ -316,8 +318,8 @@ fn with_badges() -> Runtime<Shell> {
     use papo_sdk::UnreadCount;
     let mut lumen = entry("Lumen", &["general", "media", "random"]);
     lumen.badge = Badge::new(Some(true), UnreadCount::Exact(120));
-    lumen.text_channels[0].badge = Badge::new(Some(true), UnreadCount::Exact(0));
-    lumen.text_channels[1].badge = Badge::new(None, UnreadCount::AtLeast(3));
+    lumen.channels[0].badge = Badge::new(Some(true), UnreadCount::Exact(0));
+    lumen.channels[1].badge = Badge::new(None, UnreadCount::AtLeast(3));
     let mut mirante = entry("Mirante", &["avisos"]);
     mirante.badge = Badge::new(None, UnreadCount::AtLeast(0));
     let mut rt = app();

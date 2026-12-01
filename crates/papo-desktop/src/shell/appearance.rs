@@ -32,6 +32,21 @@ impl Shell {
         )
     }
 
+    /// The look of what is dark in every theme (the viewer §14.8, the call stage §17.2): the
+    /// shown one on a dark theme, Graphite's on a light one, at the same scale and accent.
+    pub(crate) fn dark_look(&self, system_dark: bool) -> Look {
+        let mut appearance = self.shown_appearance();
+        if !appearance.theme_or(system_dark).is_dark() {
+            appearance.theme = Some(crate::design::Theme::Graphite);
+        }
+        look_of(
+            &appearance,
+            self.conversations.settings().mention_hue_degrees,
+            system_dark,
+            self.system_font,
+        )
+    }
+
     /// Shows `appearance` and saves it, the message being read kept in its
     /// place. The write runs off the UI thread; if it fails, the settings go
     /// back to what the file holds (`appearance_written`).

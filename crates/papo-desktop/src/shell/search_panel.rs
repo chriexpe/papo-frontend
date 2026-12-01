@@ -156,7 +156,7 @@ fn head(
 ) -> El {
     let placeholder = match title {
         Title::Direct { name, .. } => strings::search_placeholder_dm(name),
-        Title::Channel(_) => {
+        Title::Channel { .. } => {
             let server = shell
                 .nav
                 .selected()

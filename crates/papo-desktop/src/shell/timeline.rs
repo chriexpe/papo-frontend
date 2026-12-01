@@ -26,7 +26,7 @@ const SAVE_AFTER_S: f64 = 2.0;
 
 impl Shell {
     /// The timeline the navigation shows: the selected server's account and
-    /// its selected text channel.
+    /// its selected channel (a call channel's conversation too, §17).
     pub(super) fn wanted_timeline(&self) -> Option<TimelineKey> {
         if self.nav.direct_shown() {
             return self.wanted_direct_timeline();
@@ -34,7 +34,7 @@ impl Shell {
         let server = self.nav.selected()?;
         let account = server.account.as_ref()?.id;
         let channel = self.nav.selected_channel()?;
-        if !server.text_channels.iter().any(|text| text.id == channel) {
+        if !server.channels.iter().any(|entry| entry.id == channel) {
             return None;
         }
         let channel = Uuid::parse_str(channel).ok()?;
@@ -359,6 +359,7 @@ impl Shell {
         let list_closed = self.poll_reactions() | self.poll_emoji_picker(tx);
         let card_closed = self.poll_card();
         let searched = self.poll_search(clock_s) | self.poll_gif_search(clock_s, tx);
+        let call_ticked = self.poll_call(clock_s, tx);
         restored
             || copied_ended
             || new_day
@@ -371,6 +372,7 @@ impl Shell {
             || list_closed
             || card_closed
             || searched
+            || call_ticked
     }
 
     /// Keeps `today` current: checks once the local day should have ended,

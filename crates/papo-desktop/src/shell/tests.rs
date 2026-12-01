@@ -15,6 +15,7 @@ mod accounts;
 mod app_keys;
 mod audio;
 mod avatars;
+mod calls;
 mod channel_keys;
 mod composer;
 mod description;
