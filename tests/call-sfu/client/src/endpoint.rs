@@ -13,19 +13,33 @@ use papo_call::{
 };
 use papo_sdk::{
     AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, CallAttemptId, CameraFacing,
-    CaptureState, FallbackReason, InitialMediaSettings, MediaCommand, MediaEngineFactory,
-    MediaLease, MediaReport, MediaReportKind, MediaReportSink, MediaTransportState, Uuid,
-    VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
+    CameraFailure, CaptureState, FallbackReason, InitialMediaSettings, MediaCommand,
+    MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
+    MediaTransportState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence,
+    VideoSlotBinding, VideoTarget,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use tokio::sync::mpsc;
 
 type Publishers = HashMap<(Uuid, VideoKind), Arc<CpuVideoDestination>>;
+
+/// The camera pattern that stands for papo-call's synthetic camera rather than a test colour.
+pub(super) const SYNTHETIC: &str = "synthetic";
 
 struct Devices {
     tone_hz: f64,
     pattern: &'static str,
     pcm: mpsc::Sender<Vec<i16>>,
+    /// How often the camera was opened.
+    cameras_opened: Arc<AtomicUsize>,
+    /// The camera opened last.
+    camera: Arc<Mutex<Option<gst::Element>>>,
 }
 
 impl MediaDevices for Devices {
@@ -39,11 +53,18 @@ impl MediaDevices for Devices {
     }
 
     fn camera(&self, _: CameraFacing) -> Option<gst::Element> {
-        gst::ElementFactory::make("videotestsrc")
-            .property("is-live", true)
-            .property_from_str("pattern", self.pattern)
-            .build()
-            .ok()
+        self.cameras_opened.fetch_add(1, Ordering::Relaxed);
+        let camera = if self.pattern == SYNTHETIC {
+            papo_call::synthetic_camera()
+        } else {
+            gst::ElementFactory::make("videotestsrc")
+                .property("is-live", true)
+                .property_from_str("pattern", self.pattern)
+                .build()
+                .ok()
+        }?;
+        *self.camera.lock().unwrap_or_else(PoisonError::into_inner) = Some(camera.clone());
+        Some(camera)
     }
 
     fn speaker(&self) -> Option<gst::Element> {
@@ -113,6 +134,22 @@ pub(super) struct Endpoint {
     pub(super) round_trip_ms: Option<u32>,
     /// The settings' device tests, aware of this call.
     pub(super) device_tests: DeviceTests,
+    /// The last camera request sent.
+    camera_request: u64,
+    /// The camera state the engine last reported.
+    pub(super) camera_capture: CaptureState,
+    /// The camera failures the engine reported, in order.
+    pub(super) camera_failures: Vec<CameraFailure>,
+    /// Offers the engine made.
+    pub(super) offers: u32,
+    /// How many m-lines each offer had, in order.
+    pub(super) offer_lines: Vec<usize>,
+    /// How often the camera was opened, when the endpoint's own devices are in use.
+    pub(super) cameras_opened: Arc<AtomicUsize>,
+    /// The camera opened last, when the endpoint's own devices are in use.
+    pub(super) camera: Arc<Mutex<Option<gst::Element>>>,
+    /// Each participant's `camera_on`, as the server last published it.
+    pub(super) cameras_on: HashMap<Uuid, bool>,
 }
 
 impl Endpoint {
@@ -132,10 +169,14 @@ impl Endpoint {
         pattern: &'static str,
     ) -> Result<Self> {
         let (pcm_tx, pcm) = mpsc::channel(32);
+        let cameras_opened = Arc::new(AtomicUsize::new(0));
+        let camera = Arc::new(Mutex::new(None));
         let devices = Arc::new(Devices {
             pattern,
             tone_hz,
             pcm: pcm_tx,
+            cameras_opened: Arc::clone(&cameras_opened),
+            camera: Arc::clone(&camera),
         });
         // The synthetic microphone is a steady tone, which noise suppression would take for
         // noise; the tone checks measure the call, not the processing (`echo_proof.rs` does).
@@ -145,6 +186,8 @@ impl Endpoint {
         };
         let mut endpoint = Self::rejoin_with(gateway, channel, devices, settings).await?;
         endpoint.pcm = pcm;
+        endpoint.cameras_opened = cameras_opened;
+        endpoint.camera = camera;
         Ok(endpoint)
     }
 
@@ -186,6 +229,14 @@ impl Endpoint {
             active_reports: 0,
             round_trip_ms: None,
             device_tests,
+            camera_request: 0,
+            camera_capture: CaptureState::Inactive,
+            camera_failures: Vec::new(),
+            offers: 0,
+            offer_lines: Vec::new(),
+            cameras_opened: Arc::new(AtomicUsize::new(0)),
+            camera: Arc::new(Mutex::new(None)),
+            cameras_on: HashMap::new(),
         })
     }
 
@@ -216,6 +267,9 @@ impl Endpoint {
         let channel_id = self.channel.clone();
         let command = match report {
             MediaReportKind::LocalOffer { sdp } => {
+                self.offers += 1;
+                self.offer_lines
+                    .push(sdp.lines().filter(|line| line.starts_with("m=")).count());
                 if self.answer_count == 0 {
                     assert_eq!(sdp.lines().filter(|l| l.starts_with("m=video ")).count(), 6);
                     assert_eq!(sdp.lines().filter(|l| l.starts_with("m=audio ")).count(), 9);
@@ -250,6 +304,14 @@ impl Endpoint {
             }
             MediaReportKind::DeviceFallback { device, reason } => {
                 self.fallbacks.insert(device, reason);
+                return Ok(None);
+            }
+            MediaReportKind::CameraCapture(state) => {
+                self.camera_capture = state;
+                return Ok(None);
+            }
+            MediaReportKind::CameraFailed { failure, .. } => {
+                self.camera_failures.push(failure);
                 return Ok(None);
             }
             MediaReportKind::RoundTrip { round_trip_ms } => {
@@ -345,6 +407,11 @@ impl Endpoint {
                     slots,
                 }
             }
+            KnownEvent::VoiceStateUpdate(event) => {
+                self.cameras_on
+                    .insert(event.user_id.parse()?, event.camera_on);
+                return Ok(());
+            }
             KnownEvent::Error(event) if event.code.as_deref() == Some("voice-not-found") => {
                 self.rejected_subscriptions += 1;
                 return Ok(());
@@ -368,14 +435,35 @@ impl Endpoint {
     }
 
     pub(super) async fn camera_on(&mut self) -> Result {
+        self.camera(true).await
+    }
+
+    /// Turns the camera on or off, as the SDK does: the server first, then the engine.
+    pub(super) async fn camera(&mut self, on: bool) -> Result {
         self.gateway
             .send(&Command::VoiceCamera {
                 channel_id: self.channel.clone(),
-                on: true,
+                on,
             })
             .await?;
-        self.lease.send(MediaCommand::SetCamera { on: true })?;
+        self.camera_request += 1;
+        self.lease.send(MediaCommand::SetCamera {
+            on,
+            request: self.camera_request,
+        })?;
         Ok(())
+    }
+
+    /// Shows the local camera in `destination`, or stops.
+    pub(super) fn preview(&self, destination: Option<&Arc<CpuVideoDestination>>) -> Result {
+        self.lease.send(MediaCommand::SetLocalPreview {
+            destination: destination.map(|destination| Arc::clone(destination) as Arc<_>),
+        })?;
+        Ok(())
+    }
+
+    pub(super) fn cameras_opened(&self) -> usize {
+        self.cameras_opened.load(Ordering::Relaxed)
     }
 
     pub(super) async fn mute(&mut self, muted: bool) -> Result {

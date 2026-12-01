@@ -35,6 +35,14 @@ use std::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+/// The engine's report of a camera that could not be opened for the initial settings.
+fn camera_unavailable() -> MediaReportKind {
+    MediaReportKind::CameraFailed {
+        failure: super::media_port::CameraFailure::Unavailable,
+        request: 0,
+    }
+}
+
 pub(super) fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
@@ -172,7 +180,7 @@ fn voice_resources(
 }
 
 pub(super) struct Harness {
-    calls: Arc<SessionCalls>,
+    pub(super) calls: Arc<SessionCalls>,
     fifo: VoiceCommandReceiver,
     pub(super) media: FakeMediaFactory,
     root: CancellationToken,
@@ -1050,7 +1058,7 @@ async fn video_bindings_interest_and_local_playback() {
         MediaWarning::MicrophoneUnavailable,
     ));
     lease.emit(MediaReportKind::CameraCapture(CaptureState::Unavailable));
-    lease.emit(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
+    lease.emit(camera_unavailable());
     lease.emit(MediaReportKind::TransportState(
         MediaTransportState::Connected,
     ));

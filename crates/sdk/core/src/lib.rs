@@ -18,9 +18,9 @@ mod nickname;
 pub use calls::{
     ActiveCallLease, AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, AudioTarget,
     CallAttemptId, CallConfig, CallEndReason, CallEnding, CallError, CallHandle, CallParticipant,
-    CallPhase, CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CaptureState,
-    ClientCallStatus, FallbackReason, IceServerConfig, InitialMediaSettings, LocalAudio,
-    LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT,
+    CallPhase, CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CameraFailure,
+    CaptureState, ClientCallStatus, FallbackReason, IceServerConfig, InitialMediaSettings,
+    LocalAudio, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT,
     MEDIA_REPORT_CHANNEL_CAPACITY, MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease,
     MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaReportSinkError,
     MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning, ParticipantPlayback,

@@ -114,6 +114,7 @@ pub(crate) fn active(
         },
         mic_capture: CaptureState::Inactive,
         camera_capture: CaptureState::Inactive,
+        local_preview: None,
         transport: MediaTransportState::Connected,
         round_trip_ms: None,
         warnings: Vec::new(),

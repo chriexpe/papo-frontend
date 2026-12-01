@@ -113,8 +113,10 @@ pub struct ActiveCallView {
     pub settings: CallSettings,
     /// Actual local microphone capture state.
     pub mic_capture: CaptureState,
-    /// Actual local camera capture state.
+    /// Actual local camera capture state: open while the camera is published or previewed.
     pub camera_capture: CaptureState,
+    /// The host destination showing the local camera, if one is bound.
+    pub local_preview: Option<VideoDestinationId>,
     /// WebRTC transport state.
     pub transport: MediaTransportState,
     /// The connection's last measured round trip to the server, in milliseconds, while
@@ -359,26 +361,32 @@ fn project(
                 }
             })
             .collect();
-        view.active = Some(ActiveCallView {
-            version: call.version,
-            account: call.account,
-            generation: call.generation,
-            attempt: call.attempt,
-            channel: call.channel,
-            phase: call.phase,
-            video_codec: call.video_codec,
-            settings: call.settings,
-            mic_capture: call.mic_capture,
-            camera_capture: call.camera_capture,
-            transport: call.transport,
-            round_trip_ms: call.round_trip_ms,
-            warnings: call.warnings.clone(),
-            participants,
-            audio_routes_known: call.audio_routes_known,
-            host_audio_focus: call.host_audio_focus,
-        });
+        view.active = Some(active_view(call, participants));
     }
     view
+}
+
+/// The active call's view: `call`'s own state with its admitted `participants`.
+fn active_view(call: &CallSnapshot, participants: Vec<CallParticipantItem>) -> ActiveCallView {
+    ActiveCallView {
+        version: call.version,
+        account: call.account,
+        generation: call.generation,
+        attempt: call.attempt,
+        channel: call.channel,
+        phase: call.phase,
+        video_codec: call.video_codec,
+        settings: call.settings,
+        mic_capture: call.mic_capture,
+        camera_capture: call.camera_capture,
+        local_preview: call.local_preview,
+        transport: call.transport,
+        round_trip_ms: call.round_trip_ms,
+        warnings: call.warnings.clone(),
+        participants,
+        audio_routes_known: call.audio_routes_known,
+        host_audio_focus: call.host_audio_focus,
+    }
 }
 
 fn user_identity(

@@ -102,6 +102,11 @@ impl CpuVideoDestination {
         })
     }
 
+    /// The CPU destination behind a host destination the SDK carried, if that is what it is.
+    pub(crate) fn of(destination: &dyn VideoDestination) -> Option<&Self> {
+        destination.as_any().downcast_ref()
+    }
+
     pub(crate) fn matches(&self, route: &VideoSlotBinding) -> bool {
         self.target.participant == route.participant && self.target.kind == route.kind
     }

@@ -12,7 +12,7 @@ use super::{
     media_port::VideoDestination,
     model::{
         AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings,
-        CallSnapshot, CameraFacing, RoomsSnapshot, VideoKind, VideoTarget,
+        CallSnapshot, RoomsSnapshot, VideoKind, VideoTarget,
     },
     startup::SessionIceFetcher,
 };
@@ -103,10 +103,10 @@ impl Calls {
 #[derive(Clone)]
 pub struct CallHandle {
     account: AccountId,
-    attempt: CallAttemptId,
-    calls: Arc<SessionCalls>,
+    pub(super) attempt: CallAttemptId,
+    pub(super) calls: Arc<SessionCalls>,
     snapshot_cell: Arc<StateCell<CallSnapshot>>,
-    runtime: tokio::runtime::Handle,
+    pub(super) runtime: tokio::runtime::Handle,
 }
 
 impl CallHandle {
@@ -256,22 +256,6 @@ impl CallHandle {
     /// Returns `CallError::Ended` if this attempt has already ended.
     pub fn devices_changed(&self) -> Result<(), CallError> {
         controls::devices_changed(&self.calls, self.attempt, &self.runtime)
-    }
-
-    /// Sets local camera publication intent (`voice_camera` is ordered ahead of the offer).
-    ///
-    /// # Errors
-    /// Returns `CallError::Ended` if this attempt has already ended.
-    pub fn set_camera(&self, on: bool) -> Result<(), CallError> {
-        controls::set_camera(&self.calls, self.attempt, on, &self.runtime)
-    }
-
-    /// Sets local camera facing direction.
-    ///
-    /// # Errors
-    /// Returns `CallError::Ended` if this attempt has already ended.
-    pub fn set_camera_facing(&self, facing: CameraFacing) -> Result<(), CallError> {
-        controls::set_camera_facing(&self.calls, self.attempt, facing, &self.runtime)
     }
 
     /// Sets independent local receiver playback gain (`0..=200`) and mute for one of a

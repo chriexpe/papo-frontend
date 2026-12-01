@@ -1,56 +1,48 @@
-//! Publishing the camera once negotiation allows: opening it, checking it sends, and the offer
-//! that adds or removes its line. When to publish is the engine's settings; what the camera
-//! branch is, `camera.rs`'s.
+//! The engine's side of the call's camera (`camera.rs`): keeping it in step after each command
+//! or negotiation step, and the offer a change of its publication needs. What should be open is
+//! the camera's; when to look again, the engine's.
 
 use super::Engine;
-use crate::{negotiation::wait_for_rtp, pipeline::MediaResult};
-use papo_sdk::{CaptureState, MediaFatalError, MediaReportKind, MediaWarning};
+use crate::{camera::Host, pipeline::MediaResult};
+use papo_sdk::MediaReportKind;
 
 impl Engine {
+    /// Brings the camera in step with what is asked of it, then offers if its publication changed.
     pub(super) async fn update_camera(
         &mut self,
         reports: &mut Vec<MediaReportKind>,
     ) -> MediaResult<()> {
-        if !self.negotiation.established() || self.negotiation.waiting() {
-            return Ok(());
-        }
-        if !self.camera_pending && self.camera.publishing() == self.settings.camera_on {
-            return Ok(());
-        }
-        self.camera_pending = false;
-        let codec = self.codec.ok_or(MediaFatalError::Internal)?;
-        let (state, update) = self.camera.set(
-            &self.graph,
-            &self.negotiation.webrtc,
-            codec,
-            self.settings.camera_on.then_some(self.devices.as_ref()),
-            self.settings.camera_facing,
-        );
-        if update
-            && state == CaptureState::Active
-            && let Some(pad) = self.camera.rtp()
-            && wait_for_rtp(pad).await.is_err()
-        {
-            // The capture device or encoder can fail after accepting Playing.
-            // The unoffered line can stay inactive while audio continues.
-            self.camera.set(
-                &self.graph,
-                &self.negotiation.webrtc,
-                codec,
-                None,
-                self.settings.camera_facing,
-            );
-            reports.push(MediaReportKind::CameraCapture(CaptureState::Unavailable));
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-            return Ok(());
-        }
-        reports.push(MediaReportKind::CameraCapture(state));
-        if state == CaptureState::Unavailable {
-            reports.push(MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-        }
-        if update {
+        let host = Host {
+            graph: &self.graph,
+            peer: &self.negotiation.webrtc,
+            devices: self.devices.as_ref(),
+            negotiated: self.negotiable(),
+        };
+        let steps = self.camera.reconcile(&host).await;
+        reports.extend(steps.reports);
+        if steps.offer {
             reports.push(self.negotiation.offer().await?);
         }
         Ok(())
+    }
+
+    /// Something the camera owns failed (`error` says why, if it did): it closes, and its publication
+    /// stops.
+    pub(super) async fn camera_failed(
+        &mut self,
+        error: Option<&gstreamer::glib::Error>,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let negotiated = self.negotiable();
+        let steps = self.camera.failed(error, negotiated);
+        let mut reports = steps.reports;
+        if steps.offer {
+            reports.push(self.negotiation.offer().await?);
+        }
+        Ok(reports)
+    }
+
+    /// Whether an offer can be made now: the first answer arrived and none is awaited.
+    fn negotiable(&self) -> bool {
+        self.negotiation.established() && !self.negotiation.waiting()
     }
 }

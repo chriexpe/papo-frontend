@@ -7,6 +7,8 @@ mod audio;
 mod audio_processing;
 mod call_input;
 mod camera;
+mod camera_capture;
+mod camera_send;
 mod capture;
 mod cpu_video;
 mod device_catalog;
@@ -31,11 +33,13 @@ mod round_trip;
 mod send_level;
 mod slots;
 mod speaker;
+mod synthetic_camera;
 #[cfg(feature = "benchmark-telemetry")]
 pub mod telemetry;
 mod test_session;
 mod test_sound;
 mod video_colour;
+mod video_encoder;
 mod video_pixels;
 mod video_route;
 
@@ -50,6 +54,10 @@ pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch, call_sink_
 pub use microphone_test::{MicrophoneTest, MicrophoneTestSettings};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
+pub use synthetic_camera::{
+    SYNTHETIC_CAMERA_FRAMES_PER_SECOND, SYNTHETIC_CAMERA_HEIGHT_PX, SYNTHETIC_CAMERA_WIDTH_PX,
+    synthetic_camera, synthetic_frame_number,
+};
 pub use test_session::DeviceTests;
 pub use test_sound::{TestSound, TestSoundUnavailable};
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};

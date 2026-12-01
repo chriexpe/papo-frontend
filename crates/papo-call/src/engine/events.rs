@@ -1,5 +1,6 @@
 //! The engine's side of the graph's events (`graph_events.rs`): transport changes, latency,
-//! tracks arriving and leaving, and failures, by what each means for the call.
+//! tracks arriving and leaving, the camera's first frame, and failures, by what each means for
+//! the call.
 
 use super::Engine;
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use papo_sdk::{CaptureState, MediaFatalError, MediaReportKind, MediaTransportState, MediaWarning};
+use papo_sdk::{MediaFatalError, MediaReportKind, MediaTransportState};
 
 impl Engine {
     /// What a graph event means for the call, and the reports it makes.
@@ -27,6 +28,13 @@ impl Engine {
                     self.mic.line_flows();
                 }
                 return Ok(vec![report]);
+            }
+            Event::CameraFlowing(watch) => {
+                let mut reports = Vec::new();
+                if self.camera.frames_flowing(watch) {
+                    self.update_camera(&mut reports).await?;
+                }
+                return Ok(reports);
             }
             Event::LatencyChanged => {
                 if let Some(latency) = recalculate_latency(&self.graph, &self.latency_queued) {
@@ -53,27 +61,19 @@ impl Engine {
                 self.audio.detach(&pad);
                 self.drains.remove(&pad);
             }
-            Event::Failure(Some(source)) if self.mic.owns_capture(&source) => {
+            Event::Failure(Some(source), _) if self.mic.owns_capture(&source) => {
                 let mut reports = Vec::new();
                 self.mic
                     .failed(&self.graph, self.devices.as_ref(), &source, &mut reports);
                 return Ok(reports);
             }
-            Event::Failure(Some(source)) if self.camera.owns_capture(&source) => {
-                self.camera.release();
-                self.settings.camera_on = false;
-                self.camera_pending = true;
-                let mut reports = Vec::new();
-                self.update_camera(&mut reports).await?;
-                reports.retain(|report| !matches!(report, MediaReportKind::CameraCapture(_)));
-                reports.insert(0, MediaReportKind::CameraCapture(CaptureState::Unavailable));
-                reports.insert(1, MediaReportKind::Warning(MediaWarning::CameraUnavailable));
-                return Ok(reports);
+            Event::Failure(Some(source), error) if self.camera.owns(&source) => {
+                return self.camera_failed(Some(&error)).await;
             }
-            Event::Failure(Some(source))
+            Event::Failure(Some(source), _)
                 if source != *self.graph.upcast_ref::<gst::Object>()
                     && !source.has_as_ancestor(&self.graph) => {}
-            Event::Failure(_) => return Err(MediaFatalError::DeviceError),
+            Event::Failure(..) => return Err(MediaFatalError::DeviceError),
         }
         Ok(Vec::new())
     }

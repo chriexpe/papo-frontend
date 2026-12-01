@@ -8,6 +8,8 @@ mod bench_profile;
 mod bench_report;
 #[cfg(feature = "rune-proof")]
 mod bench_session;
+mod camera_backend_proof;
+mod camera_proof;
 #[cfg(target_os = "linux")]
 mod devices_proof;
 #[cfg(target_os = "linux")]
@@ -443,8 +445,14 @@ async fn plateau(address: &str) -> Result {
         }
         client.mute(false).await?;
         client.camera_on().await?;
-        while client.answer_count < 2 {
-            client.step().await?;
+        // A local preview on the same capture, left bound: the drain revokes it.
+        let preview = camera_proof::preview_destination();
+        client.preview(Some(&preview))?;
+        while client.answer_count < 2 || preview.take().is_none() {
+            tokio::select! {
+                result = client.step() => result?,
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
         }
         gateway = client.leave_open().await?;
         if cycle >= 10 {
@@ -465,7 +473,7 @@ async fn plateau(address: &str) -> Result {
         .max()
         .ok_or("no samples")?;
     println!(
-        "100 joined, negotiated and drained leases: threads {first_threads} → {last_threads} (peak {max_threads}), FDs {first_fds} → {last_fds} (peak {max_fds})"
+        "100 joined, negotiated and drained leases, camera published and previewed: threads {first_threads} → {last_threads} (peak {max_threads}), FDs {first_fds} → {last_fds} (peak {max_fds})"
     );
     assert!(last_threads <= first_threads + 2 && last_fds <= first_fds + 2);
     assert!(max_threads <= first_threads + 6 && max_fds <= first_fds + 6);
@@ -518,8 +526,18 @@ async fn main() -> Result {
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {
         return tokio::time::timeout(Duration::from_secs(150), plateau(&address)).await?;
     }
+    let camera = std::env::var_os("PAPO_CALL_PROOF_CAMERA").is_some();
     let exercise = async {
         match std::env::var("PAPO_CALL_PROOF_CODEC") {
+            Ok(raw) if camera => {
+                camera_backend_proof::run(
+                    &address,
+                    &std::env::var("PAPO_PROOF_PASSWORD")?,
+                    VideoCodec::from_wire(&raw),
+                )
+                .await
+            }
+            Err(_) if camera => camera_proof::fixture(&address).await,
             Ok(raw) => {
                 backend(
                     &address,
@@ -531,5 +549,7 @@ async fn main() -> Result {
             Err(_) => fixture(&address).await,
         }
     };
-    tokio::time::timeout(Duration::from_secs(45), exercise).await?
+    // The camera proofs turn the camera off and on several times.
+    let limit = Duration::from_secs(if camera { 120 } else { 45 });
+    tokio::time::timeout(limit, exercise).await?
 }

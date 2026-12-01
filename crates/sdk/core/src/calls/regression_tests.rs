@@ -1027,7 +1027,7 @@ async fn controls_during_in_flight_media_start_sync_to_lease_on_install() {
         MediaCommand::SetCameraFacing {
             facing: CameraFacing::Back
         },
-        MediaCommand::SetCamera { on: true },
+        MediaCommand::SetCamera { on: true, request: 1 },
         MediaCommand::SetPlayback {
             target,
             playback: PlaybackSettings {

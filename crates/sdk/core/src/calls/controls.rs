@@ -11,11 +11,11 @@ use super::{
     media_port::{MediaCommand, VideoDestination},
     model::{
         AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase,
-        CameraFacing, LocalAudio, LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
+        LocalAudio, LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
     },
 };
 
-fn control_attempt(
+pub(super) fn control_attempt(
     calls: &Arc<SessionCalls>,
     attempt: CallAttemptId,
     runtime: &tokio::runtime::Handle,
@@ -173,58 +173,6 @@ pub(crate) fn set_processing(
         SessionCalls::enqueue_media_locked(
             guard,
             MediaCommand::SetAudioProcessing { processing },
-            effects,
-        );
-        this.publish_active_locked(guard);
-        Ok(())
-    })
-}
-
-/// Updates camera intent, queuing `voice_camera` ahead of any renegotiation offer.
-pub(crate) fn set_camera(
-    calls: &Arc<SessionCalls>,
-    attempt: CallAttemptId,
-    on: bool,
-    runtime: &tokio::runtime::Handle,
-) -> Result<(), CallError> {
-    control_attempt(calls, attempt, runtime, |this, guard, effects| {
-        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
-        active.settings.camera_on = on;
-        let wire = matches!(active.phase, CallPhase::Joined | CallPhase::Connected).then(|| {
-            QueuedVoiceCommand {
-                generation: active.generation,
-                attempt: active.attempt,
-                command: Command::VoiceCamera {
-                    channel_id: active.channel.to_string(),
-                    on,
-                },
-                allow_after_end: false,
-            }
-        });
-        if let Some(item) = wire
-            && !this.enqueue_wire_locked(guard, item, effects)
-        {
-            return Err(CallError::Ended);
-        }
-        SessionCalls::enqueue_media_locked(guard, MediaCommand::SetCamera { on }, effects);
-        this.publish_active_locked(guard);
-        Ok(())
-    })
-}
-
-/// Updates desired camera facing direction.
-pub(crate) fn set_camera_facing(
-    calls: &Arc<SessionCalls>,
-    attempt: CallAttemptId,
-    facing: CameraFacing,
-    runtime: &tokio::runtime::Handle,
-) -> Result<(), CallError> {
-    control_attempt(calls, attempt, runtime, |this, guard, effects| {
-        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
-        active.settings.camera_facing = facing;
-        SessionCalls::enqueue_media_locked(
-            guard,
-            MediaCommand::SetCameraFacing { facing },
             effects,
         );
         this.publish_active_locked(guard);

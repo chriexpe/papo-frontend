@@ -71,6 +71,10 @@ pub(crate) struct ActiveAttempt {
     pub warnings: Vec<CallWarning>,
     pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     pub destinations: BTreeMap<(Uuid, VideoKind), Arc<dyn VideoDestination>>,
+    /// The latest camera request (`MediaCommand::SetCamera`), `0` for the initial settings.
+    pub camera_request: u64,
+    /// The host destination showing the local camera, while one is bound.
+    pub local_preview: Option<Arc<dyn VideoDestination>>,
     pub subscriptions: VideoSubscriptionPlanner,
     pub scheduled_wakeup: Option<Instant>,
     pub video_slot_plan_revision: u64,
@@ -106,6 +110,7 @@ impl ActiveAttempt {
             settings,
             mic_capture: CaptureState::Inactive,
             camera_capture: CaptureState::Inactive,
+            local_preview: None,
             transport: MediaTransportState::New,
             round_trip_ms: None,
             warnings: Vec::new(),
@@ -132,6 +137,8 @@ impl ActiveAttempt {
             warnings: Vec::new(),
             playback: BTreeMap::new(),
             destinations: BTreeMap::new(),
+            camera_request: 0,
+            local_preview: None,
             subscriptions: VideoSubscriptionPlanner::default(),
             scheduled_wakeup: None,
             video_slot_plan_revision: 0,
@@ -198,6 +205,10 @@ impl ActiveAttempt {
             settings: self.settings,
             mic_capture: self.mic_capture,
             camera_capture: self.camera_capture,
+            local_preview: self
+                .local_preview
+                .as_ref()
+                .map(|destination| destination.id()),
             transport: self.transport,
             round_trip_ms: self.round_trip_ms,
             warnings: self.warnings.clone(),

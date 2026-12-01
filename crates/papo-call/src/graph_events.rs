@@ -17,11 +17,15 @@ pub(crate) enum Event {
     Report(MediaReportKind),
     PadAdded(gst::Pad, PadProbe),
     PadRemoved(gst::Pad),
-    Failure(Option<gst::Object>),
+    /// An element failed: which (if the bus said), and the error it posted.
+    Failure(Option<gst::Object>, gst::glib::Error),
     /// An element's latency changed (a jitter buffer or decoder starting, a device's buffering),
     /// or the graph started playing, which is when its first latency is known: the graph's
     /// latency must be worked out (again). GStreamer leaves that to the application.
     LatencyChanged,
+    /// The camera's encoder put out its first frame from the capture attached under this watch
+    /// (`Camera::frames_flowing`).
+    CameraFlowing(u64),
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could
@@ -95,7 +99,7 @@ pub(crate) fn connect(
         match message.view() {
             gst::MessageView::Error(error) => {
                 diagnostics::graph_error(error);
-                push(Event::Failure(message.src().cloned()));
+                push(Event::Failure(message.src().cloned(), error.error()));
             }
             // Posted from a streaming thread, which must not recalculate: the engine does.
             gst::MessageView::Latency(_) if !latency_queued.swap(true, Ordering::AcqRel) => {

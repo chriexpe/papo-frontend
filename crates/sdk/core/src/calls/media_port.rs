@@ -6,8 +6,8 @@ use std::{any::Any, fmt, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::mpsc;
 
 pub use super::media_messages::{
-    CaptureState, MediaCommand, MediaFatalError, MediaReport, MediaReportKind, MediaTransportState,
-    MediaWarning,
+    CameraFailure, CaptureState, MediaCommand, MediaFatalError, MediaReport, MediaReportKind,
+    MediaTransportState, MediaWarning,
 };
 use super::model::{
     AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CameraFacing, LocalVolumes, VideoKind,

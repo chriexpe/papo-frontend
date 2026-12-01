@@ -101,8 +101,8 @@ pub trait MediaDevices: Send + Sync + 'static {
     }
 
     /// Opens a camera source for this facing. `None` leaves audio running.
-    fn camera(&self, _facing: CameraFacing) -> Option<Element> {
-        first_available(camera_source_candidates_for(current_platform()))
+    fn camera(&self, facing: CameraFacing) -> Option<Element> {
+        system_camera(facing)
     }
 
     /// Creates the single communication output for mixed audio.
@@ -119,6 +119,13 @@ pub trait MediaDevices: Send + Sync + 'static {
     fn open_chosen(&self, _kind: AudioDeviceKind, _id: &AudioDeviceId) -> Option<Element> {
         None
     }
+}
+
+/// The platform's own camera source, as [`MediaDevices::camera`] opens it by default; for a
+/// host that overrides that method and still falls back to it.
+#[must_use]
+pub fn system_camera(_facing: CameraFacing) -> Option<Element> {
+    first_available(camera_source_candidates_for(current_platform()))
 }
 
 pub(crate) struct DefaultDevices;

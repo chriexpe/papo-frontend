@@ -1,10 +1,10 @@
 //! Redacted command, report and status messages exchanged across the pure-Rust media port.
 //! Traits, lease factories and bounded report sinks live in `media_port.rs`.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use super::{
-    media_port::{AudioRoute, VideoSlotBinding},
+    media_port::{AudioRoute, VideoDestination, VideoSlotBinding},
     model::{
         AudioDeviceKind, AudioProcessing, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
         LocalVolumes, PlaybackSettings, VideoCodec,
@@ -49,8 +49,6 @@ pub enum CaptureState {
 pub enum MediaWarning {
     /// Microphone could not be opened; listen-only mode.
     MicrophoneUnavailable,
-    /// Camera could not be opened; audio continues unaffected.
-    CameraUnavailable,
     /// Hardware codec unavailable; using software fallback.
     CodecFallback,
     /// ICE temporarily disconnected.
@@ -58,6 +56,16 @@ pub enum MediaWarning {
     /// Echo cancellation or noise suppression was asked for but failed; the microphone goes on
     /// without them for the rest of the call.
     AudioProcessingUnavailable,
+}
+
+/// Why the camera could not be opened, or stopped. Audio is never affected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum CameraFailure {
+    /// There is no camera, or it could not be opened or kept running.
+    Unavailable,
+    /// The camera is there, but another application holds it.
+    Busy,
 }
 
 /// Fatal media engine failures that terminate the call attempt.
@@ -136,11 +144,24 @@ pub enum MediaCommand {
     SetCamera {
         /// Whether local camera should publish.
         on: bool,
+        /// Numbers this request, increasing within the attempt; the engine's initial settings
+        /// are request `0`. A [`MediaReportKind::CameraFailed`] names the request it stopped, so
+        /// a failure of an earlier request never turns off a later one. A camera that failed
+        /// is opened again only for a new request.
+        request: u64,
     },
     /// Update desired camera facing direction.
     SetCameraFacing {
         /// Front or back camera.
         facing: CameraFacing,
+    },
+    /// Show the camera to the person themselves (`Some`), or stop (`None`). Frames come from
+    /// the capture that publication uses, never from the server. While a preview is set the
+    /// camera stays open, published or not; with neither, it is closed. A replaced or cleared
+    /// destination gets no more frames; the coordinator revokes it.
+    SetLocalPreview {
+        /// The host destination, or `None` to stop.
+        destination: Option<Arc<dyn VideoDestination>>,
     },
     /// Update local receiver gain and mute for one remote audio track identity.
     SetPlayback {
@@ -202,10 +223,21 @@ impl fmt::Debug for MediaCommand {
                 .debug_struct("SetAudioProcessing")
                 .field("processing", processing)
                 .finish(),
-            Self::SetCamera { on } => f.debug_struct("SetCamera").field("on", on).finish(),
+            Self::SetCamera { on, request } => f
+                .debug_struct("SetCamera")
+                .field("on", on)
+                .field("request", request)
+                .finish(),
             Self::SetCameraFacing { facing } => f
                 .debug_struct("SetCameraFacing")
                 .field("facing", facing)
+                .finish(),
+            Self::SetLocalPreview { destination } => f
+                .debug_struct("SetLocalPreview")
+                .field(
+                    "destination_id",
+                    &destination.as_ref().map(|destination| destination.id()),
+                )
                 .finish(),
             Self::SetPlayback { target, playback } => f
                 .debug_struct("SetPlayback")
@@ -271,8 +303,18 @@ pub enum MediaReportKind {
     TransportState(MediaTransportState),
     /// Actual local microphone capture state change.
     MicCapture(CaptureState),
-    /// Actual local camera capture state change.
+    /// Actual local camera capture state change: whether the device is open, for
+    /// publication, the local preview or both.
     CameraCapture(CaptureState),
+    /// The camera could not be opened, or stopped. Its capture is closed and it is no longer
+    /// published; the engine opens it again only for a new [`MediaCommand::SetCamera`]
+    /// request, a new facing or a new preview. Audio is unaffected.
+    CameraFailed {
+        /// Why.
+        failure: CameraFailure,
+        /// The latest [`MediaCommand::SetCamera`] request the engine had seen.
+        request: u64,
+    },
     /// Non-fatal media warning.
     Warning(MediaWarning),
     /// Whether, and why, the system default stands in for a chosen device. Reported on each
@@ -319,6 +361,11 @@ impl fmt::Debug for MediaReportKind {
             Self::TransportState(state) => f.debug_tuple("TransportState").field(state).finish(),
             Self::MicCapture(state) => f.debug_tuple("MicCapture").field(state).finish(),
             Self::CameraCapture(state) => f.debug_tuple("CameraCapture").field(state).finish(),
+            Self::CameraFailed { failure, request } => f
+                .debug_struct("CameraFailed")
+                .field("failure", failure)
+                .field("request", request)
+                .finish(),
             Self::Warning(warning) => f.debug_tuple("Warning").field(warning).finish(),
             Self::DeviceFallback { device, reason } => f
                 .debug_struct("DeviceFallback")
@@ -332,41 +379,5 @@ impl fmt::Debug for MediaReportKind {
             Self::Fatal(error) => f.debug_tuple("Fatal").field(error).finish(),
             Self::Drained => f.write_str("Drained"),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    //! Verifies ICE credentials, SDP and ICE candidates are redacted in `Debug` output.
-
-    use super::*;
-    use crate::calls::media_port::IceServerConfig;
-
-    #[test]
-    fn ice_server_and_signalling_debug_redacts_secrets() {
-        let server = IceServerConfig {
-            urls: vec!["turn:turn.example:3478".into()],
-            username: Some("1790000000:user-secret".into()),
-            credential: Some("super-secret-turn-hmac+abc/==".into()),
-        };
-        let debug = format!("{server:?}");
-        assert!(!debug.contains("super-secret-turn-hmac"));
-        assert!(!debug.contains("user-secret"));
-        assert!(!debug.contains("turn.example"));
-
-        let offer = MediaCommand::RemoteOffer {
-            sdp: "a=ice-pwd:verysecretpassword".into(),
-        };
-        assert!(!format!("{offer:?}").contains("verysecretpassword"));
-
-        let cand = MediaReport {
-            attempt: CallAttemptId::from_raw(1),
-            kind: MediaReportKind::LocalIceCandidate {
-                candidate: "candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host".into(),
-                sdp_mid: Some("0".into()),
-                sdp_mline_index: Some(0),
-            },
-        };
-        assert!(!format!("{cand:?}").contains("192.0.2.1"));
     }
 }

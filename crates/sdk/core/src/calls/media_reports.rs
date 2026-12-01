@@ -5,10 +5,12 @@ use papo_api::gateway::Command;
 use std::sync::Arc;
 
 use super::{
+    camera::clear_camera_warnings,
     coordinator::{CoordinatorState, SessionCalls, SideEffects},
     fifo::QueuedVoiceCommand,
     media_port::{
-        MediaFatalError, MediaReport, MediaReportKind, MediaTransportState, MediaWarning,
+        CaptureState, MediaFatalError, MediaReport, MediaReportKind, MediaTransportState,
+        MediaWarning,
     },
     model::{AudioDeviceKind, CallEndReason, CallPhase, CallWarning, FallbackReason},
 };
@@ -120,7 +122,13 @@ impl SessionCalls {
             }
             MediaReportKind::CameraCapture(state) => {
                 active.camera_capture = state;
+                if state == CaptureState::Active {
+                    clear_camera_warnings(active);
+                }
                 self.publish_active_locked(guard);
+            }
+            MediaReportKind::CameraFailed { failure, request } => {
+                self.apply_camera_failed_locked(guard, failure, request, effects);
             }
             MediaReportKind::Warning(warning) => {
                 active.push_warning(map_media_warning(warning));
@@ -217,7 +225,6 @@ impl SessionCalls {
 const fn map_media_warning(warning: MediaWarning) -> CallWarning {
     match warning {
         MediaWarning::MicrophoneUnavailable => CallWarning::MicrophoneUnavailable,
-        MediaWarning::CameraUnavailable => CallWarning::CameraUnavailable,
         MediaWarning::CodecFallback => CallWarning::CodecFallback,
         MediaWarning::IceDisconnected => CallWarning::IceDisconnected,
         MediaWarning::AudioProcessingUnavailable => CallWarning::AudioProcessingUnavailable,
