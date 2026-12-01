@@ -102,6 +102,21 @@ impl Shell {
                             .and_then(|activity| activity.link.as_ref()),
                         Some(crate::diagnostics::Link::Online { .. })
                     );
+                let before = self
+                    .activity
+                    .get(&account)
+                    .and_then(|activity| activity.link.as_ref())
+                    .map(std::mem::discriminant);
+                if before != Some(std::mem::discriminant(&link)) {
+                    // Kinds only, never the address: a call ending as "connection lost" is read
+                    // against these.
+                    let kind = match link {
+                        crate::diagnostics::Link::Online { .. } => "online",
+                        crate::diagnostics::Link::Connecting => "connecting",
+                        crate::diagnostics::Link::Offline => "offline",
+                    };
+                    log::info!("an account's connection is now {kind}");
+                }
                 self.activity.entry(account).or_default().link = Some(link);
                 if came_back {
                     self.avatars_reconnected(account);

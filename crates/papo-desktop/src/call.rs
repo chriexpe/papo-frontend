@@ -27,6 +27,7 @@ pub(crate) mod fixtures;
 pub(crate) mod shown;
 #[cfg(test)]
 mod tests;
+pub(crate) mod trace;
 pub(crate) mod watch;
 
 pub(crate) use ending::Setback;

@@ -57,6 +57,7 @@ impl Shell {
     /// The client's call now.
     pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
         let changed = self.call.client() != view.as_ref();
+        call::trace::changed(self.call.client(), view.as_ref());
         if let Some(ClientCall::Active(active)) = &view {
             self.want_avatars(
                 active.account,
