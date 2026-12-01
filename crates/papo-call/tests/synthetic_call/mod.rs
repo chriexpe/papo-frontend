@@ -187,7 +187,12 @@ pub async fn numbers_over(destination: &CpuVideoDestination, span: Duration) -> 
     let until = tokio::time::Instant::now() + span;
     while tokio::time::Instant::now() < until {
         if let Some(frame) = destination.take() {
-            numbers.push(synthetic_frame_number(&frame).expect("a stamped frame"));
+            numbers.push(
+                frame
+                    .with_planes(synthetic_frame_number)
+                    .expect("an NV12 frame")
+                    .expect("a stamped frame"),
+            );
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

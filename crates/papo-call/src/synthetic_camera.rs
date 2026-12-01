@@ -11,7 +11,7 @@
 //! light for 1, least significant bit first. [`synthetic_frame_number`] reads it back from a
 //! delivered frame of any size.
 
-use crate::CpuVideoFrame;
+use crate::Nv12Planes;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_video as video;
@@ -116,13 +116,13 @@ pub fn synthetic_camera_with(look: SyntheticCamera) -> Option<gst::Element> {
     Some(bin.upcast())
 }
 
-/// The frame number stamped by [`synthetic_camera`], read from a delivered NV12 frame; `None`
-/// if the frame is too small to hold the stamp. It wraps after 65 535.
+/// The frame number stamped by [`synthetic_camera`], read from a delivered NV12 frame's planes;
+/// `None` if the frame is too small to hold the stamp. It wraps after 65 535.
 #[must_use]
-pub fn synthetic_frame_number(frame: &CpuVideoFrame) -> Option<u16> {
+pub fn synthetic_frame_number(frame: &Nv12Planes<'_>) -> Option<u16> {
     let stride = usize::try_from(frame.strides[0]).ok()?;
-    let block = block_px(usize::try_from(frame.width_px).ok()?);
-    let height = usize::try_from(frame.height_px).ok()?;
+    let block = block_px(usize::try_from(frame.size_px[0]).ok()?);
+    let height = usize::try_from(frame.size_px[1]).ok()?;
     if block < MIN_BLOCK_PX || height < 2 * block {
         return None;
     }
@@ -130,7 +130,7 @@ pub fn synthetic_frame_number(frame: &CpuVideoFrame) -> Option<u16> {
     for bit in 0..BITS {
         let x = block + bit * block + block / 2;
         let y = block + block / 2;
-        let luma = *frame.bytes.get(frame.offsets[0] + y * stride + x)?;
+        let luma = *frame.planes[0].get(y * stride + x)?;
         if luma > (DARK / 2 + LIGHT / 2) {
             number |= 1 << bit;
         }
@@ -193,7 +193,11 @@ fn fill(plane: &mut [u8], stride: usize, left: usize, top: usize, size: usize, v
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::VideoColour;
+    use crate::{CpuVideoFrame, VideoColour};
+
+    fn read_number(frame: &CpuVideoFrame) -> Option<u16> {
+        synthetic_frame_number(&frame.planes().unwrap())
+    }
 
     fn nv12(width: usize, height: usize, luma: impl Fn(usize, usize) -> u8) -> CpuVideoFrame {
         let mut bytes = vec![NEUTRAL_CHROMA; width * height * 3 / 2];
@@ -233,7 +237,7 @@ mod tests {
         // The I420 luma plane, as an NV12 frame would carry it.
         let luma = &map.as_slice()[..640 * 360];
         let frame = nv12(640, 360, |x, y| luma[y * 640 + x]);
-        assert_eq!(synthetic_frame_number(&frame), Some(0xA5C3));
+        assert_eq!(read_number(&frame), Some(0xA5C3));
     }
 
     #[test]
@@ -251,7 +255,7 @@ mod tests {
         let luma = &map.as_slice()[..1280 * 720];
         // 320×180: every fourth pixel, as the ladder's lowest step receives it.
         let frame = nv12(320, 180, |x, y| luma[(y * 4) * 1280 + x * 4]);
-        assert_eq!(synthetic_frame_number(&frame), Some(0x5A3C));
+        assert_eq!(read_number(&frame), Some(0x5A3C));
     }
 
     #[test]
@@ -272,12 +276,12 @@ mod tests {
                 DARK + 60
             }
         });
-        assert_eq!(synthetic_frame_number(&frame), Some(number));
+        assert_eq!(read_number(&frame), Some(number));
     }
 
     #[test]
     fn a_frame_too_small_for_the_stamp_has_no_number() {
-        assert_eq!(synthetic_frame_number(&nv12(64, 16, |_, _| 0)), None);
+        assert_eq!(read_number(&nv12(64, 16, |_, _| 0)), None);
     }
 
     #[test]
@@ -301,7 +305,7 @@ mod tests {
         let luma = |frame: &[u8]| nv12(640, 360, |x, y| frame[y * 640 + x]);
         let numbers: Vec<_> = frames
             .iter()
-            .map(|frame| synthetic_frame_number(&luma(frame)))
+            .map(|frame| read_number(&luma(frame)))
             .collect();
         assert_eq!(numbers, [Some(0), Some(1), Some(2)]);
         // Outside the stamp the picture itself changes from frame to frame.

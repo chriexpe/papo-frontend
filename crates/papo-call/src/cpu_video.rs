@@ -1,13 +1,19 @@
 //! Bounded CPU frame delivery and route/format validity; decoding remains in receive_video.
+//!
+//! A destination keeps the newest decoded sample as GStreamer handed it, uncopied: the host
+//! packs it once, from the mapped buffer, when it takes it ([`CpuVideoFrameLease::pack_nv12`]),
+//! so a frame nobody takes is never copied. At most two samples are held at a time: the one
+//! waiting and the one checked out. When each frame arrived is kept for the host's freshness
+//! check ([`CpuVideoDestination::last_frame_at`]). Drawing and its thread belong to the host.
 
-use crate::VideoColour;
+use crate::{Nv12Planes, PackedNv12, VideoColour, VideoPixelsError};
 use gstreamer as gst;
 use gstreamer_video as video;
 use papo_sdk::{VideoDestination, VideoDestinationId, VideoSlotBinding, VideoTarget};
 use std::{
     any::Any,
-    ops::Deref,
     sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
 };
 
 /// Owned NV12 frame. Offsets and strides are in bytes and describe the actual buffer layout.
@@ -29,6 +35,7 @@ pub struct CpuVideoFrame {
     pub bytes: Vec<u8>,
 }
 
+/// What, when it changes, makes earlier frames of a destination unusable as they are.
 #[derive(PartialEq, Eq)]
 struct Format {
     width_px: u32,
@@ -38,15 +45,30 @@ struct Format {
     strides: [i32; 2],
 }
 
+/// A decoded sample as it arrived, with what its caps say.
+struct Pending {
+    sample: gst::Sample,
+    info: video::VideoInfo,
+    colour: VideoColour,
+    arrived_at: Instant,
+}
+
+/// The monotonic clock arrivals are read on; injected so tests never read the real one.
+pub type ArrivalClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Default)]
 struct Mailbox {
     generation: u64,
     revoked: bool,
     format_epoch: u64,
     format: Option<Format>,
-    pending: Option<CpuVideoFrame>,
+    pending: Option<Pending>,
     in_flight: bool,
-    waker: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// When the newest frame of this generation arrived; `None` until one has.
+    last_frame_at: Option<Instant>,
+    waker: Option<Waker>,
 }
 
 fn lock(mailbox: &Mutex<Mailbox>) -> MutexGuard<'_, Mailbox> {
@@ -56,24 +78,36 @@ fn lock(mailbox: &Mutex<Mailbox>) -> MutexGuard<'_, Mailbox> {
 }
 
 /// A participant-keyed, latest-wins destination with one outstanding frame lease.
+///
+/// The waker runs, outside the mailbox lock and on whichever thread caused it, whenever the
+/// host has something new to do: a frame arrived, a lease was let go while a newer frame
+/// waited, or the route was reset (its earlier frames are no longer current).
 pub struct CpuVideoDestination {
     id: VideoDestinationId,
     target: VideoTarget,
     mailbox: Arc<Mutex<Mailbox>>,
+    clock: ArrivalClock,
 }
 
 impl CpuVideoDestination {
     /// Creates an empty destination for a stable ID and immutable video target.
     pub fn new(id: VideoDestinationId, target: VideoTarget) -> Self {
+        Self::with_clock(id, target, Arc::new(Instant::now))
+    }
+
+    /// As [`Self::new`], reading arrival times on `clock`.
+    pub fn with_clock(id: VideoDestinationId, target: VideoTarget, clock: ArrivalClock) -> Self {
         Self {
             id,
             target,
             mailbox: Arc::default(),
+            clock,
         }
     }
 
-    /// Installs or clears a notification callback invoked outside the mailbox lock when a new frame arrives.
-    pub fn set_waker(&self, waker: Option<Arc<dyn Fn() + Send + Sync>>) {
+    /// Installs or clears a notification callback invoked outside the mailbox lock when there is
+    /// something new to take or the route was reset.
+    pub fn set_waker(&self, waker: Option<Waker>) {
         let (old, rejected) = {
             let mut state = lock(&self.mailbox);
             if state.revoked {
@@ -92,14 +126,49 @@ impl CpuVideoDestination {
         if state.revoked || state.in_flight {
             return None;
         }
-        let frame = state.pending.take()?;
+        let pending = state.pending.take()?;
         state.in_flight = true;
         Some(CpuVideoFrameLease {
-            frame,
+            pending,
             mailbox: Arc::clone(&self.mailbox),
             generation: state.generation,
             format_epoch: state.format_epoch,
         })
+    }
+
+    /// The route's generation: it changes when the route is reset, so a frame taken earlier
+    /// (its lease carries its generation) belongs to a previous route.
+    pub fn generation(&self) -> u64 {
+        lock(&self.mailbox).generation
+    }
+
+    /// Whether the destination was revoked: nothing it held is to be shown any more.
+    pub fn is_revoked(&self) -> bool {
+        lock(&self.mailbox).revoked
+    }
+
+    /// Clears the waker if it is still `waker`, so a host letting go of its waker never
+    /// removes one installed after it.
+    pub fn clear_waker_if(&self, waker: &Waker) {
+        let old = {
+            let mut state = lock(&self.mailbox);
+            if state
+                .waker
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, waker))
+            {
+                state.waker.take()
+            } else {
+                None
+            }
+        };
+        drop(old);
+    }
+
+    /// When the newest frame of the current route arrived, read on this destination's clock;
+    /// `None` before the first one, after a reset and once revoked.
+    pub fn last_frame_at(&self) -> Option<Instant> {
+        lock(&self.mailbox).last_frame_at
     }
 
     /// The CPU destination behind a host destination the SDK carried, if that is what it is.
@@ -111,16 +180,28 @@ impl CpuVideoDestination {
         self.target.participant == route.participant && self.target.kind == route.kind
     }
 
+    /// Starts a new route: the waiting frame and earlier leases stop being current, and the
+    /// host is woken to let go of what it shows of the previous route.
     pub(crate) fn reset(&self) -> u64 {
-        let mut state = lock(&self.mailbox);
-        state.pending = None;
-        match state.generation.checked_add(1) {
-            Some(generation) => state.generation = generation,
-            None => state.revoked = true,
+        let (generation, dropped, wake) = {
+            let mut state = lock(&self.mailbox);
+            let dropped = state.pending.take();
+            state.last_frame_at = None;
+            match state.generation.checked_add(1) {
+                Some(generation) => state.generation = generation,
+                None => state.revoked = true,
+            }
+            (state.generation, dropped, state.waker.clone())
+        };
+        drop(dropped);
+        if let Some(wake) = wake {
+            wake();
         }
-        state.generation
+        generation
     }
 
+    /// Offers `sample` (NV12) as the newest frame of route `generation`; returns whether it
+    /// was kept.
     pub(crate) fn put(&self, generation: u64, sample: &gst::Sample) -> bool {
         {
             let state = lock(&self.mailbox);
@@ -128,43 +209,15 @@ impl CpuVideoDestination {
                 return false;
             }
         }
-        self.copy_sample(generation, sample)
-    }
-
-    fn copy_sample(&self, generation: u64, sample: &gst::Sample) -> bool {
-        use video::VideoFrameExt as _;
-        let Some(info) = sample
-            .caps()
-            .and_then(|caps| video::VideoInfo::from_caps(caps).ok())
-        else {
+        let arrived = (self.clock)();
+        let Some((format, pending)) = read_format(sample, arrived) else {
             return false;
         };
-        let Some(buffer) = sample.buffer() else {
-            return false;
-        };
-        let Ok(mapped) = video::VideoFrameRef::from_buffer_ref_readable(buffer, &info) else {
-            return false;
-        };
-        let strides = mapped.plane_stride();
-        let (Some(&y_stride), Some(&uv_stride)) = (strides.first(), strides.get(1)) else {
-            return false;
-        };
-        let (Ok(y), Ok(uv)) = (mapped.plane_data(0), mapped.plane_data(1)) else {
-            return false;
-        };
-        let format = Format {
-            width_px: info.width(),
-            height_px: info.height(),
-            colour: VideoColour::of(&info.colorimetry()),
-            plane_bytes: [y.len(), uv.len()],
-            strides: [y_stride, uv_stride],
-        };
-        let (epoch, cleared) = {
+        let (replaced, wake) = {
             let mut state = lock(&self.mailbox);
             if state.revoked || state.generation != generation {
                 return false;
             }
-            let mut cleared = None;
             if state.format.as_ref() != Some(&format) {
                 let Some(epoch) = state.format_epoch.checked_add(1) else {
                     state.revoked = true;
@@ -175,44 +228,66 @@ impl CpuVideoDestination {
                 };
                 state.format_epoch = epoch;
                 state.format = Some(format);
-                cleared = state.pending.take();
             }
-            (state.format_epoch, cleared)
+            let replaced = state.pending.replace(pending);
+            state.last_frame_at = Some(arrived);
+            (replaced, state.waker.clone())
         };
-        drop(cleared);
-        let Some(size) = y.len().checked_add(uv.len()) else {
-            return false;
-        };
-        let mut bytes = Vec::new();
-        if bytes.try_reserve_exact(size).is_err() {
-            return false;
-        }
-        bytes.extend_from_slice(y);
-        bytes.extend_from_slice(uv);
-        let frame = CpuVideoFrame {
-            width_px: info.width(),
-            height_px: info.height(),
-            offsets: [0, y.len()],
-            strides: [y_stride, uv_stride],
-            colour: VideoColour::of(&info.colorimetry()),
-            pts_ns: buffer.pts().map(gst::ClockTime::nseconds),
-            bytes,
-        };
-        let (accepted, replaced, wake) = {
-            let mut state = lock(&self.mailbox);
-            if !state.revoked && state.generation == generation && state.format_epoch == epoch {
-                let old = state.pending.replace(frame);
-                (true, old, state.waker.clone())
-            } else {
-                (false, Some(frame), None)
-            }
-        };
+        // A replaced sample goes back to its decoder's pool outside the lock.
         drop(replaced);
         if let Some(wake) = wake {
             wake();
         }
-        accepted
+        true
     }
+}
+
+#[cfg(feature = "test-support")]
+impl CpuVideoDestination {
+    /// Starts a new route, as the engine does when it binds the destination; returns its
+    /// generation.
+    pub fn start_route(&self) -> u64 {
+        self.reset()
+    }
+
+    /// Offers `sample` (NV12) for route `generation`, as the engine's decoder does; returns
+    /// whether it was kept.
+    pub fn offer(&self, generation: u64, sample: &gst::Sample) -> bool {
+        self.put(generation, sample)
+    }
+}
+
+/// `sample`'s format and the sample as it will wait; `None` for a sample that isn't readable
+/// NV12.
+fn read_format(sample: &gst::Sample, arrived_at: Instant) -> Option<(Format, Pending)> {
+    use video::VideoFrameExt as _;
+    let info = video::VideoInfo::from_caps(sample.caps()?).ok()?;
+    if info.format() != video::VideoFormat::Nv12 {
+        return None;
+    }
+    // Mapping system memory copies nothing: it reads the layout the decoder actually wrote.
+    let mapped = video::VideoFrameRef::from_buffer_ref_readable(sample.buffer()?, &info).ok()?;
+    let strides = mapped.plane_stride();
+    let (&y_stride, &uv_stride) = (strides.first()?, strides.get(1)?);
+    let (y, uv) = (mapped.plane_data(0).ok()?, mapped.plane_data(1).ok()?);
+    let colour = VideoColour::of(&info.colorimetry());
+    let format = Format {
+        width_px: info.width(),
+        height_px: info.height(),
+        colour,
+        plane_bytes: [y.len(), uv.len()],
+        strides: [y_stride, uv_stride],
+    };
+    drop(mapped);
+    Some((
+        format,
+        Pending {
+            sample: sample.clone(),
+            info,
+            colour,
+            arrived_at,
+        },
+    ))
 }
 
 impl VideoDestination for CpuVideoDestination {
@@ -226,16 +301,21 @@ impl VideoDestination for CpuVideoDestination {
         let (pending, waker) = {
             let mut state = lock(&self.mailbox);
             state.revoked = true;
+            state.last_frame_at = None;
             (state.pending.take(), state.waker.take())
         };
         drop(pending);
-        drop(waker);
+        // Told once more, so the host takes down what it shows of this destination.
+        if let Some(wake) = waker {
+            wake();
+        }
     }
 }
 
-/// A checked-out frame. Dropping it permits the next checkout.
+/// A checked-out frame, still in its decoder's buffer. Dropping it permits the next checkout
+/// and wakes the host if a newer frame is waiting.
 pub struct CpuVideoFrameLease {
-    frame: CpuVideoFrame,
+    pending: Pending,
     mailbox: Arc<Mutex<Mailbox>>,
     generation: u64,
     format_epoch: u64,
@@ -254,204 +334,119 @@ impl CpuVideoFrameLease {
     pub fn format_epoch(&self) -> u64 {
         self.format_epoch
     }
-}
 
-impl Deref for CpuVideoFrameLease {
-    type Target = CpuVideoFrame;
-    fn deref(&self) -> &Self::Target {
-        &self.frame
+    /// The route generation the frame belongs to ([`CpuVideoDestination::generation`]).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// When the frame arrived, on its destination's clock.
+    pub fn arrived_at(&self) -> Instant {
+        self.pending.arrived_at
+    }
+
+    /// Width and height in pixels.
+    pub fn size_px(&self) -> [u32; 2] {
+        [self.pending.info.width(), self.pending.info.height()]
+    }
+
+    /// Matrix, range and transfer from the stream's caps.
+    pub fn colour(&self) -> VideoColour {
+        self.pending.colour
+    }
+
+    /// Presentation timestamp in nanoseconds from GStreamer, if present.
+    pub fn pts_ns(&self) -> Option<u64> {
+        self.pending
+            .sample
+            .buffer()
+            .and_then(gst::BufferRef::pts)
+            .map(gst::ClockTime::nseconds)
+    }
+
+    /// Runs `read` on the frame's planes where the decoder wrote them, mapped for reading.
+    ///
+    /// # Errors
+    /// [`VideoPixelsError::InvalidLayout`] when the buffer can't be mapped as NV12.
+    pub fn with_planes<R>(
+        &self,
+        read: impl FnOnce(&Nv12Planes<'_>) -> R,
+    ) -> Result<R, VideoPixelsError> {
+        use video::VideoFrameExt as _;
+        let invalid = VideoPixelsError::InvalidLayout;
+        let buffer = self.pending.sample.buffer().ok_or(invalid)?;
+        let mapped = video::VideoFrameRef::from_buffer_ref_readable(buffer, &self.pending.info)
+            .map_err(|_| invalid)?;
+        let strides = mapped.plane_stride();
+        let planes = Nv12Planes {
+            size_px: self.size_px(),
+            planes: [
+                mapped.plane_data(0).map_err(|_| invalid)?,
+                mapped.plane_data(1).map_err(|_| invalid)?,
+            ],
+            strides: [
+                *strides.first().ok_or(invalid)?,
+                *strides.get(1).ok_or(invalid)?,
+            ],
+            colour: self.pending.colour,
+        };
+        Ok(read(&planes))
+    }
+
+    /// The frame's planes packed tightly: the one copy the CPU path makes before the host
+    /// uploads them.
+    ///
+    /// # Errors
+    /// [`VideoPixelsError`] when the buffer can't be read as NV12 or packing fails.
+    pub fn pack_nv12(&self) -> Result<PackedNv12, VideoPixelsError> {
+        self.with_planes(|planes| planes.pack())?
+    }
+
+    /// An owned copy of the frame as the decoder laid it out, for checks that keep it.
+    ///
+    /// # Errors
+    /// [`VideoPixelsError`] when the buffer can't be read as NV12 or the copy can't be made.
+    pub fn to_frame(&self) -> Result<CpuVideoFrame, VideoPixelsError> {
+        let pts_ns = self.pts_ns();
+        self.with_planes(|planes| {
+            let [y, uv] = planes.planes;
+            let size = y
+                .len()
+                .checked_add(uv.len())
+                .ok_or(VideoPixelsError::OutputTooLarge)?;
+            let mut bytes = Vec::new();
+            bytes
+                .try_reserve_exact(size)
+                .map_err(|_| VideoPixelsError::OutputTooLarge)?;
+            bytes.extend_from_slice(y);
+            bytes.extend_from_slice(uv);
+            Ok(CpuVideoFrame {
+                width_px: planes.size_px[0],
+                height_px: planes.size_px[1],
+                offsets: [0, y.len()],
+                strides: planes.strides,
+                colour: planes.colour,
+                pts_ns,
+                bytes,
+            })
+        })?
     }
 }
 
 impl Drop for CpuVideoFrameLease {
     fn drop(&mut self) {
-        lock(&self.mailbox).in_flight = false;
+        let wake = {
+            let mut state = lock(&self.mailbox);
+            state.in_flight = false;
+            let waiting = !state.revoked && state.pending.is_some();
+            if waiting { state.waker.clone() } else { None }
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use papo_sdk::{Uuid, VideoKind};
-
-    fn destination() -> CpuVideoDestination {
-        CpuVideoDestination::new(
-            VideoDestinationId::from_raw(1),
-            VideoTarget {
-                participant: Uuid::nil(),
-                kind: VideoKind::Camera,
-            },
-        )
-    }
-
-    fn sample(width: i32, value: u8) -> gst::Sample {
-        sample_at_offset(width, value, 0)
-    }
-
-    fn sample_at_offset(width: i32, value: u8, prefix: usize) -> gst::Sample {
-        gst::init().unwrap();
-        let caps = gst::Caps::builder("video/x-raw")
-            .field("format", "NV12")
-            .field("width", width)
-            .field("height", 4_i32)
-            .field("framerate", gst::Fraction::new(30, 1))
-            .build();
-        let info = video::VideoInfo::from_caps(&caps).unwrap();
-        let mut buffer = gst::Buffer::with_size(info.size() + prefix).unwrap();
-        if prefix != 0 {
-            let offsets = [info.offset()[0] + prefix, info.offset()[1] + prefix];
-            video::VideoMeta::add_full(
-                buffer.get_mut().unwrap(),
-                video::VideoFrameFlags::empty(),
-                video::VideoFormat::Nv12,
-                info.width(),
-                info.height(),
-                &offsets,
-                &info.stride()[..2],
-            )
-            .unwrap();
-        }
-        buffer
-            .get_mut()
-            .unwrap()
-            .map_writable()
-            .unwrap()
-            .as_mut_slice()
-            .fill(value);
-        gst::Sample::builder().caps(&caps).buffer(&buffer).build()
-    }
-
-    #[test]
-    fn slow_consumer_gets_latest_after_dropping_checkout() {
-        let dest = destination();
-        let generation = dest.reset();
-        dest.put(generation, &sample(4, 1));
-        let first = dest.take().unwrap();
-        dest.put(generation, &sample(4, 2));
-        dest.put(generation, &sample(4, 3));
-        assert!(dest.take().is_none());
-        assert_eq!(first.bytes[0], 1);
-        drop(first);
-        assert_eq!(dest.take().unwrap().bytes[0], 3);
-    }
-
-    #[test]
-    fn detach_and_reattach_invalidate_old_frames_and_keep_checkout_bounded() {
-        let dest = destination();
-        let generation = dest.reset();
-        dest.put(generation, &sample(4, 1));
-        let old = dest.take().unwrap();
-        let next = dest.reset();
-        assert!(!old.is_current());
-        dest.put(generation, &sample(4, 2));
-        dest.put(next, &sample(4, 3));
-        assert!(dest.take().is_none());
-        drop(old);
-        let current = dest.take().unwrap();
-        assert!(current.is_current());
-        assert_eq!(current.bytes[0], 3);
-    }
-
-    #[test]
-    fn format_change_invalidates_lease_and_advances_epoch() {
-        let dest = destination();
-        let generation = dest.reset();
-        dest.put(generation, &sample(4, 1));
-        let old = dest.take().unwrap();
-        let epoch = old.format_epoch();
-        assert_ne!(epoch, 0);
-        dest.put(generation, &sample(8, 2));
-        assert!(!old.is_current());
-        drop(old);
-        let next = dest.take().unwrap();
-        assert!(next.format_epoch() > epoch);
-        assert!(next.is_current());
-    }
-
-    #[test]
-    fn source_plane_offset_changes_do_not_invalidate_a_delivered_format() {
-        let dest = destination();
-        let generation = dest.reset();
-        dest.put(generation, &sample(4, 1));
-        let first = dest.take().unwrap();
-        let epoch = first.format_epoch();
-        dest.put(generation, &sample_at_offset(4, 2, 64));
-        assert!(first.is_current());
-        drop(first);
-        let next = dest.take().unwrap();
-        assert_eq!(next.format_epoch(), epoch);
-        assert_eq!(next.bytes[0], 2);
-    }
-
-    #[test]
-    fn wrong_target_is_rejected() {
-        let dest = destination();
-        let mut route = VideoSlotBinding {
-            track_id: String::new(),
-            participant: Uuid::nil(),
-            kind: VideoKind::Camera,
-            fence: None,
-            destination: None,
-        };
-        assert!(dest.matches(&route));
-        route.kind = VideoKind::Screen;
-        assert!(!dest.matches(&route));
-        route.kind = VideoKind::Camera;
-        route.participant = Uuid::from_u128(1);
-        assert!(!dest.matches(&route));
-    }
-
-    #[test]
-    fn revocation_invalidates_lease_and_rejects_new_samples() {
-        let dest = destination();
-        let generation = dest.reset();
-        assert!(dest.put(generation, &sample(4, 1)));
-        let lease = dest.take().unwrap();
-        dest.revoke();
-        assert!(!lease.is_current());
-        assert!(!dest.put(generation, &sample(4, 2)));
-        let sentinel = Arc::new(());
-        let weak = Arc::downgrade(&sentinel);
-        let waker_sentinel = Arc::clone(&sentinel);
-        drop(sentinel);
-        dest.set_waker(Some(Arc::new(move || {
-            let _keep = &waker_sentinel;
-        })));
-        assert_eq!(weak.strong_count(), 0);
-        drop(lease);
-        assert!(dest.take().is_none());
-    }
-
-    #[test]
-    fn pts_and_lock_free_waker_survive_delivery() {
-        gst::init().unwrap();
-        let dest = Arc::new(destination());
-        let generation = dest.reset();
-        let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let dest_for_waker = Arc::clone(&dest);
-        let woke_for_waker = Arc::clone(&woke);
-        dest.set_waker(Some(Arc::new(move || {
-            // Reentering take() from the waker proves the mailbox lock is released first.
-            let taken = dest_for_waker.take().expect("pending frame available");
-            assert_eq!(taken.pts_ns, Some(123_456_789));
-            woke_for_waker.store(true, std::sync::atomic::Ordering::Relaxed);
-        })));
-        let caps = gst::Caps::builder("video/x-raw")
-            .field("format", "NV12")
-            .field("width", 4_i32)
-            .field("height", 4_i32)
-            .field("framerate", gst::Fraction::new(30, 1))
-            .build();
-        let info = video::VideoInfo::from_caps(&caps).unwrap();
-        let mut buffer = gst::Buffer::with_size(info.size()).unwrap();
-        {
-            let buf_mut = buffer.get_mut().unwrap();
-            buf_mut.set_pts(gst::ClockTime::from_nseconds(123_456_789));
-            buf_mut.map_writable().unwrap().as_mut_slice().fill(7);
-        }
-        let samp = gst::Sample::builder().caps(&caps).buffer(&buffer).build();
-        dest.put(generation, &samp);
-        assert!(woke.load(std::sync::atomic::Ordering::Relaxed));
-        dest.set_waker(None);
-    }
-}
+#[path = "cpu_video_tests.rs"]
+mod tests;

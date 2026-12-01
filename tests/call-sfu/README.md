@@ -52,18 +52,27 @@ and drain. Its diagnostics show the encoder and decoder factory names.
 
 ## Native presenters and CPU packing
 
-Use a disposable database as above. The opt-in Rune mode displays the named
-fixture publisher, then draws decoded RTP. A bounded run exits after the
-requested number of distinct GPU-completed uploads and drains the call:
+Use a disposable database as above. The opt-in Rune mode publishes papo-call's
+synthetic camera (by default the moving 720p zone plate) and draws the
+receiver's decoded frames, and the publisher's mirrored preview, through the
+desktop's production presenter (`papo_desktop::call_video`). After a warm-up it
+reports frames decoded, pushed and drawn, decoder-to-drawn latency, freezes,
+CPU per thread, GPU engine time, memory, threads and descriptors:
 
 ```sh
-PAPO_CALL_PROOF_RUNE_FRAMES=48 python3 scripts/papo-backend-proof.py \
-    --backend .papo/backend-voice --media-codec vp8 --rune-proof
+python3 scripts/papo-backend-proof.py \
+    --backend .papo/backend-voice --media-codec h264 --rune-proof
 ```
 
-Without the frame limit, close the proof window to stop it. The Rune proof
-creates one surface key per source upload and waits for draw completion before
-advancing; it does not claim texture reuse or measured GPU acceleration.
+`PAPO_CALL_PROOF_RUNE_SECONDS` sets the measured span (default 20),
+`PAPO_CALL_PROOF_RUNE_WARM_UP` the seconds before it (default 12),
+`PAPO_CALL_PROOF_RUNE_REPLACE` how many times the receiver's destination and
+presenter are replaced during it (resources are read after each),
+`PAPO_CALL_PROOF_RUNE_CAMERA` `synthetic` for the 360p bars, and
+`PAPO_CALL_PROOF_RUNE_PLAYBACK` an H.264 Matroska clip decoded in software
+beside the call, as a message video is. Close the window to stop early. To
+measure without a window, run the proof binary with Rune's `--script` (an end
+mark past the run) and `--realtime`.
 
 For isolated CPU packing costs, with no decode or rendering, run
 `cargo run --locked -p papo-call --example video_pack_cost -- 720p bgra`.

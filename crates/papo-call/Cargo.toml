@@ -9,6 +9,9 @@ description = "UI-independent GStreamer media for Papo clients: the WebRTC call 
 
 [features]
 benchmark-telemetry = []
+# Hosts' tests feed a video destination their own frames (`CpuVideoDestination::start_route`,
+# `offer`) as the engine would.
+test-support = []
 
 [dependencies]
 papo-sdk = { path = "../sdk/core" }

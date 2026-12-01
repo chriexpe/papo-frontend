@@ -19,6 +19,9 @@ mod echo_proof;
 mod echo_room;
 mod endpoint;
 #[cfg(feature = "rune-proof")]
+mod message_load;
+mod process_usage;
+#[cfg(feature = "rune-proof")]
 mod rune_bench;
 #[cfg(feature = "rune-proof")]
 mod rune_proof;
@@ -69,13 +72,14 @@ fn frame_chroma(
     kind: VideoKind,
     expected: (u8, u8),
 ) -> Result<bool> {
-    let Some(frame) = endpoint
+    let Some(lease) = endpoint
         .video
         .get(&(publisher, kind))
         .and_then(|dest| dest.take())
     else {
         return Ok(false);
     };
+    let frame = lease.to_frame()?;
     let row = usize::try_from(frame.height_px / 4)?;
     let stride = usize::try_from(frame.strides[1])?;
     let offset = frame.offsets[1] + row * stride + 20;
