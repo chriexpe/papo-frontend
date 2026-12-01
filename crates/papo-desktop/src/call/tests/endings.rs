@@ -85,6 +85,7 @@ fn an_ending_reads_by_its_reason_and_offers_a_retry_only_where_join_would_show()
         );
     }
     for quiet in [
+        CallEndReason::HostTerminated,
         CallEndReason::Switched,
         CallEndReason::AccountRemoved,
         CallEndReason::LoggedOut,
@@ -277,5 +278,16 @@ fn no_retry_where_joining_is_not_allowed() {
             t0
         ),
         []
+    );
+}
+
+#[test]
+fn an_ending_this_build_does_not_know_is_said_as_a_failure_with_rejoin() {
+    // Every reason the SDK has today is read; a new one lands in the generic failure.
+    assert!(Setback::Unexpected.failed());
+    assert_eq!(Setback::Unexpected.retry(), Some(Retry::Rejoin));
+    assert_eq!(
+        Ending::Setback(Setback::Unexpected).retry(),
+        Some(Retry::Rejoin)
     );
 }

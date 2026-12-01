@@ -134,6 +134,7 @@ pub(crate) fn call_setback(setback: Setback) -> &'static str {
         Setback::Removed => text!("call.removed"),
         Setback::AccessChanged => text!("call.access_changed"),
         Setback::Closed => text!("call.closed"),
+        Setback::Unexpected => text!("call.unexpected"),
     }
 }
 

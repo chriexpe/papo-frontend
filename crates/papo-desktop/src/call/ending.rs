@@ -19,12 +19,14 @@ pub(crate) enum Setback {
     Failed,
     /// The connection to the server went while in the call.
     Lost,
-    /// The server took you out of the call.
+    /// The server removed you from the call.
     Removed,
     /// What the account may do here became uncertain, so the call ended.
     AccessChanged,
     /// The room was closed or its channel deleted.
     Closed,
+    /// The call ended for a reason this build doesn't know: "The call ended unexpectedly".
+    Unexpected,
 }
 
 /// How a call's ending reads on the call pill.
@@ -66,10 +68,16 @@ impl Setback {
             CallEndReason::ServerRemoved => Some(Setback::Removed),
             CallEndReason::PermissionUnknown => Some(Setback::AccessChanged),
             CallEndReason::RoomClosed => Some(Setback::Closed),
-            // Nothing to say after leaving on purpose, moving to another call, or the app or
-            // the account going (LocalLeave, Switched, HostTerminated, LoggedOut,
-            // AccountRemoved, Shutdown); nor for a reason this build doesn't know.
-            _ => None,
+            // Nothing to say after leaving on purpose, moving to another call, or the host, the
+            // app or the account going.
+            CallEndReason::LocalLeave
+            | CallEndReason::Switched
+            | CallEndReason::HostTerminated
+            | CallEndReason::LoggedOut
+            | CallEndReason::AccountRemoved
+            | CallEndReason::Shutdown => None,
+            // A reason this build doesn't know is a failure all the same: said, never dropped.
+            _ => Some(Setback::Unexpected),
         }
     }
 
@@ -85,7 +93,7 @@ impl Setback {
 
     /// Something failed, rather than being refused or ended by someone: said in `danger`.
     pub(crate) fn failed(self) -> bool {
-        matches!(self, Setback::Failed | Setback::Lost)
+        matches!(self, Setback::Failed | Setback::Lost | Setback::Unexpected)
     }
 
     /// The retry this setback offers where joining is allowed: none where trying again can't
@@ -93,7 +101,7 @@ impl Setback {
     pub(crate) fn retry(self) -> Option<Retry> {
         match self {
             Setback::Failed | Setback::Full => Some(Retry::TryAgain),
-            Setback::Lost | Setback::AccessChanged => Some(Retry::Rejoin),
+            Setback::Lost | Setback::AccessChanged | Setback::Unexpected => Some(Retry::Rejoin),
             Setback::CantJoin | Setback::Removed | Setback::Closed => None,
         }
     }
