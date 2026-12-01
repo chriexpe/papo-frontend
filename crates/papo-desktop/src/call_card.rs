@@ -15,7 +15,7 @@
 pub(crate) mod person_menu;
 
 use papo_sdk::Uuid;
-use rune::{El, col, el, icon, row, text};
+use rune::{El, ScrollSpec, col, el, icon, row, text};
 
 use crate::account_switch::{choice, divider, section};
 use crate::avatar_photos::AvatarPhotos;
@@ -24,9 +24,9 @@ use crate::call::shown::Person;
 use crate::call_pill::{Parts, PillRoom, Shed, call_row, name_slot, pad_pt};
 use crate::design::{
     ACCOUNT_CALL_HEIGHT_PT, AVATAR_CARD_PERSON, CALL_CARD_EDGE_PT, CALL_CARD_WIDTH_PT,
-    CARD_PERSON_ROW_PT, HEADER_PILL_HEIGHT, Look, PARTICIPANT_MARK_PT, PARTICIPANT_RING_PT,
-    PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY,
-    TYPE_CAPTION,
+    CARD_PEOPLE_MAX_PT, CARD_PERSON_ROW_PT, HEADER_PILL_HEIGHT, Look, PARTICIPANT_MARK_PT,
+    PARTICIPANT_RING_PT, PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces,
+    TYPE_BODY, TYPE_CAPTION,
 };
 use crate::icons::{HEADPHONES, HEADPHONES_OFF, JUMP, MIC_OFF};
 use crate::person_avatar::person_avatar;
@@ -191,13 +191,21 @@ fn people(shown: &ShownCard<'_>, look: &Look) -> El {
                     .role("status"),
             )
     });
-    section(look).children(line).children(
-        shown
-            .card
-            .people
-            .iter()
-            .map(|person| person_row(shown, person, look)),
-    )
+    // A crowded call scrolls inside the card rather than growing it past the window.
+    let people = col()
+        .w_full()
+        .max_h(CARD_PEOPLE_MAX_PT)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .children(
+            shown
+                .card
+                .people
+                .iter()
+                .map(|person| person_row(shown, person, look)),
+        );
+    section(look).children(line).child(people)
 }
 
 /// A person: their 24 pt avatar (ringed while they talk), their name and their marks. A press

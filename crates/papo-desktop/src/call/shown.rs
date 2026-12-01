@@ -189,6 +189,21 @@ impl CallState {
             .map_or(0, |room| room.participants.len())
     }
 
+    /// Who is ringed now in each room `account` watches without being in it, by channel: what
+    /// a ring's hold running out changes under the call channels in the list.
+    pub(crate) fn room_rings(&self, account: AccountId) -> Vec<(Uuid, Vec<Uuid>)> {
+        let mut rings: Vec<(Uuid, Vec<Uuid>)> = self
+            .room_talkers
+            .iter()
+            .filter(|((owner, _), _)| *owner == account)
+            .map(|((_, channel), talkers)| {
+                (*channel, talkers.ringed(self.now).into_iter().collect())
+            })
+            .collect();
+        rings.sort_unstable();
+        rings
+    }
+
     /// The server of the call you are in, for its rail tile's disc.
     pub(crate) fn call_server(&self) -> Option<ServerId> {
         self.active().map(|active| active.account.server())

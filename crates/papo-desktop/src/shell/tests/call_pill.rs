@@ -5,26 +5,28 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use papo_sdk::{
     AudioTarget, CallAttemptId, CallEndReason, CallPhase, LocalAudio, PlaybackSettings,
 };
-use papo_sdk_ui::ClientCall;
+use papo_sdk_ui::{ClientCall, VoiceCapability};
 use rune::{Key, KeyEvent, Mods, Runtime};
 
 use super::calls::{hangout, lumen, open_hangout, post_call, sent, with_room};
 use super::composer::channel_id;
-use super::navigation::click;
+use super::navigation::{click, entry, named};
 use super::{FRAME_S, Shell, tree};
 use crate::call::Control;
 use crate::call::control::Command;
-use crate::call::fixtures::{active, ended, user};
+use crate::call::fixtures::{account_view, active, ended, member, user};
 use crate::call_card::person_menu::VOLUME_KEY;
 use crate::call_card::{CALL_CARD_KEY, CARD_GO_KEY, card_person_key};
 use crate::call_pill::account::ACCOUNT_CALL_KEY;
 use crate::call_pill::{CALL_PILL_KEY, PILL_RETRY_KEY};
 use crate::call_stage::STAGE_KEY;
 use crate::channel_pane::channel_key;
+use crate::rail::tile_key;
 
 /// The call's attempt 7 on hangout, connected, seen from #general.
 fn in_call_elsewhere() -> (
@@ -235,4 +237,100 @@ fn you_left_offers_rejoin_until_you_move_on() {
     );
     click(&mut rt, &channel_key(&channel_id(2)));
     assert!(rt.find(CALL_PILL_KEY).is_none(), "moved on");
+}
+
+#[test]
+fn a_ring_s_hold_ending_in_a_watched_room_redraws_the_list() {
+    let (mut rt, _inbox) = with_room(&[2, 3], &[3]);
+    assert!(tree(&rt).contains("p3, speaking"), "{}", tree(&rt));
+    let quiet = account_view(
+        &[(
+            hangout(),
+            vec![member(2, false, false), member(3, false, false)],
+        )],
+        &[(hangout(), VoiceCapability::Allowed)],
+    );
+    rt.update(move |shell, tx| {
+        shell.call_account_posted(lumen(), Some(quiet), tx);
+    });
+    rt.frame(FRAME_S);
+    assert!(tree(&rt).contains("p3, speaking"), "the ring holds");
+    rt.state.instants = || Instant::now() + Duration::from_secs(1);
+    let changed = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&changed);
+    rt.update(move |shell, tx| seen.set(shell.poll_call(f64::MAX, tx)));
+    rt.frame(FRAME_S);
+    assert!(changed.get(), "the hold's end is drawn");
+    assert!(!tree(&rt).contains("p3, speaking"), "{}", tree(&rt));
+}
+
+#[test]
+fn escape_closes_a_person_s_menu_then_folds_the_card() {
+    let (mut rt, _inbox) = in_call_elsewhere();
+    click(&mut rt, "call-pill-body");
+    click(&mut rt, &card_person_key(user(2)));
+    assert!(rt.find(VOLUME_KEY).is_some());
+    let escape = KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    };
+    rt.key(escape.clone());
+    rt.frame(FRAME_S);
+    assert!(rt.find(VOLUME_KEY).is_none(), "the menu first");
+    assert!(rt.find(CALL_CARD_KEY).is_some(), "the card stays");
+    rt.key(escape);
+    rt.frame(FRAME_S);
+    assert!(rt.find(CALL_CARD_KEY).is_none(), "then the card");
+}
+
+#[test]
+fn moving_on_from_the_stage_waits_out_a_talker_the_pill_now_shows() {
+    let (mut rt, _inbox) = with_room(&[2, 3], &[]);
+    open_hangout(&mut rt);
+    let talking = active(
+        lumen(),
+        7,
+        hangout(),
+        CallPhase::Connected,
+        LocalAudio::Live,
+        &[2, 3],
+        &[2],
+    );
+    posted(&mut rt, talking);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    // The ring's hold runs out on the stage: nothing more to wait for there.
+    rt.state.instants = || Instant::now() + Duration::from_secs(1);
+    rt.update(|shell, tx| {
+        shell.poll_call(f64::MAX, tx);
+    });
+    assert!(rt.state.calls.wake_s.is_none());
+    click(&mut rt, &channel_key(&channel_id(1)));
+    assert!(rt.find(CALL_PILL_KEY).is_some());
+    assert!(
+        rt.state.calls.wake_s.is_some(),
+        "the pill shows who spoke: their 8 s are awaited"
+    );
+}
+
+#[test]
+fn on_another_server_the_pill_acts_on_the_call_s_own_account() {
+    let (mut rt, mut inbox) = in_call_elsewhere();
+    rt.update(|shell, tx| {
+        let mut list = shell.nav.servers().clone();
+        list.servers.push(entry("Mirante", &["lobby"]));
+        shell.servers_changed(list, tx);
+    });
+    rt.frame(FRAME_S);
+    click(&mut rt, &tile_key(named("Mirante")));
+    assert_eq!(
+        rt.state.nav.selected().map(|server| server.id),
+        Some(named("Mirante"))
+    );
+    assert!(rt.find(CALL_PILL_KEY).is_some(), "the call follows you");
+    click(&mut rt, "call-pill-leave");
+    assert!(matches!(
+        sent(&mut inbox).as_slice(),
+        [Command::Control { account, attempt, control: Control::Leave }]
+            if *account == lumen() && *attempt == CallAttemptId::from_raw(7)
+    ));
 }

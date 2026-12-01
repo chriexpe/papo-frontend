@@ -31,8 +31,12 @@ pub(super) const ACTIONS_PILL_KEY: &str = "actions-pill";
 /// rows make room for as for the pills. None while nothing shows.
 pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shell>) -> Option<El> {
     let stage = shell.stage(look);
-    let room = super::call_pill::pill_room(cx, look);
-    let call = shell.call_pill_view(&room, look);
+    // The header's room is read only while a call pill shows.
+    let call = shell
+        .call_pill()
+        .is_some()
+        .then(|| super::call_pill::pill_room(cx, look))
+        .and_then(|room| shell.call_pill_view(&room, look));
     // A call channel's stage shows even before (or without) its conversation: the call isn't
     // the timeline's; so does the call pill.
     if shell.tabs.shown().is_none() {

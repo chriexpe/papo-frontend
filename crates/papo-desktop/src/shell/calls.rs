@@ -43,7 +43,7 @@ pub(crate) struct CallSide {
     pub(super) volumes: crate::call_volumes::CallVolumes,
     /// The conversation shown, and the call channel whose stage that was, if one: moving on
     /// from it puts a seen ending away.
-    pub(super) place: Option<(TimelineKey, Option<(AccountId, Uuid)>)>,
+    pub(super) place: (Option<TimelineKey>, Option<(AccountId, Uuid)>),
 }
 
 impl Shell {

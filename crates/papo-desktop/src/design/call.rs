@@ -140,6 +140,8 @@ pub(crate) const AVATAR_CARD_PERSON: AvatarSize = AvatarSize {
 };
 /// A person's row on the call card.
 pub(crate) const CARD_PERSON_ROW_PT: f32 = 32.0;
+/// The card's people, at most this tall (eight rows); more scroll.
+pub(crate) const CARD_PEOPLE_MAX_PT: f32 = 8.0 * CARD_PERSON_ROW_PT;
 /// A person's menu (§17.6), with their volume.
 pub(crate) const PERSON_MENU_WIDTH_PT: f32 = 260.0;
 /// A person's volume: 0 to 200 %, full in the middle, in steps of 5 %.

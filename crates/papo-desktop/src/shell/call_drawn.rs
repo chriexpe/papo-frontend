@@ -1,6 +1,6 @@
 //! What the window draws of the client's call (`docs/design.md` §17): the pill, the card while
-//! open, the stage of the channel shown, the people under the call's channel and the rail's
-//! disc, so a post the window doesn't show (a speaker change nobody draws, a round trip while
+//! open, the stage of the channel shown, the people under the call's channel, the rings in the
+//! rooms the list shows and the rail's disc, so a post the window doesn't show (a speaker change nobody draws, a round trip while
 //! no pill shows) redraws nothing; and closing a person's menu once they left the call.
 //!
 //! Owns only that comparison; what each part shows is `call`'s.
@@ -28,6 +28,9 @@ impl Shell {
                 .map(|key| self.call.stage(key.account, key.channel)),
             list,
             server: self.call.call_server(),
+            rooms: shown
+                .map(|account| self.call.room_rings(account))
+                .unwrap_or_default(),
             // The pill above the account says the round trip.
             round_trip_ms: self
                 .call_pill()
@@ -70,6 +73,7 @@ pub(super) struct CallDrawn {
     stage: Option<Stage>,
     list: Option<Vec<Person>>,
     server: Option<papo_sdk::ServerId>,
+    rooms: Vec<(papo_sdk::Uuid, Vec<papo_sdk::Uuid>)>,
     round_trip_ms: Option<u32>,
     menu_volume: Option<papo_sdk::PlaybackSettings>,
 }

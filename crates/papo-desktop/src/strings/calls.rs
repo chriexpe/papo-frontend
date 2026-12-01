@@ -137,6 +137,11 @@ pub(crate) fn call_setback(setback: Setback) -> &'static str {
     }
 }
 
+/// A call whose channel is no longer listed: "Call".
+pub(crate) fn call_unnamed() -> &'static str {
+    text!("call.unnamed")
+}
+
 /// "Reconnecting…", on the call pill.
 pub(crate) fn call_reconnecting() -> &'static str {
     text!("call.reconnecting")

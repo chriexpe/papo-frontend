@@ -861,6 +861,7 @@
   "call.removed": "O servidor tirou você da chamada",
   "call.access_changed": "Seu acesso a esta chamada mudou",
   "call.closed": "Esta chamada foi encerrada",
+  "call.unnamed": "Chamada",
   "call.reconnecting": "Reconectando…",
   "call.try_again": "Tentar de novo",
   "call.left": "Você saiu de {{channel}}",

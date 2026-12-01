@@ -41,21 +41,14 @@ impl Shell {
     /// The window shows `now`: when that is another conversation, the call state hears it
     /// moved on, from the call channel whose stage showed, if one did.
     pub(super) fn call_place_changed(&mut self, now: Option<TimelineKey>, tx: Option<&mut Tx>) {
-        let Some(now) = now else {
-            return;
-        };
-        if self.calls.place.is_some_and(|(place, _)| place == now) {
+        if self.calls.place.0 == now {
             return;
         }
         let stage = self
             .shown_call_channel()
-            .filter(|key| *key == now)
+            .filter(|key| Some(*key) == now)
             .map(|key| (key.account, key.channel));
-        let from = self
-            .calls
-            .place
-            .replace((now, stage))
-            .and_then(|(_, stage)| stage);
+        let (_, from) = std::mem::replace(&mut self.calls.place, (now, stage));
         self.call_press(Event::MovedOn { from });
         self.card_follows_pill();
         // The pill may show here what the stage didn't: who spoke lately, to wait out.
@@ -64,12 +57,18 @@ impl Shell {
         }
     }
 
-    /// The call pill, while it shows (not in the call's own channel).
+    /// The call pill, while it shows (not in the call's own channel). "You left" a channel no
+    /// longer listed says nothing: there is nothing to rejoin, nor a name to say.
     pub(crate) fn call_pill(&self) -> Option<Pill> {
         let stage = self
             .shown_call_channel()
             .map(|key| (key.account, key.channel));
-        self.call.pill(stage)
+        self.call.pill(stage).filter(|pill| match pill {
+            Pill::Ended(ending) if ending.ending == crate::call::Ending::Left => {
+                !self.call_names(ending.account, ending.channel).0.is_empty()
+            }
+            _ => true,
+        })
     }
 
     /// The floating pill's element, for the header.
@@ -183,11 +182,17 @@ impl Shell {
         }
     }
 
-    /// The call's channel and server, by name, for `pill`.
+    /// The call's channel and server, by name, for `pill`; "Call" for a channel no longer
+    /// listed (a room closed with its channel).
     fn pill_names(&self, pill: &Pill) -> (&str, &str) {
-        match pill {
+        let (channel, server) = match pill {
             Pill::Call(call) => self.call_names(call.account, call.channel),
             Pill::Ended(ending) => self.call_names(ending.account, ending.channel),
+        };
+        if channel.is_empty() {
+            (crate::strings::call_unnamed(), server)
+        } else {
+            (channel, server)
         }
     }
 
@@ -321,7 +326,11 @@ pub(super) fn pill_room(cx: &Cx<Shell>, look: &Look) -> PillRoom {
     PillRoom {
         header: cx.layout(super::header::HEADER_PILLS_KEY),
         title_pt: own.map(|own| own + 2.0 * look.space(SPACE_LG)),
-        actions_pt: cx.layout_with(super::header::ACTIONS_PILL_KEY, |rect| rect[2]),
+        // An open panel takes the actions pill's place, and its room.
+        actions_pt: cx
+            .layout_with(super::header::ACTIONS_PILL_KEY, |rect| rect[2])
+            .or_else(|| cx.layout_with(super::search::SEARCH_PANEL_KEY, |rect| rect[2]))
+            .or_else(|| cx.layout_with(super::pins::PINS_PANEL_KEY, |rect| rect[2])),
         pill: None,
     }
 }
