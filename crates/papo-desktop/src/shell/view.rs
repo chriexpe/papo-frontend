@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// The window's root element, whose size the grain is tiled to.
-const ROOT_KEY: &str = "shell-root";
+pub(super) const ROOT_KEY: &str = "shell-root";
 
 /// Draws the shell. Pure: it reads state and the system's light or dark
 /// preference, and changes nothing.
@@ -447,6 +447,7 @@ fn side_pane(shell: &Shell, look: &Look) -> El {
         &shell.avatar_photos(),
         &shell.card_facts(),
         &shell.call,
+        shell.call_account_view(look),
         look,
     )
 }

@@ -42,8 +42,8 @@ fn room(available: f32, look: &Look) -> PillRoom {
     }
 }
 
-fn slots() -> HashMap<String, f32> {
-    HashMap::from([("Hangout".to_owned(), 70.0)])
+fn slots(look: &Look) -> HashMap<String, f32> {
+    HashMap::from([(super::slot_key("Hangout", look), 70.0)])
 }
 
 #[test]
@@ -60,7 +60,13 @@ fn the_pill_sheds_the_name_then_the_talkers_then_everything_but_the_call_icon() 
         (at(Shed::Talkers) - 1.0, Shed::Everything),
     ] {
         assert_eq!(
-            shed(&call, "Hangout", &room(available, &look), &slots(), &look),
+            shed(
+                &call,
+                "Hangout",
+                &room(available, &look),
+                &slots(&look),
+                &look
+            ),
             expected,
             "{available} pt"
         );
@@ -72,7 +78,7 @@ fn nothing_is_shed_before_the_header_is_laid_out_or_a_name_measured() {
     let look = Look::new(Theme::Graphite);
     let call = call(3);
     assert_eq!(
-        shed(&call, "Hangout", &PillRoom::default(), &slots(), &look),
+        shed(&call, "Hangout", &PillRoom::default(), &slots(&look), &look),
         Shed::Nothing
     );
     // An unmeasured name fits for the frame it is measured in.
@@ -92,6 +98,12 @@ fn a_kept_width_holds_the_shed_name_out_so_the_pill_does_not_flip() {
         &look,
     );
     // The name was laid out once, 70 pt: it stays shed in a room that can't take it.
-    assert_eq!(shed(&call, "Hangout", &tight, &slots(), &look), Shed::Name);
-    assert_eq!(shed(&call, "Hangout", &tight, &slots(), &look), Shed::Name);
+    assert_eq!(
+        shed(&call, "Hangout", &tight, &slots(&look), &look),
+        Shed::Name
+    );
+    assert_eq!(
+        shed(&call, "Hangout", &tight, &slots(&look), &look),
+        Shed::Name
+    );
 }

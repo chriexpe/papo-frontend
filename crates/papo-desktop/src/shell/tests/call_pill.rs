@@ -21,6 +21,7 @@ use crate::call::control::Command;
 use crate::call::fixtures::{active, ended, user};
 use crate::call_card::person_menu::VOLUME_KEY;
 use crate::call_card::{CALL_CARD_KEY, CARD_GO_KEY, card_person_key};
+use crate::call_pill::account::ACCOUNT_CALL_KEY;
 use crate::call_pill::{CALL_PILL_KEY, PILL_RETRY_KEY};
 use crate::call_stage::STAGE_KEY;
 use crate::channel_pane::channel_key;
@@ -118,13 +119,56 @@ fn the_card_opens_from_the_pill_and_goes_back_to_the_call() {
 }
 
 #[test]
-fn a_round_trip_nobody_sees_redraws_nothing() {
+fn a_post_that_changes_nothing_drawn_redraws_nothing() {
     let (mut rt, _inbox) = in_call_elsewhere();
-    assert!(!posted(&mut rt, with_round_trip(30)), "the card is folded");
-    assert!(!posted(&mut rt, with_round_trip(31)), "still folded");
+    assert!(
+        posted(&mut rt, with_round_trip(30)),
+        "the pill above the account says it"
+    );
+    let mut again = with_round_trip(30);
+    if let ClientCall::Active(view) = &mut again {
+        view.version += 1;
+    }
+    assert!(!posted(&mut rt, again), "a new version saying the same");
+    // In the call's own channel no pill shows: the round trip is drawn nowhere.
+    open_hangout(&mut rt);
+    assert!(!posted(&mut rt, with_round_trip(31)));
+}
+
+#[test]
+fn both_pills_show_and_each_opens_the_card_from_where_it_is() {
+    let (mut rt, _inbox) = in_call_elsewhere();
+    assert!(rt.find(CALL_PILL_KEY).is_some());
+    assert!(
+        rt.find(ACCOUNT_CALL_KEY).is_some(),
+        "above the account too, until A3.3's setting"
+    );
+    click(&mut rt, "call-account-body");
+    assert!(
+        rt.find(CALL_CARD_KEY).is_some(),
+        "grown up from the account pill"
+    );
+    // The card covers the pill; its own copy of the pill's rows folds it.
+    click(&mut rt, "call-card-body");
+    assert!(rt.find(CALL_CARD_KEY).is_none(), "folded again");
+}
+
+#[test]
+fn the_card_never_outlives_its_call() {
+    let (mut rt, _inbox) = in_call_elsewhere();
     click(&mut rt, "call-pill-body");
-    assert!(posted(&mut rt, with_round_trip(45)), "the card says it");
-    assert!(tree(&rt).contains("45 ms"), "{}", tree(&rt));
+    assert!(rt.find(CALL_CARD_KEY).is_some());
+    posted(
+        &mut rt,
+        ended(lumen(), 7, hangout(), CallEndReason::ConnectionLost),
+    );
+    assert!(rt.find(CALL_CARD_KEY).is_none());
+    post_call(&mut rt, 8, CallPhase::Connected, LocalAudio::Live);
+    assert!(
+        rt.find(CALL_CARD_KEY).is_none(),
+        "the next call doesn't reopen it"
+    );
+    assert!(rt.state.calls.card.is_none());
 }
 
 #[test]

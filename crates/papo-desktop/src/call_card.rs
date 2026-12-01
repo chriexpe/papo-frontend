@@ -1,8 +1,10 @@
 //! The call card (`docs/design.md` §17.3): the call pill grown. Where the header leaves it
-//! room, the pill stretches to 300 pt and grows down with its row kept on top; once the pill
-//! has shed parts, the card hangs one gap under it instead, its left edge on the pill's (moved
-//! left only as far as it must to stay 8 pt from the edge), its first row holding what the
-//! pill shed. Below: the server and the round trip (or the problem), the people (their talking
+//! room, the floating pill stretches to 300 pt and grows down with its row kept on top; once
+//! the pill has shed parts, the card hangs one gap under it instead, its left edge on the
+//! pill's (moved left only as far as it must to stay 8 pt from the edge), its first row
+//! holding what the pill shed. The pill above the account grows it upward, as wide, its two
+//! rows kept at the foot. In it: the server and the round trip (or the problem; the pill above
+//! the account says these itself), the people (their talking
 //! rings and marks; a press opens their menu), then Turn off sound and the way back to the
 //! call's channel. The device rows and Share screen come with their slices; nothing is in both
 //! the pill and the card. Escape or a press outside folds it.
@@ -21,9 +23,10 @@ use crate::call::pill::{CallCard, PillCall, Problem};
 use crate::call::shown::Person;
 use crate::call_pill::{Parts, PillRoom, Shed, call_row, name_slot, pad_pt};
 use crate::design::{
-    AVATAR_CARD_PERSON, CALL_CARD_EDGE_PT, CALL_CARD_WIDTH_PT, CARD_PERSON_ROW_PT,
-    HEADER_PILL_HEIGHT, Look, PARTICIPANT_MARK_PT, PARTICIPANT_RING_PT, PILL_CALL_GAP_PT,
-    RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_CAPTION,
+    ACCOUNT_CALL_HEIGHT_PT, AVATAR_CARD_PERSON, CALL_CARD_EDGE_PT, CALL_CARD_WIDTH_PT,
+    CARD_PERSON_ROW_PT, HEADER_PILL_HEIGHT, Look, PARTICIPANT_MARK_PT, PARTICIPANT_RING_PT,
+    PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY,
+    TYPE_CAPTION,
 };
 use crate::icons::{HEADPHONES, HEADPHONES_OFF, JUMP, MIC_OFF};
 use crate::person_avatar::person_avatar;
@@ -44,6 +47,19 @@ pub(crate) fn card_person_key(user: Uuid) -> String {
     format!("call-card-person-{user}")
 }
 
+/// Where the card grows from.
+pub(crate) enum CardPlace {
+    /// The floating pill in the header, as much as it has shed, in the room the header leaves.
+    Header { shed: Shed, room: PillRoom },
+    /// The pill above the account, at `pill` in window points, in a window `window_h` tall: the
+    /// card grows upward over it, the pill's two `rows` kept at its foot.
+    Account {
+        pill: [f32; 4],
+        window_h: f32,
+        rows: Box<[El; 2]>,
+    },
+}
+
 /// What the card draws, and with what.
 pub(crate) struct ShownCard<'a> {
     pub(crate) call: &'a PillCall,
@@ -51,61 +67,76 @@ pub(crate) struct ShownCard<'a> {
     /// The call's channel and server, by name.
     pub(crate) channel: &'a str,
     pub(crate) server: &'a str,
-    /// How much the pill has shed.
-    pub(crate) shed: Shed,
-    pub(crate) room: &'a PillRoom,
+    pub(crate) place: CardPlace,
     pub(crate) photos: &'a AvatarPhotos,
     /// The call's channel is one press away: its account is the one its server shows.
     pub(crate) go_to: bool,
 }
 
-/// The card, over everything; none until the pill has been laid out.
-pub(crate) fn view(shown: &ShownCard<'_>, look: &Look) -> Option<El> {
-    let [pill_x, pill_y, pill_w, pill_h] = shown.room.pill?;
-    let stretched = shown.shed == Shed::Nothing
-        && shown
-            .room
-            .available_pt(look)
-            .is_some_and(|available| available >= CALL_CARD_WIDTH_PT);
-    let (x, y, width, first) = if stretched {
-        let width = CALL_CARD_WIDTH_PT.max(pill_w);
-        (pill_x, pill_y, width, Some(Parts::ALL))
-    } else {
-        let right = shown
-            .room
-            .header
-            .map_or(f32::INFINITY, |[left, _, width, _]| left + width);
-        let x = pill_x
-            .min(right - CALL_CARD_EDGE_PT - CALL_CARD_WIDTH_PT)
-            .max(CALL_CARD_EDGE_PT);
-        let rest = shown.shed.parts().rest();
-        let shed_any = rest.talkers || rest.name || rest.controls;
-        (
-            x,
-            pill_y + pill_h + look.space(SPACE_SM),
-            CALL_CARD_WIDTH_PT,
-            shed_any.then_some(rest),
-        )
-    };
-    let mut card = col()
+/// The card, over everything; none until its pill has been laid out.
+pub(crate) fn view(shown: ShownCard<'_>, look: &Look) -> Option<El> {
+    let card = col()
         .key(CALL_CARD_KEY)
-        .pin(Some(x), Some(y), None, None)
-        .w(width)
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
         .role("dialog")
         .label(strings::call_details())
         .modal(true, Shell::close_call_card);
-    if let Some(parts) = first {
-        card = card
-            .child(first_row(shown, parts, look))
-            .child(divider(look));
+    let body = [people(&shown, look), divider(look), actions(&shown, look)];
+    match shown.place {
+        CardPlace::Header { shed, ref room } => {
+            let [pill_x, pill_y, pill_w, pill_h] = room.pill?;
+            let stretched = shed == Shed::Nothing
+                && room
+                    .available_pt(look)
+                    .is_some_and(|available| available >= CALL_CARD_WIDTH_PT);
+            let (x, y, width, first) = if stretched {
+                let width = CALL_CARD_WIDTH_PT.max(pill_w);
+                (pill_x, pill_y, width, Some(Parts::ALL))
+            } else {
+                let right = room
+                    .header
+                    .map_or(f32::INFINITY, |[left, _, width, _]| left + width);
+                let x = pill_x
+                    .min(right - CALL_CARD_EDGE_PT - CALL_CARD_WIDTH_PT)
+                    .max(CALL_CARD_EDGE_PT);
+                let rest = shed.parts().rest();
+                let shed_any = rest.talkers || rest.name || rest.controls;
+                (
+                    x,
+                    pill_y + pill_h + look.space(SPACE_SM),
+                    CALL_CARD_WIDTH_PT,
+                    shed_any.then_some(rest),
+                )
+            };
+            let mut card = card.pin(Some(x), Some(y), None, None).w(width);
+            if let Some(parts) = first {
+                card = card
+                    .child(first_row(&shown, parts, look))
+                    .child(divider(look));
+            }
+            Some(card.children(body))
+        }
+        CardPlace::Account {
+            pill: [x, y, width, height],
+            window_h,
+            rows,
+        } => {
+            let foot = col()
+                .w_full()
+                .h(ACCOUNT_CALL_HEIGHT_PT)
+                .px(look.space(SPACE_MD))
+                .justify_center()
+                .children(*rows);
+            Some(
+                card.pin(Some(x), None, None, Some((window_h - y - height).max(0.0)))
+                    .w(width)
+                    .children(body)
+                    .child(divider(look))
+                    .child(foot),
+            )
+        }
     }
-    Some(
-        card.child(people(shown, look))
-            .child(divider(look))
-            .child(actions(shown, look)),
-    )
 }
 
 /// The pill's row: all of it over the stretched pill, or what the collapsed pill shed.
@@ -148,26 +179,25 @@ fn people(shown: &ShownCard<'_>, look: &Look) -> El {
             look.palette.text_muted,
         ),
     };
-    section(look)
-        .child(
-            el().w_full()
-                .px(look.space(SPACE_MD))
-                .pb(look.space(SPACE_SM))
-                .child(
-                    text(line)
-                        .font(look.font(TYPE_CAPTION))
-                        .color(colour)
-                        .max_lines(1)
-                        .role("status"),
-                ),
-        )
-        .children(
-            shown
-                .card
-                .people
-                .iter()
-                .map(|person| person_row(shown, person, look)),
-        )
+    let line = (!matches!(shown.place, CardPlace::Account { .. })).then(|| {
+        el().w_full()
+            .px(look.space(SPACE_MD))
+            .pb(look.space(SPACE_SM))
+            .child(
+                text(line)
+                    .font(look.font(TYPE_CAPTION))
+                    .color(colour)
+                    .max_lines(1)
+                    .role("status"),
+            )
+    });
+    section(look).children(line).children(
+        shown
+            .card
+            .people
+            .iter()
+            .map(|person| person_row(shown, person, look)),
+    )
 }
 
 /// A person: their 24 pt avatar (ringed while they talk), their name and their marks. A press

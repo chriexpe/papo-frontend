@@ -239,11 +239,21 @@ fn rejoin_joins_the_same_call_with_the_microphone_as_it_was() {
     assert_eq!((*account, *joined), (me(), channel(1)));
     assert_eq!(settings.audio, LocalAudio::MicOff);
     assert!(!settings.camera_on);
-    assert_eq!(
-        state.pill(None),
-        None,
-        "the ending is put away as the Join goes"
+    // Refused before any call starts: the ending and its Rejoin stay where they were.
+    state.step(
+        Event::JoinAnswered {
+            join: 1,
+            result: Err(papo_sdk::CallError::Offline),
+        },
+        t0,
     );
+    assert!(matches!(
+        state.pill(None),
+        Some(Pill::Ended(PillEnding {
+            retry: Some(Retry::Rejoin),
+            ..
+        }))
+    ));
 }
 
 #[test]

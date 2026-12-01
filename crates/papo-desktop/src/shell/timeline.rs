@@ -60,7 +60,7 @@ impl Shell {
         focus: Option<(Timeline, Anchor)>,
     ) {
         self.sync_composer();
-        self.call_place_changed(self.wanted_timeline());
+        self.call_place_changed(self.wanted_timeline(), tx.as_deref_mut());
         if self.sdk.is_none() {
             return;
         }

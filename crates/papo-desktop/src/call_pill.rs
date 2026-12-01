@@ -13,23 +13,23 @@
 //! shedding rule; what it shows is `call::pill`'s, what its presses do the shell's
 //! (`shell/call_pill.rs`).
 
+pub(crate) mod account;
+mod ending;
 mod parts;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
 
-use rune::{El, row, text};
+use rune::{El, row};
 
 use crate::avatar_photos::AvatarPhotos;
-use crate::call::pill::{Pill, PillCall, PillEnding};
-use crate::call::{Ending, Retry};
+use crate::call::pill::{Pill, PillCall};
 use crate::design::{
     FOCUS_RING_PT, HEADER_PILL_HEIGHT, Look, PILL_BUTTON_PT, PILL_CALL_GAP_PT,
-    PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_ICON_RING_PT, RADIUS_PILL, SPACE_LG, SPACE_MD,
-    Surfaces, TYPE_BODY_STRONG, TYPE_SMALL,
+    PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_ICON_RING_PT, RADIUS_PILL, SPACE_LG, Surfaces,
+    TYPE_BODY_STRONG,
 };
-use crate::icons::X;
 use crate::shell::Shell;
 use crate::strings;
 pub(crate) use parts::{Parts, call_row, name_slot};
@@ -103,13 +103,19 @@ pub(crate) fn shed(
     let Some(available) = room.available_pt(look) else {
         return Shed::Nothing;
     };
-    let slot = name_slot(call, channel);
+    let slot = slot_key(&name_slot(call, channel), look);
     // A text not laid out yet counts as fitting: it is measured the frame it shows.
     let slot_pt = slots.get(slot.as_str()).copied().unwrap_or(0.0);
     [Shed::Nothing, Shed::Name, Shed::Talkers]
         .into_iter()
         .find(|shed| width_pt(call, shed.parts(), slot_pt, look) <= available)
         .unwrap_or(Shed::Everything)
+}
+
+/// The key a name slot's measured width is kept under: its text at the size it is drawn, so
+/// a larger or smaller text size measures it again.
+pub(crate) fn slot_key(slot: &str, look: &Look) -> String {
+    format!("{}:{slot}", look.font(TYPE_BODY_STRONG).line_px())
 }
 
 /// The pill's width showing `parts` of `call`, its name slot `slot_pt` wide.
@@ -167,7 +173,7 @@ pub(crate) fn view(shown: &ShownPill<'_>, look: &Look) -> El {
                     look,
                 ))
         }
-        Pill::Ended(ending) => ended(ending, shown.channel, look),
+        Pill::Ended(ending) => ending::floating(ending, shown.channel, look),
     };
     let talking = match shown.pill {
         Pill::Call(call) => call
@@ -184,11 +190,11 @@ pub(crate) fn view(shown: &ShownPill<'_>, look: &Look) -> El {
             talking.as_deref(),
         ))
         // Who talks holds while the pointer is on it, so it never moves under the pointer.
-        .on_hover_change(|shell: &mut Shell, on, _tx| shell.call_pill_hovered(on))
+        .on_hover_change(|shell: &mut Shell, on, tx| shell.call_pill_hovered(on, tx))
 }
 
 /// The pill's glass, the header pills' height.
-fn surface(look: &Look) -> El {
+pub(super) fn surface(look: &Look) -> El {
     row()
         .h(look.space(HEADER_PILL_HEIGHT))
         .center_y()
@@ -215,74 +221,4 @@ fn collapsed(call: &PillCall, shown: &ShownPill<'_>, look: &Look) -> El {
         pill = pill.outline(PILL_ICON_RING_PT, 0.0, look.palette.call_speaking);
     }
     pill
-}
-
-/// A call that ended: its line, then its retry and ✕ in place of the buttons. "You left"
-/// has no ✕: it goes when you move on.
-fn ended(ending: &PillEnding, channel: &str, look: &Look) -> El {
-    let (words, colour) = match ending.ending {
-        Ending::Left => (strings::call_left(channel), look.palette.text_secondary),
-        Ending::Setback(setback) => {
-            let colour = if setback.failed() {
-                look.palette.danger
-            } else {
-                look.palette.text_secondary
-            };
-            (strings::call_setback(setback).to_owned(), colour)
-        }
-    };
-    let (account, attempt) = (ending.account, ending.attempt);
-    let line = text(words)
-        .font(look.font(TYPE_BODY_STRONG))
-        .color(colour)
-        .max_lines(1)
-        .shrink()
-        .min_w(0.0)
-        .role("status");
-    let retry = ending
-        .retry
-        .map(|retry| retry_button(retry, account, attempt, look));
-    let dismiss = matches!(ending.ending, Ending::Setback(_)).then(|| {
-        parts::pill_button(PILL_DISMISS_KEY, look)
-            .label(strings::dismiss())
-            .on_press(move |shell: &mut Shell| shell.call_ending_dismissed(account, attempt))
-            .child(
-                rune::icon(&X, crate::design::PILL_CALL_ICON_PT)
-                    .color(look.palette.text_secondary)
-                    .a11y_hidden(),
-            )
-    });
-    surface(look)
-        .pl(look.space(SPACE_MD))
-        .pr(pad_pt(look))
-        .gap(look.space(SPACE_MD))
-        .child(line)
-        .children(retry)
-        .children(dismiss)
-}
-
-/// Try again or Rejoin: a quiet button on the pill.
-fn retry_button(
-    retry: Retry,
-    account: papo_sdk::AccountId,
-    attempt: papo_sdk::CallAttemptId,
-    look: &Look,
-) -> El {
-    row()
-        .key(PILL_RETRY_KEY)
-        .h(PILL_BUTTON_PT)
-        .px(look.space(SPACE_MD))
-        .center()
-        .radius(button_radius(look))
-        .fill(look.on_pill(look.palette.surface_pill_hover))
-        .hover_fill(look.on_pill(look.palette.line_pill))
-        .role("button")
-        .focusable(true)
-        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .on_press(move |shell: &mut Shell| shell.call_retry_pressed(account, attempt))
-        .child(
-            text(strings::call_retry(retry))
-                .font(look.font(TYPE_SMALL))
-                .color(look.palette.text_primary),
-        )
 }

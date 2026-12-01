@@ -66,6 +66,7 @@ pub(crate) fn view(
     photos: &AvatarPhotos,
     card: &CardFacts,
     calls: &CallState,
+    call_pill: Option<El>,
     look: &Look,
 ) -> El {
     let pane = col()
@@ -116,6 +117,8 @@ pub(crate) fn view(
         photos,
         look,
     ));
+    // The call pill above the account (§17.3), one gap over it.
+    pane = pane.children(call_pill);
     if let Some(account) = &server.account {
         pane = pane.child(account_pill(account, photos, None, look));
     }

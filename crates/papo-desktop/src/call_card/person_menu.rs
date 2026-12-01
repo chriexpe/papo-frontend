@@ -169,6 +169,8 @@ fn volume_row(user: Uuid, name: &str, volume: PlaybackSettings, look: &Look) -> 
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_drag(move |shell: &mut Shell, drag, tx| {
             if drag.phase == rune::Phase::Up && drag.cancelled() {
+                // What was heard during the drag stays, and is kept.
+                shell.call_volume_kept(user, tx);
                 return;
             }
             let travel = (drag.w - VOLUME_THUMB_PT).max(1.0);

@@ -102,8 +102,8 @@ pub(crate) fn call_row(
     let mut children = vec![body(call, parts, prefix, channel, expanded, photos, look)];
     if parts.controls {
         children.push(hairline(look));
-        children.push(mic(call.audio, prefix, look));
-        children.push(leave(call, prefix, look));
+        children.push(mic(call.audio, prefix, PILL_BUTTON_PT, look));
+        children.push(leave(call, prefix, PILL_BUTTON_PT, look));
     }
     children
 }
@@ -140,7 +140,7 @@ fn body(
         let colour = call.problem.map_or(look.palette.text_primary, |problem| {
             problem_colour(problem, look)
         });
-        let measured = slot.clone();
+        let measured = super::slot_key(&slot, look);
         inner.push(
             text(slot)
                 .font(look.font(TYPE_BODY_STRONG))
@@ -173,7 +173,7 @@ fn body(
 }
 
 /// "Connecting…" in the secondary text, "Reconnecting…" in `warning`.
-fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
+pub(super) fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
     match problem {
         Problem::Connecting => look.palette.text_secondary,
         Problem::Reconnecting => look.palette.warning,
@@ -217,20 +217,21 @@ pub(super) fn call_mark(call: &PillCall, look: &Look) -> El {
 }
 
 /// The hairline before the controls.
-fn hairline(look: &Look) -> El {
+pub(super) fn hairline(look: &Look) -> El {
     el().size(PILL_HAIRLINE_PT[0], PILL_HAIRLINE_PT[1])
         .mx(PILL_HAIRLINE_MARGIN_PT)
         .fill(look.palette.line_strong)
         .a11y_hidden()
 }
 
-/// A 28 pt button on the pill, in the header buttons' tones.
-pub(super) fn pill_button(key: impl Into<String>, look: &Look) -> El {
+/// A `side_pt` button on a call pill (28 pt floating, 24 pt above the account), in the header
+/// buttons' tones.
+pub(super) fn pill_button(key: impl Into<String>, side_pt: f32, look: &Look) -> El {
     row()
         .key(key.into())
-        .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
+        .size(side_pt, side_pt)
         .center()
-        .radius(button_radius(look))
+        .radius(button_radius(look) * side_pt / PILL_BUTTON_PT)
         .hover(look.on_pill(look.palette.surface_pill_hover))
         .role("button")
         .focusable(true)
@@ -239,14 +240,14 @@ pub(super) fn pill_button(key: impl Into<String>, look: &Look) -> El {
 
 /// The microphone, showing the strongest off state: sound off beats mic off, both in washed
 /// `danger`. A press turns it on or off (on again restores the sound too).
-fn mic(audio: LocalAudio, prefix: &str, look: &Look) -> El {
+pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) -> El {
     let ink = StageInk::of(look);
     let (mark, off) = match audio {
         LocalAudio::SoundOff { .. } => (&HEADPHONES_OFF, true),
         audio if audio.mic_muted() => (&MIC_OFF, true),
         _ => (&MIC, false),
     };
-    let mut button = pill_button(format!("{prefix}-mic"), look)
+    let mut button = pill_button(format!("{prefix}-mic"), side_pt, look)
         .label(strings::call_mic(!audio.mic_muted()))
         .on_press(|shell: &mut Shell| shell.call_mic_pressed());
     let colour = if off {
@@ -259,9 +260,9 @@ fn mic(audio: LocalAudio, prefix: &str, look: &Look) -> El {
 }
 
 /// Leave: the red handset. It never asks (§17.3).
-fn leave(call: &PillCall, prefix: &str, look: &Look) -> El {
+pub(super) fn leave(call: &PillCall, prefix: &str, side_pt: f32, look: &Look) -> El {
     let (account, channel) = (call.account, call.channel);
-    pill_button(format!("{prefix}-leave"), look)
+    pill_button(format!("{prefix}-leave"), side_pt, look)
         .label(strings::call_leave())
         .on_press(move |shell: &mut Shell| shell.call_pill_leave_pressed(account, channel))
         .child(

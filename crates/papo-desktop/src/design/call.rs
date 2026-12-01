@@ -119,6 +119,12 @@ pub(crate) const PILL_HAIRLINE_PT: [f32; 2] = [1.0, 16.0];
 pub(crate) const PILL_HAIRLINE_MARGIN_PT: f32 = 4.0;
 /// The collapsed pill's ring while someone talks.
 pub(crate) const PILL_ICON_RING_PT: f32 = 2.0;
+/// The call pill above your account (§17.3): two rows, the account pill's width.
+pub(crate) const ACCOUNT_CALL_HEIGHT_PT: f32 = 48.0;
+/// Its buttons.
+pub(crate) const ACCOUNT_CALL_BUTTON_PT: f32 = 24.0;
+/// The spinner before its second row's problem.
+pub(crate) const ACCOUNT_CALL_SPINNER_PT: f32 = 12.0;
 /// The call card: the pill stretched to it, or hung under the collapsed pill (§17.3).
 pub(crate) const CALL_CARD_WIDTH_PT: f32 = 300.0;
 /// The least room the hung card keeps from the window's edge.

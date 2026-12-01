@@ -31,6 +31,16 @@ pub(crate) fn changed(before: Option<&ClientCall>, after: Option<&ClientCall>) {
 
 /// Logs an attempt's changes since `old` (all of it for a new attempt).
 fn progressed(old: Option<&ActiveCallView>, new: &ActiveCallView) {
+    // Most posts change none of this (a round trip, a speaker): nothing to format then.
+    if old.is_some_and(|old| {
+        old.phase == new.phase
+            && old.transport == new.transport
+            && old.mic_capture == new.mic_capture
+            && old.settings.audio == new.settings.audio
+            && old.warnings == new.warnings
+    }) {
+        return;
+    }
     let was = |read: fn(&ActiveCallView) -> String| old.map(read);
     let now = |read: fn(&ActiveCallView) -> String| read(new);
     for read in [

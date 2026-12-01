@@ -35,8 +35,8 @@ pub(crate) struct CallSide {
     stage_widths: crate::call_stage::StageWidths,
     /// The call pill's name slot texts as last laid out: a shed name keeps its width.
     pub(super) slots: HashMap<String, f32>,
-    /// The call card is open on this attempt.
-    pub(super) card: Option<CallAttemptId>,
+    /// The open call card: the attempt it shows and the pill it grew from.
+    pub(super) card: Option<super::call_pill::OpenCard>,
     /// The pointer is on the call pill.
     pub(super) pill_hovered: bool,
     /// Where each person's volume is kept on this device.
@@ -83,6 +83,7 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        self.card_follows_pill();
         self.close_gone_person_menu();
         before != self.call_drawn()
     }
@@ -94,9 +95,12 @@ impl Shell {
         view: Option<CallView>,
         tx: &mut Tx,
     ) -> bool {
-        // Only the shown server's account's rooms are drawn; another's change redraws nothing.
+        // Only the shown server's account's rooms are drawn; another's change redraws nothing,
+        // unless it is the account of the client's call, whose pill reads its voice access
+        // (a Rejoin coming or going).
         let changed =
             self.shown_account() == Some(account) && self.call.account(account) != view.as_ref();
+        let pill_before = self.call_of(account).then(|| self.call_pill());
         if let Some(view) = &view {
             let people = |view: &CallView| -> BTreeSet<Uuid> {
                 view.rooms
@@ -110,7 +114,14 @@ impl Shell {
             }
         }
         self.call_step(Event::AccountPosted(account, view), tx);
-        changed
+        changed || pill_before.is_some_and(|before| before != self.call_pill())
+    }
+
+    /// Whether the client's call, or its ending still shown, is `account`'s.
+    fn call_of(&self, account: AccountId) -> bool {
+        let active = self.call.active().map(|active| active.account);
+        let ended = self.call.shown_ending().map(|ending| ending.account);
+        active.or(ended) == Some(account)
     }
 
     /// The SDK answered Join number `join`.
@@ -206,15 +217,16 @@ impl Shell {
             .map(|account| account.id)
     }
 
-    /// The window's clock: a ring on screen ran out (the only wake asked for). Returns whether
-    /// views change.
+    /// The window's clock: a ring's hold or a shown talker's 8 s ran out (the only wakes asked
+    /// for). Returns whether what is drawn changed.
     pub(super) fn poll_call(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
         if !self.calls.wake_s.is_some_and(|wake_s| wake_s <= clock_s) {
             return false;
         }
         self.calls.wake_s = None;
+        let before = self.call_drawn();
         self.call_step(Event::Tick, tx);
-        true
+        before != self.call_drawn()
     }
 
     /// The stage of the shown call channel, under the header pills; none for other
@@ -317,7 +329,7 @@ impl Shell {
 
     /// Asks to wake when a ring on screen next goes by itself, or, while the pill shows who
     /// talked lately, when one of them goes.
-    fn schedule_call_wake(&mut self, tx: &mut Tx) {
+    pub(super) fn schedule_call_wake(&mut self, tx: &mut Tx) {
         let recent_shown = matches!(
             self.call_pill(),
             Some(Pill::Call(call)) if call.problem.is_none()

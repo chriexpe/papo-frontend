@@ -79,7 +79,8 @@ impl CallState {
         if self.access(account, channel) != VoiceCapability::Allowed {
             return Effects::none();
         }
-        self.dismissed = Some((account, attempt));
+        // The ending stays until the new attempt replaces it: a Join refused before any call
+        // starts leaves it, and its retry, where it was.
         let mic_on = match self.last_audio {
             Some((last, audio)) if last == attempt => !audio.mic_muted(),
             _ => self.join_mic_default,

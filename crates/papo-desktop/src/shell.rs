@@ -525,6 +525,7 @@ mod audio_reads;
 mod audio_sources;
 mod avatar_reads;
 mod call_drawn;
+mod call_person;
 mod call_pill;
 mod calls;
 mod composer;
