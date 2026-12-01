@@ -45,6 +45,10 @@ pub(crate) fn allows(factory: &str) -> bool {
     if !is_va(factory) {
         return true;
     }
+    // Not installed: selection won't find it either, and there is nothing to exclude.
+    if gst::ElementFactory::find(factory).is_none() {
+        return true;
+    }
     let path = va_display(factory).and_then(|context| render_node(&context));
     let kernel_driver = path.as_deref().and_then(kernel_driver);
     let all_drivers = std::env::var_os("GST_VA_ALL_DRIVERS").is_some();
