@@ -7,7 +7,9 @@
 //! sensitivity and push to talk, and Shortcuts anywhere (D); Join and leave sounds, whose sound is
 //! undecided (§17 Open).
 //!
-//! Owns these rows; the settings are `voice_settings`', the devices `call_devices`'.
+//! Where the devices can't be listed, Microphone and Speaker show the system default calls use
+//! and say why. Owns these rows; the settings are `voice_settings`', the devices
+//! `call_devices`'.
 
 use papo_sdk::AudioDeviceKind;
 
@@ -24,6 +26,8 @@ pub(crate) struct VoiceFacts<'a> {
     /// Whether the device tests can run (the devices are listed): until then Test microphone
     /// and Play a test sound are left out.
     pub(crate) tests_ready: bool,
+    /// The devices can't be listed here: calls use the system's, and the rows say so.
+    pub(crate) devices_unavailable: bool,
     /// Whether `papo-call` can run noise suppression and echo cancellation here.
     pub(crate) processing_available: bool,
     pub(crate) meter: Meter,
@@ -48,7 +52,11 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
     let voice = &cx.voice;
     let settings = voice.settings;
     let mut microphone = vec![
-        device_row(RowId::Microphone, settings.microphone.as_ref()),
+        device_row(
+            RowId::Microphone,
+            settings.microphone.as_ref(),
+            voice.devices_unavailable,
+        ),
         volume_row(
             RowId::InputVolume,
             strings::settings_input_volume(),
@@ -79,7 +87,11 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
         ));
     }
     let mut speaker = vec![
-        device_row(RowId::Speaker, settings.speaker.as_ref()),
+        device_row(
+            RowId::Speaker,
+            settings.speaker.as_ref(),
+            voice.devices_unavailable,
+        ),
         volume_row(
             RowId::OutputVolume,
             strings::settings_output_volume(),
@@ -171,11 +183,22 @@ pub(crate) fn volume_percent(value: f32) -> u16 {
     steps * 5
 }
 
-fn device_row(id: RowId, chosen: Option<&ChosenDevice>) -> Row {
+/// A device row: its menu with the chosen device; where the devices can't be listed, the
+/// system default calls use, with the line that says why and no menu (the choice stays saved
+/// for when they can).
+fn device_row(id: RowId, chosen: Option<&ChosenDevice>, unavailable: bool) -> Row {
     let title = match id {
         RowId::Speaker => strings::settings_speaker(),
         _ => strings::settings_microphone(),
     };
+    if unavailable {
+        return Row {
+            id,
+            title: title.to_owned(),
+            sub: Some(strings::settings_devices_unavailable().to_owned()),
+            kind: Kind::Value(device_name(None).to_owned()),
+        };
+    }
     Row {
         id,
         title: title.to_owned(),

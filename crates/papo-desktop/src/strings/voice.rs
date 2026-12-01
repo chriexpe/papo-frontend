@@ -126,6 +126,11 @@ pub(crate) fn call_processing_off() -> &'static str {
     text!("call.processing_off")
 }
 
+/// Under Microphone and Speaker when the devices can't be listed here.
+pub(crate) fn settings_devices_unavailable() -> &'static str {
+    text!("settings.devices_unavailable")
+}
+
 /// The notice when `device`, chosen for calls, went away during the call.
 pub(crate) fn call_device_gone(device: &str) -> String {
     template!("call.device_gone", "device" => device)

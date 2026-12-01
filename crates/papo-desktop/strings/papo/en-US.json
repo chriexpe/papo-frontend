@@ -904,5 +904,6 @@
   "call.no_mic": "No microphone found. You can listen.",
   "call.device_gone": "{{device}} was disconnected.",
   "call.device_missing": "{{device}} isn't connected. Using the system default.",
-  "call.processing_off": "Noise suppression and echo cancellation are off for this call."
+  "call.processing_off": "Noise suppression and echo cancellation are off for this call.",
+  "settings.devices_unavailable": "Papo can't list this device's microphones and speakers. Calls use the system's."
 }

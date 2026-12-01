@@ -41,6 +41,9 @@ pub(crate) struct VoiceSide {
     catalog_asked: bool,
     /// The devices present, once listed.
     pub(super) lists: Option<DeviceLists>,
+    /// The catalog could not start (GStreamer or every device provider unusable): calls use
+    /// the system's devices, and the page says so rather than wait for a listing.
+    pub(super) catalog_failed: bool,
     /// Whether `papo-call` runs noise suppression and echo cancellation here, once known.
     pub(super) processing_available: bool,
     /// The settings row behind the latest change, if a row asked.
@@ -76,6 +79,7 @@ impl Shell {
         VoiceFacts {
             settings: self.voice_settings(),
             tests_ready: self.device_tests_ready(),
+            devices_unavailable: self.voice.catalog_failed,
             processing_available: self.voice.processing_available,
             meter: self
                 .voice
@@ -218,6 +222,14 @@ impl Shell {
         sdk.watch(move |_client, updates| watch_devices(devices, updates));
     }
 
+    /// The catalog could not start: the page and the menus stop waiting for a listing and say
+    /// the system's devices are used, as calls do. Returns whether the view changed.
+    pub(super) fn call_devices_unavailable(&mut self) -> bool {
+        self.voice.catalog_failed = true;
+        self.device_menu_relisted();
+        true
+    }
+
     /// The devices present now; `processing` once, with the first listing. Each listing
     /// reaches the call under way, an open devices menu lists it, and Test microphone starts
     /// again when the chosen microphone came or went. Returns whether the view changed.
@@ -267,6 +279,7 @@ async fn watch_devices(devices: Arc<CallDevices>, updates: Updates<Shell>) {
     })
     .await;
     let Ok(Some((selected, processing))) = started else {
+        updates.send(Shell::call_devices_unavailable);
         return;
     };
     let mut changes = call_devices::changes(&selected);

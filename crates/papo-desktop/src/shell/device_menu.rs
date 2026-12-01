@@ -3,7 +3,8 @@
 //! its devices, then Voice and video settings, grown below the button), and the call card's
 //! Microphone › and Speaker ›. One list of items serves all of them: System default, then each
 //! device present, the chosen one ticked; a chosen device that isn't connected stays listed,
-//! ticked, with "Not connected" under it.
+//! ticked, with "Not connected" under it. Where the devices can't be listed at all, System
+//! default, which calls then use, is the only item.
 //!
 //! A pick is saved with the device's name, handed to the devices calls open, and passed on to
 //! the call under way, which reopens only what should change; the same device picked again is
@@ -100,7 +101,10 @@ impl Shell {
     /// System default, then each device of `kind` present, the chosen one ticked; a chosen one
     /// not connected stays, ticked, with "Not connected".
     fn device_items(&self, kind: AudioDeviceKind) -> Vec<MenuItem> {
-        let chosen = self.chosen_device(kind);
+        // Without a catalog, calls use the system's devices: that is all there is to pick.
+        let chosen = self
+            .chosen_device(kind)
+            .filter(|_| !self.voice.catalog_failed);
         let listed = self
             .voice
             .lists

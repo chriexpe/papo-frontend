@@ -45,6 +45,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
         voice: super::rows::VoiceFacts {
             settings: &VOICE,
             tests_ready: true,
+            devices_unavailable: false,
             processing_available: false,
             meter: super::rows::Meter::Off,
         },
@@ -268,5 +269,39 @@ fn voice_and_video_has_slice_a_s_rows_and_the_processing_switches_only_where_the
         PageId::NAV[3],
         PageId::Voice,
         "between Notifications and General"
+    );
+}
+
+#[test]
+fn without_a_device_catalog_the_device_rows_say_the_system_s_are_used() {
+    let appearance = Appearance::default();
+    let base = context(&appearance);
+    let cx = Context {
+        voice: super::rows::VoiceFacts {
+            devices_unavailable: true,
+            tests_ready: false,
+            ..base.voice
+        },
+        ..base
+    };
+    let rows: Vec<_> = page(PageId::Voice, &cx)
+        .into_iter()
+        .flat_map(|group| group.rows)
+        .collect();
+    let microphone = rows.iter().find(|row| row.id == RowId::Microphone).unwrap();
+    assert!(
+        matches!(microphone.kind, Kind::Value(_)),
+        "no menu to wait on"
+    );
+    assert!(
+        microphone
+            .sub
+            .as_deref()
+            .is_some_and(|sub| sub.contains("Calls use the system's"))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.id == RowId::MicLevel || row.id == RowId::TestSound)
     );
 }

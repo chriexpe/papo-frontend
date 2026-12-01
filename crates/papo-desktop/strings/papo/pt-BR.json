@@ -904,5 +904,6 @@
   "call.no_mic": "Nenhum microfone encontrado. Você pode ouvir.",
   "call.device_gone": "{{device}} foi desconectado.",
   "call.device_missing": "{{device}} não está conectado. Usando o padrão do sistema.",
-  "call.processing_off": "A supressão de ruído e o cancelamento de eco foram desligados nesta chamada."
+  "call.processing_off": "A supressão de ruído e o cancelamento de eco foram desligados nesta chamada.",
+  "settings.devices_unavailable": "O Papo não consegue listar os microfones e alto-falantes deste aparelho. As chamadas usam os do sistema."
 }

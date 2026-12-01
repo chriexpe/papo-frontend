@@ -424,3 +424,33 @@ fn moving_the_call_controls_folds_the_card_and_drops_a_waiting_go_to_when_going_
     click(&mut rt, &crate::channel_pane::channel_key(&channel_id(1)));
     assert_eq!(rt.state.calls.go_waiting, None);
 }
+
+#[test]
+fn a_catalog_that_cannot_start_says_so_and_calls_keep_the_system_s_devices() {
+    let (mut rt, _inbox) = with_room(&[2, 3], &[]);
+    post_call(&mut rt, 7, CallPhase::Connected, LocalAudio::Live);
+    let yeti = ChosenDevice {
+        id: "alsa_input.usb-yeti".to_owned(),
+        name: "Yeti Stereo Microphone".to_owned(),
+    };
+    rt.update(move |shell, tx| {
+        let mut settings = shell.voice_settings().clone();
+        settings.microphone = Some(yeti);
+        shell.set_voice(settings, None, tx);
+        shell.call_devices_unavailable();
+    });
+    let facts = rt.state.voice_facts();
+    assert!(
+        facts.devices_unavailable && !facts.tests_ready,
+        "no tests without GStreamer"
+    );
+    assert!(
+        rt.state.voice_settings().microphone.is_some(),
+        "the choice stays saved for when the devices can be listed"
+    );
+    open_hangout(&mut rt);
+    click(&mut rt, STAGE_DEVICES_KEY);
+    let menu = tree(&rt);
+    assert!(menu.contains("System default"), "{menu}");
+    assert!(!menu.contains("Yeti Stereo Microphone"), "{menu}");
+}
