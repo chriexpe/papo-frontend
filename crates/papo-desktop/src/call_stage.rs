@@ -359,15 +359,15 @@ fn room_line(count: String, setback: Option<Setback>, look: &Look) -> El {
         .children(setback.map(|setback| setback_text(setback, look)))
 }
 
-/// What went wrong with joining, in a caption: "Couldn't connect" in `danger`, the others in
-/// `text.secondary`.
+/// What went wrong, in a caption: a failure ("Couldn't connect", a lost connection) in
+/// `danger`, the others in `text.secondary`.
 fn setback_text(setback: Setback, look: &Look) -> El {
-    let (words, colour) = match setback {
-        Setback::CantJoin => (strings::call_cant_join(), look.palette.text_secondary),
-        Setback::Full => (strings::call_full(), look.palette.text_secondary),
-        Setback::Failed => (strings::call_failed(), look.palette.danger),
+    let colour = if setback.failed() {
+        look.palette.danger
+    } else {
+        look.palette.text_secondary
     };
-    text(words)
+    text(strings::call_setback(setback))
         .font(look.font(TYPE_CAPTION))
         .color(colour)
         .max_lines(1)

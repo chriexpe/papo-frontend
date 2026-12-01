@@ -352,34 +352,6 @@ fn controls_act_on_the_attempt_on_screen_with_the_sound_off_rule_left_to_the_sdk
 }
 
 #[test]
-fn leave_while_joining_gives_the_join_up() {
-    let t0 = Instant::now();
-    let mut state = with_room(t0);
-    state.step(
-        Event::JoinPressed {
-            account: me(),
-            channel: channel(1),
-        },
-        t0,
-    );
-    assert_eq!(
-        effects(
-            &mut state,
-            Event::LeavePressed {
-                account: me(),
-                channel: channel(1),
-            },
-            t0,
-        ),
-        [Effect::CancelJoin { join: 1 }]
-    );
-    assert!(matches!(
-        state.stage(me(), channel(1)),
-        Stage::Outside { join: Some(_), .. }
-    ));
-}
-
-#[test]
 fn each_new_call_quiets_media_once() {
     let t0 = Instant::now();
     let mut state = with_room(t0);
@@ -404,5 +376,8 @@ fn each_new_call_quiets_media_once() {
     assert_eq!(effects(&mut state, call(8), t0), [Effect::QuietMedia]);
 }
 
+mod endings;
 mod joins;
+mod pill;
 mod shown;
+mod volumes;

@@ -4,7 +4,7 @@
 //!
 //! The stage is a glass panel in the theme's tokens, as the header pills are ([`StageInk`]);
 //! `call.speaking` is the palette's (`Palette::call_speaking`), as it sits on every theme's
-//! sidebar too.
+//! sidebar too. The call pill and its card (§17.3) are glass too, with the header pills.
 
 use rune::{Color, oklch};
 
@@ -91,6 +91,57 @@ pub(crate) const RAIL_CALL_RING_PT: f32 = 2.0;
 pub(crate) const TITLE_CALL_DOT_PT: f32 = 7.0;
 /// The hairline before it.
 pub(crate) const TITLE_CALL_DIVIDER_PT: f32 = 16.0;
+
+/// A talker on the call pill (§17.3): 22 pt, `radius` 7, no badge.
+pub(crate) const AVATAR_PILL_TALKER: AvatarSize = AvatarSize {
+    side_pt: 22.0,
+    radius: Radius(7.0),
+    ring_pt: 0.0,
+    mark_pt: 0.0,
+    overhang_pt: 0.0,
+    letter: TYPE_CAPTION_MEDIUM,
+};
+/// A pill talker's ring: 1.5 pt, 1.5 pt out from the avatar.
+pub(crate) const PILL_TALKER_RING_PT: f32 = 1.5;
+/// Between the pill's talkers: room for two rings.
+pub(crate) const PILL_TALKER_GAP_PT: f32 = 4.0 * PILL_TALKER_RING_PT;
+/// The pill's body (the talkers and the name) inside its padding, each side.
+pub(crate) const PILL_BODY_PAD_PT: f32 = 6.0;
+/// Between the talkers and the name.
+pub(crate) const PILL_BODY_GAP_PT: f32 = 8.0;
+/// The call pill's buttons: 16 pt icons (§17.3) on the header pills' 28 pt buttons.
+pub(crate) const PILL_CALL_ICON_PT: f32 = 16.0;
+/// Between the call pill's buttons.
+pub(crate) const PILL_CALL_GAP_PT: f32 = 2.0;
+/// The hairline before the call pill's controls: 1 × 16 pt.
+pub(crate) const PILL_HAIRLINE_PT: [f32; 2] = [1.0, 16.0];
+/// The room each side of the hairline.
+pub(crate) const PILL_HAIRLINE_MARGIN_PT: f32 = 4.0;
+/// The collapsed pill's ring while someone talks.
+pub(crate) const PILL_ICON_RING_PT: f32 = 2.0;
+/// The call card: the pill stretched to it, or hung under the collapsed pill (§17.3).
+pub(crate) const CALL_CARD_WIDTH_PT: f32 = 300.0;
+/// The least room the hung card keeps from the window's edge.
+pub(crate) const CALL_CARD_EDGE_PT: f32 = 8.0;
+/// A person on the call card: 24 pt, `radius` 8, no badge (marks sit at the row's end).
+pub(crate) const AVATAR_CARD_PERSON: AvatarSize = AvatarSize {
+    side_pt: 24.0,
+    radius: Radius(8.0),
+    ring_pt: 0.0,
+    mark_pt: 0.0,
+    overhang_pt: 0.0,
+    letter: TYPE_CAPTION_MEDIUM,
+};
+/// A person's row on the call card.
+pub(crate) const CARD_PERSON_ROW_PT: f32 = 32.0;
+/// A person's menu (§17.6), with their volume.
+pub(crate) const PERSON_MENU_WIDTH_PT: f32 = 260.0;
+/// A person's volume: 0 to 200 %, full in the middle, in steps of 5 %.
+pub(crate) const VOLUME_MAX_PERCENT: u16 = 200;
+pub(crate) const VOLUME_STEP_PERCENT: u16 = 5;
+/// The volume slider's track and thumb.
+pub(crate) const VOLUME_TRACK_PT: f32 = 4.0;
+pub(crate) const VOLUME_THUMB_PT: f32 = 16.0;
 
 /// The stage's colours (§17.2): a glass panel like the header pills, in the theme's own tokens
 /// (Christian, 2026-11-30), so the stage, the call pill and the call's video read as one family.

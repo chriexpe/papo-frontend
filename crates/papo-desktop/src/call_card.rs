@@ -1,0 +1,274 @@
+//! The call card (`docs/design.md` §17.3): the call pill grown. Where the header leaves it
+//! room, the pill stretches to 300 pt and grows down with its row kept on top; once the pill
+//! has shed parts, the card hangs one gap under it instead, its left edge on the pill's (moved
+//! left only as far as it must to stay 8 pt from the edge), its first row holding what the
+//! pill shed. Below: the server and the round trip (or the problem), the people (their talking
+//! rings and marks; a press opens their menu), then Turn off sound and the way back to the
+//! call's channel. The device rows and Share screen come with their slices; nothing is in both
+//! the pill and the card. Escape or a press outside folds it.
+//!
+//! Owns the card's look and where it sits; what it shows is `call::pill`'s, its presses the
+//! shell's (`shell/call_pill.rs`), a person's menu `call_card::person_menu`'s.
+
+pub(crate) mod person_menu;
+
+use papo_sdk::Uuid;
+use rune::{El, col, el, icon, row, text};
+
+use crate::account_switch::{choice, divider, section};
+use crate::avatar_photos::AvatarPhotos;
+use crate::call::pill::{CallCard, PillCall, Problem};
+use crate::call::shown::Person;
+use crate::call_pill::{Parts, PillRoom, Shed, call_row, name_slot, pad_pt};
+use crate::design::{
+    AVATAR_CARD_PERSON, CALL_CARD_EDGE_PT, CALL_CARD_WIDTH_PT, CARD_PERSON_ROW_PT,
+    HEADER_PILL_HEIGHT, Look, PARTICIPANT_MARK_PT, PARTICIPANT_RING_PT, PILL_CALL_GAP_PT,
+    RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_CAPTION,
+};
+use crate::icons::{HEADPHONES, HEADPHONES_OFF, JUMP, MIC_OFF};
+use crate::person_avatar::person_avatar;
+use crate::shell::Shell;
+use crate::strings;
+
+/// The element key of the card.
+pub(crate) const CALL_CARD_KEY: &str = "call-card";
+/// The prefix of the card's first row's keys.
+pub(crate) const CARD_PREFIX: &str = "call-card";
+/// The element key of Turn off sound.
+pub(crate) const CARD_SOUND_KEY: &str = "call-card-sound";
+/// The element key of the way back to the call's channel.
+pub(crate) const CARD_GO_KEY: &str = "call-card-go";
+
+/// The element key of person `user`'s row on the card.
+pub(crate) fn card_person_key(user: Uuid) -> String {
+    format!("call-card-person-{user}")
+}
+
+/// What the card draws, and with what.
+pub(crate) struct ShownCard<'a> {
+    pub(crate) call: &'a PillCall,
+    pub(crate) card: &'a CallCard,
+    /// The call's channel and server, by name.
+    pub(crate) channel: &'a str,
+    pub(crate) server: &'a str,
+    /// How much the pill has shed.
+    pub(crate) shed: Shed,
+    pub(crate) room: &'a PillRoom,
+    pub(crate) photos: &'a AvatarPhotos,
+    /// The call's channel is one press away: its account is the one its server shows.
+    pub(crate) go_to: bool,
+}
+
+/// The card, over everything; none until the pill has been laid out.
+pub(crate) fn view(shown: &ShownCard<'_>, look: &Look) -> Option<El> {
+    let [pill_x, pill_y, pill_w, pill_h] = shown.room.pill?;
+    let stretched = shown.shed == Shed::Nothing
+        && shown
+            .room
+            .available_pt(look)
+            .is_some_and(|available| available >= CALL_CARD_WIDTH_PT);
+    let (x, y, width, first) = if stretched {
+        let width = CALL_CARD_WIDTH_PT.max(pill_w);
+        (pill_x, pill_y, width, Some(Parts::ALL))
+    } else {
+        let right = shown
+            .room
+            .header
+            .map_or(f32::INFINITY, |[left, _, width, _]| left + width);
+        let x = pill_x
+            .min(right - CALL_CARD_EDGE_PT - CALL_CARD_WIDTH_PT)
+            .max(CALL_CARD_EDGE_PT);
+        let rest = shown.shed.parts().rest();
+        let shed_any = rest.talkers || rest.name || rest.controls;
+        (
+            x,
+            pill_y + pill_h + look.space(SPACE_SM),
+            CALL_CARD_WIDTH_PT,
+            shed_any.then_some(rest),
+        )
+    };
+    let mut card = col()
+        .key(CALL_CARD_KEY)
+        .pin(Some(x), Some(y), None, None)
+        .w(width)
+        .radius(look.radius(RADIUS_PILL))
+        .pill_surface(look)
+        .role("dialog")
+        .label(strings::call_details())
+        .modal(true, Shell::close_call_card);
+    if let Some(parts) = first {
+        card = card
+            .child(first_row(shown, parts, look))
+            .child(divider(look));
+    }
+    Some(
+        card.child(people(shown, look))
+            .child(divider(look))
+            .child(actions(shown, look)),
+    )
+}
+
+/// The pill's row: all of it over the stretched pill, or what the collapsed pill shed.
+fn first_row(shown: &ShownCard<'_>, parts: Parts, look: &Look) -> El {
+    let mut children = call_row(
+        shown.call,
+        parts,
+        CARD_PREFIX,
+        shown.channel,
+        true,
+        shown.photos,
+        look,
+    );
+    // The body takes what the controls leave, so they sit at the card's end.
+    children.insert(1, el().grow(1.0));
+    row()
+        .w_full()
+        .h(look.space(HEADER_PILL_HEIGHT))
+        .px(pad_pt(look))
+        .gap(PILL_CALL_GAP_PT)
+        .center_y()
+        .children(children)
+}
+
+/// The server and the round trip, or the problem in its colour; then the people.
+fn people(shown: &ShownCard<'_>, look: &Look) -> El {
+    let (line, colour) = match shown.call.problem {
+        Some(problem) => (
+            name_slot(shown.call, shown.channel),
+            match problem {
+                Problem::Connecting => look.palette.text_muted,
+                Problem::Reconnecting => look.palette.warning,
+            },
+        ),
+        None => (
+            shown.card.round_trip_ms.map_or_else(
+                || shown.server.to_owned(),
+                |round_trip_ms| strings::call_server_trip(shown.server, round_trip_ms),
+            ),
+            look.palette.text_muted,
+        ),
+    };
+    section(look)
+        .child(
+            el().w_full()
+                .px(look.space(SPACE_MD))
+                .pb(look.space(SPACE_SM))
+                .child(
+                    text(line)
+                        .font(look.font(TYPE_CAPTION))
+                        .color(colour)
+                        .max_lines(1)
+                        .role("status"),
+                ),
+        )
+        .children(
+            shown
+                .card
+                .people
+                .iter()
+                .map(|person| person_row(shown, person, look)),
+        )
+}
+
+/// A person: their 24 pt avatar (ringed while they talk), their name and their marks. A press
+/// opens their menu beside the row; yours has none.
+fn person_row(shown: &ShownCard<'_>, person: &Person, look: &Look) -> El {
+    let name = if person.you {
+        strings::call_you()
+    } else {
+        person.name.as_deref().unwrap_or(strings::someone())
+    };
+    let photo_name = person.name.as_deref().unwrap_or(name);
+    let mut avatar = el()
+        .size(AVATAR_CARD_PERSON.side_pt, AVATAR_CARD_PERSON.side_pt)
+        .radius(look.radius(AVATAR_CARD_PERSON.radius))
+        .child(person_avatar(
+            photo_name,
+            shown.photos.user(shown.call.account, person.user),
+            AVATAR_CARD_PERSON,
+            None,
+            look.palette.surface_pill,
+            look,
+        ));
+    if person.talking {
+        avatar = avatar.outline(
+            PARTICIPANT_RING_PT,
+            PARTICIPANT_RING_PT,
+            look.palette.call_speaking,
+        );
+    }
+    let marks = [
+        (person.audio.mic_off(), &MIC_OFF),
+        (person.audio.sound_off(), &HEADPHONES_OFF),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, mark)| {
+        icon(mark, PARTICIPANT_MARK_PT)
+            .color(look.palette.danger)
+            .a11y_hidden()
+    });
+    let key = card_person_key(person.user);
+    let mut row = choice(key.clone(), look)
+        .min_h(CARD_PERSON_ROW_PT)
+        .label(strings::call_person(name, person.talking, person.audio))
+        .child(avatar)
+        .child(
+            text(name)
+                .font(look.font(TYPE_BODY))
+                .color(look.palette.text_primary)
+                .max_lines(1)
+                .grow(1.0)
+                .min_w(0.0)
+                .a11y_hidden(),
+        )
+        .child(row().gap(look.space(SPACE_SM)).center_y().children(marks));
+    if person.you {
+        row = row.focusable(false).hover(rune::Color::TRANSPARENT);
+    } else {
+        let user = person.user;
+        row = row
+            .role("button")
+            .on_press_tx(move |shell: &mut Shell, tx| {
+                shell.call_card_person_pressed(user, key.clone(), tx);
+            });
+    }
+    row
+}
+
+/// Turn off (on) sound, and the way back to the call's channel.
+fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
+    let sound_on = !shown.call.audio.sound_off();
+    // The icon says the sound as it is, the words what a press does.
+    let (mark, words) = if sound_on {
+        (&HEADPHONES, strings::call_sound(true))
+    } else {
+        (&HEADPHONES_OFF, strings::call_sound(false))
+    };
+    let sound = choice(CARD_SOUND_KEY.to_owned(), look)
+        .role("button")
+        .label(words)
+        .on_press(|shell: &mut Shell| shell.call_sound_pressed())
+        .child(icon(mark, ROW_ICON_PT).color(look.palette.text_secondary))
+        .child(action_words(words, look));
+    let go = shown.go_to.then(|| {
+        let words = strings::call_go_to(shown.channel);
+        choice(CARD_GO_KEY.to_owned(), look)
+            .role("button")
+            .label(words.as_str())
+            .on_press_tx(|shell: &mut Shell, tx| shell.call_card_go_pressed(tx))
+            .child(icon(&JUMP, ROW_ICON_PT).color(look.palette.text_secondary))
+            .child(action_words(&words, look))
+    });
+    section(look).child(sound).children(go)
+}
+
+fn action_words(words: &str, look: &Look) -> El {
+    text(words)
+        .font(look.font(TYPE_BODY))
+        .color(look.palette.text_primary)
+        .max_lines(1)
+        .grow(1.0)
+        .min_w(0.0)
+        .a11y_hidden()
+}

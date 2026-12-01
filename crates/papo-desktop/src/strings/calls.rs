@@ -3,6 +3,7 @@
 
 use super::{I18N, Key, PluralKey, catalog};
 use crate::call::shown::PersonAudio;
+use crate::call::{Retry, Setback};
 
 /// Join, on the stage.
 pub(crate) fn call_join() -> &'static str {
@@ -121,4 +122,84 @@ pub(crate) fn call_channel_label(channel: &str, people: usize) -> String {
 /// The rail tile of the server you are in a call on.
 pub(crate) fn call_rail_in_call(server: &str) -> String {
     template!("call.rail_in_call", "server" => server)
+}
+
+/// What a call that didn't hold says, on its stage and on the call pill.
+pub(crate) fn call_setback(setback: Setback) -> &'static str {
+    match setback {
+        Setback::CantJoin => call_cant_join(),
+        Setback::Full => call_full(),
+        Setback::Failed => call_failed(),
+        Setback::Lost => text!("call.lost"),
+        Setback::Removed => text!("call.removed"),
+        Setback::AccessChanged => text!("call.access_changed"),
+        Setback::Closed => text!("call.closed"),
+    }
+}
+
+/// "Reconnecting…", on the call pill.
+pub(crate) fn call_reconnecting() -> &'static str {
+    text!("call.reconnecting")
+}
+
+/// The pill's retry after an ending: Try again, or Rejoin.
+pub(crate) fn call_retry(retry: Retry) -> &'static str {
+    match retry {
+        Retry::TryAgain => text!("call.try_again"),
+        Retry::Rejoin => text!("call.rejoin"),
+    }
+}
+
+/// "You left {channel}".
+pub(crate) fn call_left(channel: &str) -> String {
+    template!("call.left", "channel" => channel)
+}
+
+/// The call pill, as a group: "Call in {channel} on {server}", with who talks first.
+pub(crate) fn call_pill_label(channel: &str, server: &str, talking: Option<&str>) -> String {
+    if let Some(name) = talking {
+        template!(
+            "call.pill_label_talking",
+            "channel" => channel,
+            "server" => server,
+            "name" => name
+        )
+    } else {
+        template!("call.pill_label", "channel" => channel, "server" => server)
+    }
+}
+
+/// The pill's body, which opens the card.
+pub(crate) fn call_details() -> &'static str {
+    text!("call.details")
+}
+
+/// The card's first line: "{server} · {ms} ms".
+pub(crate) fn call_server_trip(server: &str, round_trip_ms: u32) -> String {
+    template!("call.server_trip", "server" => server, "ms" => round_trip_ms.to_string())
+}
+
+/// The card's way back to the call's channel: "Go to {channel}".
+pub(crate) fn call_go_to(channel: &str) -> String {
+    template!("call.go_to", "channel" => channel)
+}
+
+/// A person's volume slider, spoken: "Volume for {name}".
+pub(crate) fn call_volume(name: &str) -> String {
+    template!("call.volume", "name" => name)
+}
+
+/// A volume's value: "{n} %".
+pub(crate) fn call_volume_value(percent: u16) -> String {
+    template!("call.volume_value", "n" => percent.to_string())
+}
+
+/// Mute for me (or, once muted, Unmute for me), in a person's menu: named for what a press
+/// does.
+pub(crate) fn call_mute_for_me(heard: bool) -> &'static str {
+    if heard {
+        text!("call.mute_for_me")
+    } else {
+        text!("call.unmute_for_me")
+    }
 }

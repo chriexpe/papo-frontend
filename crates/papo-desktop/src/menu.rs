@@ -95,6 +95,11 @@ pub(crate) enum MenuAction {
     SearchScope { channel: bool },
     /// A settings choice's value (`docs/design.md` §8: a menu under the row).
     Setting(crate::shell::SettingChoice),
+    /// Something a person's menu in a call does about `user` (§17.6).
+    CallPerson {
+        user: Uuid,
+        action: CallPersonAction,
+    },
     /// Something a profile card does about person `user`, seen from
     /// timeline `key`.
     Person {
@@ -117,6 +122,15 @@ pub(crate) enum PersonAction {
     /// Not ban them after all.
     CancelBan,
     Ban,
+}
+
+/// What a person's menu in a call does about them (§17.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallPersonAction {
+    /// Set their microphone aside for you, or bring it back, keeping its volume.
+    MuteForMe,
+    /// The menu turns into their profile card.
+    ViewProfile,
 }
 
 /// What a provider video's menu does with its player (`docs/design.md` §15.6).
@@ -302,6 +316,8 @@ pub(crate) struct OpenMenu {
     pub(crate) people: bool,
     /// It is a channel's description panel, with this topic.
     pub(crate) description: Option<String>,
+    /// It is a person's menu in a call.
+    pub(crate) call_person: Option<crate::call_card::person_menu::CallPerson>,
 }
 
 /// The element key of the open menu.
@@ -336,6 +352,7 @@ impl OpenMenu {
             card: None,
             people: false,
             description: None,
+            call_person: None,
         }
     }
 
@@ -392,6 +409,7 @@ pub(crate) fn view(
         (Some(_), Some(_)) => (PROFILE_CARD_WIDTH_PT, "dialog"),
         // A channel's description is as wide as it was opened.
         (Some(_), None) if menu.description.is_some() => (width, "dialog"),
+        (Some(_), None) if menu.call_person.is_some() => (width, "menu"),
         (Some(_), None) => (REACTIONS_WIDTH_PT, "dialog"),
         (None, _) => (width, "menu"),
     };
@@ -448,13 +466,17 @@ fn line(entry: &Entry, first: bool, images: &crate::emoji_images::EmojiLooks, lo
             ),
         Entry::Strip(strip) => strip::view(strip, first, images, look),
         Entry::Item(item) => item_row(item, first, look),
-        Entry::Divider => el()
-            .w_full()
-            .my(look.space(SPACE_SM))
-            .h(PILL_OUTLINE_PT)
-            .fill(look.palette.line_subtle)
-            .a11y_hidden(),
+        Entry::Divider => divider_line(look),
     }
+}
+
+/// The hairline between a menu's groups.
+pub(crate) fn divider_line(look: &Look) -> El {
+    el().w_full()
+        .my(look.space(SPACE_SM))
+        .h(PILL_OUTLINE_PT)
+        .fill(look.palette.line_subtle)
+        .a11y_hidden()
 }
 
 pub(crate) fn item_row(item: &MenuItem, first: bool, look: &Look) -> El {

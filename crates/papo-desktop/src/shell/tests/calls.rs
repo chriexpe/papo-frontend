@@ -17,18 +17,18 @@ use crate::call_stage::{JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY, STAGE_KEY};
 use crate::channel_pane::{channel_key, participant_key};
 
 /// Lumen's account in the composer's fixture.
-fn lumen() -> AccountId {
+pub(super) fn lumen() -> AccountId {
     ana("Lumen").id
 }
 
 /// The call channel in the composer's fixture ("hangout").
-fn hangout() -> Uuid {
+pub(super) fn hangout() -> Uuid {
     Uuid::from_u128(3)
 }
 
 /// The app on Lumen's #general with the commands it sends readable, and `people` in hangout
 /// (person numbers, `talking` among them).
-fn with_room(
+pub(super) fn with_room(
     people: &[u128],
     talking: &[u128],
 ) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
@@ -50,16 +50,21 @@ fn with_room(
     (rt, inbox)
 }
 
-fn sent(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<Command> {
+pub(super) fn sent(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<Command> {
     std::iter::from_fn(|| inbox.try_recv().ok()).collect()
 }
 
-fn open_hangout(rt: &mut Runtime<Shell>) {
+pub(super) fn open_hangout(rt: &mut Runtime<Shell>) {
     click(rt, &channel_key(&channel_id(3)));
 }
 
 /// The client's call: attempt `attempt` on hangout with persons 2 and 3, in `phase`.
-fn post_call(rt: &mut Runtime<Shell>, attempt: u64, phase: CallPhase, audio: LocalAudio) {
+pub(super) fn post_call(
+    rt: &mut Runtime<Shell>,
+    attempt: u64,
+    phase: CallPhase,
+    audio: LocalAudio,
+) {
     let call = active(lumen(), attempt, hangout(), phase, audio, &[2, 3], &[]);
     rt.update(move |shell, tx| {
         shell.client_call_posted(Some(call), tx);

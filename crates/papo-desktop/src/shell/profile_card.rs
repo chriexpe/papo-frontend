@@ -287,7 +287,7 @@ impl Shell {
 
 /// The control a card opens on: Message, or Copy ID on your own card,
 /// which has no Message.
-fn first_key(key: TimelineKey, user: Uuid) -> &'static str {
+pub(super) fn first_key(key: TimelineKey, user: Uuid) -> &'static str {
     if key.account.user() == user {
         COPY_ID_KEY
     } else {

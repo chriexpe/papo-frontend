@@ -10,27 +10,34 @@
 //! account and attempt the press saw. What a stage or a row draws from this is `shown`'s; the
 //! watches that post the views are `watch`'s.
 //!
-//! Visiting a call channel is not joining it: nothing here joins except [`Event::JoinPressed`].
+//! Visiting a call channel is not joining it: nothing here joins except [`Event::JoinPressed`]
+//! and the pill's [`Event::RetryPressed`] (Try again, Rejoin).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
-use papo_sdk::{AccountId, CallAttemptId, CallError, CallSettings, LocalAudio, Uuid};
-use papo_sdk_ui::{ActiveCallView, CallView, ClientCall, Talkers};
+use papo_sdk::{
+    AccountId, AudioTarget, CallAttemptId, CallEnding, CallError, CallSettings, LocalAudio,
+    PlaybackSettings, Uuid,
+};
+use papo_sdk_ui::{ActiveCallView, CallView, ClientCall, Talkers, VoiceCapability};
 use rune::machine::Effects;
 
 pub(crate) mod control;
 mod ending;
 #[cfg(test)]
 pub(crate) mod fixtures;
+mod joins;
+pub(crate) mod pill;
 pub(crate) mod shown;
 #[cfg(test)]
 mod tests;
 pub(crate) mod trace;
+mod volumes;
 pub(crate) mod watch;
 
-pub(crate) use ending::Setback;
+pub(crate) use ending::{Ending, Retry, Setback};
 
 /// What the shell keeps of the client's call and of the rooms it can see.
 pub(crate) struct CallState {
@@ -57,6 +64,17 @@ pub(crate) struct CallState {
     seen_attempt: Option<CallAttemptId>,
     /// Numbers Joins: only the newest one's answer counts.
     joins: u64,
+    /// The ending put away (✕, Try again, Rejoin, or moving on): the SDK keeps it until the
+    /// next attempt, but it no longer shows.
+    dismissed: Option<(AccountId, CallAttemptId)>,
+    /// The client's call's microphone and sound as last seen, for its Rejoin.
+    last_audio: Option<(CallAttemptId, LocalAudio)>,
+    /// Each person's volume for you, remembered on this device (§17.6): only those set apart
+    /// from full and unmuted.
+    volumes: BTreeMap<Uuid, PlaybackSettings>,
+    /// Who the call pill shows as talking, held while the pointer is on it or its card is
+    /// open, so it doesn't grow or shrink under the pointer; their rings stay live.
+    held_talkers: Option<Vec<Uuid>>,
 }
 
 /// A Join on its way.
@@ -100,7 +118,28 @@ pub(crate) enum Event {
     /// Leave, on `channel`'s stage seen from `account`: the Join on its way there, or the call
     /// there.
     LeavePressed { account: AccountId, channel: Uuid },
-    /// Time passed: a ring's hold may have run out.
+    /// Try again or Rejoin on the pill of the ending of `account`'s `attempt`.
+    RetryPressed {
+        account: AccountId,
+        attempt: CallAttemptId,
+    },
+    /// ✕ on the pill of the ending of `account`'s `attempt`.
+    EndingDismissed {
+        account: AccountId,
+        attempt: CallAttemptId,
+    },
+    /// The window moved to another conversation, from call channel `from`'s stage if it was
+    /// one.
+    MovedOn { from: Option<(AccountId, Uuid)> },
+    /// The pointer came onto the call pill or its card opened (`true`), or both are over: who
+    /// it shows as talking holds until then.
+    TalkersHeld(bool),
+    /// A person's volume for you, set in their menu.
+    VolumeSet {
+        user: Uuid,
+        playback: PlaybackSettings,
+    },
+    /// Time passed: a ring's hold or a recent talker's window may have run out.
     Tick,
 }
 
@@ -135,6 +174,11 @@ pub(crate) enum Control {
     SoundOff(bool),
     /// Leave the call.
     Leave,
+    /// Play a person's microphone at this gain and mute for you.
+    Playback {
+        target: AudioTarget,
+        playback: PlaybackSettings,
+    },
 }
 
 impl CallState {
@@ -153,6 +197,10 @@ impl CallState {
             refused: None,
             seen_attempt: None,
             joins: 0,
+            dismissed: None,
+            last_audio: None,
+            volumes: BTreeMap::new(),
+            held_talkers: None,
         }
     }
 
@@ -177,6 +225,24 @@ impl CallState {
             Event::MicPressed => self.control(|audio| Control::Mute(!audio.mic_muted())),
             Event::SoundPressed => self.control(|audio| Control::SoundOff(!audio.sound_off())),
             Event::LeavePressed { account, channel } => self.leave_pressed(account, channel),
+            Event::RetryPressed { account, attempt } => self.retry_pressed(account, attempt),
+            Event::EndingDismissed { account, attempt } => {
+                self.ending_dismissed(account, attempt);
+                Effects::none()
+            }
+            Event::MovedOn { from } => {
+                self.moved_on(from);
+                Effects::none()
+            }
+            Event::VolumeSet { user, playback } => self.volume_set(user, playback),
+            Event::TalkersHeld(held) => {
+                self.held_talkers = match (held, self.held_talkers.take()) {
+                    (false, _) => None,
+                    (true, Some(held)) => Some(held),
+                    (true, None) => Some(self.talkers.recent(self.now)),
+                };
+                Effects::none()
+            }
             Event::Tick => Effects::none(),
         }
     }
@@ -194,6 +260,25 @@ impl CallState {
         }
     }
 
+    /// The SDK's retained ending of the client's last call, unless it was put away.
+    pub(crate) fn shown_ending(&self) -> Option<&CallEnding> {
+        match &self.client {
+            Some(ClientCall::Ended(ending))
+                if self.dismissed != Some((ending.account, ending.attempt)) =>
+            {
+                Some(ending)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `account` may join `channel` now, as live as its voice access.
+    pub(crate) fn access(&self, account: AccountId, channel: Uuid) -> VoiceCapability {
+        self.account(account)
+            .and_then(|view| view.voice_access.get(&channel).copied())
+            .unwrap_or(VoiceCapability::Unknown)
+    }
+
     /// `account`'s rooms and voice access, once posted.
     pub(crate) fn account(&self, account: AccountId) -> Option<&CallView> {
         self.accounts.get(&account).map(Arc::as_ref)
@@ -206,14 +291,19 @@ impl CallState {
     }
 
     /// When a ring on screen next goes with no new view, if one will: in the call, or in a room
-    /// of `shown` (the account whose channels the list shows). Rooms elsewhere wait for their
-    /// next view, and nothing on screen reads recency yet.
-    pub(crate) fn next_change(&self, shown: Option<AccountId>) -> Option<Instant> {
-        let call = self
-            .active()
-            .is_some()
-            .then(|| self.talkers.next_ring_change(self.now))
-            .flatten();
+    /// of `shown` (the account whose channels the list shows); and, while the call pill shows
+    /// its recent talkers (`recent_shown`), when one of them goes. Rooms elsewhere wait for
+    /// their next view.
+    pub(crate) fn next_change(
+        &self,
+        shown: Option<AccountId>,
+        recent_shown: bool,
+    ) -> Option<Instant> {
+        let call = match (self.active().is_some(), recent_shown) {
+            (false, _) => None,
+            (true, false) => self.talkers.next_ring_change(self.now),
+            (true, true) => self.talkers.next_change(self.now),
+        };
         self.room_talkers
             .iter()
             .filter(|((owner, _), _)| Some(*owner) == shown)
@@ -227,8 +317,12 @@ impl CallState {
         match &client {
             Some(ClientCall::Active(active)) => {
                 self.talkers.observe(active, self.now);
+                self.last_audio = Some((active.attempt, active.settings.audio));
+                effects.extend(self.volumes_for(active));
                 if self.seen_attempt != Some(active.attempt) {
                     self.seen_attempt = Some(active.attempt);
+                    // A hold never outlives its call.
+                    self.held_talkers = None;
                     self.refused = None;
                     effects.push(Effect::QuietMedia);
                 }
@@ -275,74 +369,6 @@ impl CallState {
         self.accounts.insert(account, Arc::new(view));
     }
 
-    fn join_pressed(&mut self, account: AccountId, channel: Uuid) -> Effects<Effect> {
-        let already_in = self
-            .active()
-            .is_some_and(|active| active.account == account && active.channel == channel);
-        let joining_here = self
-            .joining
-            .is_some_and(|joining| joining.account == account && joining.channel == channel);
-        // No second Join into the same call, and none into the call you are in.
-        if joining_here || already_in {
-            return Effects::none();
-        }
-        // A Join elsewhere replaces the one on its way.
-        let mut effects = self.give_up_join();
-        self.joins += 1;
-        self.joining = Some(Joining {
-            join: self.joins,
-            account,
-            channel,
-            attempt: None,
-        });
-        self.refused = None;
-        let audio = if self.join_mic {
-            LocalAudio::Live
-        } else {
-            LocalAudio::MicOff
-        };
-        effects.push(Effect::Join {
-            join: self.joins,
-            account,
-            channel,
-            settings: CallSettings {
-                audio,
-                // The camera always starts off (§17.2).
-                camera_on: false,
-                ..CallSettings::default()
-            },
-        });
-        effects
-    }
-
-    fn join_answered(&mut self, join: u64, result: Result<CallAttemptId, CallError>) {
-        let Some(joining) = self.joining.as_mut().filter(|joining| joining.join == join) else {
-            return;
-        };
-        match result {
-            Ok(attempt) => {
-                let shown = match &self.client {
-                    Some(ClientCall::Active(active)) => active.attempt == attempt,
-                    Some(ClientCall::Ended(ending)) => ending.attempt == attempt,
-                    Some(_) | None => false,
-                };
-                if shown {
-                    self.joining = None;
-                } else {
-                    joining.attempt = Some(attempt);
-                }
-            }
-            Err(error) => {
-                self.refused = Some(Refused {
-                    account: joining.account,
-                    channel: joining.channel,
-                    error,
-                });
-                self.joining = None;
-            }
-        }
-    }
-
     /// A control for the call on screen, from its local audio now.
     fn control(&self, control: impl FnOnce(LocalAudio) -> Control) -> Effects<Effect> {
         let Some(active) = self.active() else {
@@ -353,48 +379,5 @@ impl CallState {
             attempt: active.attempt,
             control: control(active.settings.audio),
         })
-    }
-
-    /// Leave on `channel`'s stage: on a joining stage, its Join is given up (and the call it
-    /// started, if the SDK already answered); on the stage of the call you are in, that call is
-    /// left and any Join on its way given up with it.
-    fn leave_pressed(&mut self, account: AccountId, channel: Uuid) -> Effects<Effect> {
-        let in_it = self
-            .active()
-            .filter(|active| active.account == account && active.channel == channel)
-            .map(|active| (active.account, active.attempt));
-        let joining_here = self
-            .joining
-            .is_some_and(|joining| joining.account == account && joining.channel == channel);
-        if !joining_here && in_it.is_none() {
-            return Effects::none();
-        }
-        let mut effects = self.give_up_join();
-        if let Some((account, attempt)) = in_it {
-            effects.push(Effect::Control {
-                account,
-                attempt,
-                control: Control::Leave,
-            });
-        }
-        effects
-    }
-
-    /// Gives up the Join on its way, if any: the control task drops it, or leaves the call it
-    /// started if the switch already finished; an attempt answered here is left too.
-    fn give_up_join(&mut self) -> Effects<Effect> {
-        let mut effects = Effects::none();
-        let Some(joining) = self.joining.take() else {
-            return effects;
-        };
-        effects.push(Effect::CancelJoin { join: joining.join });
-        if let Some(attempt) = joining.attempt {
-            effects.push(Effect::Control {
-                account: joining.account,
-                attempt,
-                control: Control::Leave,
-            });
-        }
-        effects
     }
 }

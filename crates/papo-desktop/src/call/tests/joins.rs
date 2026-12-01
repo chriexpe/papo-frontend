@@ -193,3 +193,31 @@ fn an_ending_before_the_answer_and_a_switch_between_accounts_end_the_join() {
         }
     ));
 }
+
+#[test]
+fn leave_while_joining_gives_the_join_up() {
+    let t0 = Instant::now();
+    let mut state = with_room(t0);
+    state.step(
+        Event::JoinPressed {
+            account: me(),
+            channel: channel(1),
+        },
+        t0,
+    );
+    assert_eq!(
+        effects(
+            &mut state,
+            Event::LeavePressed {
+                account: me(),
+                channel: channel(1),
+            },
+            t0,
+        ),
+        [Effect::CancelJoin { join: 1 }]
+    );
+    assert!(matches!(
+        state.stage(me(), channel(1)),
+        Stage::Outside { join: Some(_), .. }
+    ));
+}

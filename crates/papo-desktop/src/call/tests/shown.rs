@@ -12,18 +12,25 @@ use super::super::{CallState, Event, Setback};
 use super::with_room;
 
 #[test]
-fn an_ending_says_its_setback_on_its_channel_only_where_the_design_has_words() {
+fn an_ending_says_its_setback_on_its_channel_and_nothing_after_leaving_or_switching() {
     let t0 = Instant::now();
     for (reason, said) in [
         (CallEndReason::RoomFull, Some(Setback::Full)),
         (CallEndReason::Forbidden, Some(Setback::CantJoin)),
         (CallEndReason::JoinTimeout, Some(Setback::Failed)),
         (CallEndReason::NegotiationFailed, Some(Setback::Failed)),
+        (CallEndReason::ConnectionLost, Some(Setback::Lost)),
+        (CallEndReason::ServerRemoved, Some(Setback::Removed)),
+        (
+            CallEndReason::PermissionUnknown,
+            Some(Setback::AccessChanged),
+        ),
+        (CallEndReason::RoomClosed, Some(Setback::Closed)),
         (CallEndReason::LocalLeave, None),
         (CallEndReason::Switched, None),
-        // Undesigned until A3.2.
-        (CallEndReason::ConnectionLost, None),
-        (CallEndReason::RoomClosed, None),
+        (CallEndReason::AccountRemoved, None),
+        (CallEndReason::LoggedOut, None),
+        (CallEndReason::Shutdown, None),
     ] {
         let mut state = with_room(t0);
         state.step(
@@ -85,8 +92,12 @@ fn a_room_s_ring_holds_after_the_voice_and_the_state_says_when_to_look_again() {
     state.step(post(false), stopped);
     assert!(talking(&state), "held between words");
     let hold_end = stopped + TALKING_RING_HOLD;
-    assert_eq!(state.next_change(Some(me())), Some(hold_end));
-    assert_eq!(state.next_change(None), None, "not on screen: no wake");
+    assert_eq!(state.next_change(Some(me()), false), Some(hold_end));
+    assert_eq!(
+        state.next_change(None, false),
+        None,
+        "not on screen: no wake"
+    );
     state.step(Event::Tick, hold_end);
     assert!(!talking(&state));
 }

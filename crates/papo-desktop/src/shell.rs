@@ -473,6 +473,9 @@ impl Shell {
         crate::strings::use_language(self.general.settings().language);
         self.appearance = crate::appearance::AppearanceStore::read(&prefs);
         self.videos.volume = crate::video_volume::VideoVolume::read(&prefs);
+        let (volumes, kept) = crate::call_volumes::CallVolumes::read(&prefs);
+        self.calls.volumes = volumes;
+        self.call.remember_volumes(kept);
         self.players.settings = crate::embedded_players::EmbeddedPlayers::read(&prefs);
     }
 
@@ -521,6 +524,8 @@ mod audio_presses;
 mod audio_reads;
 mod audio_sources;
 mod avatar_reads;
+mod call_drawn;
+mod call_pill;
 mod calls;
 mod composer;
 mod composer_input;
