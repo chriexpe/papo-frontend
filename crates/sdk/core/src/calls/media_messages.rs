@@ -4,6 +4,7 @@
 use std::{fmt, sync::Arc};
 
 use super::{
+    connection_quality::ConnectionMetrics,
     media_port::{AudioRoute, VideoDestination, VideoSlotBinding},
     model::{
         AudioDeviceKind, AudioProcessing, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
@@ -337,6 +338,9 @@ pub enum MediaReportKind {
     SendAdaptation(SendAdaptation),
     /// The published camera is being sent, or suspended for bandwidth. Sent on each change.
     CameraTransmission(CameraTransmission),
+    /// One statistics window's measurements, about every 2 s while the transport is connected.
+    /// A window a full queue dropped is gone: the next one follows.
+    ConnectionMetrics(ConnectionMetrics),
     /// Fatal media failure ending the call.
     Fatal(MediaFatalError),
     /// Teardown complete: outputs revoked, pipelines `NULL`, workers joined, devices released.
@@ -389,6 +393,9 @@ impl fmt::Debug for MediaReportKind {
                 .debug_tuple("CameraTransmission")
                 .field(transmission)
                 .finish(),
+            Self::ConnectionMetrics(metrics) => {
+                f.debug_tuple("ConnectionMetrics").field(metrics).finish()
+            }
             Self::Fatal(error) => f.debug_tuple("Fatal").field(error).finish(),
             Self::Drained => f.write_str("Drained"),
         }

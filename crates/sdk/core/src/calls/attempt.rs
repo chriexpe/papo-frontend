@@ -10,6 +10,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    connection_quality::{ConnectionMetrics, QualityTracker},
     fifo::VoiceCommandSender,
     media_port::{
         CaptureState, MediaCommand, MediaLease, MediaTransportState, VideoDestination,
@@ -69,6 +70,9 @@ pub(crate) struct ActiveAttempt {
     pub camera_capture: CaptureState,
     pub transport: MediaTransportState,
     pub round_trip_ms: Option<u32>,
+    /// The last window's measurements and the quality across windows, for this connection.
+    pub connection_metrics: Option<ConnectionMetrics>,
+    pub quality: QualityTracker,
     pub send_adaptation: Option<SendAdaptation>,
     pub camera_transmission: Option<CameraTransmission>,
     pub warnings: Vec<CallWarning>,
@@ -116,6 +120,8 @@ impl ActiveAttempt {
             local_preview: None,
             transport: MediaTransportState::New,
             round_trip_ms: None,
+            connection_metrics: None,
+            connection_quality: None,
             send_adaptation: None,
             camera_transmission: None,
             warnings: Vec::new(),
@@ -139,6 +145,8 @@ impl ActiveAttempt {
             camera_capture: CaptureState::Inactive,
             transport: MediaTransportState::New,
             round_trip_ms: None,
+            connection_metrics: None,
+            quality: QualityTracker::default(),
             send_adaptation: None,
             camera_transmission: None,
             warnings: Vec::new(),
@@ -218,6 +226,8 @@ impl ActiveAttempt {
                 .map(|destination| destination.id()),
             transport: self.transport,
             round_trip_ms: self.round_trip_ms,
+            connection_metrics: self.connection_metrics,
+            connection_quality: self.quality.quality(),
             send_adaptation: self.send_adaptation,
             camera_transmission: self.camera_transmission,
             warnings: self.warnings.clone(),

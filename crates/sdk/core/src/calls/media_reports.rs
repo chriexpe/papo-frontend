@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::{
     camera::clear_camera_warnings,
+    connection_quality::{ConnectionMetrics, QualityTracker},
     coordinator::{CoordinatorState, SessionCalls, SideEffects},
     fifo::QueuedVoiceCommand,
     media_port::{
@@ -137,8 +138,8 @@ impl SessionCalls {
             MediaReportKind::DeviceFallback { device, reason } => {
                 self.apply_device_fallback_locked(guard, device, reason);
             }
-            MediaReportKind::RoundTrip { round_trip_ms } => {
-                self.apply_round_trip_locked(guard, round_trip_ms);
+            MediaReportKind::RoundTrip { .. } | MediaReportKind::ConnectionMetrics(_) => {
+                self.apply_measured_locked(guard, &report.kind);
             }
             MediaReportKind::SendAdaptation(_) | MediaReportKind::CameraTransmission(_) => {
                 self.apply_sending_locked(guard, &report.kind);
@@ -202,6 +203,19 @@ impl SessionCalls {
         }
     }
 
+    /// Takes the connection's measurements: the round trip, or a statistics window's metrics.
+    fn apply_measured_locked(&self, guard: &mut CoordinatorState, kind: &MediaReportKind) {
+        match *kind {
+            MediaReportKind::RoundTrip { round_trip_ms } => {
+                self.apply_round_trip_locked(guard, round_trip_ms);
+            }
+            MediaReportKind::ConnectionMetrics(metrics) => {
+                self.apply_connection_metrics_locked(guard, metrics);
+            }
+            _ => {}
+        }
+    }
+
     /// Shows `round_trip_ms` while connected, publishing only a change.
     fn apply_round_trip_locked(&self, guard: &mut CoordinatorState, round_trip_ms: u32) {
         let Some(active) = guard.active.as_mut() else {
@@ -210,6 +224,27 @@ impl SessionCalls {
         let measured = Some(round_trip_ms);
         if active.transport == MediaTransportState::Connected && active.round_trip_ms != measured {
             active.round_trip_ms = measured;
+            self.publish_active_locked(guard);
+        }
+    }
+
+    /// Takes one window's `metrics` while connected: shows them, and the quality across
+    /// windows; publishes when either changed (about every window, 2 s).
+    fn apply_connection_metrics_locked(
+        &self,
+        guard: &mut CoordinatorState,
+        metrics: ConnectionMetrics,
+    ) {
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
+        if active.transport != MediaTransportState::Connected {
+            return;
+        }
+        let quality_before = active.quality.quality();
+        let quality_changed = active.quality.window(&metrics) != quality_before;
+        let metrics_changed = active.connection_metrics.replace(metrics) != Some(metrics);
+        if quality_changed || metrics_changed {
             self.publish_active_locked(guard);
         }
     }
@@ -224,9 +259,11 @@ impl SessionCalls {
             return;
         };
         active.transport = state;
-        // A round trip belongs to the connection it was measured on.
+        // A round trip, and the quality, belong to the connection they were measured on.
         if state != MediaTransportState::Connected {
             active.round_trip_ms = None;
+            active.connection_metrics = None;
+            active.quality = QualityTracker::default();
         }
         match state {
             MediaTransportState::Connected => {

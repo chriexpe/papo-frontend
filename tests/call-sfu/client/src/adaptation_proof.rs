@@ -107,6 +107,12 @@ pub(super) async fn run(address: &str, password: &str, seconds: u64) -> Result {
             let (rss, vram) = memory();
             peak_memory = (peak_memory.0.max(rss), peak_memory.1.max(vram));
             eprintln!(
+                "adaptation: t={:5.1}s window: publisher {}, receiver {}",
+                (now - started).as_secs_f64(),
+                metrics_line(publisher.connection_metrics),
+                metrics_line(receiver.connection_metrics),
+            );
+            eprintln!(
                 "adaptation: t={:5.1}s decoded {frames:2} fps at {}x{}{}, freezes {freezes} (longest {} ms), voice gap {} ms, offers {}, RSS {rss} MiB, VRAM {vram} MiB",
                 (now - started).as_secs_f64(),
                 size.0,
@@ -205,4 +211,23 @@ fn memory() -> (u64, u64) {
         }
     }
     (rss / 1024, clients.values().sum::<u64>() / 1024)
+}
+
+/// One endpoint's last statistics window, compactly: round trip, loss sent and received (‰),
+/// jitter, sent rate and estimate; `-` where not measured.
+fn metrics_line(metrics: Option<papo_sdk::ConnectionMetrics>) -> String {
+    let Some(metrics) = metrics else {
+        return "none".to_owned();
+    };
+    let shown =
+        |value: Option<u32>| value.map_or_else(|| "-".to_owned(), |value| value.to_string());
+    format!(
+        "rtt {} ms, loss sent {}‰ received {}‰, jitter {} ms, sent {} kb/s, estimate {} kb/s",
+        shown(metrics.round_trip_ms),
+        shown(metrics.sent_loss_permille.map(u32::from)),
+        shown(metrics.received_loss_permille.map(u32::from)),
+        shown(metrics.received_jitter_ms),
+        shown(metrics.sent_bps.map(|bps| bps / 1000)),
+        shown(metrics.estimate_bps.map(|bps| bps / 1000)),
+    )
 }

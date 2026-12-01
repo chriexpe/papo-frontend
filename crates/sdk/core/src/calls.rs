@@ -3,6 +3,7 @@
 
 pub(crate) mod attempt;
 pub(crate) mod camera;
+mod connection_quality;
 pub(crate) mod controls;
 pub(crate) mod coordinator;
 pub(crate) mod errors;
@@ -49,6 +50,7 @@ mod regression_tests;
 #[cfg(test)]
 mod round_trip_tests;
 
+pub use connection_quality::{ConnectionMetrics, ConnectionQuality};
 pub use errors::{
     VoiceErrorCode, VoiceErrorDisposition, classify_voice_error, is_fatal_voice_code,
 };

@@ -150,6 +150,8 @@ pub(super) struct Endpoint {
     pub(super) camera_transmission: Option<CameraTransmission>,
     /// Whether the engine adapts what it sends, once it said.
     pub(super) send_adaptation: Option<SendAdaptation>,
+    /// The last statistics window's measurements.
+    pub(super) connection_metrics: Option<papo_sdk::ConnectionMetrics>,
     /// The camera failures the engine reported, in order.
     pub(super) camera_failures: Vec<CameraFailure>,
     /// Offers the engine made.
@@ -245,6 +247,7 @@ impl Endpoint {
             camera_capture: CaptureState::Inactive,
             camera_transmission: None,
             send_adaptation: None,
+            connection_metrics: None,
             camera_failures: Vec::new(),
             offers: 0,
             offer_lines: Vec::new(),
@@ -338,6 +341,10 @@ impl Endpoint {
             }
             MediaReportKind::RoundTrip { round_trip_ms } => {
                 self.round_trip_ms = Some(round_trip_ms);
+                return Ok(None);
+            }
+            MediaReportKind::ConnectionMetrics(metrics) => {
+                self.connection_metrics = Some(metrics);
                 return Ok(None);
             }
             MediaReportKind::Fatal(error) => return Err(format!("media fatal: {error:?}").into()),

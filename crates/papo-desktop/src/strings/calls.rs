@@ -148,6 +148,11 @@ pub(crate) fn call_reconnecting() -> &'static str {
     text!("call.reconnecting")
 }
 
+/// "Weak connection", on the call pill.
+pub(crate) fn call_weak() -> &'static str {
+    text!("call.weak")
+}
+
 /// The pill's retry after an ending: Try again, or Rejoin.
 pub(crate) fn call_retry(retry: Retry) -> &'static str {
     match retry {

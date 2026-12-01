@@ -20,6 +20,7 @@ impl Engine {
             Event::Report(report) => {
                 if let MediaReportKind::TransportState(state) = report {
                     self.round_trip.transport(state);
+                    self.transport_metrics.transport(state);
                 }
                 // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
                 if matches!(

@@ -56,6 +56,7 @@ pub(crate) fn name_slot(call: &PillCall, channel: &str) -> String {
     match call.problem {
         Some(Problem::Connecting) => strings::call_connecting().to_owned(),
         Some(Problem::Reconnecting) => strings::call_reconnecting().to_owned(),
+        Some(Problem::Weak) => strings::call_weak().to_owned(),
         None => channel.to_owned(),
     }
 }
@@ -63,10 +64,13 @@ pub(crate) fn name_slot(call: &PillCall, channel: &str) -> String {
 /// The body's width showing `parts`, its name slot `slot_pt` wide.
 pub(super) fn body_pt(call: &PillCall, parts: Parts, slot_pt: f32) -> f32 {
     let name = if parts.name { slot_pt } else { 0.0 };
-    let lead = if call.problem.is_some() {
+    // A problem's line replaces the talkers; only a ringed one has an icon before it.
+    let lead = if call.problem.is_some_and(Problem::ringed) {
         PILL_CALL_ICON_PT
+    } else if call.problem.is_none() && parts.talkers {
+        talkers_pt(call.talkers.len())
     } else {
-        talkers_pt(if parts.talkers { call.talkers.len() } else { 0 })
+        0.0
     };
     let inner = match (lead > 0.0, name > 0.0) {
         (true, true) => lead + PILL_BODY_GAP_PT + name,
@@ -119,14 +123,14 @@ fn body(
     look: &Look,
 ) -> El {
     let mut inner: Vec<El> = Vec::new();
-    if let Some(problem) = call.problem {
+    if let Some(problem) = call.problem.filter(|problem| problem.ringed()) {
         inner.push(
             icon(&SPINNER, PILL_CALL_ICON_PT)
                 .color(problem_colour(problem, look))
                 .looping(LoopSpec::rotation(SPINNER_PERIOD_S))
                 .a11y_hidden(),
         );
-    } else if parts.talkers && !call.talkers.is_empty() {
+    } else if call.problem.is_none() && parts.talkers && !call.talkers.is_empty() {
         inner.push(
             row().gap(PILL_TALKER_GAP_PT).center_y().children(
                 call.talkers
@@ -172,11 +176,11 @@ fn body(
         .children(inner)
 }
 
-/// "Connecting…" in the secondary text, "Reconnecting…" in `warning`.
+/// "Connecting…" in the secondary text, "Reconnecting…" and "Weak connection" in `warning`.
 pub(super) fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
     match problem {
         Problem::Connecting => look.palette.text_secondary,
-        Problem::Reconnecting => look.palette.warning,
+        Problem::Reconnecting | Problem::Weak => look.palette.warning,
     }
 }
 

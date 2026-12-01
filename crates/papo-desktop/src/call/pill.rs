@@ -9,7 +9,8 @@
 //! doesn't change with it.
 
 use papo_sdk::{
-    AccountId, CallAttemptId, CallPhase, CallWarning, LocalAudio, MediaTransportState, Uuid,
+    AccountId, CallAttemptId, CallPhase, CallWarning, ConnectionQuality, LocalAudio,
+    MediaTransportState, Uuid,
 };
 use papo_sdk_ui::VoiceCapability;
 
@@ -62,6 +63,19 @@ pub(crate) enum Problem {
     Connecting,
     /// Connected, then the connection dropped and is coming back: "Reconnecting…" in `warning`.
     Reconnecting,
+    /// Connected, but voice is likely breaking up or lagging (the SDK's connection quality):
+    /// "Weak connection" in `warning`, without the ring: nothing is coming back.
+    Weak,
+}
+
+impl Problem {
+    /// Whether the ring goes with it: while something is under way.
+    pub(crate) fn ringed(self) -> bool {
+        match self {
+            Self::Connecting | Self::Reconnecting => true,
+            Self::Weak => false,
+        }
+    }
 }
 
 /// The pill of a call that ended.
@@ -108,6 +122,8 @@ impl CallState {
                 || active.warnings.contains(&CallWarning::IceDisconnected)
             {
                 Some(Problem::Reconnecting)
+            } else if active.connection_quality == Some(ConnectionQuality::Weak) {
+                Some(Problem::Weak)
             } else {
                 None
             };

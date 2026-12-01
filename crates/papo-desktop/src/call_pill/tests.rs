@@ -107,3 +107,25 @@ fn a_kept_width_holds_the_shed_name_out_so_the_pill_does_not_flip() {
         Shed::Name
     );
 }
+
+/// "Weak connection" replaces the talkers and has no ring: the pill is as wide as the line and
+/// the buttons, whoever is talking; a ringed problem leaves room for its ring only.
+#[test]
+fn a_problem_line_is_measured_without_the_talkers_it_replaces() {
+    use crate::call::pill::Problem;
+    let look = Look::new(Theme::Graphite);
+    let everything = Shed::Nothing.parts();
+    let mut weak = call(3);
+    weak.problem = Some(Problem::Weak);
+    let mut alone = call(0);
+    alone.problem = Some(Problem::Weak);
+    assert_eq!(
+        width_pt(&weak, everything, 70.0, &look),
+        width_pt(&alone, everything, 70.0, &look)
+    );
+    let mut reconnecting = call(3);
+    reconnecting.problem = Some(Problem::Reconnecting);
+    assert!(
+        width_pt(&reconnecting, everything, 70.0, &look) > width_pt(&weak, everything, 70.0, &look)
+    );
+}

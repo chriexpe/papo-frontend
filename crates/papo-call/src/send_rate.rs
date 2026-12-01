@@ -117,6 +117,11 @@ impl SendRate {
         }
     }
 
+    /// The uplink's last estimate in bits per second; `None` without an estimator.
+    pub fn estimate_bps(&self) -> Option<u32> {
+        self.estimate_bps
+    }
+
     pub fn estimate(&mut self, bps: u32) {
         if self.estimate_bps.is_some() {
             self.estimate_bps = Some(bps);

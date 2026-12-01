@@ -42,6 +42,7 @@ pub mod telemetry;
 mod test_session;
 mod test_sound;
 mod transport_cc;
+mod transport_metrics;
 mod video_colour;
 mod video_encoder;
 mod video_pixels;
