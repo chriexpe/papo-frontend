@@ -32,6 +32,42 @@ pub(crate) fn codec_selected(element: &gst::Element, direction: &str) {
     }
 }
 
+pub(crate) fn encoder_excluded(factory: &str, node: Option<&str>, kernel_driver: Option<&str>) {
+    log::info!(
+        "Call video encoder {factory} not used on {} (kernel driver {}): excluded for now \
+         (encoder_compatibility.rs)",
+        node.unwrap_or("an unnamed device"),
+        kernel_driver.unwrap_or("unknown")
+    );
+}
+
+pub(crate) fn camera_target(target: crate::send_rate::CameraTarget, encoded_bps: Option<u32>) {
+    use crate::send_rate::CameraTarget;
+    let encoded = encoded_bps.map_or_else(
+        || "unmeasured".to_owned(),
+        |bps| format!("{} kb/s", bps / 1000),
+    );
+    match target {
+        CameraTarget::Send { size, bitrate_bps } => log::info!(
+            "Call camera sends {}x{} at {} kb/s (encoder put out {encoded})",
+            size.width_px,
+            size.height_px,
+            bitrate_bps / 1000
+        ),
+        CameraTarget::Suspended => {
+            log::info!("Call camera suspended for bandwidth (encoder put out {encoded})");
+        }
+    }
+}
+
+pub(crate) fn bandwidth_estimated(peer: &gst::Element, bps: u32) {
+    log::info!(
+        "Call uplink estimate ({}): {} kb/s",
+        peer.name(),
+        bps / 1000
+    );
+}
+
 pub(crate) fn camera_format(format: &str) {
     log::info!("Call camera captured as {format}");
 }

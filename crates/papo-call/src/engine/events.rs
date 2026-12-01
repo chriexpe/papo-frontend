@@ -7,6 +7,7 @@ use crate::{
     graph_events::{Event, recalculate_latency},
     negotiation::ReceiveTrack,
     pipeline::{Branch, MediaResult},
+    transport_cc,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -26,6 +27,7 @@ impl Engine {
                     MediaReportKind::TransportState(MediaTransportState::Connected)
                 ) {
                     self.mic.line_flows();
+                    transport_cc::feed_back(&self.negotiation.webrtc);
                 }
                 return Ok(vec![report]);
             }
@@ -33,6 +35,21 @@ impl Engine {
                 let mut reports = Vec::new();
                 if self.camera.frames_flowing(watch) {
                     self.update_camera(&mut reports).await?;
+                }
+                return Ok(reports);
+            }
+            Event::BandwidthEstimated => {
+                let mut reports = Vec::new();
+                // Only the server's feedback moves the estimate; a call already known not to
+                // have it stays at fixed rates.
+                let usable = self.adaptation != Some(papo_sdk::SendAdaptation::Unavailable);
+                if let Some(bps) = self.estimate.take().filter(|_| usable) {
+                    self.report_adaptation(papo_sdk::SendAdaptation::Active, &mut reports);
+                    if self.estimate.worth_logging(bps) {
+                        crate::diagnostics::bandwidth_estimated(&self.negotiation.webrtc, bps);
+                    }
+                    self.send_rate.estimate(bps);
+                    self.fit_camera(&mut reports).await?;
                 }
                 return Ok(reports);
             }

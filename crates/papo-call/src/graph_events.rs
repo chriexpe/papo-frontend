@@ -26,6 +26,8 @@ pub(crate) enum Event {
     /// The camera's encoder put out its first frame from the capture attached under this watch
     /// (`Camera::frames_flowing`).
     CameraFlowing(u64),
+    /// The uplink's estimator has a newer estimate (`BandwidthEstimate::take`).
+    BandwidthEstimated,
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could

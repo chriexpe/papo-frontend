@@ -38,6 +38,9 @@ impl CallHandle {
             |this, guard, effects| {
                 let active = guard.active.as_mut().ok_or(CallError::Ended)?;
                 active.settings.camera_on = on;
+                if !on {
+                    active.camera_transmission = None;
+                }
                 active.camera_request = active.camera_request.saturating_add(1);
                 let request = active.camera_request;
                 if on {
@@ -166,6 +169,7 @@ impl SessionCalls {
         let latest = request == active.camera_request;
         if latest && active.settings.camera_on {
             active.settings.camera_on = false;
+            active.camera_transmission = None;
             if let Some(item) = voice_camera(active, false) {
                 // An ended attempt sends nothing anyway; the state above is what is published.
                 let _ = self.enqueue_wire_locked(guard, item, effects);

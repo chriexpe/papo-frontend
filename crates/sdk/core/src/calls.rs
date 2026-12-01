@@ -25,6 +25,7 @@ pub(crate) mod snapshots;
 pub(crate) mod startup;
 pub(crate) mod subscriptions;
 mod switch;
+mod transmission;
 pub(crate) mod volumes;
 
 #[cfg(test)]
@@ -66,6 +67,7 @@ pub use model::{
     MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
     SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
+pub use transmission::{CameraTransmission, SendAdaptation};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use fake_media::{

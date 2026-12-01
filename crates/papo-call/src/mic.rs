@@ -18,6 +18,7 @@ use crate::{
     pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad},
     platform::MediaDevices,
     send_level::level_writer,
+    transport_cc,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -81,6 +82,7 @@ impl Mic {
                 .ok_or(MediaFatalError::DeviceError)?;
         extension.set_id(9);
         pay.emit_by_name::<()>("add-extension", &[&extension]);
+        transport_cc::stamp(&pay)?;
         let caps = opus_caps();
         let mut advertised = caps.clone();
         if let Some(fields) = advertised.make_mut().structure_mut(0) {
@@ -89,6 +91,7 @@ impl Mic {
                 gst::Array::new(["", "urn:ietf:params:rtp-hdrext:ssrc-audio-level", "vad=on"]),
             );
         }
+        transport_cc::offer(advertised.make_mut());
         let (target, _) = sender(peer, &advertised)?;
         let rtp = target.pad.clone();
         let line = Branch::attach(

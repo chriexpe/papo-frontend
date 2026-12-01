@@ -4,10 +4,12 @@
 //! `PAPO_SYNTHETIC_CAMERA=1`). It goes through the same capture, preview, encoding and
 //! transport as a real camera.
 //!
-//! Moving colour bars at 640×360 and 30 fps, paced by the clock as a camera is, with each
-//! frame's number stamped where a decoder still reads it after lossy coding: sixteen 16 px
-//! blocks across the top left, dark for 0 and light for 1, least significant bit first.
-//! [`synthetic_frame_number`] reads it back from a delivered frame.
+//! Moving colour bars at 640×360 and 30 fps by default, paced by the clock as a camera is; a
+//! larger, busier picture ([`SyntheticCamera`]) for proofs that need an encoder working for its
+//! bitrate. Each frame's number is stamped where a decoder still reads it after lossy coding and
+//! scaling: sixteen blocks across the top left, each 1/40 of the frame's width, dark for 0 and
+//! light for 1, least significant bit first. [`synthetic_frame_number`] reads it back from a
+//! delivered frame of any size.
 
 use crate::CpuVideoFrame;
 use gst::prelude::*;
@@ -15,41 +17,81 @@ use gstreamer as gst;
 use gstreamer_video as video;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-/// The synthetic camera's frame size and rate.
-pub const SYNTHETIC_CAMERA_WIDTH_PX: u32 = 640;
-/// See [`SYNTHETIC_CAMERA_WIDTH_PX`].
-pub const SYNTHETIC_CAMERA_HEIGHT_PX: u32 = 360;
-/// See [`SYNTHETIC_CAMERA_WIDTH_PX`].
+/// The synthetic camera's frame rate.
 pub const SYNTHETIC_CAMERA_FRAMES_PER_SECOND: u32 = 30;
 
+/// What the synthetic camera shows.
+#[derive(Clone, Copy, Debug)]
+pub struct SyntheticCamera {
+    pub width_px: u32,
+    pub height_px: u32,
+    pub detail: SyntheticDetail,
+}
+
+/// How hard the synthetic camera's picture is to encode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntheticDetail {
+    /// Colour bars scrolling sideways: cheap, for tests.
+    Bars,
+    /// A moving zone plate, fine detail everywhere changing every frame: harder than a real
+    /// scene, so an encoder spends all the bitrate it is given (measured: 2.5 Mb/s at 720p).
+    Busy,
+}
+
+impl Default for SyntheticCamera {
+    fn default() -> Self {
+        Self {
+            width_px: 640,
+            height_px: 360,
+            detail: SyntheticDetail::Bars,
+        }
+    }
+}
+
 const BITS: usize = 16;
-const BLOCK_PX: usize = 16;
-/// The stamp's top left corner, clear of the frame's edge, where coding artefacts gather.
-const STAMP_LEFT_PX: usize = 16;
-const STAMP_TOP_PX: usize = 16;
+/// The stamp's blocks are this fraction of the frame's width, and so is its distance from the
+/// top left corner, clear of the frame's edge where coding artefacts gather.
+const BLOCKS_PER_WIDTH: usize = 40;
+/// Smaller blocks don't survive coding: a frame narrower than 160 px holds no number.
+const MIN_BLOCK_PX: usize = 4;
 const DARK: u8 = 16;
 const LIGHT: u8 = 235;
 const NEUTRAL_CHROMA: u8 = 128;
 
-/// A new synthetic camera source, or `None` if GStreamer's test source is missing.
+/// A new synthetic camera source of the default look, or `None` if GStreamer's test source is
+/// missing.
 #[must_use]
 pub fn synthetic_camera() -> Option<gst::Element> {
+    synthetic_camera_with(SyntheticCamera::default())
+}
+
+/// A new synthetic camera source showing `look`, or `None` if GStreamer's test source is missing.
+#[must_use]
+pub fn synthetic_camera_with(look: SyntheticCamera) -> Option<gst::Element> {
     let caps = gst::Caps::builder("video/x-raw")
         .field("format", "I420")
-        .field("width", i32::try_from(SYNTHETIC_CAMERA_WIDTH_PX).ok()?)
-        .field("height", i32::try_from(SYNTHETIC_CAMERA_HEIGHT_PX).ok()?)
+        .field("width", i32::try_from(look.width_px).ok()?)
+        .field("height", i32::try_from(look.height_px).ok()?)
         .field(
             "framerate",
             gst::Fraction::new(i32::try_from(SYNTHETIC_CAMERA_FRAMES_PER_SECOND).ok()?, 1),
         )
         .build();
     let info = video::VideoInfo::from_caps(&caps).ok()?;
-    let source = gst::ElementFactory::make("videotestsrc")
-        .property("is-live", true)
-        .property_from_str("pattern", "smpte")
-        .property("horizontal-speed", 4i32)
-        .build()
-        .ok()?;
+    let source = match look.detail {
+        SyntheticDetail::Bars => gst::ElementFactory::make("videotestsrc")
+            .property("is-live", true)
+            .property_from_str("pattern", "smpte")
+            .property("horizontal-speed", 4i32),
+        SyntheticDetail::Busy => gst::ElementFactory::make("videotestsrc")
+            .property("is-live", true)
+            .property_from_str("pattern", "zone-plate")
+            .property("kx2", 20i32)
+            .property("ky2", 20i32)
+            .property("kt", 1i32),
+    }
+    .build()
+    .ok()?;
     let format = gst::ElementFactory::make("capsfilter")
         .property("caps", &caps)
         .build()
@@ -79,10 +121,15 @@ pub fn synthetic_camera() -> Option<gst::Element> {
 #[must_use]
 pub fn synthetic_frame_number(frame: &CpuVideoFrame) -> Option<u16> {
     let stride = usize::try_from(frame.strides[0]).ok()?;
+    let block = block_px(usize::try_from(frame.width_px).ok()?);
+    let height = usize::try_from(frame.height_px).ok()?;
+    if block < MIN_BLOCK_PX || height < 2 * block {
+        return None;
+    }
     let mut number = 0u16;
     for bit in 0..BITS {
-        let x = STAMP_LEFT_PX + bit * BLOCK_PX + BLOCK_PX / 2;
-        let y = STAMP_TOP_PX + BLOCK_PX / 2;
+        let x = block + bit * block + block / 2;
+        let y = block + block / 2;
         let luma = *frame.bytes.get(frame.offsets[0] + y * stride + x)?;
         if luma > (DARK / 2 + LIGHT / 2) {
             number |= 1 << bit;
@@ -105,25 +152,33 @@ fn stamp(buffer: &mut gst::BufferRef, info: &video::VideoInfo, number: u16) {
     let [luma_stride, u_stride, v_stride] = strides[..] else {
         return;
     };
+    let Ok(width) = usize::try_from(info.width()) else {
+        return;
+    };
+    let block = block_px(width);
     if let Ok(luma) = frame.plane_data_mut(0) {
         for bit in 0..BITS {
             let value = if number >> bit & 1 == 1 { LIGHT } else { DARK };
-            let left = STAMP_LEFT_PX + bit * BLOCK_PX;
-            fill(luma, luma_stride, left, STAMP_TOP_PX, BLOCK_PX, value);
+            fill(luma, luma_stride, block + bit * block, block, block, value);
         }
     }
     // Chroma is subsampled by two both ways.
-    let width = BITS * BLOCK_PX / 2;
+    let width = BITS * block / 2;
     for (plane, stride) in [(1, u_stride), (2, v_stride)] {
         if let Ok(chroma) = frame.plane_data_mut(plane) {
-            for row in 0..BLOCK_PX / 2 {
-                let start = (STAMP_TOP_PX / 2 + row) * stride + STAMP_LEFT_PX / 2;
+            for row in 0..block / 2 {
+                let start = (block / 2 + row) * stride + block / 2;
                 if let Some(span) = chroma.get_mut(start..start + width) {
                     span.fill(NEUTRAL_CHROMA);
                 }
             }
         }
     }
+}
+
+/// The stamp's block side in a frame `width` wide: even, so chroma covers it exactly.
+fn block_px(width: usize) -> usize {
+    (width / BLOCKS_PER_WIDTH) & !1
 }
 
 fn fill(plane: &mut [u8], stride: usize, left: usize, top: usize, size: usize, value: u8) {
@@ -182,15 +237,34 @@ mod tests {
     }
 
     #[test]
+    fn a_stamp_written_large_reads_back_after_scaling_down() {
+        gst::init().unwrap();
+        let caps = gst::Caps::builder("video/x-raw")
+            .field("format", "I420")
+            .field("width", 1280i32)
+            .field("height", 720i32)
+            .build();
+        let info = video::VideoInfo::from_caps(&caps).unwrap();
+        let mut buffer = gst::Buffer::with_size(info.size()).unwrap();
+        stamp(buffer.get_mut().unwrap(), &info, 0x5A3C);
+        let map = buffer.map_readable().unwrap();
+        let luma = &map.as_slice()[..1280 * 720];
+        // 320×180: every fourth pixel, as the ladder's lowest step receives it.
+        let frame = nv12(320, 180, |x, y| luma[(y * 4) * 1280 + x * 4]);
+        assert_eq!(synthetic_frame_number(&frame), Some(0x5A3C));
+    }
+
+    #[test]
     fn coding_noise_does_not_flip_a_bit() {
         let number: u16 = 0x0F0F;
         let frame = nv12(640, 360, |x, y| {
-            let inside = (STAMP_TOP_PX..STAMP_TOP_PX + BLOCK_PX).contains(&y)
-                && (STAMP_LEFT_PX..STAMP_LEFT_PX + BITS * BLOCK_PX).contains(&x);
+            let block = block_px(640);
+            let inside =
+                (block..2 * block).contains(&y) && (block..block * (BITS + 1)).contains(&x);
             if !inside {
                 return 90;
             }
-            let bit = (x - STAMP_LEFT_PX) / BLOCK_PX;
+            let bit = (x - block) / block;
             // Off by up to 60 either way, as a strongly quantised block can be.
             if number >> bit & 1 == 1 {
                 LIGHT - 60

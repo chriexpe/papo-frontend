@@ -140,6 +140,9 @@ impl SessionCalls {
             MediaReportKind::RoundTrip { round_trip_ms } => {
                 self.apply_round_trip_locked(guard, round_trip_ms);
             }
+            MediaReportKind::SendAdaptation(_) | MediaReportKind::CameraTransmission(_) => {
+                self.apply_sending_locked(guard, &report.kind);
+            }
             MediaReportKind::Fatal(error) => {
                 self.finish_active_locked(guard, map_media_fatal(error), true, effects);
             }
@@ -172,6 +175,31 @@ impl SessionCalls {
             active.push_warning(warning(reason));
         }
         self.publish_active_locked(guard);
+    }
+
+    /// Shows how the engine sends: whether it adapts, and whether the published camera is sent
+    /// (none while the camera is off), publishing only a change.
+    fn apply_sending_locked(&self, guard: &mut CoordinatorState, kind: &MediaReportKind) {
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
+        let changed = match *kind {
+            MediaReportKind::SendAdaptation(adaptation) => {
+                let changed = active.send_adaptation != Some(adaptation);
+                active.send_adaptation = Some(adaptation);
+                changed
+            }
+            MediaReportKind::CameraTransmission(transmission) => {
+                let shown = active.settings.camera_on.then_some(transmission);
+                let changed = active.camera_transmission != shown;
+                active.camera_transmission = shown;
+                changed
+            }
+            _ => false,
+        };
+        if changed {
+            self.publish_active_locked(guard);
+        }
     }
 
     /// Shows `round_trip_ms` while connected, publishing only a change.

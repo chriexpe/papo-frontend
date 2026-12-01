@@ -22,6 +22,7 @@ use super::{
     },
     reducer::{ReducedVideoRoute, VoiceReducer},
     subscriptions::VideoSubscriptionPlanner,
+    transmission::{CameraTransmission, SendAdaptation},
 };
 
 /// Explicit wire lifecycle of this attempt's `voice_join` command.
@@ -68,6 +69,8 @@ pub(crate) struct ActiveAttempt {
     pub camera_capture: CaptureState,
     pub transport: MediaTransportState,
     pub round_trip_ms: Option<u32>,
+    pub send_adaptation: Option<SendAdaptation>,
+    pub camera_transmission: Option<CameraTransmission>,
     pub warnings: Vec<CallWarning>,
     pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     pub destinations: BTreeMap<(Uuid, VideoKind), Arc<dyn VideoDestination>>,
@@ -113,6 +116,8 @@ impl ActiveAttempt {
             local_preview: None,
             transport: MediaTransportState::New,
             round_trip_ms: None,
+            send_adaptation: None,
+            camera_transmission: None,
             warnings: Vec::new(),
             playback: BTreeMap::new(),
             participants: Vec::new(),
@@ -134,6 +139,8 @@ impl ActiveAttempt {
             camera_capture: CaptureState::Inactive,
             transport: MediaTransportState::New,
             round_trip_ms: None,
+            send_adaptation: None,
+            camera_transmission: None,
             warnings: Vec::new(),
             playback: BTreeMap::new(),
             destinations: BTreeMap::new(),
@@ -211,6 +218,8 @@ impl ActiveAttempt {
                 .map(|destination| destination.id()),
             transport: self.transport,
             round_trip_ms: self.round_trip_ms,
+            send_adaptation: self.send_adaptation,
+            camera_transmission: self.camera_transmission,
             warnings: self.warnings.clone(),
             playback: self.playback.clone(),
             participants,

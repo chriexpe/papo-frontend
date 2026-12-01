@@ -2,6 +2,7 @@
 
 use crate::{
     pipeline::{MediaResult, RequestedPad},
+    transport_cc,
     video_route::{negotiated_extension, offer_extension},
 };
 use gst::{glib, prelude::*};
@@ -51,6 +52,15 @@ impl Negotiation {
 
     pub fn established(&self) -> bool {
         self.remote.is_some()
+    }
+
+    /// Whether the answer kept transport-wide feedback on the microphone's line (the first),
+    /// which every estimate rests on.
+    pub fn sends_feedback(&self) -> bool {
+        self.remote
+            .as_ref()
+            .and_then(|remote| remote.sdp().media(0).map(transport_cc::negotiated))
+            .unwrap_or(false)
     }
 
     pub fn receive_line(&self, caps: &gst::Caps) -> MediaResult<()> {
@@ -266,6 +276,13 @@ pub(crate) fn sender(
     Ok((request, line))
 }
 
+/// Opus as a receiving line offers it (the microphone adds its own extensions).
+pub(crate) fn opus_receive_caps() -> gst::Caps {
+    let mut caps = opus_caps();
+    transport_cc::offer(caps.make_mut());
+    caps
+}
+
 pub(crate) fn opus_caps() -> gst::Caps {
     gst::Caps::builder("application/x-rtp")
         .field("media", "audio")
@@ -323,6 +340,7 @@ impl Codec {
     pub fn receive_caps(self) -> gst::Caps {
         let mut caps = self.caps();
         offer_extension(caps.make_mut());
+        transport_cc::offer(caps.make_mut());
         caps
     }
 

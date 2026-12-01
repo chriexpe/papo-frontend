@@ -5,6 +5,7 @@
 
 mod audio;
 mod audio_processing;
+mod bandwidth_estimate;
 mod call_input;
 mod camera;
 mod camera_capture;
@@ -15,6 +16,7 @@ mod device_catalog;
 mod device_choice;
 mod device_route;
 mod diagnostics;
+mod encoder_compatibility;
 mod engine;
 mod graph_events;
 mod gstreamer_init;
@@ -31,6 +33,7 @@ mod receive_audio;
 mod receive_video;
 mod round_trip;
 mod send_level;
+mod send_rate;
 mod slots;
 mod speaker;
 mod synthetic_camera;
@@ -38,6 +41,7 @@ mod synthetic_camera;
 pub mod telemetry;
 mod test_session;
 mod test_sound;
+mod transport_cc;
 mod video_colour;
 mod video_encoder;
 mod video_pixels;
@@ -55,8 +59,8 @@ pub use microphone_test::{MicrophoneTest, MicrophoneTestSettings};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
 pub use synthetic_camera::{
-    SYNTHETIC_CAMERA_FRAMES_PER_SECOND, SYNTHETIC_CAMERA_HEIGHT_PX, SYNTHETIC_CAMERA_WIDTH_PX,
-    synthetic_camera, synthetic_frame_number,
+    SYNTHETIC_CAMERA_FRAMES_PER_SECOND, SyntheticCamera, SyntheticDetail, synthetic_camera,
+    synthetic_camera_with, synthetic_frame_number,
 };
 pub use test_session::DeviceTests;
 pub use test_sound::{TestSound, TestSoundUnavailable};
