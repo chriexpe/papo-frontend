@@ -177,3 +177,27 @@ fn a_tray_item_from_an_earlier_call_s_menu_is_nothing() {
         crate::system_tray::Asked::Nothing
     );
 }
+
+#[test]
+fn with_uploads_both_questions_are_answered_before_the_call_is_left() {
+    let (mut rt, mut inbox) = in_call(true);
+    let queue = super::quit_ask::queue_with(papo_sdk::OperationState::Sending);
+    rt.update(move |shell, _tx| {
+        shell.activity.entry(lumen()).or_default().outgoing = Some(std::sync::Arc::new(queue));
+    });
+    rt.update(|shell, tx| shell.leave_or_ask(Leaving::Quit, tx));
+    rt.update(Shell::leave_call_and_quit);
+    rt.frame(FRAME_S);
+    assert_eq!(rt.state.leaving, Some(Leaving::Quit), "the upload question");
+    assert!(sent(&mut inbox).is_empty(), "the call isn't left yet");
+    // Cancel there keeps the app and the call.
+    rt.update(|shell, _tx| shell.stay());
+    assert!(sent(&mut inbox).is_empty());
+    assert_eq!(rt.shell_request, None);
+    // Asked again and answered both ways: the call is left, then Papo quits.
+    rt.update(|shell, tx| shell.leave_or_ask(Leaving::Quit, tx));
+    rt.update(Shell::leave_call_and_quit);
+    rt.update(Shell::leave_anyway);
+    assert_eq!(controls(&sent(&mut inbox)), [Control::Leave]);
+    assert_eq!(rt.shell_request, Some(rune::Shell::Quit));
+}

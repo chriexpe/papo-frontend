@@ -5,9 +5,9 @@
 //! manager, Alt+F4) all come here. Closing to the tray asks neither: the call and the uploads go
 //! on.
 //!
-//! Owns the questions and what answering does. Leave and quit leaves the call through the
-//! fenced control path before going on; the exit fence then shuts the SDK down, which drains
-//! what is left of any call and lets go of its devices. Whether anything uploads is read from
+//! Owns the questions and what answering does. The call is left only once every question is
+//! answered, through the fenced control path; the exit fence then shuts the SDK down, which
+//! drains what is left of any call and lets go of its devices. Whether anything uploads is read from
 //! the SDK's outgoing queues.
 
 use papo_sdk::{OperationKind, OperationState, OutgoingSnapshot};
@@ -133,15 +133,13 @@ impl Shell {
         self.leaving_call = None;
     }
 
-    /// Leave and quit: the call is left at once, then Papo quits, asking first while an upload
-    /// runs (Cancel there keeps the app, the call already left: it was answered). A close
-    /// answered so quits even if a tray has come meanwhile: the person chose to leave.
+    /// Leave and quit: Papo quits, asking first while an upload runs; the call is left only once
+    /// every question is answered (`leave`), so Cancel on the upload question keeps the app and
+    /// the call. A close answered so quits even if a tray has come meanwhile: the person chose
+    /// to leave.
     pub(crate) fn leave_call_and_quit(&mut self, tx: &mut Tx) {
         if self.leaving_call.take().is_none() {
             return;
-        }
-        if let Some((account, channel)) = self.call.active().map(|a| (a.account, a.channel)) {
-            self.call_press(crate::call::Event::LeavePressed { account, channel });
         }
         self.leave_unless_uploading(Leaving::Quit, tx);
     }
@@ -192,7 +190,18 @@ impl Shell {
     fn leave(&mut self, leaving: Leaving, tx: &mut Tx) {
         match leaving {
             Leaving::Close if self.hides_to_tray() => self.hide_to_tray(tx),
-            Leaving::Quit | Leaving::Close => tx.quit(),
+            Leaving::Quit | Leaving::Close => {
+                // Every question answered: the call, if any, is left now, through the fenced
+                // control path; the exit fence drains whatever is left of it.
+                if let Some((account, channel)) = self
+                    .call
+                    .active()
+                    .map(|active| (active.account, active.channel))
+                {
+                    self.call_press(crate::call::Event::LeavePressed { account, channel });
+                }
+                tx.quit();
+            }
         }
     }
 }

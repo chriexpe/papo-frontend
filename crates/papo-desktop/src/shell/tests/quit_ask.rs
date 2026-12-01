@@ -15,7 +15,7 @@ use super::{FRAME_S, Shell, tree};
 use crate::quit_ask::{Leaving, QUIT_ASK_KEY, uploading};
 
 /// A queue holding one message with a file, in `state`.
-fn queue_with(state: OperationState) -> OutgoingSnapshot {
+pub(super) fn queue_with(state: OperationState) -> OutgoingSnapshot {
     let message = OutgoingMessage {
         attachments: vec![OutgoingAttachment::from_bytes("dump.bin", vec![0; 4])],
         ..OutgoingMessage::default()
