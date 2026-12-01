@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// The window's root element, whose size the grain is tiled to.
-const ROOT_KEY: &str = "shell-root";
+pub(super) const ROOT_KEY: &str = "shell-root";
 
 /// Draws the shell. Pure: it reads state and the system's light or dark
 /// preference, and changes nothing.
@@ -108,10 +108,14 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 if let Some(viewer) = super::player_viewer::view(shell, cx) {
                     app = app.child(viewer);
                 }
+                // The call card, under any menu: a person's menu opens over it.
+                app = app.children(shell.call_card_view(cx, &look));
                 if let Some(menu) = &shell.nav.menu {
                     app = app.children(menu::pointer_point(menu));
                     let body = if menu.description.is_some() {
                         super::description::body(shell, &look)
+                    } else if menu.call_person.is_some() {
+                        shell.call_person_body(&look)
                     } else if menu.people {
                         direct_pane::new_message::body(shell, &look)
                     } else if menu.card.is_some() {
@@ -124,7 +128,8 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                     let bodiless = menu.reactions.is_none()
                         && menu.card.is_none()
                         && !menu.people
-                        && menu.description.is_none();
+                        && menu.description.is_none()
+                        && menu.call_person.is_none();
                     if body.is_some() || bodiless {
                         let images = shell.emoji_images.looks();
                         app = app.child(menu::view(menu, body, &images, &look, cx));
@@ -346,7 +351,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         floating_insets(cx, look),
         cx.system_reduced_motion(),
     );
-    let header = super::header::header(shell, &title, look);
+    let header = super::header::header(shell, &title, look, cx);
     let panel = super::pins_panel::panel(shell, &style, cx)
         .or_else(|| super::search_panel::panel(shell, &title, &style, cx));
     // The rows fill the conversation and scroll under the header pills and
@@ -442,6 +447,7 @@ fn side_pane(shell: &Shell, look: &Look) -> El {
         &shell.avatar_photos(),
         &shell.card_facts(),
         &shell.call,
+        shell.call_account_view(look),
         look,
     )
 }

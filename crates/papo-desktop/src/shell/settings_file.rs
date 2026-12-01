@@ -60,6 +60,7 @@ impl Shell {
             self.window_size.pending_write(),
             self.recent_jumps.pending_write(),
             self.videos.volume.pending_write(),
+            self.calls.volumes.pending_write(),
         ];
         for write in waiting.into_iter().flatten() {
             match &self.sdk {

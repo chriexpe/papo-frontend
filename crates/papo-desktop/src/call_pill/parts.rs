@@ -1,0 +1,273 @@
+//! The call pill's parts (`docs/design.md` §17.3), which the card's first row shares: the body
+//! (who is talking and the call's name, or its problem, or the call icon when both went), a
+//! hairline, the microphone (its strongest off state) and Leave. Each set of parts is keyed by
+//! its own prefix, so the pill and the card's row never share a key.
+//!
+//! Owns the parts' look and widths; which parts show is `call_pill`'s.
+
+use papo_sdk::LocalAudio;
+use rune::{El, LoopSpec, el, icon, row, text};
+
+use super::button_radius;
+use crate::avatar_photos::AvatarPhotos;
+use crate::call::pill::{PillCall, Problem};
+use crate::call::shown::Person;
+use crate::design::{
+    AVATAR_PILL_TALKER, FOCUS_RING_PT, Look, PILL_BODY_GAP_PT, PILL_BODY_PAD_PT, PILL_BUTTON_PT,
+    PILL_CALL_ICON_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_TALKER_GAP_PT,
+    PILL_TALKER_RING_PT, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG,
+};
+use crate::icons::{HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER};
+use crate::person_avatar::person_avatar;
+use crate::shell::Shell;
+use crate::strings;
+
+/// Which of the pill's parts show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Parts {
+    /// Who is talking.
+    pub(crate) talkers: bool,
+    /// The call's name, or its problem.
+    pub(crate) name: bool,
+    /// The hairline, the microphone and Leave.
+    pub(crate) controls: bool,
+}
+
+impl Parts {
+    /// Everything.
+    pub(crate) const ALL: Parts = Parts {
+        talkers: true,
+        name: true,
+        controls: true,
+    };
+
+    /// What these parts leave out: what the card's first row holds under a collapsed pill.
+    pub(crate) fn rest(self) -> Parts {
+        Parts {
+            talkers: !self.talkers,
+            name: !self.name,
+            controls: !self.controls,
+        }
+    }
+}
+
+/// The name slot's text: the call's problem, else its name.
+pub(crate) fn name_slot(call: &PillCall, channel: &str) -> String {
+    match call.problem {
+        Some(Problem::Connecting) => strings::call_connecting().to_owned(),
+        Some(Problem::Reconnecting) => strings::call_reconnecting().to_owned(),
+        None => channel.to_owned(),
+    }
+}
+
+/// The body's width showing `parts`, its name slot `slot_pt` wide.
+pub(super) fn body_pt(call: &PillCall, parts: Parts, slot_pt: f32) -> f32 {
+    let name = if parts.name { slot_pt } else { 0.0 };
+    let lead = if call.problem.is_some() {
+        PILL_CALL_ICON_PT
+    } else {
+        talkers_pt(if parts.talkers { call.talkers.len() } else { 0 })
+    };
+    let inner = match (lead > 0.0, name > 0.0) {
+        (true, true) => lead + PILL_BODY_GAP_PT + name,
+        (true, false) => lead,
+        (false, true) => name,
+        // Both went: the call icon stands for the body.
+        (false, false) => PILL_CALL_ICON_PT,
+    };
+    2.0 * PILL_BODY_PAD_PT + inner
+}
+
+/// `count` talkers side by side.
+fn talkers_pt(count: usize) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "three at most")]
+    let count = count as f32;
+    if count == 0.0 {
+        return 0.0;
+    }
+    count * AVATAR_PILL_TALKER.side_pt + (count - 1.0) * PILL_TALKER_GAP_PT
+}
+
+/// The row of `call`'s `parts`, their keys under `prefix`: the body (which opens and folds the
+/// card, `expanded` while it is open), then the hairline, the microphone and Leave.
+pub(crate) fn call_row(
+    call: &PillCall,
+    parts: Parts,
+    prefix: &str,
+    channel: &str,
+    expanded: bool,
+    photos: &AvatarPhotos,
+    look: &Look,
+) -> Vec<El> {
+    let mut children = vec![body(call, parts, prefix, channel, expanded, photos, look)];
+    if parts.controls {
+        children.push(hairline(look));
+        children.push(mic(call.audio, prefix, PILL_BUTTON_PT, look));
+        children.push(leave(call, prefix, PILL_BUTTON_PT, look));
+    }
+    children
+}
+
+/// The body: a button that opens the card.
+fn body(
+    call: &PillCall,
+    parts: Parts,
+    prefix: &str,
+    channel: &str,
+    expanded: bool,
+    photos: &AvatarPhotos,
+    look: &Look,
+) -> El {
+    let mut inner: Vec<El> = Vec::new();
+    if let Some(problem) = call.problem {
+        inner.push(
+            icon(&SPINNER, PILL_CALL_ICON_PT)
+                .color(problem_colour(problem, look))
+                .looping(LoopSpec::rotation(SPINNER_PERIOD_S))
+                .a11y_hidden(),
+        );
+    } else if parts.talkers && !call.talkers.is_empty() {
+        inner.push(
+            row().gap(PILL_TALKER_GAP_PT).center_y().children(
+                call.talkers
+                    .iter()
+                    .map(|person| talker(call, person, photos, look)),
+            ),
+        );
+    }
+    if parts.name {
+        let slot = name_slot(call, channel);
+        let colour = call.problem.map_or(look.palette.text_primary, |problem| {
+            problem_colour(problem, look)
+        });
+        let measured = super::slot_key(&slot, look);
+        inner.push(
+            text(slot)
+                .font(look.font(TYPE_BODY_STRONG))
+                .color(colour)
+                .max_lines(1)
+                .a11y_hidden()
+                .on_layout(move |shell: &mut Shell, rect: [f32; 4]| {
+                    shell.call_slot_measured(&measured, rect[2]);
+                }),
+        );
+    }
+    if inner.is_empty() {
+        inner.push(call_mark(call, look));
+    }
+    row()
+        .key(format!("{prefix}-body"))
+        .h(PILL_BUTTON_PT)
+        .px(PILL_BODY_PAD_PT)
+        .gap(PILL_BODY_GAP_PT)
+        .center_y()
+        .radius(button_radius(look))
+        .hover(look.on_pill(look.palette.surface_pill_hover))
+        .role("button")
+        .label(strings::call_details())
+        .expanded(expanded)
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+        .on_press_tx(|shell: &mut Shell, tx| shell.call_pill_body_pressed(tx))
+        .children(inner)
+}
+
+/// "Connecting…" in the secondary text, "Reconnecting…" in `warning`.
+pub(super) fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
+    match problem {
+        Problem::Connecting => look.palette.text_secondary,
+        Problem::Reconnecting => look.palette.warning,
+    }
+}
+
+/// A talker: their 22 pt avatar, ringed while they talk now.
+fn talker(call: &PillCall, person: &Person, photos: &AvatarPhotos, look: &Look) -> El {
+    let name = person.name.as_deref().unwrap_or(strings::someone());
+    let mut avatar = el()
+        .size(AVATAR_PILL_TALKER.side_pt, AVATAR_PILL_TALKER.side_pt)
+        .radius(look.radius(AVATAR_PILL_TALKER.radius))
+        .child(person_avatar(
+            name,
+            photos.user(call.account, person.user),
+            AVATAR_PILL_TALKER,
+            None,
+            look.palette.surface_pill,
+            look,
+        ));
+    if person.talking {
+        avatar = avatar.outline(
+            PILL_TALKER_RING_PT,
+            PILL_TALKER_RING_PT,
+            look.palette.call_speaking,
+        );
+    }
+    avatar
+}
+
+/// The call icon: `speaker`, tinted `danger` while your microphone is off.
+pub(super) fn call_mark(call: &PillCall, look: &Look) -> El {
+    let colour = if call.audio.mic_muted() {
+        look.palette.danger
+    } else {
+        look.palette.text_secondary
+    };
+    icon(&SPEAKER, PILL_CALL_ICON_PT)
+        .color(colour)
+        .a11y_hidden()
+}
+
+/// The hairline before the controls.
+pub(super) fn hairline(look: &Look) -> El {
+    el().size(PILL_HAIRLINE_PT[0], PILL_HAIRLINE_PT[1])
+        .mx(PILL_HAIRLINE_MARGIN_PT)
+        .fill(look.palette.line_strong)
+        .a11y_hidden()
+}
+
+/// A `side_pt` button on a call pill (28 pt floating, 24 pt above the account), in the header
+/// buttons' tones.
+pub(super) fn pill_button(key: impl Into<String>, side_pt: f32, look: &Look) -> El {
+    row()
+        .key(key.into())
+        .size(side_pt, side_pt)
+        .center()
+        .radius(button_radius(look) * side_pt / PILL_BUTTON_PT)
+        .hover(look.on_pill(look.palette.surface_pill_hover))
+        .role("button")
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+}
+
+/// The microphone, showing the strongest off state: sound off beats mic off, both in washed
+/// `danger`. A press turns it on or off (on again restores the sound too).
+pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) -> El {
+    let ink = StageInk::of(look);
+    let (mark, off) = match audio {
+        LocalAudio::SoundOff { .. } => (&HEADPHONES_OFF, true),
+        audio if audio.mic_muted() => (&MIC_OFF, true),
+        _ => (&MIC, false),
+    };
+    let mut button = pill_button(format!("{prefix}-mic"), side_pt, look)
+        .label(strings::call_mic(!audio.mic_muted()))
+        .on_press(|shell: &mut Shell| shell.call_mic_pressed());
+    let colour = if off {
+        button = button.fill(ink.off).hover_fill(ink.off);
+        ink.off_ink
+    } else {
+        ink.icon
+    };
+    button.child(icon(mark, PILL_CALL_ICON_PT).color(colour).a11y_hidden())
+}
+
+/// Leave: the red handset. It never asks (§17.3).
+pub(super) fn leave(call: &PillCall, prefix: &str, side_pt: f32, look: &Look) -> El {
+    let (account, channel) = (call.account, call.channel);
+    pill_button(format!("{prefix}-leave"), side_pt, look)
+        .label(strings::call_leave())
+        .on_press(move |shell: &mut Shell| shell.call_pill_leave_pressed(account, channel))
+        .child(
+            icon(&LEAVE_CALL, PILL_CALL_ICON_PT)
+                .color(look.palette.danger)
+                .a11y_hidden(),
+        )
+}

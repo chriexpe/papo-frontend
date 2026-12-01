@@ -103,6 +103,8 @@ pub(crate) fn view(shell: &Shell, look: &Look) -> El {
                 })
                 .child(list),
         )
+        // The call pill above the account (§17.3), one gap over it.
+        .children(shell.call_account_view(look))
         .children(accounts)
         .children(grown)
 }

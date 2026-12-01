@@ -103,6 +103,17 @@ impl Shell {
 /// and server.
 /// The title pill's element key.
 pub(crate) const TITLE_PILL_KEY: &str = "title-pill";
+/// The element key of what the title pill says before any description: its own width, which
+/// the call pill's room is reckoned from (the pill itself shrinks when the header is tight).
+pub(crate) const TITLE_OWN_KEY: &str = "title-own";
+
+/// The title's own parts, in a row that never shrinks.
+fn own(look: &Look) -> El {
+    row()
+        .key(TITLE_OWN_KEY)
+        .gap(look.space(SPACE_SM))
+        .center_y()
+}
 
 /// The title pill; `strip` is a channel's description beside its name
 /// while it shows, and `described` whether the channel has one (a press
@@ -136,16 +147,19 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
                 _ => (*name).to_owned(),
             };
             pill.label(label)
-                .child(icon(mark, PILL_ICON_PT).color(look.palette.text_secondary))
                 .child(
-                    text((*name).to_owned())
-                        .font(look.font(TYPE_BODY_STRONG))
-                        .color(look.palette.text_primary)
-                        .a11y_hidden(),
-                )
-                .children(
-                    call.filter(|people| *people > 0)
-                        .map(|people| in_call(people, look)),
+                    own(look)
+                        .child(icon(mark, PILL_ICON_PT).color(look.palette.text_secondary))
+                        .child(
+                            text((*name).to_owned())
+                                .font(look.font(TYPE_BODY_STRONG))
+                                .color(look.palette.text_primary)
+                                .a11y_hidden(),
+                        )
+                        .children(
+                            call.filter(|people| *people > 0)
+                                .map(|people| in_call(people, look)),
+                        ),
                 )
                 .children(strip)
         }
@@ -160,25 +174,28 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
                 None => name.clone(),
             };
             pill.label(strings::direct_title_label(&spoken, server))
-                .child(person_avatar(
-                    name,
-                    photo.as_ref(),
-                    AVATAR_TITLE,
-                    *presence,
-                    look.palette.surface_pill,
-                    look,
-                ))
                 .child(
-                    text(name.as_str())
-                        .font(look.font(TYPE_BODY_STRONG))
-                        .color(look.palette.text_primary)
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(server.as_str())
-                        .font(look.font(TYPE_CAPTION))
-                        .color(look.palette.text_muted)
-                        .a11y_hidden(),
+                    own(look)
+                        .child(person_avatar(
+                            name,
+                            photo.as_ref(),
+                            AVATAR_TITLE,
+                            *presence,
+                            look.palette.surface_pill,
+                            look,
+                        ))
+                        .child(
+                            text(name.as_str())
+                                .font(look.font(TYPE_BODY_STRONG))
+                                .color(look.palette.text_primary)
+                                .a11y_hidden(),
+                        )
+                        .child(
+                            text(server.as_str())
+                                .font(look.font(TYPE_CAPTION))
+                                .color(look.palette.text_muted)
+                                .a11y_hidden(),
+                        ),
                 )
         }
     }

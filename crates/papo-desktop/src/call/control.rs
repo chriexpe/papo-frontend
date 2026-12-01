@@ -120,6 +120,9 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
             handle.leave();
             Ok(())
         }
+        Control::Playback { target, playback } => {
+            handle.set_playback(target, playback.gain_percent, playback.muted)
+        }
     };
     if let Err(error) = done {
         log::debug!("a call control did nothing: {error}");

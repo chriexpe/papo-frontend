@@ -356,6 +356,15 @@ impl Shell {
             self.show_author_card(key, id, tx);
             return;
         }
+        // So does a call person's View profile: it turns into their card.
+        if let MenuAction::CallPerson {
+            user,
+            action: action @ crate::menu::CallPersonAction::ViewProfile,
+        } = action
+        {
+            self.call_person_action(user, action, tx);
+            return;
+        }
         // Asking about a ban, or not, keeps the card.
         if let MenuAction::Person {
             action: action @ (PersonAction::AskBan | PersonAction::CancelBan),
@@ -413,6 +422,7 @@ impl Shell {
                 self.star_message_gif(key, id, embed, tx);
             }
             MenuAction::Person { key, user, action } => self.person_action(key, user, action, tx),
+            MenuAction::CallPerson { user, action } => self.call_person_action(user, action, tx),
             MenuAction::Setting(choice) => self.settings_chosen(choice, tx),
             MenuAction::NotifyMode {
                 server,

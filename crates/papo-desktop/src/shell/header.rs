@@ -3,10 +3,14 @@
 //! person button; members come with their slice), floating over the
 //! timeline's top.
 //!
+//! While you are in a call, the call pill sits one gap after the title
+//! pill (§17.3), in every conversation but the call's own channel.
+//!
 //! Owns the header's layout and the header buttons' shared shape; the
-//! panels they open are `search_panel`'s and `pins_panel`'s.
+//! panels they open are `search_panel`'s and `pins_panel`'s, the call
+//! pill `call_pill`'s.
 
-use rune::{El, Transition, col, icon, row};
+use rune::{Cx, El, Transition, col, icon, row};
 
 use super::Shell;
 use super::pins::PINS_BUTTON_KEY;
@@ -17,15 +21,30 @@ use crate::design::{
 };
 use crate::strings;
 
-/// The header over the conversation: the title pill and the actions pill, and
-/// under them a call channel's stage (§17.2), which the rows make room for as
-/// for the pills. None while no conversation shows.
-pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look) -> Option<El> {
+/// The element key of the header's row of pills.
+pub(super) const HEADER_PILLS_KEY: &str = "header-pills";
+/// The element key of the actions pill.
+pub(super) const ACTIONS_PILL_KEY: &str = "actions-pill";
+
+/// The header over the conversation: the title pill, the call pill and the
+/// actions pill, and under them a call channel's stage (§17.2), which the
+/// rows make room for as for the pills. None while nothing shows.
+pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shell>) -> Option<El> {
     let stage = shell.stage(look);
+    // The header's room is read only while a call pill shows.
+    let call = shell
+        .call_pill()
+        .is_some()
+        .then(|| super::call_pill::pill_room(cx, look))
+        .and_then(|room| shell.call_pill_view(&room, look));
     // A call channel's stage shows even before (or without) its conversation: the call isn't
-    // the timeline's.
+    // the timeline's; so does the call pill.
     if shell.tabs.shown().is_none() {
-        return stage.map(|stage| header_column(None, Some(stage)));
+        if stage.is_none() && call.is_none() {
+            return None;
+        }
+        let pills = call.map(|call| pills_row(look).child(call));
+        return Some(header_column(pills, stage));
     }
     let topic = matches!(title, Title::Channel { .. })
         .then(|| shell.shown_topic())
@@ -37,19 +56,36 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look) -> Option<El
     // An open panel takes the actions pill's place.
     let panel_open = shell.shown_pins_panel().is_some() || shell.shown_search().is_some();
     let actions = (!panel_open).then(|| actions_pill(false, dm_profile(shell, title), look));
-    let pills = row()
+    // The call pill follows the title pill; the title shrinks before it does.
+    let left = match call {
+        Some(call) => row()
+            .shrink()
+            .min_w(0.0)
+            .gap(look.space(SPACE_LG))
+            .center_y()
+            .child(title_pill)
+            .child(call),
+        None => title_pill,
+    };
+    let pills = pills_row(look)
+        .on_layout(|shell: &mut Shell, rect: [f32; 4]| shell.header_measured(rect))
+        .justify_between()
+        .child(left)
+        .children(actions);
+    Some(header_column(Some(pills), stage))
+}
+
+/// The header's row of pills.
+fn pills_row(look: &Look) -> El {
+    row()
+        .key(HEADER_PILLS_KEY)
         .w_full()
         .px(look.space(SPACE_LG))
         .pt(look.space(SPACE_LG))
         // A title pill stretched by its description stops one gap before
         // the actions pill.
         .gap(look.space(SPACE_LG))
-        .on_layout(|shell: &mut Shell, rect: [f32; 4]| shell.header_measured(rect))
         .center_y()
-        .justify_between()
-        .child(title_pill)
-        .children(actions);
-    Some(header_column(Some(pills), stage))
 }
 
 /// The header's column: the pills, then the stage.
@@ -71,7 +107,7 @@ fn dm_profile(shell: &Shell, title: &Title<'_>) -> Option<bool> {
 /// in a DM, the person button.
 fn actions_pill(open: bool, profile: Option<bool>, look: &Look) -> El {
     row()
-        .key("actions-pill")
+        .key(ACTIONS_PILL_KEY)
         .h(look.space(HEADER_PILL_HEIGHT))
         .px(look.space(SPACE_SM))
         .center_y()

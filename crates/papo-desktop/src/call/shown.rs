@@ -4,7 +4,7 @@
 //! `channel_pane`'s.
 
 use papo_sdk::{AccountId, CallPhase, LocalAudio, ServerId, Uuid};
-use papo_sdk_ui::{ActiveCallView, ClientCall, VoiceCapability};
+use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
 use super::{CallState, Setback};
 
@@ -100,10 +100,7 @@ impl CallState {
         if joining {
             return Stage::Joining { people };
         }
-        let access = self
-            .account(account)
-            .and_then(|view| view.voice_access.get(&channel).copied())
-            .unwrap_or(VoiceCapability::Unknown);
+        let access = self.access(account, channel);
         let join = (access == VoiceCapability::Allowed).then_some(JoinControls {
             mic_on: self.join_mic,
         });
@@ -192,6 +189,21 @@ impl CallState {
             .map_or(0, |room| room.participants.len())
     }
 
+    /// Who is ringed now in each room `account` watches without being in it, by channel: what
+    /// a ring's hold running out changes under the call channels in the list.
+    pub(crate) fn room_rings(&self, account: AccountId) -> Vec<(Uuid, Vec<Uuid>)> {
+        let mut rings: Vec<(Uuid, Vec<Uuid>)> = self
+            .room_talkers
+            .iter()
+            .filter(|((owner, _), _)| *owner == account)
+            .map(|((_, channel), talkers)| {
+                (*channel, talkers.ringed(self.now).into_iter().collect())
+            })
+            .collect();
+        rings.sort_unstable();
+        rings
+    }
+
     /// The server of the call you are in, for its rail tile's disc.
     pub(crate) fn call_server(&self) -> Option<ServerId> {
         self.active().map(|active| active.account.server())
@@ -204,7 +216,7 @@ impl CallState {
     }
 
     /// What to say on `channel`'s stage after a Join there didn't hold: a refusal before any
-    /// call started, else the ending the SDK kept of the client's last call.
+    /// call started, else the ending the SDK kept of the client's last call, until put away.
     fn setback(&self, account: AccountId, channel: Uuid) -> Option<Setback> {
         if let Some(refused) = self
             .refused
@@ -212,13 +224,8 @@ impl CallState {
         {
             return Setback::of_refusal(refused.error);
         }
-        match &self.client {
-            Some(ClientCall::Ended(ending))
-                if ending.account == account && ending.channel == channel =>
-            {
-                Setback::of_ending(ending.reason)
-            }
-            _ => None,
-        }
+        self.shown_ending()
+            .filter(|ending| ending.account == account && ending.channel == channel)
+            .and_then(|ending| Setback::of_ending(ending.reason))
     }
 }
