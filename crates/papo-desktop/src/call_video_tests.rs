@@ -197,3 +197,17 @@ fn a_revoked_destination_has_no_picture_at_once() {
     destination.revoke();
     assert!(!video.has_picture());
 }
+
+#[test]
+fn a_tile_is_shaped_by_the_picture_shown() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    assert_eq!(video.picture_aspect(), None);
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(36, 64)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    let aspect = video.picture_aspect().unwrap();
+    assert!((aspect - 36.0 / 64.0).abs() < 1e-6, "portrait: {aspect}");
+    let _next = destination.start_route();
+    assert_eq!(video.picture_aspect(), None, "a new route has no shape yet");
+}

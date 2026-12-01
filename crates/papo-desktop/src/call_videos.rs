@@ -24,6 +24,7 @@ use papo_sdk::{
 };
 use papo_sdk_ui::ActiveCallView;
 
+use crate::call_layout::tile_aspect;
 use crate::call_video::CallVideo;
 
 /// What is asked of the SDK for the call's videos.
@@ -105,8 +106,8 @@ pub(crate) struct CallVideos {
     interest: Option<Vec<VideoTarget>>,
     /// Numbers destinations, so each is told apart in the SDK's views and logs.
     destinations_made: u64,
-    /// Whether each presenter had a picture when the views last drew it.
-    drawn: BTreeMap<VideoKey, bool>,
+    /// Each presenter's picture's shape when the views last drew it; `None` for no picture.
+    drawn: BTreeMap<VideoKey, Option<f32>>,
     waker: Option<rune::Waker>,
 }
 
@@ -168,16 +169,22 @@ impl CallVideos {
             .collect()
     }
 
-    /// The window's poll: whether a presenter's picture came or went since the views last drew.
+    /// The window's poll: whether a presenter's picture came, went or changed shape since the
+    /// views last drew (shapes as tiles take them, so a frame a pixel narrower changes nothing).
     pub(crate) fn pictures_changed(&mut self) -> bool {
-        let now: BTreeMap<VideoKey, bool> = self
+        let shape = |video: &CallVideo| {
+            video
+                .picture_aspect()
+                .map(|aspect| tile_aspect(Some(aspect)))
+        };
+        let now: BTreeMap<VideoKey, Option<f32>> = self
             .people
             .iter()
-            .map(|(&(user, kind), video)| (VideoKey::Person(user, kind), video.has_picture()))
+            .map(|(&(user, kind), video)| (VideoKey::Person(user, kind), shape(video)))
             .chain(
                 self.preview
                     .as_ref()
-                    .map(|video| (VideoKey::Preview, video.has_picture())),
+                    .map(|video| (VideoKey::Preview, shape(video))),
             )
             .collect();
         if now == self.drawn {

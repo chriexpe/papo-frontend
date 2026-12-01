@@ -1,6 +1,6 @@
 //! The measures and colours of a call's video on the stage (`docs/design.md` §17.2): how tall the
 //! video stage is, its grid of 16 : 9 tiles, a tile's avatar, talking ring and name chip, and the
-//! controls' own row under the tiles.
+//! controls' own row under the tiles. Where tiles go, and their shapes, are `call_layout`'s.
 //!
 //! A tile without a picture sits on the stage's glass in the theme's tokens ([`TileInk`]); a
 //! picture keeps its own dark letterbox, and what sits on a picture (the name chip, a tile's
@@ -22,8 +22,6 @@ pub(crate) const VIDEO_CONTROLS_ROW_PT: f32 = 64.0;
 pub(crate) const VIDEO_STAGE_PAD_PT: f32 = 12.0;
 /// Between tiles.
 pub(crate) const TILE_GAP_PT: f32 = 8.0;
-/// A tile's width over its height.
-pub(crate) const TILE_ASPECT: f32 = 16.0 / 9.0;
 /// A tile's corner radius (`radius.card`).
 pub(crate) const TILE_RADIUS: Radius = Radius(10.0);
 /// The avatar of a tile without a picture: this share of the tile's height.

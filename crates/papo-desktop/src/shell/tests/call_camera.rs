@@ -242,3 +242,84 @@ fn the_camera_beside_join_turns_on_once_it_may_be_opened() {
         "{sent_now:?}"
     );
 }
+
+/// A frame of `width` × `height` reaching person 2's presenter, as their decoder would send it.
+fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
+    use gstreamer as gst;
+    gst::init().unwrap();
+    let caps = gst::Caps::builder("video/x-raw")
+        .field("format", "NV12")
+        .field("width", width)
+        .field("height", height)
+        .field("colorimetry", "bt709")
+        .build();
+    let info = gstreamer_video::VideoInfo::from_caps(&caps).unwrap();
+    let buffer = gst::Buffer::with_size(info.size()).unwrap();
+    let sample = gst::Sample::builder().caps(&caps).buffer(&buffer).build();
+    let video = rt
+        .state
+        .calls
+        .videos
+        .video(crate::call_videos::VideoKey::Person(
+            Uuid::from_u128(2),
+            papo_sdk::VideoKind::Camera,
+        ))
+        .expect("their presenter");
+    let destination = video.destination();
+    let cpu = destination
+        .as_any()
+        .downcast_ref::<papo_call::CpuVideoDestination>()
+        .expect("a CPU destination");
+    let route = cpu.start_route();
+    assert!(cpu.offer(route, &sample));
+}
+
+/// Polls the window until its poll says something changed, within 5 s (the packer pushes on a
+/// thread of its own).
+fn poll_until_changed(rt: &mut Runtime<Shell>) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let changed = std::cell::Cell::new(false);
+        rt.update(|shell, _| changed.set(shell.poll_call_videos()));
+        if changed.get() {
+            // Past the tile's resize.
+            for _ in 0..60 {
+                rt.frame(FRAME_S);
+            }
+            return;
+        }
+        assert!(std::time::Instant::now() < until, "no picture within 5 s");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_picture_arriving_turns_a_square_avatar_tile_into_the_picture_s_shape() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, false, true));
+    let tile = format!("call-tile-{}", Uuid::from_u128(2));
+    let [_, _, width, height] = rt.presented(&tile).expect("their tile").0;
+    assert!(
+        (width - height).abs() < 1.5,
+        "no picture yet: square, {width}×{height}"
+    );
+    // The new presenter itself is a change the window takes in once.
+    rt.update(|shell, _| {
+        shell.poll_call_videos();
+    });
+
+    their_frame(&mut rt, 360, 640);
+    poll_until_changed(&mut rt);
+    let [_, _, width, height] = rt.presented(&tile).expect("their tile").0;
+    let aspect = width / height;
+    assert!(
+        (aspect - 9.0 / 16.0).abs() < 0.02,
+        "portrait: {width}×{height}"
+    );
+
+    // The same shape again redraws nothing.
+    let changed = std::cell::Cell::new(true);
+    rt.update(|shell, _| changed.set(shell.poll_call_videos()));
+    assert!(!changed.get());
+}

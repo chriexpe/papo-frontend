@@ -170,7 +170,7 @@ fn video_stage(
     look: &Look,
 ) -> El {
     let height = shown.video_height_pt;
-    let room = tiles::Room {
+    let room = crate::call_layout::Room {
         width_pt: shown.widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
         height_pt: height - VIDEO_STAGE_PAD_PT - VIDEO_CONTROLS_ROW_PT,
     };

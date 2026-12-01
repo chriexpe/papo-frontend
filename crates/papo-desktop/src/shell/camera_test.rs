@@ -21,6 +21,7 @@ use papo_sdk::{CameraFailure, Uuid, VideoDestinationId, VideoKind, VideoTarget};
 use super::Shell;
 use super::call_camera::CameraWish;
 use crate::call::CallNotice;
+use crate::call_layout::tile_aspect;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
 use crate::settings::PageId;
@@ -160,18 +161,15 @@ impl Shell {
 
     /// The preview row as the page draws it.
     pub(super) fn camera_preview(&self, name: String) -> CameraPreview {
-        let picture = match &self.voice.camera_test {
-            Some(CameraTest::Own { video, .. }) => {
-                video.has_picture().then(|| video.surface().clone())
-            }
-            Some(CameraTest::InCall(_)) => self
-                .calls
-                .videos
-                .video(VideoKey::Preview)
-                .filter(|video| video.has_picture())
-                .map(|video| video.surface().clone()),
+        let video = match &self.voice.camera_test {
+            Some(CameraTest::Own { video, .. }) => Some(video),
+            Some(CameraTest::InCall(_)) => self.calls.videos.video(VideoKey::Preview),
             Some(CameraTest::Asking) | None => None,
         };
+        let picture = video.and_then(|video| {
+            let aspect = video.picture_aspect()?;
+            Some((video.surface().clone(), tile_aspect(Some(aspect))))
+        });
         CameraPreview {
             testing: self.voice.camera_test.is_some(),
             picture,
@@ -179,10 +177,14 @@ impl Shell {
         }
     }
 
-    /// Whether the test's own picture came or went since the page last drew it.
-    pub(super) fn camera_test_picture(&self) -> Option<bool> {
+    /// The test's own picture's shape, to tell when it came, went or changed since the page
+    /// last drew it; `None` while it has none (or runs through the call, whose presenters the
+    /// call's videos watch).
+    pub(super) fn camera_test_picture(&self) -> Option<f32> {
         match &self.voice.camera_test {
-            Some(CameraTest::Own { video, .. }) => Some(video.has_picture()),
+            Some(CameraTest::Own { video, .. }) => video
+                .picture_aspect()
+                .map(|aspect| tile_aspect(Some(aspect))),
             _ => None,
         }
     }

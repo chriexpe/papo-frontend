@@ -68,6 +68,7 @@ impl CallVideo {
                 next_frame_id: 1,
             }),
             shown_generation: std::sync::atomic::AtomicU64::new(NO_PICTURE),
+            shown_size: std::sync::atomic::AtomicU64::new(0),
             observer: Mutex::new(None),
         });
         let woken = Arc::clone(&relay);
@@ -113,6 +114,22 @@ impl CallVideo {
             && shown == self.destination.generation()
     }
 
+    /// The width over the height of the picture [`CallVideo::has_picture`] says may be drawn, as
+    /// the frame shown was packed; `None` while there is none. What a tile is shaped by.
+    #[must_use]
+    pub fn picture_aspect(&self) -> Option<f32> {
+        if !self.has_picture() {
+            return None;
+        }
+        let packed = self.relay.shown_size.load(Ordering::Acquire);
+        let (width, height) = (packed >> 32, packed & u64::from(u32::MAX));
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a frame's sides, far below f32's exact integers"
+        )]
+        (height > 0).then(|| width as f32 / height as f32)
+    }
+
     /// Mirrors the picture at draw time, for your own camera (§17.2 "Your camera").
     pub fn set_mirrored(&self, mirrored: bool) {
         self.relay.surface.set_mirrored(mirrored);
@@ -154,6 +171,8 @@ struct Relay {
     shown: Mutex<Shown>,
     /// `Shown::generation` for readers that don't take the lock; [`NO_PICTURE`] for none.
     shown_generation: std::sync::atomic::AtomicU64,
+    /// The shown frame's width (high half) and height (low half), set with `shown_generation`.
+    shown_size: std::sync::atomic::AtomicU64,
     observer: Mutex<Option<PushObserver>>,
 }
 
@@ -196,6 +215,11 @@ impl Relay {
                 return;
             }
             shown.generation = Some(lease.generation());
+            // The size before the generation: a reader that sees the generation sees its size.
+            self.shown_size.store(
+                (u64::from(size_px[0]) << 32) | u64::from(size_px[1]),
+                Ordering::Release,
+            );
             self.shown_generation
                 .store(lease.generation(), Ordering::Release);
             frame_id

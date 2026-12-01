@@ -58,8 +58,8 @@ pub(crate) struct VoiceSide {
     pub(super) camera_test: Option<super::camera_test::CameraTest>,
     /// Numbers Test camera's own runs.
     pub(super) camera_tests_started: u64,
-    /// Whether Test camera's own picture showed when the page last drew it.
-    pub(super) camera_test_drawn: Option<bool>,
+    /// Test camera's own picture's shape when the page last drew it (`None`: no picture).
+    pub(super) camera_test_drawn: Option<f32>,
     /// The cameras present, once listed (after access).
     pub(super) cameras: Option<Vec<call_devices::Device>>,
 }
