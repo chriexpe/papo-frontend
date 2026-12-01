@@ -233,8 +233,12 @@ pub struct CallSnapshot {
     pub settings: CallSettings,
     /// Actual local microphone capture state (independent of mute intent).
     pub mic_capture: CaptureState,
-    /// Actual local camera capture state (independent of camera intent).
+    /// Actual local camera capture state (independent of camera intent): the device is open
+    /// while the camera is published or a local preview is bound. The camera is sent while
+    /// `settings.camera_on` and this is `Active`.
     pub camera_capture: CaptureState,
+    /// The host destination showing the local camera to the person, if one is bound.
+    pub local_preview: Option<VideoDestinationId>,
     /// Media engine WebRTC transport state.
     pub transport: MediaTransportState,
     /// The transport's last measured round trip to the server, in milliseconds; only while

@@ -2,6 +2,7 @@
 //! `GStreamer`, UI projections and video rendering live outside `papo-sdk`.
 
 pub(crate) mod attempt;
+pub(crate) mod camera;
 pub(crate) mod controls;
 pub(crate) mod coordinator;
 pub(crate) mod errors;
@@ -27,6 +28,8 @@ mod switch;
 pub(crate) mod volumes;
 
 #[cfg(test)]
+mod camera_tests;
+#[cfg(test)]
 mod coordinator_tests;
 #[cfg(test)]
 mod device_tests;
@@ -36,6 +39,8 @@ mod finding_tests;
 mod lifecycle_tests;
 #[cfg(test)]
 mod local_audio_tests;
+#[cfg(test)]
+mod media_messages_tests;
 #[cfg(test)]
 mod reducer_tests;
 #[cfg(test)]
@@ -48,11 +53,11 @@ pub use errors::{
 };
 pub use handle::{CallHandle, Calls};
 pub use media_port::{
-    AudioRoute, CaptureState, IceServerConfig, InitialMediaSettings, MEDIA_REPORT_CHANNEL_CAPACITY,
-    MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease, MediaLeaseError, MediaReport,
-    MediaReportKind, MediaReportSink, MediaReportSinkError, MediaStartError, MediaStartFuture,
-    MediaTransportState, MediaWarning, VideoDestination, VideoDestinationId, VideoRouteFence,
-    VideoSlotBinding,
+    AudioRoute, CameraFailure, CaptureState, IceServerConfig, InitialMediaSettings,
+    MEDIA_REPORT_CHANNEL_CAPACITY, MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease,
+    MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaReportSinkError,
+    MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning, VideoDestination,
+    VideoDestinationId, VideoRouteFence, VideoSlotBinding,
 };
 pub use model::{
     AudioDeviceKind, AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CallConfig,

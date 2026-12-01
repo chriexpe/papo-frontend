@@ -188,8 +188,12 @@ pub enum CallWarning {
     /// Echo cancellation or noise suppression failed; the microphone goes on without them for
     /// the rest of the call.
     AudioProcessingUnavailable,
-    /// Camera capture failed; audio continues unaffected.
+    /// The camera could not be opened or stopped, and was turned off; audio continues
+    /// unaffected. Cleared once the camera captures again.
     CameraUnavailable,
+    /// Another application holds the camera, so it was turned off; audio continues
+    /// unaffected. Cleared once the camera captures again.
+    CameraBusy,
     /// Media engine fell back to a software codec.
     CodecFallback,
     /// ICE transport is temporarily disconnected and attempting recovery.

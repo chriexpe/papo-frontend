@@ -1,0 +1,296 @@
+//! The local camera through the coordinator: intent and the server's flag, a failure that turns
+//! the camera off only for the request it belongs to, its warnings, and the local preview's
+//! binding, replacement and revocation across the attempt's life.
+
+use std::sync::Arc;
+
+use super::{
+    coordinator_tests::{FakeIceFetcher, Harness, id},
+    fake_media::FakeVideoDestination,
+    media_port::{
+        CameraFailure, CaptureState, MediaCommand, MediaReportKind, VideoDestination,
+        VideoDestinationId,
+    },
+    model::{CallEndReason, CallError, CallSettings, CallWarning},
+};
+use crate::ChannelKind;
+use papo_api::gateway::{Command, KnownEvent, VoiceJoinedEvent, VoiceState};
+
+/// Takes the `voice_join` the call sent, then admits it, as the server would.
+async fn joined(h: &mut Harness, channel: crate::Uuid, me: crate::Uuid) {
+    assert!(matches!(
+        h.next_sent_command().await,
+        Command::VoiceJoin { .. }
+    ));
+    h.deliver(KnownEvent::VoiceJoined(Box::new(VoiceJoinedEvent {
+        channel_id: channel.to_string(),
+        peer_id: "p1".into(),
+        video_codec: "vp8".into(),
+        members: vec![VoiceState {
+            user_id: me.to_string(),
+            muted: true,
+            ..Default::default()
+        }],
+        active_speakers: Vec::new(),
+    })));
+}
+
+fn camera_wire(commands: &[Command]) -> Vec<bool> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::VoiceCamera { on, .. } => Some(*on),
+            _ => None,
+        })
+        .collect()
+}
+
+fn camera_commands(commands: &[MediaCommand]) -> Vec<(bool, u64)> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            MediaCommand::SetCamera { on, request } => Some((*on, *request)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The destination each `SetLocalPreview` named, in order: `None` for a stop.
+fn preview_commands(commands: &[MediaCommand]) -> Vec<Option<VideoDestinationId>> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            MediaCommand::SetLocalPreview { destination } => {
+                Some(destination.as_ref().map(|destination| destination.id()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn destination(raw: u64) -> Arc<FakeVideoDestination> {
+    Arc::new(FakeVideoDestination::new(VideoDestinationId::from_raw(raw)))
+}
+
+fn failed(failure: CameraFailure, request: u64) -> MediaReportKind {
+    MediaReportKind::CameraFailed { failure, request }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_camera_request_is_numbered_and_the_server_follows_the_intent() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    h.drain_sent_commands();
+
+    call.set_camera(true).unwrap();
+    call.set_camera(false).unwrap();
+    call.set_camera(true).unwrap();
+
+    assert_eq!(
+        camera_commands(&lease.commands()),
+        [(true, 1), (false, 2), (true, 3)]
+    );
+    assert_eq!(camera_wire(&h.drain_sent_commands()), [true, false, true]);
+    assert!(call.snapshot().settings.camera_on);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_camera_turns_off_here_and_on_the_server_and_audio_goes_on() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    call.set_muted(false).unwrap();
+    call.set_camera(true).unwrap();
+    h.drain_sent_commands();
+    let sent_to_engine = lease.commands().len();
+
+    lease.emit(MediaReportKind::CameraCapture(CaptureState::Unavailable));
+    lease.emit(failed(CameraFailure::Busy, 1));
+    tokio::task::yield_now().await;
+
+    let snapshot = call.snapshot();
+    assert!(!snapshot.settings.camera_on);
+    assert_eq!(snapshot.camera_capture, CaptureState::Unavailable);
+    assert_eq!(snapshot.warnings, [CallWarning::CameraBusy]);
+    assert!(snapshot.phase.is_active());
+    assert!(!snapshot.settings.audio.mic_muted());
+    assert_eq!(camera_wire(&h.drain_sent_commands()), [false]);
+    // The engine already stopped: nothing more is asked of it.
+    assert_eq!(lease.commands().len(), sent_to_engine);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_of_an_earlier_request_never_turns_off_a_later_one() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    call.set_camera(true).unwrap();
+    // Asked again before the first request's failure arrived.
+    call.set_camera(false).unwrap();
+    call.set_camera(true).unwrap();
+    h.drain_sent_commands();
+
+    lease.emit(failed(CameraFailure::Unavailable, 1));
+    tokio::task::yield_now().await;
+
+    let snapshot = call.snapshot();
+    assert!(snapshot.settings.camera_on);
+    assert_eq!(snapshot.warnings, [CallWarning::CameraUnavailable]);
+    assert_eq!(camera_wire(&h.drain_sent_commands()), Vec::<bool>::new());
+
+    // The latest request's own failure does turn it off.
+    lease.emit(failed(CameraFailure::Unavailable, 3));
+    tokio::task::yield_now().await;
+    assert!(!call.snapshot().settings.camera_on);
+    assert_eq!(camera_wire(&h.drain_sent_commands()), [false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn camera_warnings_last_until_the_camera_is_asked_for_or_captures_again() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    call.set_camera(true).unwrap();
+
+    lease.emit(failed(CameraFailure::Busy, 1));
+    tokio::task::yield_now().await;
+    assert_eq!(call.snapshot().warnings, [CallWarning::CameraBusy]);
+
+    // Another failure replaces it rather than adding one.
+    lease.emit(failed(CameraFailure::Unavailable, 1));
+    tokio::task::yield_now().await;
+    assert_eq!(call.snapshot().warnings, [CallWarning::CameraUnavailable]);
+
+    // Asking again starts afresh, so a second failure is a new warning.
+    call.set_camera(true).unwrap();
+    assert_eq!(call.snapshot().warnings, Vec::<CallWarning>::new());
+    lease.emit(failed(CameraFailure::Busy, 2));
+    tokio::task::yield_now().await;
+    assert_eq!(call.snapshot().warnings, [CallWarning::CameraBusy]);
+
+    // The camera capturing again clears it too.
+    lease.emit(MediaReportKind::CameraCapture(CaptureState::Active));
+    tokio::task::yield_now().await;
+    assert_eq!(call.snapshot().warnings, Vec::<CallWarning>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_preview_is_bound_replaced_and_unbound_without_touching_publication() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let call = h
+        .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    joined(&mut h, c1, me).await;
+    h.drain_sent_commands();
+    let (first, second) = (destination(1), destination(2));
+
+    call.bind_local_preview(Arc::clone(&first) as Arc<dyn VideoDestination>)
+        .unwrap();
+    // The same destination again changes nothing.
+    call.bind_local_preview(Arc::clone(&first) as Arc<dyn VideoDestination>)
+        .unwrap();
+    assert_eq!(
+        call.snapshot().local_preview,
+        Some(VideoDestinationId::from_raw(1))
+    );
+    call.bind_local_preview(Arc::clone(&second) as Arc<dyn VideoDestination>)
+        .unwrap();
+    assert!(first.is_revoked());
+    assert!(!second.is_revoked());
+    call.unbind_local_preview().unwrap();
+    call.unbind_local_preview().unwrap();
+    assert!(second.is_revoked());
+    assert_eq!(call.snapshot().local_preview, None);
+
+    let commands = lease.commands();
+    assert_eq!(
+        preview_commands(&commands),
+        [
+            Some(VideoDestinationId::from_raw(1)),
+            Some(VideoDestinationId::from_raw(2)),
+            None
+        ]
+    );
+    // A preview is local: no camera request, nothing for the server, intent unchanged.
+    assert_eq!(camera_commands(&commands), Vec::<(bool, u64)>::new());
+    assert!(h.drain_sent_commands().is_empty());
+    assert!(!call.snapshot().settings.camera_on);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_preview_and_camera_chosen_before_the_engine_started_reach_it() {
+    let (me, role, c1) = (id(10), id(20), id(30));
+    let h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+    let (ice, release) = FakeIceFetcher::with_gate();
+    let call = h.join_arriving(c1, CallSettings::default(), ice).unwrap();
+    let preview = destination(7);
+
+    // Toggled back to where it started: the engine still learns the request's number.
+    call.set_camera(true).unwrap();
+    call.set_camera(false).unwrap();
+    call.bind_local_preview(Arc::clone(&preview) as Arc<dyn VideoDestination>)
+        .unwrap();
+    release.send(Ok(Vec::new())).unwrap();
+    let lease = h.media.wait_lease(1).await;
+
+    let commands = lease.commands();
+    assert_eq!(camera_commands(&commands), [(false, 2)]);
+    assert_eq!(
+        preview_commands(&commands),
+        [Some(VideoDestinationId::from_raw(7))]
+    );
+    assert!(!preview.is_revoked());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_call_revokes_its_preview_whatever_ended_it() {
+    for reason in [
+        CallEndReason::LocalLeave,
+        CallEndReason::Switched,
+        CallEndReason::LoggedOut,
+        CallEndReason::AccountRemoved,
+        CallEndReason::Shutdown,
+    ] {
+        let (me, role, c1) = (id(10), id(20), id(30));
+        let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
+        let call = h
+            .join_arriving(c1, CallSettings::default(), FakeIceFetcher::immediate())
+            .unwrap();
+        let lease = h.media.wait_lease(1).await;
+        joined(&mut h, c1, me).await;
+        let preview = destination(3);
+        call.bind_local_preview(Arc::clone(&preview) as Arc<dyn VideoDestination>)
+            .unwrap();
+
+        h.calls
+            .end_active(reason, Some(&tokio::runtime::Handle::current()));
+
+        assert!(preview.is_revoked(), "{reason:?}");
+        assert!(lease.is_stopped(), "{reason:?}");
+        assert_eq!(call.snapshot().local_preview, None, "{reason:?}");
+        assert_eq!(
+            call.bind_local_preview(destination(4) as Arc<dyn VideoDestination>),
+            Err(CallError::Ended),
+            "{reason:?}"
+        );
+    }
+}

@@ -413,6 +413,9 @@ impl SessionCalls {
             effects.revoke_destinations.push(destination);
         }
         active.destinations = BTreeMap::new();
+        if let Some(preview) = active.local_preview.take() {
+            effects.revoke_destinations.push(preview);
+        }
         active.phase = CallPhase::Ended(reason);
         active.version = active.version.saturating_add(1);
         guard.reducer.clear_attempt_routes();

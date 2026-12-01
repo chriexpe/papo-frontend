@@ -297,11 +297,22 @@ fn sync_pre_start_controls(
             });
         effects.drain_media = true;
     }
-    if active.settings.camera_on != initial_settings.camera_on {
+    // The engine starts at request 0; any later request is passed on, even one that ended
+    // where the initial settings already were, so a failure names the request the SDK knows.
+    if active.settings.camera_on != initial_settings.camera_on || active.camera_request != 0 {
         active
             .pending_media_commands
             .push_back(MediaCommand::SetCamera {
                 on: active.settings.camera_on,
+                request: active.camera_request,
+            });
+        effects.drain_media = true;
+    }
+    if let Some(preview) = &active.local_preview {
+        active
+            .pending_media_commands
+            .push_back(MediaCommand::SetLocalPreview {
+                destination: Some(Arc::clone(preview)),
             });
         effects.drain_media = true;
     }
