@@ -934,7 +934,7 @@
   "settings.camera_preview_sub": "A câmera só liga enquanto você testa aqui. Os outros veem a sua imagem do jeito certo.",
   "settings.test_camera": "Testar a câmera",
   "call.screen_of": "Tela de {{name}}",
-  "call.spotlight": "Destacar",
+  "call.spotlight": "Destacar {{name}}",
   "call.show_everyone": "Mostrar todos",
-  "call.person_menu": "Mais"
+  "call.person_menu": "Mais sobre {{name}}"
 }

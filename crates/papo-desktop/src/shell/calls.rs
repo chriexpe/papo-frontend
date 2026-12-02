@@ -261,7 +261,7 @@ impl Shell {
         let spotlit = self
             .calls
             .spotlight
-            .spotlit(&crate::call_stage::tiles::on_stage(stage.people()));
+            .spotlit(&crate::call_spotlight::on_stage(stage.people()));
         let shown = crate::call_stage::Shown {
             stage: &stage,
             account: key.account,

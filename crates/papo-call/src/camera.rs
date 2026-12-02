@@ -353,6 +353,8 @@ impl Camera {
         if negotiated && std::mem::take(&mut self.published) {
             self.confirmation.forget();
             steps.offer = true;
+        } else {
+            self.confirmation.stop_waiting();
         }
         self.report(CaptureState::Unavailable, &mut steps);
         steps.reports.push(MediaReportKind::CameraFailed {

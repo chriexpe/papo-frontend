@@ -200,14 +200,16 @@ impl CallVideos {
     /// The window's poll at `now`: whether a presenter's picture came, went, changed shape (as
     /// tiles take it, so a frame a pixel narrower changes nothing) or got stuck or unstuck since
     /// the views last drew; and when, with no frame coming, a picture shown now gets stuck, to
-    /// wake for it then. A person's picture is stuck [`STUCK_AFTER`] after its last frame; your
-    /// preview never is.
+    /// wake for it then. A person's camera is stuck [`STUCK_AFTER`] after its last frame; a
+    /// screen never is (a still screen sends frames only when it changes, so silence says
+    /// nothing), nor is your preview.
     pub(crate) fn refresh(&mut self, now: Instant) -> Refresh {
         let mut wake_at: Option<Instant> = None;
         let mut now_drawn: BTreeMap<VideoKey, Drawn> = BTreeMap::new();
         for (&(user, kind), video) in &self.people {
             let shape = shape(video);
             let stuck_at = shape
+                .filter(|_| kind == VideoKind::Camera)
                 .and_then(|_| video.last_frame_at())
                 .map(|last| last + STUCK_AFTER);
             let stuck = stuck_at.is_some_and(|at| at <= now);

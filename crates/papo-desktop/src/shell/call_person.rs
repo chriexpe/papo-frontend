@@ -18,6 +18,21 @@ use crate::timeline::TimelineKey;
 impl Shell {
     /// A person's row on the card: their menu beside it.
     pub(crate) fn call_card_person_pressed(&mut self, user: Uuid, row_key: String, tx: &mut Tx) {
+        self.open_call_person(user, false, row_key, tx);
+    }
+
+    /// A tile's More, or a secondary click on it: the person's menu beside `anchor`.
+    pub(crate) fn call_tile_person_pressed(
+        &mut self,
+        tile: crate::call_spotlight::TileKey,
+        anchor: String,
+        tx: &mut Tx,
+    ) {
+        let from_screen = tile.kind == papo_sdk::VideoKind::Screen;
+        self.open_call_person(tile.user, from_screen, anchor, tx);
+    }
+
+    fn open_call_person(&mut self, user: Uuid, from_screen: bool, row_key: String, tx: &mut Tx) {
         let Some(active) = self.call.active() else {
             return;
         };
@@ -31,12 +46,14 @@ impl Shell {
             account: active.account,
             channel: active.channel,
             user,
+            from_screen,
         });
         self.nav.menu = Some(menu);
         tx.focus(person_menu::VOLUME_KEY, true);
     }
 
-    /// The open person's menu's body; none once they left the call (the menu then closes).
+    /// The open person's menu's body; none once they left the call, or stopped the share whose
+    /// tile it opened from (the menu then closes).
     pub(super) fn call_person_body(&self, look: &Look) -> Option<El> {
         let person = self.nav.menu.as_ref()?.call_person?;
         let active = self.call.active()?;
@@ -47,6 +64,12 @@ impl Shell {
             .participants
             .iter()
             .find(|participant| participant.user == person.user)?;
+        let sharing = participant
+            .device
+            .is_some_and(|device| device.screen_sharing);
+        if person.from_screen && !sharing {
+            return None;
+        }
         let name = participant
             .nickname
             .as_deref()

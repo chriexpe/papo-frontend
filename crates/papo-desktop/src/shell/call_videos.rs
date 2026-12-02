@@ -63,7 +63,7 @@ impl Shell {
             .as_ref()
             .map(|stage| {
                 let people = stage.people();
-                crate::call_stage::tiles::on_stage(people)
+                crate::call_spotlight::on_stage(people)
                     .into_iter()
                     .filter(|tile| {
                         people.iter().any(|person| {
@@ -113,42 +113,5 @@ impl Shell {
         let test_changed = test != self.voice.camera_test_drawn;
         self.voice.camera_test_drawn = test;
         refresh.changed || test_changed
-    }
-}
-
-impl Shell {
-    /// A press on a tile, or Enter or Space on it, or its Spotlight / Show everyone: spotlights
-    /// it, or puts everyone back from the spotlit one (§17.2).
-    pub(crate) fn call_tile_pressed(&mut self, tile: crate::call_spotlight::TileKey) {
-        let Some(key) = self.shown_call_channel() else {
-            return;
-        };
-        let stage = self.call.stage(key.account, key.channel);
-        let on_stage = crate::call_stage::tiles::on_stage(stage.people());
-        self.calls.spotlight.pressed(tile, &on_stage);
-    }
-
-    /// The spotlight follows the client's call: a new call starts in the grid, and the newest
-    /// share is known.
-    pub(super) fn spotlight_follows_call(&mut self) {
-        let active = self.call.active();
-        let call = active.map(|active| (active.account, active.attempt));
-        let me = active.map(|active| active.account.user());
-        let sharing: Vec<papo_sdk::Uuid> = active
-            .map(|active| {
-                active
-                    .participants
-                    .iter()
-                    .filter(|participant| Some(participant.user) != me)
-                    .filter(|participant| {
-                        participant
-                            .device
-                            .is_some_and(|device| device.screen_sharing)
-                    })
-                    .map(|participant| participant.user)
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.calls.spotlight.observe(call, sharing);
     }
 }

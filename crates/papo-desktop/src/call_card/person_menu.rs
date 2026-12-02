@@ -30,6 +30,8 @@ pub(crate) struct CallPerson {
     pub(crate) account: AccountId,
     pub(crate) channel: Uuid,
     pub(crate) user: Uuid,
+    /// Opened from their screen's tile: it closes when the share stops, as its anchor goes.
+    pub(crate) from_screen: bool,
 }
 
 /// The element key of the volume slider.

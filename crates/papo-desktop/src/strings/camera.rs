@@ -98,8 +98,8 @@ pub(crate) fn call_screen_of(name: &str) -> String {
 }
 
 /// A tile's Spotlight.
-pub(crate) fn call_spotlight() -> &'static str {
-    text!("call.spotlight")
+pub(crate) fn call_spotlight(name: &str) -> String {
+    template!("call.spotlight", "name" => name)
 }
 
 /// The spotlit tile's Show everyone: the grid back.
@@ -108,6 +108,6 @@ pub(crate) fn call_show_everyone() -> &'static str {
 }
 
 /// A tile's More: the person's menu.
-pub(crate) fn call_person_menu() -> &'static str {
-    text!("call.person_menu")
+pub(crate) fn call_person_menu(name: &str) -> String {
+    template!("call.person_menu", "name" => name)
 }

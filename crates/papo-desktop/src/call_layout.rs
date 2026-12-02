@@ -42,6 +42,33 @@ impl Layout {
     pub(crate) fn width_pt(&self, aspect: f32) -> f32 {
         (self.height_pt * aspect).floor()
     }
+
+    /// Where each tile goes in `room`, in the order of `aspects` (the ones it was laid out for):
+    /// `[x, y, width, height]` from the room's top left, the rows centred in it and each row's
+    /// tiles centred on it.
+    pub(crate) fn places(&self, aspects: &[f32], room: Room) -> Vec<[f32; 4]> {
+        let mut places = vec![[0.0; 4]; aspects.len()];
+        #[expect(clippy::cast_precision_loss, reason = "a few rows")]
+        let row_count = self.rows.len() as f32;
+        let total_pt = row_count * self.height_pt + (row_count - 1.0).max(0.0) * TILE_GAP_PT;
+        let mut y = ((room.height_pt - total_pt) / 2.0).floor();
+        for row in &self.rows {
+            let widths: Vec<f32> = aspects[row.clone()]
+                .iter()
+                .map(|&aspect| self.width_pt(aspect))
+                .collect();
+            #[expect(clippy::cast_precision_loss, reason = "a few tiles")]
+            let gaps = (row.len().max(1) - 1) as f32 * TILE_GAP_PT;
+            let row_pt: f32 = widths.iter().sum::<f32>() + gaps;
+            let mut x = ((room.width_pt - row_pt) / 2.0).floor();
+            for (index, width) in row.clone().zip(widths) {
+                places[index] = [x, y, width, self.height_pt];
+                x += width + TILE_GAP_PT;
+            }
+            y += self.height_pt + TILE_GAP_PT;
+        }
+        places
+    }
 }
 
 /// The aspect a tile takes for a picture `width / height`: kept between 9 : 16 and 21 : 9, in
@@ -200,5 +227,29 @@ mod tests {
             tile_aspect(Some(1279.0 / 720.0))
         );
         assert_eq!(tile_aspect(Some(f32::NAN)), NO_PICTURE_ASPECT);
+    }
+
+    #[test]
+    fn places_centre_the_rows_in_the_room_and_the_tiles_on_their_row() {
+        let room = Room {
+            width_pt: 400.0,
+            height_pt: 300.0,
+        };
+        let aspects = [16.0 / 9.0, 16.0 / 9.0, 1.0];
+        let laid = layout(&aspects, room);
+        let places = laid.places(&aspects, room);
+        for (place, aspect) in places.iter().zip(aspects) {
+            let [x, y, width, height] = *place;
+            assert!(x >= 0.0 && y >= 0.0, "{place:?}");
+            assert!(x + width <= room.width_pt && y + height <= room.height_pt);
+            assert!((width - laid.width_pt(aspect)).abs() < f32::EPSILON);
+        }
+        // Each row is centred: its left margin is its right one, to a point.
+        for row in &laid.rows {
+            let first = places[row.start];
+            let last = places[row.end - 1];
+            let right = room.width_pt - (last[0] + last[2]);
+            assert!((first[0] - right).abs() <= 1.0, "{places:?}");
+        }
     }
 }

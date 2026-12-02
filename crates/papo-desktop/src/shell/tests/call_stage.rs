@@ -9,10 +9,13 @@ use papo_sdk::Uuid;
 use papo_sdk_ui::ClientCall;
 use rune::Runtime;
 
-use super::call_camera::{call, poll_until_changed, post, said, their_frame, with_camera};
+use super::call_camera::{
+    call, frame_to, poll_until_changed, post, said, their_frame, with_camera,
+};
 use super::calls::{lumen, open_hangout};
 use super::navigation::click;
-use super::{FRAME_S, Shell, tree};
+use super::{FRAME_S, Shell, press, tree};
+use rune::Key;
 
 /// The client's call with person 2 sharing their screen (camera off).
 fn sharing_call(attempt: u64) -> ClientCall {
@@ -60,6 +63,44 @@ fn a_press_spotlights_a_tile_and_the_others_go_to_the_column() {
 }
 
 #[test]
+fn return_on_a_tile_spotlights_it() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, true, true));
+    let theirs = format!("call-tile-{}", Uuid::from_u128(2));
+    let yours = format!("call-tile-{}", lumen().user());
+    let focus = theirs.clone();
+    // Pressed in the same change: in a headless run the composer's field takes the keyboard
+    // back at the next one.
+    rt.update(move |_, tx| tx.focus(focus.clone(), true));
+    press(&mut rt, Key::Enter);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    assert!(
+        width_of(&rt, &yours) <= 128.5,
+        "spotlit from the keyboard: the others in the column"
+    );
+}
+
+#[test]
+fn a_person_s_menu_from_their_screen_closes_when_the_share_stops() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, sharing_call(7));
+    let more = format!("call-screen-{}-more", Uuid::from_u128(2));
+    click(&mut rt, &more);
+    assert!(rt.state.nav.menu.is_some());
+    assert!(rt.find(crate::call_card::person_menu::VOLUME_KEY).is_some());
+    post(&mut rt, call(7, true, true));
+    rt.frame(FRAME_S);
+    assert!(
+        rt.find(crate::call_card::person_menu::VOLUME_KEY).is_none(),
+        "its anchor went with the share"
+    );
+}
+
+#[test]
 fn a_screen_share_is_received_takes_the_spotlight_and_is_named_for_whose_it_is() {
     let (mut rt, mut inbox) = with_camera(true);
     open_hangout(&mut rt);
@@ -100,6 +141,25 @@ fn a_picture_with_no_frame_for_2_s_says_weak_connection_and_a_wake_is_asked_for(
     assert!(changed.get());
     rt.frame(FRAME_S);
     assert!(tree(&rt).contains("Weak connection"), "{}", tree(&rt));
+}
+
+#[test]
+fn a_still_screen_is_never_called_weak() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, sharing_call(7));
+    rt.update(|shell, tx| {
+        shell.poll_call_videos(0.0, tx);
+    });
+    frame_to(&mut rt, papo_sdk::VideoKind::Screen, 64, 36);
+    poll_until_changed(&mut rt);
+    // A slide nobody touches sends no frame: that says nothing about the connection.
+    rt.state.instants = || Instant::now() + Duration::from_secs(30);
+    rt.update(|shell, tx| {
+        shell.poll_call_videos(0.0, tx);
+    });
+    rt.frame(FRAME_S);
+    assert!(!tree(&rt).contains("Weak connection"), "{}", tree(&rt));
 }
 
 #[test]

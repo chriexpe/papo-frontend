@@ -252,7 +252,12 @@ pub(super) fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
 
 /// A frame of `width` × `height` reaching person 2's `kind` presenter, as their decoder would
 /// send it.
-fn frame_to(rt: &mut Runtime<Shell>, kind: papo_sdk::VideoKind, width: i32, height: i32) {
+pub(super) fn frame_to(
+    rt: &mut Runtime<Shell>,
+    kind: papo_sdk::VideoKind,
+    width: i32,
+    height: i32,
+) {
     use gstreamer as gst;
     gst::init().unwrap();
     let caps = gst::Caps::builder("video/x-raw")

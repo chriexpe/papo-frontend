@@ -324,3 +324,28 @@ async fn a_camera_failing_while_an_answer_is_awaited_keeps_what_the_server_said(
     assert!(camera.reconcile(&graph.host(true)).await.offer);
     assert!(!camera.received());
 }
+
+#[tokio::test]
+async fn an_unannounced_camera_failing_while_an_answer_is_awaited_fails_once() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    let now = Instant::now();
+    camera.transport_connected(true, now);
+    publish(&mut camera, &mut events, &graph, 1).await;
+    camera.answered(now);
+    let late = now + CONFIRM_TIMEOUT;
+    assert!(camera.unannounced_at(late));
+    // An answer is awaited: the publication stays the server's until it comes.
+    camera.failed(None, false);
+    assert!(
+        !camera.unannounced_at(late + CONFIRM_TIMEOUT),
+        "the next tick reports no second failure"
+    );
+    // A re-enable before the answer waits from its own answer, not the old deadline.
+    camera.set_publish(true, 2);
+    assert!(!camera.unannounced_at(late + CONFIRM_TIMEOUT));
+    let answered = late + CONFIRM_TIMEOUT;
+    camera.answered(answered);
+    assert!(!camera.unannounced_at(answered + CONFIRM_TIMEOUT - Duration::from_millis(1)));
+    assert!(camera.unannounced_at(answered + CONFIRM_TIMEOUT));
+}

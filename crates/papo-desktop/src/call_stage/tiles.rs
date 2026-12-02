@@ -21,7 +21,7 @@
 //! presenters' (`call_videos`), which tile is spotlit `call_spotlight`'s.
 
 use papo_sdk::{CameraTransmission, VideoKind};
-use rune::{El, SurfaceFit, col, el, icon, row, text};
+use rune::{El, SurfaceFit, el, icon, row, text};
 
 use super::Shown;
 use crate::call::shown::{Person, PersonAudio, YourCamera};
@@ -41,20 +41,6 @@ use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
 
-/// The tiles on the stage, in their order: everyone's camera tile, then each screen shared.
-pub(crate) fn on_stage(people: &[Person]) -> Vec<TileKey> {
-    people
-        .iter()
-        .map(|person| TileKey::camera(person.user))
-        .chain(
-            people
-                .iter()
-                .filter(|person| person.sharing)
-                .map(|person| TileKey::screen(person.user)),
-        )
-        .collect()
-}
-
 /// A tile's element key.
 pub(crate) fn tile_key(tile: TileKey) -> String {
     match tile.kind {
@@ -72,7 +58,7 @@ pub(super) fn arrangement(
     look: &Look,
 ) -> El {
     let ink = TileInk::of(look);
-    let tiles = on_stage(people);
+    let tiles = crate::call_spotlight::on_stage(people);
     let drawn: Vec<Tile<'_>> = tiles
         .iter()
         .filter_map(|&key| {
@@ -84,60 +70,57 @@ pub(super) fn arrangement(
             })
         })
         .collect();
-    let laid_out = |drawn: &[Tile<'_>], room: Room| {
+    // Every tile is the stage's own child wherever it goes (the grid, the spotlight, the
+    // column), so the keyboard stays on a tile that moves: focus follows an element's path.
+    let place = |drawn: &[Tile<'_>], room: Room, left_pt: f32| -> Vec<El> {
         let aspects: Vec<f32> = drawn
             .iter()
             .map(|tile| tile_aspect(picture(shown, tile).and_then(CallVideo::picture_aspect)))
             .collect();
         let laid = layout(&aspects, room);
-        col()
-            .center()
-            .gap(TILE_GAP_PT)
-            .children(laid.rows.iter().map(|indices| {
-                row()
-                    .gap(TILE_GAP_PT)
-                    .children(indices.clone().map(|index| {
-                        let size = [laid.width_pt(aspects[index]), laid.height_pt];
-                        tile(shown, &drawn[index], camera, size, &ink, look)
-                    }))
-            }))
+        laid.places(&aspects, room)
+            .into_iter()
+            .zip(drawn)
+            .map(|([x, y, width, height], drawn)| {
+                tile(shown, drawn, camera, [width, height], &ink, look).pin(
+                    Some(left_pt + x),
+                    Some(y),
+                    None,
+                    None,
+                )
+            })
+            .collect()
     };
     let (main, others): (Vec<Tile<'_>>, Vec<Tile<'_>>) =
         drawn.into_iter().partition(|tile| tile.spotlit);
-    let arranged = if main.is_empty() {
-        laid_out(&others, room)
+    let tiles: Vec<El> = if main.is_empty() {
+        place(&others, room, 0.0)
     } else {
+        let column_pt = if others.is_empty() {
+            0.0
+        } else {
+            SPOTLIGHT_COLUMN_PT + TILE_GAP_PT
+        };
         let main_room = Room {
-            width_pt: room.width_pt - SPOTLIGHT_COLUMN_PT - TILE_GAP_PT,
+            width_pt: room.width_pt - column_pt,
             height_pt: room.height_pt,
         };
         let column_room = Room {
             width_pt: SPOTLIGHT_COLUMN_PT,
             height_pt: room.height_pt,
         };
-        row()
-            .gap(TILE_GAP_PT)
-            .center_y()
-            .child(
-                el().grow(1.0)
-                    .min_w(0.0)
-                    .center()
-                    .child(laid_out(&main, main_room)),
-            )
-            .children((!others.is_empty()).then(|| {
-                el().w(SPOTLIGHT_COLUMN_PT)
-                    .h_full()
-                    .clip_rounded(0.0)
-                    .center()
-                    .child(laid_out(&others, column_room))
-            }))
+        let mut tiles = place(&main, main_room, 0.0);
+        tiles.extend(place(
+            &others,
+            column_room,
+            room.width_pt - SPOTLIGHT_COLUMN_PT,
+        ));
+        tiles
     };
     el().key("call-tiles")
-        .w_full()
-        .h_full()
-        .center()
+        .size(room.width_pt.max(0.0), room.height_pt.max(0.0))
         .role("list")
-        .child(arranged)
+        .children(tiles)
 }
 
 /// One tile to draw: whose, which of their videos, and whether it is the spotlit one.
@@ -197,10 +180,65 @@ fn tile(
         .role("button")
         .label(tile_label(&name, person, screen))
         .focusable(true)
+        .press_on_return()
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press(move |shell: &mut Shell| shell.call_tile_pressed(key));
+    if !person.you {
+        let anchor = element_key.clone();
+        tile = tile.on_secondary_press(move |shell: &mut Shell, _, tx| {
+            shell.call_tile_person_pressed(key, anchor.clone(), tx);
+        });
+    }
+    tile = face(tile, shown, drawn, height_pt, ink, look);
+    if person.you
+        && !screen
+        && let Some(said) = your_camera_said(camera)
+    {
+        tile = tile.child(centred(chip(None, said, ink.chip_ink, look).role("status")));
+    }
+    let mark = if screen {
+        Some((&SCREEN_SHARE, ink.chip_ink))
+    } else {
+        person.audio.mic_off().then_some((&MIC_OFF, ink.chip_off))
+    };
+    tile = tile
+        .child(
+            el().pin(
+                Some(TILE_CHIP_INSET_PT),
+                None,
+                None,
+                Some(TILE_CHIP_INSET_PT),
+            )
+            .child(chip(mark, &name, ink.chip_ink, look).a11y_hidden()),
+        )
+        .child(buttons(drawn, &element_key, own_name, ink));
+    if person.talking && !screen {
+        tile = tile.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(radius)
+                .border(TILE_RING_PT, ink.ring)
+                .a11y_hidden(),
+        );
+    }
+    tile
+}
+
+/// What fills `tile`: the picture (dimmed and said to be weak while stuck), a screen's black
+/// before its first frame, or the person's avatar.
+fn face(
+    tile: El,
+    shown: &Shown<'_>,
+    drawn: &Tile<'_>,
+    height_pt: f32,
+    ink: &TileInk,
+    look: &Look,
+) -> El {
+    let person = drawn.person;
+    let key = drawn.key;
+    let screen = key.kind == VideoKind::Screen;
+    let own_name = person.name.as_deref().unwrap_or(strings::someone());
     let stuck = |key| shown.videos.stuck(key);
-    tile = match picture(shown, drawn) {
+    match picture(shown, drawn) {
         Some(video) => {
             let video_key = match (screen, person.you) {
                 (false, true) => VideoKey::Preview,
@@ -213,6 +251,7 @@ fn tile(
                 .opacity(if stuck { STUCK_PICTURE_OPACITY } else { 1.0 })
                 .a11y_hidden();
             let tile = tile.fill(ink.letterbox).child(picture);
+            // Not a status: the stage's own line says a weak connection once, not each tile.
             if stuck {
                 tile.child(centred(chip(
                     Some((&WARNING, ink.chip_warning)),
@@ -239,57 +278,25 @@ fn tile(
                     look,
                 )),
         ),
-    };
-    if person.you
-        && !screen
-        && let Some(said) = your_camera_said(camera)
-    {
-        tile = tile.child(centred(chip(None, said, ink.chip_ink, look)));
     }
-    let mark = if screen {
-        Some((&SCREEN_SHARE, ink.chip_ink))
-    } else {
-        person.audio.mic_off().then_some((&MIC_OFF, ink.chip_off))
-    };
-    tile = tile
-        .child(
-            el().pin(
-                Some(TILE_CHIP_INSET_PT),
-                None,
-                None,
-                Some(TILE_CHIP_INSET_PT),
-            )
-            .child(chip(mark, &name, ink.chip_ink, look).a11y_hidden()),
-        )
-        .child(buttons(drawn, &element_key, ink));
-    if person.talking && !screen {
-        tile = tile.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(radius)
-                .border(TILE_RING_PT, ink.ring)
-                .a11y_hidden(),
-        );
-    }
-    tile
 }
 
 /// The tile's buttons at its top right, shown while the pointer or the keyboard is on it:
 /// Spotlight (Show everyone on the spotlit tile), then More, the person's menu (not on yours).
-fn buttons(drawn: &Tile<'_>, element_key: &str, ink: &TileInk) -> El {
+fn buttons(drawn: &Tile<'_>, element_key: &str, name: &str, ink: &TileInk) -> El {
     let key = drawn.key;
     let (mark, words) = if drawn.spotlit {
-        (&GRID, strings::call_show_everyone())
+        (&GRID, strings::call_show_everyone().to_owned())
     } else {
-        (&SPOTLIGHT, strings::call_spotlight())
+        (&SPOTLIGHT, strings::call_spotlight(name))
     };
-    let spotlight = tile_button(format!("{element_key}-spotlight"), mark, words, ink)
+    let spotlight = tile_button(format!("{element_key}-spotlight"), mark, &words, ink)
         .on_press(move |shell: &mut Shell| shell.call_tile_pressed(key));
     let more = (!drawn.person.you).then(|| {
         let more_key = format!("{element_key}-more");
         let anchor = more_key.clone();
-        let user = key.user;
-        tile_button(more_key, &MORE, strings::call_person_menu(), ink).on_press_tx(
-            move |shell: &mut Shell, tx| shell.call_card_person_pressed(user, anchor.clone(), tx),
+        tile_button(more_key, &MORE, &strings::call_person_menu(name), ink).on_press_tx(
+            move |shell: &mut Shell, tx| shell.call_tile_person_pressed(key, anchor.clone(), tx),
         )
     });
     row()
@@ -315,6 +322,7 @@ fn tile_button(key: String, mark: &'static rune::Icon, words: &str, ink: &TileIn
             .role("button")
             .label(words)
             .focusable(true)
+            .press_on_return()
             .child(
                 icon(mark, TILE_BUTTON_ICON_PT)
                     .color(ink.chip_ink)
@@ -327,7 +335,7 @@ fn tile_button(key: String, mark: &'static rune::Icon, words: &str, ink: &TileIn
 fn centred(child: El) -> El {
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .child(child.role("status"))
+        .child(child)
 }
 
 /// What your tile says of your camera, while it says anything: starting (nobody sees it yet),
