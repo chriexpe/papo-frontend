@@ -55,6 +55,9 @@ pub(crate) struct SendLine {
     /// The size frames are scaled to before the encoder, and the size it asks for; `None` for a
     /// line sent at its source's size.
     size: Option<(gst::Element, Size)>,
+    /// The frame rate cap, for a line that has one: the element, the line's own most, and the
+    /// most asked now.
+    limit: Option<FrameLimit>,
     format: &'static str,
     encoder: gst::Element,
     rate: VideoEncoder,
@@ -67,7 +70,6 @@ pub(crate) struct SendLine {
     /// The watch for the first frame of the capture last attached, until it sees one.
     watch: Option<tokio::task::AbortHandle>,
     transceiver: rtc::WebRTCRTPTransceiver,
-    /// An offer has published the line: its packets leave from then on.
     /// An offer has published the line (its transceiver is `sendonly`).
     introduced: AtomicBool,
     /// The introducing offer was answered: its packets go out.
@@ -116,13 +118,21 @@ impl SendLine {
         let encoded_bytes = Arc::new(AtomicU64::new(0));
         count(&encoded, &encoded_bytes);
         let mut elements = vec![input.clone().upcast(), queue(2, 0)?];
-        if let Some(rate) = max_frames_per_second {
-            // Drops frames past the cap and never repeats one: a still screen sends none.
-            let limit = element("videorate")?;
-            limit.set_property("drop-only", true);
-            limit.set_property("max-rate", i32::try_from(rate).unwrap_or(i32::MAX));
-            elements.push(limit);
-        }
+        let limit = match max_frames_per_second {
+            Some(most) => {
+                // Drops frames past the cap and never repeats one: a still screen sends none.
+                let element = element("videorate")?;
+                element.set_property("drop-only", true);
+                element.set_property("max-rate", frames(most));
+                elements.push(element.clone());
+                Some(FrameLimit {
+                    element,
+                    most,
+                    asked: most,
+                })
+            }
+            None => None,
+        };
         let scaled = match size {
             Some(size) => {
                 let scaled = filter(&sized(format, size))?;
@@ -173,6 +183,7 @@ impl SendLine {
         Ok(Self {
             input,
             size: scaled,
+            limit,
             format,
             encoder,
             rate,
@@ -219,14 +230,28 @@ impl SendLine {
         self.input.set_caps(Some(raw));
     }
 
-    /// Sends at `size` (on a line that scales) and `bitrate_bps` from now on. A new size
-    /// reaches the encoder with the next frame, and its stream starts anew at it.
-    pub fn retarget(&mut self, size: Size, bitrate_bps: u32) {
-        if let Some((scaled, sent)) = &mut self.size
+    /// Sends at `size` (on a line that scales), at most `frames_per_second` (on a line that caps
+    /// its rate, never above the line's own most) and at `bitrate_bps` from now on; `None` keeps
+    /// what the line sends. A new size reaches the encoder with the next frame, and its stream
+    /// starts anew at it; a new rate drops frames from the next one.
+    pub fn retarget(
+        &mut self,
+        size: Option<Size>,
+        frames_per_second: Option<u32>,
+        bitrate_bps: u32,
+    ) {
+        if let (Some((scaled, sent)), Some(size)) = (&mut self.size, size)
             && *sent != size
         {
             scaled.set_property("caps", sized(self.format, size));
             *sent = size;
+        }
+        if let (Some(limit), Some(asked)) = (&mut self.limit, frames_per_second) {
+            let asked = asked.min(limit.most);
+            if limit.asked != asked {
+                limit.element.set_property("max-rate", frames(asked));
+                limit.asked = asked;
+            }
         }
         // Asked again only when it changed: the estimate moves up to ten times a second.
         if self.asked_bps != bitrate_bps {
@@ -290,6 +315,21 @@ impl Drop for SendLine {
     fn drop(&mut self) {
         self.stop_expecting();
     }
+}
+
+/// A line's cap on its frame rate.
+struct FrameLimit {
+    /// The `videorate` that drops frames past the cap.
+    element: gst::Element,
+    /// The line's own most, in frames a second: never asked above.
+    most: u32,
+    /// The most asked now, in frames a second.
+    asked: u32,
+}
+
+/// A frame rate as `videorate`'s `max-rate` takes it.
+fn frames(frames_per_second: u32) -> i32 {
+    i32::try_from(frames_per_second).unwrap_or(i32::MAX)
 }
 
 /// Drops what leaves through `sent` until `open`, then lets everything through for good.

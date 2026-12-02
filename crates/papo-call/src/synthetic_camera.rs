@@ -31,8 +31,12 @@ pub struct SyntheticCamera {
 /// How hard the synthetic camera's picture is to encode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyntheticDetail {
-    /// Colour bars scrolling sideways: cheap, for tests.
+    /// Colour bars scrolling sideways, for tests. Their noise patch doesn't compress: on it
+    /// openh264 overshoots its target several times over unless it skips frames (measured).
     Bars,
+    /// Still bars without the noise patch `Bars` carries (`smpte75`), only the frame stamp
+    /// changing: a shared screen at rest, as most are (a document, a slide).
+    Still,
     /// A moving zone plate, fine detail everywhere changing every frame: harder than a real
     /// scene, so an encoder spends all the bitrate it is given (measured: 2.5 Mb/s at 720p).
     Busy,
@@ -83,6 +87,9 @@ pub fn synthetic_camera_with(look: SyntheticCamera) -> Option<gst::Element> {
             .property("is-live", true)
             .property_from_str("pattern", "smpte")
             .property("horizontal-speed", 4i32),
+        SyntheticDetail::Still => gst::ElementFactory::make("videotestsrc")
+            .property("is-live", true)
+            .property_from_str("pattern", "smpte75"),
         SyntheticDetail::Busy => gst::ElementFactory::make("videotestsrc")
             .property("is-live", true)
             .property_from_str("pattern", "zone-plate")

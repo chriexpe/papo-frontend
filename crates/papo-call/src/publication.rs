@@ -156,17 +156,7 @@ impl Publication {
         let line = match &mut self.line {
             Some(line) => line,
             empty => {
-                let start = LineStart {
-                    size: start
-                        .size
-                        .map(|size| self.congestion.target.map_or(size, |(target, _)| target)),
-                    bitrate_bps: self
-                        .congestion
-                        .target
-                        .map_or(start.bitrate_bps, |(_, bps)| bps),
-                    ..start
-                };
-                let line = SendLine::new(
+                let mut line = SendLine::new(
                     host.graph,
                     host.peer,
                     encoder.0,
@@ -175,6 +165,10 @@ impl Publication {
                     start,
                 )
                 .map_err(|_| LineFailed)?;
+                // A line made again (after a failure) sends what the owner last asked.
+                if let Some((size, frames_per_second, bitrate_bps)) = self.congestion.target {
+                    line.retarget(size, frames_per_second, bitrate_bps);
+                }
                 empty.insert(line)
             }
         };

@@ -31,7 +31,7 @@ impl Engine {
         steps.offer |= screen.offer;
         self.apply(steps, reports).await?;
         self.report_screen_transmission(reports);
-        self.fit_camera(reports).await
+        self.fit_video(reports).await
     }
 
     /// Takes `steps`' reports, and offers if they ask for it.

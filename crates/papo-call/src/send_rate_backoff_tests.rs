@@ -9,7 +9,7 @@ fn sending_again_waits_for_a_margin_held_a_while_and_starts_at_the_lowest_step()
     let mut now = start;
     let mut owner = owner(HD, 1_000_000);
     owner.estimate(150_000);
-    assert_eq!(owner.update(now, None), Some(CameraTarget::Suspended));
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
     // With the margin: not before 3 s, then 180p even though far more is available.
     assert_eq!(
         hold(
@@ -18,7 +18,7 @@ fn sending_again_waits_for_a_margin_held_a_while_and_starts_at_the_lowest_step()
             Duration::from_millis(2_500),
             3_000_000
         ),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         height(hold(
@@ -37,18 +37,15 @@ fn a_suspended_camera_tries_again_without_the_estimate_and_backs_off_when_it_fai
     let mut now = start;
     let mut owner = owner(HD, 1_000_000);
     owner.estimate(150_000);
-    assert_eq!(owner.update(now, None), Some(CameraTarget::Suspended));
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
     // The estimate stays low; after two resume holds (6 s) the camera tries its lowest step.
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_millis(5_500), 150_000),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_millis(500), 150_000),
-        Some(CameraTarget::Send {
-            size: size(320, 180),
-            bitrate_bps: 120_000,
-        })
+        Some(sent(size(320, 180), 120_000))
     );
     // The try gets its 5 s; the estimate didn't grow, so it ends there and the next waits 12 s.
     assert_eq!(
@@ -62,11 +59,11 @@ fn a_suspended_camera_tries_again_without_the_estimate_and_backs_off_when_it_fai
     );
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_millis(500), 150_000),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_millis(11_500), 150_000),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         height(hold(
@@ -130,7 +127,7 @@ fn sending_again_too_soon_backs_off_resumes_but_not_steps_up() {
     let start = Instant::now();
     let mut now = start;
     let mut owner = owner(HD, 150_000);
-    assert_eq!(owner.update(now, None), Some(CameraTarget::Suspended));
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
     // Back after 3 s, suspended again once its 5 s are up: the next resume waits 6 s.
     assert_eq!(
         height(hold(&mut owner, &mut now, Duration::from_secs(3), 300_000)),
@@ -138,11 +135,11 @@ fn sending_again_too_soon_backs_off_resumes_but_not_steps_up() {
     );
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_secs(5), 150_000),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         hold(&mut owner, &mut now, Duration::from_millis(5_500), 300_000),
-        Some(CameraTarget::Suspended)
+        Some(VideoTarget::Suspended)
     );
     assert_eq!(
         height(hold(

@@ -1,6 +1,27 @@
 //! The send-rate owner's camera policy, step by step on explicit times (`send_rate.rs`).
 
 use super::*;
+use std::time::Duration;
+
+impl SendRate {
+    /// The camera's target alone, its encoder having put out `encoded_bps`.
+    fn update(&mut self, now: Instant, encoded_bps: Option<u32>) -> Option<VideoTarget> {
+        let measured = Measured {
+            camera_bps: encoded_bps,
+            screen_bps: None,
+        };
+        self.decide(now, measured).camera
+    }
+}
+
+/// The camera sending at `size` and `bitrate_bps`, at its own frame rate.
+fn sent(size: Size, bitrate_bps: u32) -> VideoTarget {
+    VideoTarget::Send {
+        size: Some(size),
+        frames_per_second: None,
+        bitrate_bps,
+    }
+}
 
 const HD: Size = Size {
     width_px: 1280,
@@ -27,10 +48,10 @@ fn budget(estimate_bps: u32) -> u32 {
     bps(f64::from(estimate_bps - VOICE_RESERVE_BPS) * VIDEO_PAYLOAD_SHARE)
 }
 
-fn height(target: Option<CameraTarget>) -> Option<u32> {
+fn height(target: Option<VideoTarget>) -> Option<u32> {
     match target? {
-        CameraTarget::Send { size, .. } => Some(size.height_px),
-        CameraTarget::Suspended => None,
+        VideoTarget::Send { size, .. } => size.map(|size| size.height_px),
+        VideoTarget::Suspended => None,
     }
 }
 
@@ -40,7 +61,7 @@ fn hold(
     now: &mut Instant,
     span: Duration,
     estimate_bps: u32,
-) -> Option<CameraTarget> {
+) -> Option<VideoTarget> {
     owner.estimate(estimate_bps);
     let until = *now + span;
     let mut target = owner.update(*now, None);
@@ -59,10 +80,7 @@ fn voice_is_set_aside_before_the_camera_gets_anything() {
     // 1 Mb/s leaves 867 kb/s for video: 540p, at all of it.
     assert_eq!(
         owner.update(start, None),
-        Some(CameraTarget::Send {
-            size: size(960, 540),
-            bitrate_bps: budget(1_000_000),
-        })
+        Some(sent(size(960, 540), budget(1_000_000)))
     );
 }
 
@@ -77,14 +95,11 @@ fn a_falling_budget_steps_down_at_once_as_far_as_needed_then_suspends() {
     owner.estimate(400_000);
     assert_eq!(
         owner.update(now, None),
-        Some(CameraTarget::Send {
-            size: size(320, 180),
-            bitrate_bps: budget(400_000),
-        })
+        Some(sent(size(320, 180), budget(400_000)))
     );
     // Below what 180p needs: the camera stops sending, voice keeps its share.
     owner.estimate(180_000);
-    assert_eq!(owner.update(now, None), Some(CameraTarget::Suspended));
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
 }
 
 #[test]
@@ -119,7 +134,7 @@ fn an_encoder_that_keeps_overshooting_is_stepped_down_and_at_the_bottom_stops() 
     let start = Instant::now();
     let mut now = start;
     let mut owner = owner(HD, 1_000_000);
-    let Some(CameraTarget::Send { bitrate_bps, .. }) = owner.update(now, None) else {
+    let Some(VideoTarget::Send { bitrate_bps, .. }) = owner.update(now, None) else {
         panic!("sending");
     };
     let over = Some(bitrate_bps * 2);
@@ -138,7 +153,7 @@ fn an_encoder_that_keeps_overshooting_is_stepped_down_and_at_the_bottom_stops() 
         now += Duration::from_millis(500);
         owner.update(now, Some(budget(300_000) * 2));
     }
-    assert_eq!(owner.update(now, None), Some(CameraTarget::Suspended));
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
 }
 
 #[test]
@@ -147,10 +162,7 @@ fn without_an_estimator_the_camera_sends_at_a_fixed_conservative_rate() {
     let mut owner = SendRate::new(false);
     owner.estimate(100_000);
     owner.camera(Some(HD));
-    let fixed = Some(CameraTarget::Send {
-        size: size(640, 360),
-        bitrate_bps: FIXED_BPS,
-    });
+    let fixed = Some(sent(size(640, 360), FIXED_BPS));
     assert_eq!(owner.update(start, None), fixed);
     assert_eq!(
         owner.update(start + Duration::from_secs(60), Some(FIXED_BPS * 3)),
@@ -161,9 +173,9 @@ fn without_an_estimator_the_camera_sends_at_a_fixed_conservative_rate() {
 #[test]
 fn the_ladder_never_goes_above_the_source() {
     let at = |source| {
-        ladder(source)
+        camera_rungs(source)
             .iter()
-            .map(|rung| rung.size)
+            .filter_map(|rung| rung.size)
             .collect::<Vec<_>>()
     };
     assert_eq!(at(size(640, 360)), [size(640, 360), size(320, 180)]);
@@ -188,21 +200,9 @@ fn a_new_step_starts_at_what_allowed_it_then_follows_the_budget() {
     // 3 Mb/s for 5 s: up to 540p, at 1.2 × its minimum while it settles; 5 s more, up to 720p,
     // settling the same way.
     let stepped = hold(&mut owner, &mut now, Duration::from_secs(5), 3_000_000);
-    assert_eq!(
-        stepped,
-        Some(CameraTarget::Send {
-            size: size(960, 540),
-            bitrate_bps: 840_000,
-        })
-    );
+    assert_eq!(stepped, Some(sent(size(960, 540), 840_000)));
     let settled = hold(&mut owner, &mut now, Duration::from_secs(5), 3_000_000);
-    assert_eq!(
-        settled,
-        Some(CameraTarget::Send {
-            size: size(1280, 720),
-            bitrate_bps: 1_440_000,
-        })
-    );
+    assert_eq!(settled, Some(sent(size(1280, 720), 1_440_000)));
 }
 
 #[test]
@@ -218,13 +218,13 @@ fn an_encoder_exceeding_a_capped_target_within_its_budget_keeps_sending() {
     for _ in 0..240 {
         now += Duration::from_millis(500);
         let encoded = match target {
-            Some(CameraTarget::Send { bitrate_bps, .. }) => Some(bitrate_bps * 2),
+            Some(VideoTarget::Send { bitrate_bps, .. }) => Some(bitrate_bps * 2),
             _ => None,
         };
         target = owner.update(now, encoded);
         assert_ne!(
             target,
-            Some(CameraTarget::Suspended),
+            Some(VideoTarget::Suspended),
             "suspended on a free link"
         );
     }
@@ -270,10 +270,7 @@ fn without_feedback_after_all_the_camera_falls_back_to_the_fixed_rate() {
     let mut owner = owner(HD, crate::bandwidth_estimate::START_BPS);
     assert_eq!(height(owner.update(start, None)), Some(540));
     owner.fixed();
-    let fixed = Some(CameraTarget::Send {
-        size: size(640, 360),
-        bitrate_bps: FIXED_BPS,
-    });
+    let fixed = Some(sent(size(640, 360), FIXED_BPS));
     assert_eq!(owner.update(start, None), fixed);
     owner.estimate(3_000_000);
     assert_eq!(owner.update(start + Duration::from_secs(60), None), fixed);

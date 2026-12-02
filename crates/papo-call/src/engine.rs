@@ -26,7 +26,7 @@ use crate::{
     receive_video::ReceiveVideo,
     round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
     screen::Screen,
-    send_rate::{CameraTarget, SendRate, Size},
+    send_rate::{SendRate, Size, VideoTarget},
     slots::ReceiveSlots,
     test_session::{CallLineRegistration, CallLines},
     transport_metrics::TransportMetrics,
@@ -64,9 +64,12 @@ pub(crate) struct Engine {
     estimate: BandwidthEstimate,
     /// The one owner of what the call sends.
     send_rate: SendRate,
-    /// The camera source the owner fits, and what it last asked of the camera.
+    /// The camera source the owner fits, and whether it fits a shared screen.
     rate_source: Option<Size>,
-    camera_target: Option<CameraTarget>,
+    rate_screen: bool,
+    /// What the owner last asked of each, as logged.
+    camera_target: Option<VideoTarget>,
+    screen_target: Option<VideoTarget>,
     /// What was last reported: the camera's transmission, and whether the call adapts.
     transmission: Option<CameraTransmission>,
     screen_transmission: Option<ScreenTransmission>,
@@ -174,7 +177,9 @@ impl Engine {
             screen: Screen::new(camera_events),
             send_rate: SendRate::new(estimate.available()),
             rate_source: None,
+            rate_screen: false,
             camera_target: None,
+            screen_target: None,
             transmission: None,
             screen_transmission: None,
             adaptation: None,
@@ -223,7 +228,7 @@ impl Engine {
                 _ = round_trip_timer.tick() => {
                     self.round_trip.ask(&self.negotiation.webrtc);
                     let mut fitted = self.unannounced(std::time::Instant::now()).await?;
-                    self.fit_camera(&mut fitted).await?;
+                    self.fit_video(&mut fitted).await?;
                     send_reports(reports, attempt, fitted)?;
                 }
                 Some(stats) = self.round_trip.reply() => {

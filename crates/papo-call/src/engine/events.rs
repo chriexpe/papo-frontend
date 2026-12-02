@@ -64,7 +64,7 @@ impl Engine {
                         crate::diagnostics::bandwidth_estimated(&self.negotiation.webrtc, bps);
                     }
                     self.send_rate.estimate(bps);
-                    self.fit_camera(&mut reports).await?;
+                    self.fit_video(&mut reports).await?;
                 }
                 return Ok(reports);
             }

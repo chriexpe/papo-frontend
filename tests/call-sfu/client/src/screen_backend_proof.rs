@@ -1,9 +1,10 @@
-//! A shared screen through the backend, on papo-call's synthetic pictures: a 1280×720 screen
-//! beside the 640×360 synthetic camera. Asked for together in a new call, the server tells them
-//! apart (the screen decoded at its own size by another endpoint, the camera within its own); another screen replaces the first
-//! without an offer; stop and share again cycles stop it and bring it back for the receiver while
-//! the camera goes on, with the same m-lines throughout; each source is released when its share
-//! ends, the last with the call; and the publisher's voice never pauses at the receiver.
+//! A shared screen through the backend, on papo-call's synthetic pictures: a still 1280×720
+//! screen beside the 640×360 camera. Asked for together in a new call, the server tells them
+//! apart (the screen decoded at its own size by another endpoint, the camera within its own);
+//! another screen replaces the first without an offer; stop and share again cycles stop it and
+//! bring it back for the receiver while the camera goes on, with the same m-lines throughout;
+//! each source is released when its share ends, the last with the call; and the publisher's
+//! voice never pauses at the receiver.
 
 use super::{
     Result, backend_room,
@@ -11,8 +12,10 @@ use super::{
     endpoint::{Endpoint, SYNTHETIC},
     tone,
 };
-use papo_call::{CpuVideoDestination, HostScreen, SyntheticCamera, synthetic_frame_number};
-use papo_sdk::{ScreenSource, ScreenTransmission, Uuid, VideoCodec, VideoKind};
+use papo_call::{
+    CpuVideoDestination, HostScreen, SyntheticCamera, SyntheticDetail, synthetic_frame_number,
+};
+use papo_sdk::{CameraTransmission, ScreenSource, ScreenTransmission, Uuid, VideoCodec, VideoKind};
 use std::{
     sync::{
         Arc,
@@ -87,6 +90,16 @@ impl Pair {
         said.get(&self.owner).copied()
     }
 
+    /// The publisher sends `kind` now: received by the server and not suspended for bandwidth.
+    fn sent(&self, kind: VideoKind) -> bool {
+        match kind {
+            VideoKind::Screen => {
+                self.publisher.screen_transmission == Some(ScreenTransmission::Sending)
+            }
+            _ => self.publisher.camera_transmission == Some(CameraTransmission::Sending),
+        }
+    }
+
     fn decoded(&self, kind: VideoKind) -> Option<&CpuVideoDestination> {
         self.receiver
             .video
@@ -94,8 +107,9 @@ impl Pair {
             .map(AsRef::as_ref)
     }
 
-    /// Once the server says `kind` is on, subscribes until the receiver decodes it, then reads
-    /// `span` of its frames, in order: a screen's each at [`SCREEN_PX`], never scaled; a camera's
+    /// Once the server says `kind` is on and the publisher sends it (the budget may hold it back
+    /// for a while), subscribes until the receiver decodes it, then reads `span` of its frames,
+    /// in order: a screen's each at [`SCREEN_PX`], never scaled; a camera's
     /// within [`CAMERA_PX`], the size its send-rate owner chose. Returns how many.
     async fn received(&mut self, kind: VideoKind, span: Duration, what: &str) -> Result<usize> {
         self.until(
@@ -104,6 +118,14 @@ impl Pair {
             |pair| pair.announced(kind) == Some(true),
         )
         .await?;
+        self.until(
+            Duration::from_secs(20),
+            &format!("{what}: {kind:?} never sent"),
+            |pair| pair.sent(kind),
+        )
+        .await?;
+        // A frame decoded before a suspension isn't this one's.
+        let _ = self.decoded(kind).and_then(CpuVideoDestination::take);
         let owner = self.owner;
         let limit = Instant::now() + Duration::from_secs(8);
         let mut retries = 0u32;
@@ -190,7 +212,7 @@ fn screen(released: &Arc<AtomicUsize>) -> Arc<dyn ScreenSource> {
     let look = SyntheticCamera {
         width_px: SCREEN_PX[0],
         height_px: SCREEN_PX[1],
-        ..SyntheticCamera::default()
+        detail: SyntheticDetail::Still,
     };
     Arc::new(HostScreen::synthetic(look, move || {
         released.fetch_add(1, Ordering::AcqRel);
@@ -252,9 +274,11 @@ pub(super) async fn run(address: &str, password: &str, codec: VideoCodec) -> Res
     if released.load(Ordering::Acquire) != 1 {
         return Err("the replaced screen was not released".into());
     }
-    pair.until(Duration::from_secs(5), "replaced: never said sent", |pair| {
-        pair.publisher.screen_transmission == Some(ScreenTransmission::Sending)
-    })
+    pair.until(
+        Duration::from_secs(5),
+        "replaced: never said sent",
+        |pair| pair.publisher.screen_transmission == Some(ScreenTransmission::Sending),
+    )
     .await?;
 
     // Stopped and shared again while the camera goes on.

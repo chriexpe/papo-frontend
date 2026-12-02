@@ -5,7 +5,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use papo_sdk::{Uuid, VideoKind, VideoTarget};
 use std::sync::{
-    Mutex, MutexGuard, OnceLock,
+    Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -105,7 +105,12 @@ pub fn reset(capacity: usize) {
     CLOCK_UNAVAILABLE.store(false, Ordering::Relaxed);
     *lock(&DECODER_FACTORY) = None;
     *lock(&JITTER_RING) = Some(BoundedJitterRing::with_capacity(capacity));
-    *lock(&SENT_RTP) = (SentRtp::default(), None);
+    let mut lines = lock(&SENT_LINES);
+    // A line whose probe is gone holds its only count here.
+    lines.retain(|line| Arc::strong_count(line) > 1);
+    for line in lines.iter() {
+        *lock(line) = (SentRtp::default(), None);
+    }
 }
 
 /// Returns all recorded counters and drains the bounded jitter-exit buffer.
@@ -218,8 +223,9 @@ mod tests {
     }
 }
 
-/// The camera's RTP as its payloader sent it: one stream through every size and rate change
-/// means no break in sequence numbers, no timestamp going back, and one SSRC and payload type.
+/// The video RTP as the payloaders sent it, each line counted on its own and the lines added up:
+/// one stream per line through every size and rate change means no break in sequence numbers, no
+/// timestamp going back, and one SSRC and payload type.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SentRtp {
     pub packets: u64,
@@ -232,35 +238,42 @@ pub struct SentRtp {
 /// One RTP packet's sequence number, timestamp, SSRC and payload type.
 type RtpHeader = (u16, u32, u32, u8);
 
-/// What was sent so far, and the last packet's header.
-static SENT_RTP: Mutex<(SentRtp, Option<RtpHeader>)> = Mutex::new((
-    SentRtp {
-        packets: 0,
-        sequence_breaks: 0,
-        timestamps_back: 0,
-        ssrc_changes: 0,
-        payload_type_changes: 0,
-    },
-    None,
-));
+/// One send line's packets so far, and its last packet's header.
+type SentLine = Arc<Mutex<(SentRtp, Option<RtpHeader>)>>;
 
-/// The camera's sent RTP so far.
+/// Every send line watched so far.
+static SENT_LINES: Mutex<Vec<SentLine>> = Mutex::new(Vec::new());
+
+/// The video RTP sent so far, every line's added up.
 #[must_use]
 pub fn sent_rtp() -> SentRtp {
-    lock(&SENT_RTP).0
+    lock(&SENT_LINES)
+        .iter()
+        .fold(SentRtp::default(), |total, line| {
+            let line = lock(line).0;
+            SentRtp {
+                packets: total.packets + line.packets,
+                sequence_breaks: total.sequence_breaks + line.sequence_breaks,
+                timestamps_back: total.timestamps_back + line.timestamps_back,
+                ssrc_changes: total.ssrc_changes + line.ssrc_changes,
+                payload_type_changes: total.payload_type_changes + line.payload_type_changes,
+            }
+        })
 }
 
-/// Records every RTP packet leaving `pad`, the camera line's payloader side.
+/// Records every RTP packet leaving `pad`, a send line's payloader side, as one line's.
 pub(crate) fn watch_sent_rtp(pad: &gst::Pad) {
+    let line = SentLine::default();
+    lock(&SENT_LINES).push(Arc::clone(&line));
     pad.add_probe(
         gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
-        |_, info| {
+        move |_, info| {
             let record = |buffer: &gst::BufferRef| {
                 let Ok(rtp) = gstreamer_rtp::RTPBuffer::from_buffer_readable(buffer) else {
                     return;
                 };
                 let now = (rtp.seq(), rtp.timestamp(), rtp.ssrc(), rtp.payload_type());
-                let mut sent = lock(&SENT_RTP);
+                let mut sent = lock(&line);
                 sent.0.packets += 1;
                 if let Some((seq, timestamp, ssrc, payload_type)) = sent.1 {
                     sent.0.sequence_breaks += u64::from(now.0 != seq.wrapping_add(1));
