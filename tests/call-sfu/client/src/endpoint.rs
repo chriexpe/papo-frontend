@@ -319,7 +319,11 @@ impl Endpoint {
                     .push(sdp.lines().filter(|line| line.starts_with("m=")).count());
                 if self.answer_count == 0 {
                     assert_eq!(sdp.lines().filter(|l| l.starts_with("m=video ")).count(), 6);
-                    assert_eq!(sdp.lines().filter(|l| l.starts_with("m=audio ")).count(), 9);
+                    // The microphone, then eight microphone and two share-sound slots.
+                    assert_eq!(
+                        sdp.lines().filter(|l| l.starts_with("m=audio ")).count(),
+                        11
+                    );
                     assert_eq!(
                         sdp.lines()
                             .find(|l| l.starts_with("m="))
