@@ -83,6 +83,9 @@ pub fn factory(cameras: &Arc<Cameras>) -> GstreamerMediaFactory {
     )
 }
 
+/// How long a report may take: several calls' graphs share a CI runner's two cores.
+pub const PATIENCE: Duration = Duration::from_secs(15);
+
 pub struct Call {
     pub lease: Box<dyn MediaLease>,
     pub reports: mpsc::Receiver<MediaReport>,
@@ -120,9 +123,9 @@ impl Call {
         self.lease.send(command).unwrap();
     }
 
-    /// The next report `wanted` accepts, within 5 s; a fatal one fails the test.
+    /// The next report `wanted` accepts, within [`PATIENCE`]; a fatal one fails the test.
     pub async fn next(&mut self, wanted: impl Fn(&MediaReportKind) -> bool) -> MediaReportKind {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 let report = self.reports.recv().await.expect("reports");
                 if let MediaReportKind::Fatal(error) = report.kind {
@@ -134,7 +137,7 @@ impl Call {
             }
         })
         .await
-        .expect("the report within 5 s")
+        .expect("the report in time")
     }
 
     pub async fn camera_state(&mut self) -> CaptureState {
