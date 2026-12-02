@@ -3,7 +3,7 @@
 //! ask is the engine's; what to decide is the owner's; how to apply it is the camera's.
 
 use super::Engine;
-use crate::{camera::Host, diagnostics, pipeline::MediaResult, send_rate::CameraTarget};
+use crate::{diagnostics, pipeline::MediaResult, send_rate::CameraTarget};
 use papo_sdk::{CameraTransmission, MediaReportKind, SendAdaptation};
 use std::time::Instant;
 
@@ -37,18 +37,9 @@ impl Engine {
         }
         self.report_transmission(reports);
         // Suspended or back: the line's arm comes off or goes on, never an offer.
-        let host = Host {
-            graph: &self.graph,
-            peer: &self.negotiation.webrtc,
-            devices: self.devices.as_ref(),
-            negotiated: self.negotiable(),
-        };
+        let host = super::publications::host(&self.graph, &self.negotiation, self.devices.as_ref());
         let steps = self.camera.reconcile(&host).await;
-        reports.extend(steps.reports);
-        if steps.offer {
-            reports.push(self.negotiation.offer().await?);
-        }
-        Ok(())
+        self.apply(steps, reports).await
     }
 }
 

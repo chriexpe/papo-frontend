@@ -30,6 +30,7 @@ impl Engine {
                     self.report_adaptation(SendAdaptation::Unavailable, &mut reports);
                 }
                 self.camera.set_codec(codec);
+                self.screen.set_codec(codec);
                 for _ in 0..self.slots.video {
                     self.negotiation.receive_line(&codec.receive_caps())?;
                 }
@@ -39,15 +40,17 @@ impl Engine {
                 }
                 self.mic_capture(&mut reports);
                 wait_for_rtp(&self.mic.rtp).await?;
-                reports.push(self.negotiation.offer().await?);
+                reports.push(self.offer().await?);
                 // A preview can open now; publication waits for the answer.
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::RemoteAnswer { ref sdp } | MediaCommand::RemoteOffer { ref sdp } => {
                 let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
                 if !is_offer {
-                    // Before the camera reconciles: a publication offered earlier is answered.
-                    self.camera.answered(std::time::Instant::now());
+                    // Before the publications reconcile: one offered earlier is answered.
+                    let now = std::time::Instant::now();
+                    self.camera.answered(now);
+                    self.screen.answered(now);
                 }
                 let codec = self.codec.ok_or(MediaFatalError::NegotiationFailed)?;
                 reports.extend(self.negotiation.apply_remote(sdp, is_offer, codec).await?);
@@ -55,7 +58,7 @@ impl Engine {
                 if !self.negotiation.sends_feedback() {
                     self.report_adaptation(SendAdaptation::Unavailable, &mut reports);
                 }
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::RemoteIceCandidate {
                 candidate,
@@ -101,11 +104,11 @@ impl Engine {
                     .devices_changed(graph, devices, muted, moved, &mut reports)
                     .await;
                 // Another camera chosen reopens an open camera.
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::SetCamera { on, request } => {
                 self.camera.set_publish(on, request);
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::CameraAnnounced { announced } => {
                 crate::diagnostics::camera_announced(announced);
@@ -113,13 +116,26 @@ impl Engine {
                 // Announced, the publication may be suspended, and is shown as sent.
                 self.fit_camera(&mut reports).await?;
             }
+            MediaCommand::SetScreenShare { source, request } => {
+                self.screen.set_share(source, request);
+                // The SDK shows each new request as starting: its transmission is said anew,
+                // even when it continues the last on the same line.
+                self.screen_transmission = None;
+                self.update_publications(&mut reports).await?;
+            }
+            MediaCommand::ScreenAnnounced { announced } => {
+                crate::diagnostics::screen_announced(announced);
+                self.screen.announced(announced, std::time::Instant::now());
+                // Announced, the share is shown as sent.
+                self.report_screen_transmission(&mut reports);
+            }
             MediaCommand::SetCameraFacing { facing } => {
                 self.camera.set_facing(facing);
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::SetLocalPreview { destination } => {
                 self.camera.set_preview(destination);
-                self.update_camera(&mut reports).await?;
+                self.update_publications(&mut reports).await?;
             }
             MediaCommand::SetPlayback { target, playback } => {
                 self.audio.playback(target, playback);

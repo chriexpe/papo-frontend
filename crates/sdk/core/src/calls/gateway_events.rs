@@ -139,6 +139,7 @@ impl SessionCalls {
         }
         if user == self.account.user() {
             Self::note_camera_announced_locked(guard, payload.camera_on, effects);
+            Self::note_screen_announced_locked(guard, payload.screen_sharing, effects);
         }
         self.reconcile_subscriptions_locked(guard, effects);
         self.publish_active_locked(guard);
@@ -194,17 +195,6 @@ impl SessionCalls {
                     command: Command::VoiceMute {
                         channel_id: active.channel.to_string(),
                         muted: false,
-                    },
-                    allow_after_end: false,
-                });
-            }
-            if active.settings.camera_on {
-                initial_wire.push(QueuedVoiceCommand {
-                    generation: active.generation,
-                    attempt: active.attempt,
-                    command: Command::VoiceCamera {
-                        channel_id: active.channel.to_string(),
-                        on: true,
                     },
                     allow_after_end: false,
                 });

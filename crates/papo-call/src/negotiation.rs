@@ -9,7 +9,7 @@ use gst::{glib, prelude::*};
 use gstreamer as gst;
 use gstreamer_sdp as sdp;
 use gstreamer_webrtc as rtc;
-use papo_sdk::{MediaFatalError, MediaReportKind, VideoCodec};
+use papo_sdk::{MediaFatalError, MediaReportKind, Publishing, VideoCodec};
 use std::time::Duration;
 
 const MAX_PENDING_CANDIDATES: usize = 128;
@@ -73,10 +73,11 @@ impl Negotiation {
         Ok(())
     }
 
-    pub async fn offer(&mut self) -> MediaResult<MediaReportKind> {
-        let report = self.local("create-offer", "offer").await?;
+    /// A new local offer, which sends what `publishing` says.
+    pub async fn offer(&mut self, publishing: Publishing) -> MediaResult<MediaReportKind> {
+        let sdp = self.local("create-offer", "offer").await?;
         self.awaiting_answer = true;
-        Ok(report)
+        Ok(MediaReportKind::LocalOffer { sdp, publishing })
     }
 
     pub async fn apply_remote(
@@ -108,12 +109,14 @@ impl Negotiation {
             self.candidate(candidate)?;
         }
         if offer {
-            return self.local("create-answer", "answer").await.map(Some);
+            let sdp = self.local("create-answer", "answer").await?;
+            return Ok(Some(MediaReportKind::LocalAnswer { sdp }));
         }
         Ok(None)
     }
 
-    async fn local(&self, action: &str, field: &str) -> MediaResult<MediaReportKind> {
+    /// Makes and sets a local description (`action`, read from `field`); returns its SDP.
+    async fn local(&self, action: &str, field: &str) -> MediaResult<String> {
         let desc = promise(|promise| {
             self.webrtc
                 .emit_by_name::<()>(action, &[&None::<gst::Structure>, promise]);
@@ -130,11 +133,7 @@ impl Negotiation {
                 .emit_by_name::<()>("set-local-description", &[&desc, promise]);
         })
         .await?;
-        Ok(if field == "offer" {
-            MediaReportKind::LocalOffer { sdp }
-        } else {
-            MediaReportKind::LocalAnswer { sdp }
-        })
+        Ok(sdp)
     }
 
     pub fn candidate(&mut self, candidate: Candidate) -> MediaResult<()> {

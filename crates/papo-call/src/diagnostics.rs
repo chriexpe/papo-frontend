@@ -82,8 +82,30 @@ pub(crate) fn camera_announced(announced: bool) {
 pub(crate) fn camera_unannounced() {
     log::warn!(
         "Call camera: the server never announced its publication within {} s; turning it off",
-        crate::camera::CONFIRM_TIMEOUT.as_secs()
+        crate::publication::CONFIRM_TIMEOUT.as_secs()
     );
+}
+
+pub(crate) fn screen_announced(announced: bool) {
+    log::info!(
+        "Call screen share: the server announces it {}",
+        if announced { "on" } else { "off" }
+    );
+}
+
+pub(crate) fn screen_unannounced() {
+    log::warn!(
+        "Call screen share: the server never announced it within {} s; stopping it",
+        crate::publication::CONFIRM_TIMEOUT.as_secs()
+    );
+}
+
+pub(crate) fn screen_source_ended() {
+    log::info!("Call screen share: its source ended; stopping it");
+}
+
+pub(crate) fn screen_share_ended(end: papo_sdk::ScreenShareEnd, request: u64) {
+    log::info!("Call screen share {request} ended: {end:?}");
 }
 
 pub(crate) fn preview_destination_unsupported() {
@@ -138,10 +160,16 @@ pub(crate) fn graph_error(message: &gst::message::Error) {
             .into_iter()
             .find(|kind| debug.contains(kind))
     });
+    let core = error.kind::<gst::CoreError>();
     log::warn!(
-        "Media graph error: factory={factory:?}, domain={:?}, stream={:?}, resource={:?}, flow={flow:?}",
+        "Media graph error: factory={factory:?}, domain={:?}, core={core:?}, stream={:?}, resource={:?}, flow={flow:?}",
         error.domain(),
         error.kind::<gst::StreamError>(),
         error.kind::<gst::ResourceError>()
     );
+    // A core error (negotiation) says which caps didn't meet: formats and sizes, never a
+    // device's or a window's name, which a resource error's debug text can carry.
+    if core.is_some() {
+        log::warn!("Media graph error, debug: {:?}", message.debug());
+    }
 }

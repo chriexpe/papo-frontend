@@ -78,6 +78,15 @@ impl FakeMediaLeaseHandle {
             .clone()
     }
 
+    /// Forgets the commands delivered so far, letting go of what they hold (a shared screen), as
+    /// an engine that is done with them.
+    pub fn clear_commands(&self) {
+        self.commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// Sets the error returned by subsequent ordinary commands, if any.
     pub fn set_command_error(&self, error: Option<MediaLeaseError>) {
         *self

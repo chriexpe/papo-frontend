@@ -21,8 +21,11 @@ pub(crate) mod media_reports;
 pub(crate) mod media_status;
 pub(crate) mod model;
 pub(crate) mod processing;
+mod publishing;
 pub(crate) mod reducer;
 pub(crate) mod reducer_routes;
+pub(crate) mod screen;
+mod screen_share;
 pub(crate) mod snapshots;
 pub(crate) mod startup;
 pub(crate) mod subscriptions;
@@ -52,6 +55,8 @@ mod regression_tests;
 mod round_trip_tests;
 #[cfg(test)]
 mod screen_audio_tests;
+#[cfg(test)]
+mod screen_tests;
 
 pub use connection_quality::{ConnectionMetrics, ConnectionQuality};
 pub use errors::{
@@ -72,6 +77,8 @@ pub use model::{
     MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
     SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
 };
+pub use publishing::Publishing;
+pub use screen_share::{ScreenShareEnd, ScreenSource, ScreenTransmission};
 pub use transmission::{CameraTransmission, SendAdaptation};
 
 #[cfg(any(test, feature = "test-support"))]

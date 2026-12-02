@@ -1,5 +1,5 @@
-//! The local camera through the coordinator: intent and the server's flag, the server's
-//! announcement told to the engine, a failure that turns
+//! The local camera through the coordinator: intent, the server's flag told with the offer that
+//! publishes it, the server's announcement told to the engine, a failure that turns
 //! the camera off only for the request it belongs to, its warnings, and the local preview's
 //! binding, replacement and revocation across the attempt's life.
 
@@ -13,6 +13,7 @@ use super::{
         VideoDestinationId,
     },
     model::{CallEndReason, CallError, CallSettings, CallWarning},
+    publishing::Publishing,
 };
 use crate::ChannelKind;
 use papo_api::gateway::{Command, KnownEvent, VoiceJoinedEvent, VoiceState, VoiceStateUpdateEvent};
@@ -100,8 +101,19 @@ fn failed(failure: CameraFailure, request: u64) -> MediaReportKind {
     MediaReportKind::CameraFailed { failure, request }
 }
 
+/// An offer from the engine that publishes the camera as `camera`.
+fn offer(camera: bool) -> MediaReportKind {
+    MediaReportKind::LocalOffer {
+        sdp: "v=0".into(),
+        publishing: Publishing {
+            camera,
+            screen: false,
+        },
+    }
+}
+
 #[tokio::test(start_paused = true)]
-async fn each_camera_request_is_numbered_and_the_server_follows_the_intent() {
+async fn each_camera_request_is_numbered_and_the_server_hears_it_with_the_offer() {
     let (me, role, c1) = (id(10), id(20), id(30));
     let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
     let call = h
@@ -119,12 +131,30 @@ async fn each_camera_request_is_numbered_and_the_server_follows_the_intent() {
         camera_commands(&lease.commands()),
         [(true, 1), (false, 2), (true, 3)]
     );
-    assert_eq!(camera_wire(&h.drain_sent_commands()), [true, false, true]);
+    // Pressing tells the server nothing: an intent it holds would class the lines of an offer
+    // made for another reason.
+    assert_eq!(camera_wire(&h.drain_sent_commands()), Vec::<bool>::new());
     assert!(call.snapshot().settings.camera_on);
+
+    lease.emit(offer(true));
+    lease.emit(offer(true));
+    lease.emit(offer(false));
+    tokio::task::yield_now().await;
+    let sent = h.drain_sent_commands();
+    assert!(matches!(
+        sent.as_slice(),
+        [
+            Command::VoiceCamera { on: true, .. },
+            Command::VoiceOffer { .. },
+            Command::VoiceOffer { .. },
+            Command::VoiceCamera { on: false, .. },
+            Command::VoiceOffer { .. },
+        ]
+    ));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_failed_camera_turns_off_here_and_on_the_server_and_audio_goes_on() {
+async fn a_failed_camera_turns_off_here_and_with_the_next_offer_on_the_server() {
     let (me, role, c1) = (id(10), id(20), id(30));
     let mut h = Harness::new(me, role, vec![(c1, ChannelKind::Voice, false, true)]);
     let call = h
@@ -134,6 +164,8 @@ async fn a_failed_camera_turns_off_here_and_on_the_server_and_audio_goes_on() {
     joined(&mut h, c1, me).await;
     call.set_muted(false).unwrap();
     call.set_camera(true).unwrap();
+    lease.emit(offer(true));
+    tokio::task::yield_now().await;
     h.drain_sent_commands();
     let sent_to_engine = lease.commands().len();
 
@@ -147,9 +179,12 @@ async fn a_failed_camera_turns_off_here_and_on_the_server_and_audio_goes_on() {
     assert_eq!(snapshot.warnings, [CallWarning::CameraBusy]);
     assert!(snapshot.phase.is_active());
     assert!(!snapshot.settings.audio.mic_muted());
-    assert_eq!(camera_wire(&h.drain_sent_commands()), [false]);
-    // The engine already stopped: nothing more is asked of it.
+    // The engine already stopped: nothing more is asked of it, and its offer tells the server.
     assert_eq!(lease.commands().len(), sent_to_engine);
+    assert_eq!(camera_wire(&h.drain_sent_commands()), Vec::<bool>::new());
+    lease.emit(offer(false));
+    tokio::task::yield_now().await;
+    assert_eq!(camera_wire(&h.drain_sent_commands()), [false]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -179,7 +214,6 @@ async fn a_failure_of_an_earlier_request_never_turns_off_a_later_one() {
     lease.emit(failed(CameraFailure::Unavailable, 3));
     tokio::task::yield_now().await;
     assert!(!call.snapshot().settings.camera_on);
-    assert_eq!(camera_wire(&h.drain_sent_commands()), [false]);
 }
 
 #[tokio::test(start_paused = true)]

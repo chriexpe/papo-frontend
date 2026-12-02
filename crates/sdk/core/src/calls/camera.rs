@@ -1,28 +1,27 @@
-//! The call's local camera: whether it is published (`voice_camera` and the media lease) and
-//! whether the server announces it, which way it faces, the local preview that shows it to the
-//! person, and what a camera failure does to all three. The device and its capture are the media
-//! engine's; the attempt and its fences are the coordinator's.
+//! The call's local camera: whether it is published (the media lease; the server hears of it
+//! with the offer that publishes it, `publishing.rs`) and whether the server announces it, which
+//! way it faces, the local preview that shows it to the person, and what a camera failure does
+//! to all three. The device and its capture are the media engine's; the attempt and its fences
+//! are the coordinator's.
 //!
-//! A camera that fails is turned off for good: the intent goes off and the server is told, so
-//! nobody waits on a picture that will not come. The engine names the request that failed, so a
+//! A camera that fails is turned off for good: the setting goes off, and the engine's next offer
+//! tells the server, so nobody waits on a picture that will not come. The engine names the request that failed, so a
 //! failure that arrives after the person asked again never turns the newer request off.
 
 use std::sync::Arc;
-
-use papo_api::gateway::Command;
 
 use super::{
     attempt::ActiveAttempt,
     controls::control_attempt,
     coordinator::{CoordinatorState, SessionCalls, SideEffects},
-    fifo::QueuedVoiceCommand,
     handle::CallHandle,
     media_port::{CameraFailure, MediaCommand, VideoDestination},
-    model::{CallError, CallPhase, CallWarning, CameraFacing},
+    model::{CallError, CallWarning, CameraFacing},
 };
 
 impl CallHandle {
-    /// Sets local camera publication intent (`voice_camera` is ordered ahead of the offer).
+    /// Sets local camera publication intent. The server hears of it (`voice_camera`) just ahead
+    /// of the offer that publishes or stops it.
     ///
     /// The camera starts off. If it can't be opened or stops, it is turned off again (the
     /// intent, the server's flag and the engine together) with `CallWarning::CameraUnavailable`
@@ -45,11 +44,6 @@ impl CallHandle {
                 let request = active.camera_request;
                 if on {
                     clear_camera_warnings(active);
-                }
-                if let Some(item) = voice_camera(active, on)
-                    && !this.enqueue_wire_locked(guard, item, effects)
-                {
-                    return Err(CallError::Ended);
                 }
                 SessionCalls::enqueue_media_locked(
                     guard,
@@ -150,13 +144,13 @@ fn set_local_preview(
 
 impl SessionCalls {
     /// The engine reports the camera failed under `request`: warn, and if that is still the
-    /// person's latest request, turn the camera off here and on the server, as the engine did.
+    /// person's latest request, turn the camera off here, as the engine did (its offer tells the
+    /// server).
     pub(crate) fn apply_camera_failed_locked(
         &self,
         guard: &mut CoordinatorState,
         failure: CameraFailure,
         request: u64,
-        effects: &mut SideEffects,
     ) {
         let Some(active) = guard.active.as_mut() else {
             return;
@@ -170,10 +164,6 @@ impl SessionCalls {
         if latest && active.settings.camera_on {
             active.settings.camera_on = false;
             active.camera_transmission = None;
-            if let Some(item) = voice_camera(active, false) {
-                // An ended attempt sends nothing anyway; the state above is what is published.
-                let _ = self.enqueue_wire_locked(guard, item, effects);
-            }
         }
         self.publish_active_locked(guard);
     }
@@ -201,18 +191,4 @@ impl SessionCalls {
 pub(crate) fn clear_camera_warnings(active: &mut ActiveAttempt) {
     active.clear_warning(CallWarning::CameraUnavailable);
     active.clear_warning(CallWarning::CameraBusy);
-}
-
-/// `voice_camera` for `active`, once the server has admitted it (before that, `voice_joined`
-/// sends the intent).
-fn voice_camera(active: &ActiveAttempt, on: bool) -> Option<QueuedVoiceCommand> {
-    matches!(active.phase, CallPhase::Joined | CallPhase::Connected).then(|| QueuedVoiceCommand {
-        generation: active.generation,
-        attempt: active.attempt,
-        command: Command::VoiceCamera {
-            channel_id: active.channel.to_string(),
-            on,
-        },
-        allow_after_end: false,
-    })
 }

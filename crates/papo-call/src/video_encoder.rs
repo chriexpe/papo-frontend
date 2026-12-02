@@ -1,14 +1,18 @@
-//! Which encoder sends the camera in the room's codec, and the raw format it takes. It is
-//! chosen once per call, when the codec is known, so the camera is captured straight into that
-//! format: one conversion from the device, none before the encoder. Hardware H.264 comes first
-//! (VA, then the other platforms'), `openh264enc` after; VP8 is `vp8enc`. A hardware encoder
+//! Which encoder sends a video publication (the camera, a shared screen) in the room's codec, and
+//! the raw format it takes. It is chosen once per publication and call, when the codec is known,
+//! so the source is converted straight into that format: one conversion, none before the encoder.
+//! Hardware H.264 comes first (VA, then the other platforms'), `openh264enc` after; VP8 is `vp8enc`. A hardware encoder
 //! the compatibility policy excludes (`encoder_compatibility.rs`) is skipped before it is tried.
-//! The send line that runs it is `camera_send.rs`'s.
+//! The send line that runs it is `send_line.rs`'s.
 //!
 //! Each encoder's rate is the send-rate owner's (`send_rate.rs`), set live through the encoder's
 //! own property in its own unit (measured following a live change on this host: `vah264enc`,
 //! `vp8enc`, `openh264enc`; the mapping follows webrtcsink, gst-plugins-rs 0.15.4). Encoders whose
 //! unit isn't known here keep their own rate and are adapted by size only.
+//!
+//! A screen is encoded as screen content where the encoder has a setting for it (`openh264enc`'s
+//! `usage-type`), with keyframes far apart: a screen's are large, and a receiver that needs one
+//! asks for it (the server's PLI).
 
 use crate::{
     diagnostics, encoder_compatibility,
@@ -19,6 +23,25 @@ use gst::prelude::*;
 use gstreamer as gst;
 
 const KEYFRAME_INTERVAL_FRAMES: u32 = 30;
+/// A screen's: 10 s at its top rate. A still screen sends a frame a second (PipeWire's keepalive),
+/// so its keyframes come mostly from the receivers' requests.
+const SCREEN_KEYFRAME_INTERVAL_FRAMES: u32 = 300;
+
+/// What a publication sends, which the encoder is configured for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VideoContent {
+    Camera,
+    Screen,
+}
+
+impl VideoContent {
+    fn keyframe_interval(self) -> u32 {
+        match self {
+            VideoContent::Camera => KEYFRAME_INTERVAL_FRAMES,
+            VideoContent::Screen => SCREEN_KEYFRAME_INTERVAL_FRAMES,
+        }
+    }
+}
 
 /// How an encoder takes its target rate.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +70,7 @@ impl Rate {
 /// Raw formats an encoder may take from system memory, the cheapest for the camera first.
 const RAW_FORMATS: [&str; 2] = ["NV12", "I420"];
 
-/// The call's camera encoder: its factory and the raw format the capture produces for it.
+/// A publication's encoder: its factory and the raw format its source is converted to for it.
 #[derive(Clone)]
 pub(crate) struct VideoEncoder {
     factory: String,
@@ -79,9 +102,11 @@ impl VideoEncoder {
         self.raw_format
     }
 
-    /// A new encoder element, configured for a call and starting at `bitrate_bps`.
-    pub fn build(&self, bitrate_bps: u32) -> MediaResult<gst::Element> {
+    /// A new encoder element, configured for a call sending `content` and starting at
+    /// `bitrate_bps`.
+    pub fn build(&self, content: VideoContent, bitrate_bps: u32) -> MediaResult<gst::Element> {
         let encoder = element(&self.factory)?;
+        let keyframes = content.keyframe_interval();
         match self.factory.as_str() {
             "vp8enc" => {
                 encoder.set_property("deadline", 1i64);
@@ -96,17 +121,25 @@ impl VideoEncoder {
                 encoder.set_property("max-intra-bitrate", 300i32);
                 encoder.set_property(
                     "keyframe-max-dist",
-                    i32::try_from(KEYFRAME_INTERVAL_FRAMES).unwrap_or(i32::MAX),
+                    i32::try_from(keyframes).unwrap_or(i32::MAX),
                 );
             }
             "openh264enc" => {
                 // Its default rate control ("quality") ignores the bitrate.
                 encoder.set_property_from_str("rate-control", "bitrate");
-                encoder.set_property("gop-size", KEYFRAME_INTERVAL_FRAMES);
+                encoder.set_property("gop-size", keyframes);
+                if content == VideoContent::Screen {
+                    encoder.set_property_from_str("usage-type", "screen");
+                    // Without skipping frames it doesn't hold its bitrate on content that doesn't
+                    // compress (measured, 720p with a noise patch at a 700 kb/s target: 6.2 Mb/s;
+                    // with it, 0.8): a shared screen keeps its legibility and gives up motion.
+                    // Ordinary screen content meets the target either way.
+                    encoder.set_property("enable-frame-skip", true);
+                }
             }
             "vah264enc" => {
                 encoder.set_property_from_str("rate-control", "cbr");
-                encoder.set_property("key-int-max", KEYFRAME_INTERVAL_FRAMES);
+                encoder.set_property("key-int-max", keyframes);
             }
             _ => {}
         }

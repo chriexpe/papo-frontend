@@ -1,6 +1,6 @@
 //! The call's one owner of what it sends: it takes the uplink estimate (`bandwidth_estimate.rs`),
 //! sets voice's share aside first, and fits the camera into what is left. Applying its decisions
-//! to the encoder and the capture is `camera.rs`'s and `camera_send.rs`'s; this module knows no
+//! to the encoder and the capture is `camera.rs`'s and `send_line.rs`'s; this module knows no
 //! GStreamer and is driven with explicit times, so its decisions are reproducible.
 //!
 //! The camera keeps its frame rate and steps its size down a ladder (720p, 540p, 360p, 180p,

@@ -269,6 +269,7 @@ async fn assert_remote_video_bind_and_leave(
     let lease = h.media().latest_lease().ok_or("lease")?;
     lease.emit(MediaReportKind::LocalOffer {
         sdp: "v=0\r\n".into(),
+        publishing: papo_sdk::Publishing::default(),
     });
     lease.emit(MediaReportKind::TransportState(
         MediaTransportState::Connected,

@@ -177,6 +177,7 @@ async fn assert_call_service_projection(
     let lease = media.latest_lease().ok_or("lease")?;
     lease.emit(MediaReportKind::LocalOffer {
         sdp: "v=0\r\n".into(),
+        publishing: papo_sdk::Publishing::default(),
     });
     lease.emit(MediaReportKind::TransportState(
         MediaTransportState::Connected,

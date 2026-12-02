@@ -1,24 +1,24 @@
-//! What the send-rate owner (`send_rate.rs`) asks of the camera, applied: the size and rate its
+//! What the send-rate owner (`send_rate.rs`) asks of a publication, applied: the size and rate its
 //! line sends at, and suspension when the budget can't carry even the lowest step. Suspension is
-//! the network's decision, not the person's: the camera stays on (no `voice_camera`, no offer),
-//! the capture and any preview stay open, and only the line's arm comes off, until the budget
-//! comes back and a keyframe restarts the picture. It never applies before the server announces
+//! the network's decision, not the person's: the publication stays on (no intent change, no
+//! offer), its source stays open, and only the feed comes off the line, until the budget comes
+//! back and a keyframe restarts the picture. It never applies before the server announces
 //! the publication (`confirmation.rs`): its frames must reach the server for the offer to carry
 //! the line and for the server to announce it.
 
-use super::Camera;
+use super::Publication;
 use crate::send_rate::{CameraTarget, Size};
 use std::time::{Duration, Instant};
 
 /// How long the encoder's output is counted over before its rate is known.
 const MEASURE_WINDOW: Duration = Duration::from_secs(2);
 
-/// The camera's congestion state.
+/// A publication's congestion state.
 #[derive(Default)]
 pub(super) struct Congestion {
     /// The size and bitrate last asked for, for the next line made.
     pub target: Option<(Size, u32)>,
-    /// The budget can't carry the camera: nothing is sent.
+    /// The budget can't carry the publication: nothing is sent.
     pub suspended: bool,
     /// Where the current measurement window started: when, and the bytes counted by then.
     window: Option<(Instant, u64)>,
@@ -26,18 +26,9 @@ pub(super) struct Congestion {
     measured_bps: Option<u32>,
 }
 
-impl Camera {
-    /// The source size of a camera the person publishes, while its capture is open: what the
-    /// send-rate owner fits.
-    pub fn sending_source(&self) -> Option<Size> {
-        if !self.publish {
-            return None;
-        }
-        self.capture.as_ref().map(|open| open.capture.size())
-    }
-
-    /// Applies the owner's `target`; returns whether suspension changed, so the camera must be
-    /// reconciled (attached again, or detached).
+impl Publication {
+    /// Applies the owner's `target`; returns whether suspension changed, so the publication must
+    /// be reconciled (attached again, or detached).
     pub fn apply(&mut self, target: CameraTarget) -> bool {
         match target {
             CameraTarget::Send { size, bitrate_bps } => {
@@ -53,19 +44,15 @@ impl Camera {
         }
     }
 
-    /// Whether the budget can't carry the camera now: nothing is sent.
+    /// Whether the budget can't carry the publication now: nothing is sent.
     pub fn suspended(&self) -> bool {
         self.congestion.suspended
     }
 
     /// What the encoder put out over the last full measurement window, in bits per second;
-    /// `None` while it isn't sending or no window has completed.
-    pub fn encoded_bps(&mut self, now: Instant) -> Option<u32> {
-        let attached = self
-            .capture
-            .as_ref()
-            .is_some_and(|open| open.capture.publishing());
-        let (Some(line), true) = (self.line.as_ref(), attached) else {
+    /// `None` while it isn't sending (`feeding` false) or no window has completed.
+    pub fn encoded_bps(&mut self, now: Instant, feeding: bool) -> Option<u32> {
+        let (Some(line), true) = (self.line.as_ref(), feeding) else {
             self.congestion.window = None;
             self.congestion.measured_bps = None;
             return None;

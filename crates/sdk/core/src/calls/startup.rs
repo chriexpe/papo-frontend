@@ -316,6 +316,15 @@ fn sync_pre_start_controls(
             });
         effects.drain_media = true;
     }
+    if let Some((source, request)) = active.screen.current() {
+        active
+            .pending_media_commands
+            .push_back(MediaCommand::SetScreenShare {
+                source: Some(source),
+                request,
+            });
+        effects.drain_media = true;
+    }
     if active.settings.volumes != initial_settings.volumes {
         active
             .pending_media_commands

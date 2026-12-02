@@ -11,6 +11,7 @@ use super::{
         AudioSource, CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
         MAX_PLAYBACK_GAIN_PERCENT, VideoCodec, VideoKind,
     },
+    screen_share::ScreenTransmission,
     transmission::{CameraTransmission, SendAdaptation},
 };
 
@@ -257,6 +258,8 @@ pub struct CallSnapshot {
     /// Whether the published camera is sent now (it may be suspended for bandwidth while still
     /// on); `None` while the camera isn't published.
     pub camera_transmission: Option<CameraTransmission>,
+    /// The person's shared screen and whether it is sent now; `None` while nothing is shared.
+    pub screen_share: Option<ScreenTransmission>,
     /// Non-fatal call warnings.
     pub warnings: Vec<CallWarning>,
     /// Local playback overrides per audio track identity.

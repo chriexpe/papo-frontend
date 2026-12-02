@@ -430,6 +430,8 @@ impl SessionCalls {
         if let Some(preview) = active.local_preview.take() {
             effects.revoke_destinations.push(preview);
         }
+        // A share never outlives its call: the SDK lets go of its source, the engine as it drains.
+        effects.release_screens.extend(active.screen.end());
         active.phase = CallPhase::Ended(reason);
         active.version = active.version.saturating_add(1);
         guard.reducer.clear_attempt_routes();
@@ -483,6 +485,8 @@ impl SessionCalls {
         runtime: Option<&tokio::runtime::Handle>,
     ) {
         self.execute_teardown(effects.revoke_destinations, effects.stop_leases, runtime);
+        // Outside the lock: the host's release may take its own locks or call back.
+        drop(effects.release_screens);
         if effects.drain_media
             && let Some(failure) = self.drain_media_commands()
         {

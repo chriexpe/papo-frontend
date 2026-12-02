@@ -63,20 +63,8 @@ impl SessionCalls {
         let generation = active.generation;
         let joined = matches!(active.phase, CallPhase::Joined | CallPhase::Connected);
         match report.kind {
-            MediaReportKind::LocalOffer { sdp } if joined => {
-                let _ = self.enqueue_wire_locked(
-                    guard,
-                    QueuedVoiceCommand {
-                        generation,
-                        attempt,
-                        command: Command::VoiceOffer {
-                            channel_id: channel_str,
-                            sdp,
-                        },
-                        allow_after_end: false,
-                    },
-                    effects,
-                );
+            MediaReportKind::LocalOffer { sdp, publishing } if joined => {
+                self.send_offer_locked(guard, sdp, publishing, effects);
             }
             MediaReportKind::LocalAnswer { sdp } if joined => {
                 let _ = self.enqueue_wire_locked(
@@ -129,7 +117,7 @@ impl SessionCalls {
                 self.publish_active_locked(guard);
             }
             MediaReportKind::CameraFailed { failure, request } => {
-                self.apply_camera_failed_locked(guard, failure, request, effects);
+                self.apply_camera_failed_locked(guard, failure, request);
             }
             MediaReportKind::Warning(warning) => {
                 active.push_warning(map_media_warning(warning));
@@ -143,6 +131,15 @@ impl SessionCalls {
             }
             MediaReportKind::SendAdaptation(_) | MediaReportKind::CameraTransmission(_) => {
                 self.apply_sending_locked(guard, &report.kind);
+            }
+            MediaReportKind::ScreenTransmission {
+                transmission,
+                request,
+            } => {
+                self.apply_screen_transmission_locked(guard, transmission, request);
+            }
+            MediaReportKind::ScreenShareEnded { end, request } => {
+                self.apply_screen_share_ended_locked(guard, end, request, effects);
             }
             MediaReportKind::Fatal(error) => {
                 self.finish_active_locked(guard, map_media_fatal(error), true, effects);
