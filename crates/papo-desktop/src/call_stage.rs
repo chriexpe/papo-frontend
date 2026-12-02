@@ -36,6 +36,7 @@ mod tile_buttons;
 pub(crate) mod tiles;
 mod video;
 pub(crate) mod viewer;
+pub(crate) mod your_share;
 
 use controls::{call_controls, connecting, join_controls, leave, status};
 use stage_controls::ControlsExtra;
@@ -51,6 +52,8 @@ pub(crate) const MIC_KEY: &str = "call-mic";
 pub(crate) const SOUND_KEY: &str = "call-sound";
 /// The camera control's key (before Join: how you arrive).
 pub(crate) const CAMERA_KEY: &str = "call-camera";
+/// Share screen's key (Stop sharing while you share).
+pub(crate) const SHARE_KEY: &str = "call-share";
 /// Hide chat's key (the video stage's).
 pub(crate) const CHAT_KEY: &str = "call-chat";
 /// The stage's Full screen.
@@ -131,6 +134,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         problem,
         audio,
         camera,
+        ..
     } = shown.stage
     {
         let here = shown.place == StagePlace::Here;
@@ -187,6 +191,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
             problem,
             audio,
             camera,
+            ..
         } => {
             let controls = row()
                 .gap(CONTROL_GAP_PT)
@@ -195,6 +200,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
                 .child(call_controls(
                     *audio,
                     *camera,
+                    crate::call::shown::you_share(people),
                     ControlsExtra {
                         resize: (shown.shrunk && shown.stage.has_video()).then_some(false),
                         chat_hidden: None,

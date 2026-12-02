@@ -92,6 +92,40 @@ pub(crate) fn settings_test_camera() -> &'static str {
     text!("settings.test_camera")
 }
 
+/// Share screen, or Stop sharing while `sharing`.
+pub(crate) fn call_share(sharing: bool) -> &'static str {
+    if sharing {
+        text!("call.stop_share")
+    } else {
+        text!("call.share")
+    }
+}
+
+/// Your share's card on the stage.
+pub(crate) fn call_sharing() -> &'static str {
+    text!("call.sharing")
+}
+
+/// Your share's card while the server hasn't received it yet.
+pub(crate) fn call_share_starting() -> &'static str {
+    text!("call.share_starting")
+}
+
+/// Stop sharing, on your share's card.
+pub(crate) fn call_stop_share() -> &'static str {
+    text!("call.stop_share")
+}
+
+/// A share that couldn't start or be sent.
+pub(crate) fn call_share_failed() -> &'static str {
+    text!("call.share_failed")
+}
+
+/// No `ScreenCast` portal (or none reachable) on this system.
+pub(crate) fn call_share_unreachable() -> &'static str {
+    text!("call.share_unreachable")
+}
+
 /// A screen share's tile: "{name}'s screen".
 pub(crate) fn call_screen_of(name: &str) -> String {
     template!("call.screen_of", "name" => name)

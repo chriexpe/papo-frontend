@@ -266,7 +266,12 @@ impl Shell {
                 title: heading,
                 about,
                 layout,
-                content: picture(video, avatar(person, room[1].min(room[0])), &look),
+                // Your share is never your live screen, here either: its card.
+                content: if tile.kind == VideoKind::Screen && person.you {
+                    crate::call_stage::your_share::alone(shown.stage.your_share(), &look)
+                } else {
+                    picture(video, avatar(person, room[1].min(room[0])), &look)
+                },
                 talker,
                 controls,
             },
@@ -315,7 +320,8 @@ fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
 fn title_of(tile: TileKey, person: &Person) -> String {
     let name = person.name.as_deref().unwrap_or(strings::someone());
     match (tile.kind, person.you) {
-        (VideoKind::Screen, _) => strings::call_screen_of(name),
+        (VideoKind::Screen, true) => strings::call_sharing().to_owned(),
+        (VideoKind::Screen, false) => strings::call_screen_of(name),
         (VideoKind::Camera, true) => strings::call_you().to_owned(),
         (VideoKind::Camera, false) => name.to_owned(),
     }

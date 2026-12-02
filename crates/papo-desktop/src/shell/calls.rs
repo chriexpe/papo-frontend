@@ -67,6 +67,8 @@ pub(crate) struct CallSide {
     pub(super) stage_drag_was: Option<super::call_stage_edge::HeightWas>,
     /// What presses asked the camera's access for, until the portal answers (`call_camera`).
     pub(super) camera_wishes: Vec<super::call_camera::CameraWish>,
+    /// The screen shares asked for, and the picker open (`call_screen`).
+    pub(super) screen: super::call_screen::ScreenShares,
 }
 
 impl Shell {
@@ -114,6 +116,7 @@ impl Shell {
         self.spotlight_follows_call(tx);
         self.presentation_follows_call(tx);
         self.follow_call_videos();
+        self.screen_call_moved();
         self.tray_follows_call();
         let question_gone = self.call_ended_while_asking(tx);
         self.card_follows_pill();

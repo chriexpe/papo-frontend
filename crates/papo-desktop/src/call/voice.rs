@@ -44,16 +44,23 @@ pub(crate) enum CallNotice {
     /// Turning the camera on was refused before it could start: access declined, no camera, or
     /// no way to reach one (the shell's, from the Camera portal's answer).
     CameraRefused(crate::camera_source::Refusal),
+    /// Your screen couldn't be shared (it couldn't start or be sent, or the portal failed).
+    ShareFailed,
+    /// This system has no way to share a screen (no `ScreenCast` portal).
+    ShareUnreachable,
 }
 
 impl CallNotice {
     /// Which says most, when several appear at once (the notice pill holds one): no
-    /// microphone, then the camera (it follows a press), then a microphone standing in, then a
-    /// speaker, then processing.
+    /// microphone, then the camera or a share (each follows a press), then a microphone standing
+    /// in, then a speaker, then processing.
     pub(crate) fn rank(self) -> u8 {
         match self {
             CallNotice::NoMicrophone => 0,
-            CallNotice::CameraFailed { .. } | CallNotice::CameraRefused(_) => 1,
+            CallNotice::CameraFailed { .. }
+            | CallNotice::CameraRefused(_)
+            | CallNotice::ShareFailed
+            | CallNotice::ShareUnreachable => 1,
             CallNotice::FellBack {
                 device: AudioDeviceKind::Microphone,
                 ..
@@ -77,6 +84,7 @@ impl CallNotice {
             CallWarning::AudioProcessingUnavailable => Some(CallNotice::ProcessingOff),
             CallWarning::CameraBusy => Some(CallNotice::CameraFailed { busy: true }),
             CallWarning::CameraUnavailable => Some(CallNotice::CameraFailed { busy: false }),
+            CallWarning::ScreenShareFailed => Some(CallNotice::ShareFailed),
             // The pill and the stage say Reconnecting; the rest say nothing.
             _ => None,
         }

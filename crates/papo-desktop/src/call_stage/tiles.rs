@@ -19,7 +19,7 @@
 //! Owns a tile's look and the arrangement; what each tile shows is `call::shown`'s and the
 //! presenters' (`call_videos`), which tile is spotlit `call_spotlight`'s.
 
-use papo_sdk::{CameraTransmission, VideoKind};
+use papo_sdk::{CameraTransmission, ScreenTransmission, VideoKind};
 use rune::{El, SurfaceFit, el, icon, row, text};
 
 use super::Shown;
@@ -203,7 +203,7 @@ fn tile(
             rune::Curve::tween(crate::design::VIDEO_FADE_S, rune::Easing::EASE_OUT),
         )
         .role("button")
-        .label(tile_label(&name, person, screen))
+        .label(tile_label(&name, person, screen, shown.stage.your_share()))
         .focusable(true)
         .press_on_return()
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -225,7 +225,7 @@ fn tile(
             shell.call_tile_person_pressed(key, anchor.clone(), tx);
         });
     }
-    tile = face(tile, shown, drawn, height_pt, ink, look);
+    tile = face(tile, &element_key, shown, drawn, height_pt, ink, look);
     if person.you
         && !screen
         && let Some(said) = your_camera_said(camera)
@@ -259,10 +259,11 @@ fn tile(
     tile
 }
 
-/// What fills `tile`: the picture (dimmed and said to be weak while stuck), a screen's black
-/// before its first frame, or the person's avatar.
+/// What fills `tile`: your share's card; the picture (dimmed and said to be weak while stuck);
+/// a screen's black before its first frame; or the person's avatar.
 fn face(
     tile: El,
+    tile_key: &str,
     shown: &Shown<'_>,
     drawn: &Tile<'_>,
     height_pt: f32,
@@ -274,6 +275,16 @@ fn face(
     let screen = key.kind == VideoKind::Screen;
     let own_name = person.name.as_deref().unwrap_or(strings::someone());
     let stuck = |key| shown.videos.stuck(key);
+    if screen && person.you {
+        return tile
+            .fill(ink.surface)
+            .child(centred(super::your_share::card(
+                tile_key,
+                shown.stage.your_share(),
+                ink,
+                look,
+            )));
+    }
     match picture(shown, drawn) {
         Some(video) => {
             let video_key = match (screen, person.you) {
@@ -337,9 +348,18 @@ fn your_camera_said(camera: YourCamera) -> Option<&'static str> {
     }
 }
 
-/// A tile's spoken name: a screen by whose it is; a camera tile as the strip says it, or that
-/// their camera is on when nothing else is said of them.
-fn tile_label(name: &str, person: &Person, screen: bool) -> String {
+/// A tile's spoken name: your share as its card says it (`your_share`); a screen by whose it
+/// is; a camera tile as the strip says it, or that their camera is on when nothing else is said
+/// of them.
+fn tile_label(
+    name: &str,
+    person: &Person,
+    screen: bool,
+    share: Option<ScreenTransmission>,
+) -> String {
+    if screen && person.you {
+        return super::your_share::said(share).to_owned();
+    }
     if screen {
         return name.to_owned();
     }

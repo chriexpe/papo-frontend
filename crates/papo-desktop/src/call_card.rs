@@ -28,7 +28,9 @@ use crate::design::{
     PARTICIPANT_RING_PT, PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces,
     TYPE_BODY, TYPE_CAPTION,
 };
-use crate::icons::{CAMERA, CHEVRON_RIGHT, HEADPHONES, HEADPHONES_OFF, JUMP, MIC, MIC_OFF};
+use crate::icons::{
+    CAMERA, CHEVRON_RIGHT, HEADPHONES, HEADPHONES_OFF, JUMP, MIC, MIC_OFF, SCREEN_SHARE,
+};
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -37,6 +39,8 @@ use crate::strings;
 pub(crate) const CALL_CARD_KEY: &str = "call-card";
 /// The prefix of the card's first row's keys.
 pub(crate) const CARD_PREFIX: &str = "call-card";
+/// The element key of Share screen (Stop sharing while you share).
+pub(crate) const CARD_SHARE_KEY: &str = "call-card-share";
 /// The element key of Turn off sound.
 pub(crate) const CARD_SOUND_KEY: &str = "call-card-sound";
 /// The element key of the way back to the call's channel.
@@ -281,9 +285,22 @@ fn person_row(shown: &ShownCard<'_>, person: &Person, look: &Look) -> El {
     row
 }
 
-/// Turn off (on) sound, Microphone ›, Speaker › and Camera › with their devices, and the way
-/// back to the call's channel.
+/// Share screen (Stop sharing), Turn off (on) sound, Microphone ›, Speaker › and Camera › with
+/// their devices, and the way back to the call's channel.
 fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
+    let sharing = crate::call::shown::you_share(&shown.card.people);
+    let words = strings::call_share(sharing);
+    let mark_colour = if sharing {
+        look.palette.accent
+    } else {
+        look.palette.text_secondary
+    };
+    let share = choice(CARD_SHARE_KEY.to_owned(), look)
+        .role("button")
+        .label(words)
+        .on_press(|shell: &mut Shell| shell.call_share_pressed())
+        .child(icon(&SCREEN_SHARE, ROW_ICON_PT).color(mark_colour))
+        .child(action_words(words, look));
     let sound_on = !shown.call.audio.sound_off();
     // The icon says the sound as it is, the words what a press does.
     let (mark, words) = if sound_on {
@@ -305,6 +322,7 @@ fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
         .child(icon(&JUMP, ROW_ICON_PT).color(look.palette.text_secondary))
         .child(action_words(&words, look));
     section(look)
+        .child(share)
         .child(sound)
         .child(device_row(
             CardDevice::Audio(AudioDeviceKind::Microphone),

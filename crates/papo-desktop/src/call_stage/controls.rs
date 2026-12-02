@@ -9,7 +9,7 @@ use papo_sdk::LocalAudio;
 use rune::{El, Icon, LoopSpec, el, icon, row, text};
 
 use super::stage_controls::ControlsExtra;
-use super::{CAMERA_KEY, CHAT_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY};
+use super::{CAMERA_KEY, CHAT_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SHARE_KEY, SOUND_KEY};
 use crate::call::pill::Problem;
 use crate::call::shown::{JoinControls, YourCamera};
 use crate::call_pill::parts::problem_colour;
@@ -21,7 +21,7 @@ use crate::design::{
 };
 use crate::icons::{
     CAMERA, CAMERA_OFF, CHAT, CHAT_OFF, CHEVRON_DOWN, HEADPHONES, HEADPHONES_OFF, LEAVE_CALL, MIC,
-    MIC_OFF, SPINNER,
+    MIC_OFF, SCREEN_SHARE, SPINNER,
 };
 use crate::shell::Shell;
 use crate::shell::call_camera::STAGE_CAMERAS_KEY;
@@ -105,10 +105,12 @@ pub(super) fn join_controls(join: JoinControls, ink: &StageInk, look: &Look) -> 
         .child(join_button)
 }
 
-/// The controls of the call you are in: microphone, camera, sound, a divider, Leave.
+/// The controls of the call you are in: microphone, camera, Share screen (Stop sharing while
+/// `sharing`), sound, a divider, Leave.
 pub(super) fn call_controls(
     audio: LocalAudio,
     camera: YourCamera,
+    sharing: bool,
     extra: ControlsExtra,
     ink: &StageInk,
     look: &Look,
@@ -133,6 +135,7 @@ pub(super) fn call_controls(
     let mut controls = controls
         .child(mic_control(audio, ink, look))
         .child(camera_control(camera, ink, look))
+        .child(share_control(sharing, ink, look))
         .child(sound_control(audio, ink, look))
         .child(divider(ink));
     // Hide chat only on the video stage, between its own dividers (§17.2).
@@ -206,6 +209,15 @@ fn camera_button(on: bool, ink: &StageInk, look: &Look) -> El {
 /// The camera on is the accent; off, at rest.
 fn camera_tone(on: bool) -> Tone {
     if on { Tone::On } else { Tone::Rest }
+}
+
+/// Share screen: the `ScreenCast` portal's own picker, nothing drawn before it; while you share,
+/// the accent and Stop sharing. It has no key (§17.9: sharing exposes you).
+fn share_control(sharing: bool, ink: &StageInk, look: &Look) -> El {
+    let tone = if sharing { Tone::On } else { Tone::Rest };
+    control(SHARE_KEY, &SCREEN_SHARE, tone, ink, look)
+        .label(strings::call_share(sharing))
+        .on_press(|shell: &mut Shell| shell.call_share_pressed())
 }
 
 /// What a control's ⌄ opens.

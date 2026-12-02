@@ -5,8 +5,10 @@
 //! or never come (the portal restarts, or the person leaves the dialog open), so it is waited
 //! for at most as long as the caller says.
 //!
-//! Owns the subscription and the wait; what is asked, and what the answer means, is each
-//! portal's adapter's (`autostart/portal.rs`, `camera_portal.rs`).
+//! A request no longer wanted is closed ([`close`]): the portal ends its dialog.
+//!
+//! Owns the subscription, the wait and the close; what is asked, and what the answer means, is
+//! each portal's adapter's (`autostart/portal.rs`, `camera_portal.rs`, `screencast_portal.rs`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -70,6 +72,12 @@ impl Pending {
         self.token
     }
 
+    /// Where the portal will put the request: known before it is made, so it can be closed even
+    /// if what made it is given up first.
+    pub(crate) fn predicted(&self) -> Option<OwnedObjectPath> {
+        OwnedObjectPath::try_from(self.predicted.as_str()).ok()
+    }
+
     /// Waits up to `wait` for the answer to the request the portal returned as `handle`.
     pub(crate) async fn answer(
         mut self,
@@ -89,6 +97,23 @@ impl Pending {
             response: *args.response(),
             results: args.results().clone(),
         })
+    }
+}
+
+/// Closes the request at `handle`: the portal ends its dialog and never answers. A request
+/// already answered, or gone, is no longer there to close: nothing to say.
+pub(crate) async fn close(connection: &zbus::Connection, handle: &OwnedObjectPath) {
+    let closed = connection
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            handle.as_str(),
+            Some("org.freedesktop.portal.Request"),
+            "Close",
+            &(),
+        )
+        .await;
+    if let Err(error) = closed {
+        log::debug!("a portal request didn't close: {error}");
     }
 }
 

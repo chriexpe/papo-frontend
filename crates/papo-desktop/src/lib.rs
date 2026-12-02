@@ -92,6 +92,7 @@ mod remove_server;
 mod sandbox;
 mod save_folder;
 mod saving;
+mod screencast_portal;
 mod sdk_bridge;
 mod server_card;
 mod server_list;
