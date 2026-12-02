@@ -18,6 +18,7 @@ mod echo_proof;
 #[cfg(target_os = "linux")]
 mod echo_room;
 mod endpoint;
+mod heard_tones;
 #[cfg(feature = "rune-proof")]
 mod message_load;
 mod peer;
@@ -26,6 +27,9 @@ mod process_usage;
 mod rune_bench;
 #[cfg(feature = "rune-proof")]
 mod rune_proof;
+mod screen_audio_proof;
+mod screen_publisher;
+mod screen_publisher_graph;
 #[cfg(target_os = "linux")]
 mod virtual_devices;
 
@@ -560,6 +564,11 @@ async fn main() -> Result {
     #[cfg(target_os = "linux")]
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {
         return tokio::time::timeout(Duration::from_secs(150), plateau(&address)).await?;
+    }
+    if std::env::var_os("PAPO_CALL_PROOF_SCREEN_AUDIO").is_some() {
+        let password = std::env::var("PAPO_PROOF_PASSWORD")?;
+        let run = screen_audio_proof::run(&address, &password);
+        return tokio::time::timeout(Duration::from_secs(150), run).await?;
     }
     if let Ok(seconds) = std::env::var("PAPO_CALL_PROOF_ADAPT") {
         let seconds: u64 = seconds.parse()?;
