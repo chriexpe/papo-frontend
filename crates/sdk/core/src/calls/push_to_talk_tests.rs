@@ -363,3 +363,63 @@ async fn a_hold_made_before_the_lease_exists_reaches_it_as_it_starts() {
         .last();
     assert_eq!(told, Some(OPEN), "the engine ends up open as the hold says");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_made_while_the_capture_opens_survives_it_opening() {
+    let h = harness();
+    let call = h
+        .join_arriving(
+            id(30),
+            CallSettings {
+                audio: LocalAudio::Live,
+                input: push_to_talk(0),
+                ..CallSettings::default()
+            },
+            FakeIceFetcher::immediate(),
+        )
+        .unwrap();
+    let lease = h.media.wait_lease(1).await;
+    call.press_push_to_talk(KEY).unwrap();
+    lease.emit(MediaReportKind::MicCapture(CaptureState::Active));
+    settle().await;
+    assert_eq!(
+        gates(&lease),
+        [OPEN],
+        "still held once the microphone opened"
+    );
+    assert_eq!(call.snapshot().mic_transmission, MicTransmission::Sending);
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_the_microphone_off_closes_the_gate_at_once_in_voice_activity_too() {
+    let h = harness();
+    let (call, lease) = live_call(&h, InputSettings::default()).await;
+    call.set_muted(true).unwrap();
+    let commands = lease.commands();
+    let gate = commands
+        .iter()
+        .position(|command| matches!(command, MediaCommand::SetMicGate(CLOSED)));
+    let mute = commands
+        .iter()
+        .position(|command| matches!(command, MediaCommand::SetMuted { muted: true }));
+    assert!(
+        gate.is_some() && gate < mute,
+        "the gate closes ahead of the device: {commands:?}"
+    );
+    call.set_muted(false).unwrap();
+    assert_eq!(gates(&lease), [CLOSED, OPEN]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_given_at_join_are_brought_into_range() {
+    let h = harness();
+    let wild = InputSettings {
+        release_delay_ms: 60_000,
+        sensitivity_dbov: 20,
+        ..push_to_talk(0)
+    };
+    let (call, _lease) = live_call(&h, wild).await;
+    let input = call.snapshot().settings.input;
+    assert_eq!(input.release_delay_ms, super::input::MAX_RELEASE_DELAY_MS);
+    assert_eq!(input.sensitivity_dbov, 0);
+}

@@ -144,12 +144,13 @@ mod tests {
     const GLOBAL: PushToTalkSource = PushToTalkSource::from_raw(2);
     const DELAY: Duration = Duration::from_millis(200);
 
+    /// The paused clock's present: the tests never wait on it.
     fn start() -> Instant {
-        Instant::from_std(std::time::Instant::now())
+        Instant::now()
     }
 
-    #[test]
-    fn a_press_opens_and_a_release_closes_after_the_delay() {
+    #[tokio::test(start_paused = true)]
+    async fn a_press_opens_and_a_release_closes_after_the_delay() {
         let now = start();
         let mut ptt = PushToTalk::default();
         assert!(!ptt.open());
@@ -162,16 +163,16 @@ mod tests {
         assert!(!ptt.open());
     }
 
-    #[test]
-    fn without_a_delay_a_release_closes_at_once() {
+    #[tokio::test(start_paused = true)]
+    async fn without_a_delay_a_release_closes_at_once() {
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);
         assert_eq!(ptt.release(KEY, start(), Duration::ZERO), None);
         assert!(!ptt.open());
     }
 
-    #[test]
-    fn key_repeat_and_duplicate_events_change_nothing() {
+    #[tokio::test(start_paused = true)]
+    async fn key_repeat_and_duplicate_events_change_nothing() {
         let now = start();
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);
@@ -188,8 +189,8 @@ mod tests {
         assert!(!ptt.open());
     }
 
-    #[test]
-    fn pressing_again_within_the_delay_keeps_sending_and_the_old_delay_ends_nothing() {
+    #[tokio::test(start_paused = true)]
+    async fn pressing_again_within_the_delay_keeps_sending_and_the_old_delay_ends_nothing() {
         let now = start();
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);
@@ -204,8 +205,8 @@ mod tests {
         assert!(!ptt.open());
     }
 
-    #[test]
-    fn one_source_letting_go_never_releases_another() {
+    #[tokio::test(start_paused = true)]
+    async fn one_source_letting_go_never_releases_another() {
         let now = start();
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);
@@ -219,8 +220,8 @@ mod tests {
         assert!(!ptt.open());
     }
 
-    #[test]
-    fn a_cancel_skips_the_delay_the_source_started() {
+    #[tokio::test(start_paused = true)]
+    async fn a_cancel_skips_the_delay_the_source_started() {
         let now = start();
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);
@@ -236,8 +237,8 @@ mod tests {
         assert!(!ptt.release_due(due.epoch));
     }
 
-    #[test]
-    fn cancelling_everything_ends_holds_and_the_delay() {
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_everything_ends_holds_and_the_delay() {
         let now = start();
         let mut ptt = PushToTalk::default();
         ptt.press(KEY);

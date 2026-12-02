@@ -2,9 +2,10 @@
 //! the controls that move them: press, release and cancel from a client's inputs, the input
 //! settings, and the end of a release delay on the SDK's clock.
 //!
-//! The gate never touches the device. The microphone turned off (or the sound) ends every
-//! hold first, so a press can't reopen a microphone the person closed, and a hold never
-//! outlives the device it was made on: a capture that stops or changes, a fallback, or the
+//! The gate never touches the device; turning the microphone off closes the gate too, at once,
+//! in every mode, ahead of the device closing. The microphone turned off (or the sound) ends
+//! every hold first, so a press can't reopen a microphone the person closed, and a hold never
+//! outlives the device it was made on: a capture that stops or fails, a fallback, or the
 //! host's device change ends it too. A press while the microphone is off, or in voice activity,
 //! is ignored, not remembered. The attempt owns its push to talk, so a new call never inherits
 //! a hold; a release delay's timer is fenced by attempt and epoch, and dies with the attempt.
@@ -26,13 +27,15 @@ use super::{
     push_to_talk::{PushToTalkSource, ReleaseDue},
 };
 
-/// The gate `active`'s settings and holds give.
+/// The gate `active`'s settings and holds give. A microphone turned off closes it in every
+/// mode: the device closes too, but behind the engine's other commands, and the gate at once.
 pub(crate) fn gate_of(active: &ActiveAttempt) -> MicGate {
     let input = active.settings.input;
-    let open = match input.mode {
-        InputMode::PushToTalk => active.push_to_talk.open(),
-        _ => true,
-    };
+    let open = !active.settings.audio.mic_muted()
+        && match input.mode {
+            InputMode::PushToTalk => active.push_to_talk.open(),
+            _ => true,
+        };
     MicGate {
         open,
         threshold_dbov: input.threshold_dbov(),
@@ -50,21 +53,17 @@ pub(crate) fn transmission_of(active: &ActiveAttempt) -> MicTransmission {
     }
 }
 
-/// Every hold ends now: the microphone, its device or the input mode changed under it.
-pub(crate) fn end_holds(active: &mut ActiveAttempt) {
-    active.push_to_talk.cancel_all();
-}
-
-/// The engine says the microphone's capture is now `state`. A capture that stopped, started or
-/// failed is not the one push to talk was held on: its holds end.
+/// The engine says the microphone's capture is now `state`. A capture that stopped or failed
+/// takes its holds with it; one that opens keeps a hold made while it was opening (a press
+/// while joining or right after turning the microphone on).
 pub(crate) fn capture_reported_locked(
     guard: &mut CoordinatorState,
     state: CaptureState,
     effects: &mut SideEffects,
 ) {
     if let Some(active) = guard.active.as_mut() {
-        if active.mic_capture != state {
-            end_holds(active);
+        if active.mic_capture == CaptureState::Active && state != CaptureState::Active {
+            active.push_to_talk.cancel_all();
         }
         active.mic_capture = state;
     }
@@ -75,7 +74,7 @@ pub(crate) fn capture_reported_locked(
 /// one before end.
 pub(crate) fn microphone_replaced_locked(guard: &mut CoordinatorState, effects: &mut SideEffects) {
     if let Some(active) = guard.active.as_mut() {
-        end_holds(active);
+        active.push_to_talk.cancel_all();
     }
     sync_locked(guard, effects);
 }
@@ -184,7 +183,7 @@ pub(crate) fn set_input(
             return Ok(());
         }
         if input.mode != active.settings.input.mode {
-            end_holds(active);
+            active.push_to_talk.cancel_all();
         }
         active.settings.input = input;
         sync_locked(guard, effects);

@@ -122,6 +122,10 @@ impl ActiveAttempt {
         settings: CallSettings,
         cancel: CancellationToken,
     ) -> (Self, Arc<StateCell<CallSnapshot>>) {
+        let settings = CallSettings {
+            input: settings.input.clamped(),
+            ..settings
+        };
         let initial = CallSnapshot {
             version: 1,
             account,

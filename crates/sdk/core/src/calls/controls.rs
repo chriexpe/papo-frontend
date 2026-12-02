@@ -64,7 +64,7 @@ fn apply_local_audio(
     // Turning the microphone off ends push to talk before the device closes: a key held then
     // never reopens it.
     if next.mic_muted() {
-        mic_gate::end_holds(active);
+        active.push_to_talk.cancel_all();
     }
     let mic_sent = resend_mic || previous.mic_muted() != next.mic_muted();
     let wire =
@@ -141,7 +141,7 @@ pub(crate) fn devices_changed(
     control_attempt(calls, attempt, runtime, |this, guard, effects| {
         let active = guard.active.as_mut().ok_or(CallError::Ended)?;
         let held = active.push_to_talk.open();
-        mic_gate::end_holds(active);
+        active.push_to_talk.cancel_all();
         mic_gate::sync_locked(guard, effects);
         SessionCalls::enqueue_media_locked(guard, MediaCommand::DevicesChanged, effects);
         if held {
