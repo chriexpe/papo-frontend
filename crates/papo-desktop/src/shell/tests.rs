@@ -18,6 +18,7 @@ mod avatars;
 mod call_camera;
 mod call_pill;
 mod call_quit;
+mod call_share_sound;
 mod call_stage;
 mod call_viewer;
 mod calls;

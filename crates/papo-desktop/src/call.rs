@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use papo_sdk::{
-    AccountId, CallAttemptId, CallEnding, CallError, CallWarning, LocalAudio, PlaybackSettings,
-    Uuid,
+    AccountId, AudioTarget, CallAttemptId, CallEnding, CallError, CallWarning, LocalAudio,
+    PlaybackSettings, Uuid,
 };
 use papo_sdk_ui::{ActiveCallView, CallView, ClientCall, Talkers, VoiceCapability};
 use rune::machine::Effects;
@@ -31,6 +31,7 @@ mod events;
 pub(crate) mod fixtures;
 mod joins;
 pub(crate) mod pill;
+mod share_sound;
 pub(crate) mod shown;
 #[cfg(test)]
 mod tests;
@@ -76,9 +77,11 @@ pub(crate) struct CallState {
     dismissed: Option<(AccountId, CallAttemptId)>,
     /// The client's call's microphone and sound as last seen, for its Rejoin.
     last_audio: Option<(CallAttemptId, LocalAudio)>,
-    /// Each person's volume for you, remembered on this device (§17.6): only those set apart
-    /// from full and unmuted.
-    volumes: BTreeMap<Uuid, PlaybackSettings>,
+    /// Each person's voice and share's sound volumes for you, remembered on this device
+    /// (§17.6): only those set apart from full and unmuted.
+    volumes: BTreeMap<AudioTarget, PlaybackSettings>,
+    /// Whose shares' sound the call receives.
+    share_sound: share_sound::ShareSound,
     /// Voice and video's volumes, processing and Join microphone.
     voice: VoicePrefs,
     /// The client's call's warnings as last seen: a notice is said when one appears.
@@ -126,6 +129,7 @@ impl CallState {
             dismissed: None,
             last_audio: None,
             volumes: BTreeMap::new(),
+            share_sound: share_sound::ShareSound::default(),
             voice: VoicePrefs {
                 join_mic_off: !join_mic_default,
                 ..VoicePrefs::default()
@@ -170,7 +174,7 @@ impl CallState {
                 self.moved_on(from);
                 Effects::none()
             }
-            Event::VolumeSet { user, playback } => self.volume_set(user, playback),
+            Event::VolumeSet { target, playback } => self.volume_set(target, playback),
             Event::TalkersHeld(held) => {
                 self.held_talkers = match (held, self.held_talkers.take()) {
                     (false, _) => None,
@@ -262,6 +266,7 @@ impl CallState {
                 self.talkers.observe(active, self.now);
                 self.last_audio = Some((active.attempt, active.settings.audio));
                 effects.extend(self.volumes_for(active));
+                effects.extend(self.share_sound_for(active));
                 effects.extend(self.voice_for(active));
                 effects.extend(self.notices_for(active));
                 if self.seen_attempt != Some(active.attempt) {

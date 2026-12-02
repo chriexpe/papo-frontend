@@ -57,9 +57,9 @@ pub(crate) enum Event {
     /// The pointer came onto the call pill or its card opened (`true`), or both are over: who
     /// it shows as talking holds until then.
     TalkersHeld(bool),
-    /// A person's volume for you, set in their menu.
+    /// A person's voice's or share's sound's volume for you, set in their menu.
     VolumeSet {
-        user: Uuid,
+        target: AudioTarget,
         playback: PlaybackSettings,
     },
     /// Voice and video's volumes, processing or Join microphone changed.
@@ -95,7 +95,7 @@ pub(crate) enum Effect {
 }
 
 /// A control on a call under way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Control {
     /// Turn the microphone off (`true`) or on.
     Mute(bool),
@@ -105,7 +105,9 @@ pub(crate) enum Control {
     Camera(bool),
     /// Leave the call.
     Leave,
-    /// Play a person's microphone at this gain and mute for you.
+    /// Receive these people's shares' sound, those first in the list first (§17, share sound).
+    ShareSound(Vec<Uuid>),
+    /// Play a person's voice or share's sound at this gain and mute for you.
     Playback {
         target: AudioTarget,
         playback: PlaybackSettings,

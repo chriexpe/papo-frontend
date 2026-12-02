@@ -235,7 +235,7 @@ fn a_person_s_volume_is_heard_from_their_menu_on_the_card() {
         "{commands:?}"
     );
     assert_eq!(
-        rt.state.call.volume(user(2)),
+        rt.state.call.volume(AudioTarget::microphone(user(2))),
         PlaybackSettings::new(105, false)
     );
 }

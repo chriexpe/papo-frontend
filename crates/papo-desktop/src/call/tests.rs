@@ -382,6 +382,7 @@ fn each_new_call_quiets_media_once() {
 mod endings;
 mod joins;
 mod pill;
+mod share_sound;
 mod shown;
 mod voice;
 mod volumes;

@@ -5,7 +5,7 @@
 //! The menu's look is `call_card::person_menu`'s; the volumes' rule is `call`'s, where they are
 //! kept `call_volumes`'.
 
-use papo_sdk::{PlaybackSettings, Uuid};
+use papo_sdk::{AudioTarget, PlaybackSettings, Uuid};
 use rune::{El, Tx};
 
 use super::Shell;
@@ -78,31 +78,53 @@ impl Shell {
         Some(person_menu::body(
             person,
             name,
-            self.call.volume(person.user),
+            self.call_person_volumes(person.user)?,
             &self.avatar_photos(),
             look,
         ))
     }
 
-    /// A person's volume moved to `percent`: heard at once, kept once `done`.
-    pub(crate) fn call_volume_set(&mut self, user: Uuid, percent: u16, done: bool, tx: &mut Tx) {
-        let muted = self.call.volume(user).muted;
-        self.set_call_volume(user, PlaybackSettings::new(percent, muted), done, tx);
+    /// `user`'s volumes for you as their menu shows them: their share's sound's only while they
+    /// share one with sound. None once they left the call.
+    pub(super) fn call_person_volumes(&self, user: Uuid) -> Option<person_menu::Volumes> {
+        let active = self.call.active()?;
+        let participant = active
+            .participants
+            .iter()
+            .find(|participant| participant.user == user)?;
+        let share_sound = participant.device.is_some_and(|device| device.screen_audio);
+        Some(person_menu::Volumes {
+            voice: self.call.volume(AudioTarget::microphone(user)),
+            screen: share_sound.then(|| self.call.volume(AudioTarget::screen(user))),
+        })
     }
 
-    /// A drag on `user`'s volume was cancelled: the volume it reached is kept.
-    pub(crate) fn call_volume_kept(&mut self, user: Uuid, tx: &mut Tx) {
-        let volume = self.call.volume(user);
-        self.set_call_volume(user, volume, true, tx);
+    /// A voice's or share's sound's volume moved to `percent`: heard at once, kept once `done`.
+    pub(crate) fn call_volume_set(
+        &mut self,
+        target: AudioTarget,
+        percent: u16,
+        done: bool,
+        tx: &mut Tx,
+    ) {
+        let muted = self.call.volume(target).muted;
+        self.set_call_volume(target, PlaybackSettings::new(percent, muted), done, tx);
+    }
+
+    /// A drag on `target`'s volume was cancelled: the volume it reached is kept.
+    pub(crate) fn call_volume_kept(&mut self, target: AudioTarget, tx: &mut Tx) {
+        let volume = self.call.volume(target);
+        self.set_call_volume(target, volume, true, tx);
     }
 
     /// What a person's menu picked about `user`.
     pub(super) fn call_person_action(&mut self, user: Uuid, action: CallPersonAction, tx: &mut Tx) {
         match action {
-            CallPersonAction::MuteForMe => {
-                let volume = self.call.volume(user);
+            CallPersonAction::MuteForMe(source) => {
+                let target = AudioTarget { user, source };
+                let volume = self.call.volume(target);
                 let muted = PlaybackSettings::new(volume.gain_percent, !volume.muted);
-                self.set_call_volume(user, muted, true, tx);
+                self.set_call_volume(target, muted, true, tx);
             }
             CallPersonAction::ViewProfile => {
                 let Some(menu) = self.nav.menu.as_mut() else {
@@ -126,8 +148,14 @@ impl Shell {
         }
     }
 
-    fn set_call_volume(&mut self, user: Uuid, playback: PlaybackSettings, done: bool, tx: &mut Tx) {
-        self.call_press(Event::VolumeSet { user, playback });
+    fn set_call_volume(
+        &mut self,
+        target: AudioTarget,
+        playback: PlaybackSettings,
+        done: bool,
+        tx: &mut Tx,
+    ) {
+        self.call_press(Event::VolumeSet { target, playback });
         if done && let Some(write) = self.calls.volumes.save(self.call.volumes()) {
             self.write_call_volumes(write, tx);
         }

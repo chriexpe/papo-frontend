@@ -1,13 +1,15 @@
 //! A person's menu in a call (`docs/design.md` §17.6), beside their row on the call card: their
 //! name and 24 pt avatar, their volume for you (0 to 200 %, full in the middle), Mute for me
-//! (which sets the volume aside without moving it), then View profile and Message. Both apply to
-//! their microphone on this device only and are remembered by their ID across calls. Spotlight
-//! comes with video (slice B); the moderators' items only once the backend has them.
+//! (which sets the volume aside without moving it), then View profile and Message. Both apply on
+//! this device only and are remembered by their ID across calls. While they share a screen with
+//! sound, its sound has its own volume and Mute for me under the voice's, each group named
+//! (Christian, 2026-12-02: the two arrive apart, so they are set apart). Spotlight comes with
+//! video (slice B); the moderators' items only once the backend has them.
 //!
 //! Owns the menu's body and its slider; the volume's rule and keeping it are `call`'s and
 //! `call_volumes`', a press the shell's (`shell/call_pill.rs`).
 
-use papo_sdk::{AccountId, PlaybackSettings, Uuid};
+use papo_sdk::{AccountId, AudioSource, AudioTarget, PlaybackSettings, Uuid};
 use rune::{El, Key, KeyEvent, Tx, col, el, icon, row, text};
 
 use crate::avatar_photos::AvatarPhotos;
@@ -34,16 +36,27 @@ pub(crate) struct CallPerson {
     pub(crate) from_screen: bool,
 }
 
-/// The element key of the volume slider.
+/// The element key of the voice's volume slider.
 pub(crate) const VOLUME_KEY: &str = "call-person-volume";
-/// The element key of Mute for me.
+/// The element key of the voice's Mute for me.
 pub(crate) const MUTE_KEY: &str = "call-person-mute";
+/// The element key of the share's sound's volume slider.
+pub(crate) const SCREEN_VOLUME_KEY: &str = "call-person-screen-volume";
+/// The element key of the share's sound's Mute for me.
+pub(crate) const SCREEN_MUTE_KEY: &str = "call-person-screen-mute";
 
-/// The menu's body for `person`, named `name`, at `volume`.
+/// A person's volumes for you: their voice's, and their share's sound's while they share one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Volumes {
+    pub(crate) voice: PlaybackSettings,
+    pub(crate) screen: Option<PlaybackSettings>,
+}
+
+/// The menu's body for `person`, named `name`, at `volumes`.
 pub(crate) fn body(
     person: CallPerson,
     name: &str,
-    volume: PlaybackSettings,
+    volumes: Volumes,
     photos: &AvatarPhotos,
     look: &Look,
 ) -> El {
@@ -78,18 +91,6 @@ pub(crate) fn body(
     };
     let user = person.user;
     let items = [
-        Entry::Item(
-            MenuItem::plain(
-                MUTE_KEY,
-                strings::call_mute_for_me(!volume.muted),
-                MenuAction::CallPerson {
-                    user,
-                    action: CallPersonAction::MuteForMe,
-                },
-                false,
-            )
-            .with_icon(if volume.muted { &MIC } else { &MIC_OFF }),
-        ),
         Entry::Divider,
         Entry::Item(
             MenuItem::plain(
@@ -117,19 +118,64 @@ pub(crate) fn body(
             .with_icon(&CHAT),
         ),
     ];
+    let voice = AudioTarget::microphone(user);
+    let mut menu = col().w_full().child(head);
+    match volumes.screen {
+        None => menu = menu.child(volume_group(voice, name, volumes.voice, true, look)),
+        Some(screen) => {
+            menu = menu
+                .child(crate::menu::header_line(strings::call_person_voice(), look))
+                .child(volume_group(voice, name, volumes.voice, true, look))
+                .child(crate::menu::header_line(
+                    strings::call_person_screen_sound(),
+                    look,
+                ))
+                .child(volume_group(
+                    AudioTarget::screen(user),
+                    name,
+                    screen,
+                    false,
+                    look,
+                ));
+        }
+    }
+    menu.children(items.iter().map(|entry| match entry {
+        Entry::Item(item) => crate::menu::item_row(item, false, look),
+        _ => crate::menu::divider_line(look),
+    }))
+}
+
+/// One sound's volume and its Mute for me: the voice's, or the share's.
+fn volume_group(
+    target: AudioTarget,
+    name: &str,
+    volume: PlaybackSettings,
+    first: bool,
+    look: &Look,
+) -> El {
+    let mute_key = match target.source {
+        AudioSource::Microphone => MUTE_KEY,
+        AudioSource::Screen => SCREEN_MUTE_KEY,
+    };
+    let mute = MenuItem::plain(
+        mute_key,
+        strings::call_mute_for_me(!volume.muted),
+        MenuAction::CallPerson {
+            user: target.user,
+            action: CallPersonAction::MuteForMe(target.source),
+        },
+        false,
+    )
+    .with_icon(if volume.muted { &MIC } else { &MIC_OFF });
     col()
         .w_full()
-        .child(head)
-        .child(volume_row(user, name, volume, look))
-        .children(items.iter().enumerate().map(|(index, entry)| match entry {
-            Entry::Item(item) => crate::menu::item_row(item, index == 0, look),
-            _ => crate::menu::divider_line(look),
-        }))
+        .child(volume_row(target, name, volume, look))
+        .child(crate::menu::item_row(&mute, first, look))
 }
 
 /// The volume: `speaker`, the slider and its value. A drag is heard as it goes and kept when
 /// it lets go; the arrows step it 5 %, Home and End go to the ends.
-fn volume_row(user: Uuid, name: &str, volume: PlaybackSettings, look: &Look) -> El {
+fn volume_row(target: AudioTarget, name: &str, volume: PlaybackSettings, look: &Look) -> El {
     let percent = volume.gain_percent;
     let share = f32::from(percent) / f32::from(VOLUME_MAX_PERCENT);
     let value = strings::call_volume_value(percent);
@@ -157,14 +203,18 @@ fn volume_row(user: Uuid, name: &str, volume: PlaybackSettings, look: &Look) -> 
                 .radius(VOLUME_TRACK_PT / 2.0)
                 .fill(look.palette.accent),
         );
+    let (key, label) = match target.source {
+        AudioSource::Microphone => (VOLUME_KEY, strings::call_volume(name)),
+        AudioSource::Screen => (SCREEN_VOLUME_KEY, strings::call_screen_volume(name)),
+    };
     let slider = el()
-        .key(VOLUME_KEY)
+        .key(key)
         .grow(1.0)
         .min_w(0.0)
         .h(VOLUME_THUMB_PT)
         .center_y()
         .role("slider")
-        .label(strings::call_volume(name))
+        .label(label)
         .range_value(f64::from(percent), 0.0, f64::from(VOLUME_MAX_PERCENT))
         .range_step(f64::from(VOLUME_STEP_PERCENT))
         .focusable(true)
@@ -172,19 +222,19 @@ fn volume_row(user: Uuid, name: &str, volume: PlaybackSettings, look: &Look) -> 
         .on_drag(move |shell: &mut Shell, drag, tx| {
             if drag.phase == rune::Phase::Up && drag.cancelled() {
                 // What was heard during the drag stays, and is kept.
-                shell.call_volume_kept(user, tx);
+                shell.call_volume_kept(target, tx);
                 return;
             }
             let travel = (drag.w - VOLUME_THUMB_PT).max(1.0);
             let at = ((drag.x - VOLUME_THUMB_PT / 2.0) / travel).clamp(0.0, 1.0);
             let done = drag.phase == rune::Phase::Up;
-            shell.call_volume_set(user, stepped(at), done, tx);
+            shell.call_volume_set(target, stepped(at), done, tx);
         })
         .on_key(move |shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
             let Some(to) = key_percent(key, percent) else {
                 return false;
             };
-            shell.call_volume_set(user, to, true, tx);
+            shell.call_volume_set(target, to, true, tx);
             true
         })
         .child(

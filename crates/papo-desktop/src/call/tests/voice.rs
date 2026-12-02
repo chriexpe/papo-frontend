@@ -55,7 +55,7 @@ fn controls(sent: &[Effect]) -> Vec<Control> {
             } => {
                 assert_eq!(*account, me());
                 assert_eq!(*attempt, CallAttemptId::from_raw(7), "fenced to the call");
-                Some(*control)
+                Some(control.clone())
             }
             _ => None,
         })
