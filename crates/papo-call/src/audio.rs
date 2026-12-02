@@ -8,7 +8,7 @@
 //! share's sound plays only once the SDK names it, which it does only for shares it asked for.
 use gst::prelude::*;
 use gstreamer as gst;
-use papo_sdk::{AudioTarget, PlaybackSettings};
+use papo_sdk::{AudioSource, AudioTarget, PlaybackSettings};
 use std::collections::HashMap;
 
 /// How the SFU names a microphone slot's track (`papo-audio-N`); any other slot (a share's
@@ -43,12 +43,14 @@ impl AudioMix {
         match self.routes.get(track) {
             Some(target) => self.settings.get(target).copied().unwrap_or_default(),
             // While identity metadata catches up, an unidentified microphone slot must not
-            // bypass a mute: it could be anyone's.
+            // bypass a voice's mute: it could be anyone's. A share's settings never reach a
+            // microphone slot, so they don't count.
             None if track.starts_with(MICROPHONE_TRACK_PREFIX)
                 && self
                     .settings
-                    .values()
-                    .all(|value| *value == PlaybackSettings::default()) =>
+                    .iter()
+                    .filter(|(target, _)| target.source == AudioSource::Microphone)
+                    .all(|(_, value)| *value == PlaybackSettings::default()) =>
             {
                 PlaybackSettings::default()
             }
@@ -151,6 +153,16 @@ mod tests {
         // Withdrawn (the SDK no longer asks for it): silent before the SFU stops sending.
         mix.route([]);
         assert!(mix.effective(share).muted);
+    }
+    #[test]
+    fn a_share_s_volume_never_silences_a_voice_s_first_syllable() {
+        let mut mix = AudioMix::default();
+        mix.playback(
+            AudioTarget::screen(Uuid::from_u128(1)),
+            PlaybackSettings::new(100, true),
+        );
+        assert!(!mix.effective("papo-audio-2").muted);
+        assert!(mix.effective("papo-screen-audio-0").muted);
     }
     #[test]
     fn unknown_tracks_cannot_bypass_overrides_and_gain_is_bounded() {

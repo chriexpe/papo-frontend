@@ -283,6 +283,9 @@ impl ActiveAttempt {
     /// microphone route, and a share's sound only while this attempt asks for it. A screen-audio
     /// route the client no longer wants (or never asked for) is left out, so its slot stays
     /// silent in the engine until the SFU releases it.
+    // Fail closed per publisher, not per subscription: a share withdrawn and asked again within
+    // one round trip may, until the server's routes catch up, play its slot's previous share at
+    // this one's settings (bounded by that round trip).
     pub(crate) fn audio_route_plan(&self, reducer: &VoiceReducer) -> (u64, Vec<AudioRoute>) {
         let heard = self.subscriptions.heard_screen_audio();
         let routes = reducer
