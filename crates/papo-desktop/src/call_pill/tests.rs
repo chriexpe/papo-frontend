@@ -23,11 +23,13 @@ fn call(talkers: usize) -> PillCall {
                 you: false,
                 talking: n == 0,
                 audio: PersonAudio::Heard,
+                camera: false,
             })
             .collect(),
         ringed: talkers > 0,
         problem: None,
         audio: LocalAudio::Live,
+        camera_on: false,
     }
 }
 

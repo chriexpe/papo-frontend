@@ -54,6 +54,14 @@ pub(crate) struct VoiceSide {
     pub(super) test_sound: Option<super::settings_voice::Playing>,
     /// Numbers the tests started: a level or an end heard from an earlier one is dropped.
     pub(super) tests_started: u64,
+    /// Test camera, while it runs (`camera_test`).
+    pub(super) camera_test: Option<super::camera_test::CameraTest>,
+    /// Numbers Test camera's own runs.
+    pub(super) camera_tests_started: u64,
+    /// Test camera's own picture's shape when the page last drew it (`None`: no picture).
+    pub(super) camera_test_drawn: Option<f32>,
+    /// The cameras present, once listed (after access).
+    pub(super) cameras: Option<Vec<call_devices::Device>>,
 }
 
 impl Shell {
@@ -88,6 +96,16 @@ impl Shell {
                 .map_or(Meter::Off, |test| Meter::Testing {
                     level_dbov: test.level_dbov,
                 }),
+            camera: self.camera_preview(
+                self.settings_subject()
+                    .map(|(server, account)| {
+                        let own = server.own.as_ref().and_then(|own| own.nickname.as_deref());
+                        papo_sdk_ui::display_name(own, Some(&account.username))
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .unwrap_or_default(),
+            ),
         }
     }
 

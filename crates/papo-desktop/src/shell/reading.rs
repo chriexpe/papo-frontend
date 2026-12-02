@@ -53,7 +53,11 @@ impl Shell {
         }
         if !shown {
             self.flush_composer();
+            // The preview isn't seen: the camera closes.
+            self.stop_camera_test();
         }
+        // Video is received only while the window shows.
+        self.follow_call_videos();
         self.video_window_shown(shown, tx);
         self.report_reading();
         self.sync_seen_channel();

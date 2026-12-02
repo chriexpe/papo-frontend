@@ -1,11 +1,11 @@
-//! The Voice and video page (`docs/design.md` §17.9), slice A's rows: Microphone (the device,
-//! Input volume, Level with Test microphone, then Noise suppression and Echo cancellation where
-//! `papo-call` runs them); Speaker (the device, Output volume, Play a test sound); Calls (Call
-//! controls, Join with the microphone off).
+//! The Voice and video page (`docs/design.md` §17.9): the preview of what others see with Test
+//! camera at its top; Microphone (the device, Input volume, Level with Test microphone, then
+//! Noise suppression and Echo cancellation where `papo-call` runs them); Speaker (the device,
+//! Output volume, Play a test sound); Camera (the device); Calls (Call controls, Join with the
+//! microphone off).
 //!
-//! Left out until their slices, never greyed: the camera and its preview (B), Input mode, the
-//! sensitivity and push to talk, and Shortcuts anywhere (D); Join and leave sounds, whose sound is
-//! undecided (§17 Open).
+//! Left out until their slices, never greyed: Input mode, the sensitivity and push to talk, and
+//! Shortcuts anywhere (D); Join and leave sounds, whose sound is undecided (§17 Open).
 //!
 //! Where the devices can't be listed, Microphone and Speaker show the system default calls use
 //! and say why. Owns these rows; the settings are `voice_settings`', the devices
@@ -19,7 +19,7 @@ use crate::strings;
 use crate::voice_settings::{CallControls, ChosenDevice, VoiceSettings};
 
 /// What the page shows that its settings don't hold.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct VoiceFacts<'a> {
     /// The settings drawn: a volume's drag while one runs, else the saved ones.
     pub(crate) settings: &'a VoiceSettings,
@@ -31,6 +31,20 @@ pub(crate) struct VoiceFacts<'a> {
     /// Whether `papo-call` can run noise suppression and echo cancellation here.
     pub(crate) processing_available: bool,
     pub(crate) meter: Meter,
+    /// Test camera, as the preview shows it.
+    pub(crate) camera: CameraPreview,
+}
+
+/// The preview of what others see (§17.9): your camera only while Test camera runs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CameraPreview {
+    /// Test camera runs.
+    pub(crate) testing: bool,
+    /// The camera's picture and its shape (as a tile takes it), while the test's presenter
+    /// has one: drawn as others see it.
+    pub(crate) picture: Option<(rune::NativeSurface, f32)>,
+    /// Whose avatar stands in for the picture.
+    pub(crate) name: String,
 }
 
 /// Test microphone, as the Level row shows it.
@@ -108,6 +122,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
         });
     }
     vec![
+        preview_group(voice),
         Group {
             title: Some(strings::settings_microphone().to_owned()),
             rows: microphone,
@@ -116,6 +131,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             title: Some(strings::settings_speaker().to_owned()),
             rows: speaker,
         },
+        camera_group(settings),
         Group {
             title: Some(strings::settings_group_calls().to_owned()),
             rows: vec![
@@ -134,6 +150,32 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             ],
         },
     ]
+}
+
+/// The page's top: the preview of what others see, with Test camera.
+fn preview_group(voice: &VoiceFacts<'_>) -> Group {
+    Group {
+        title: None,
+        rows: vec![Row {
+            id: RowId::CameraPreview,
+            title: strings::settings_camera_preview().to_owned(),
+            sub: Some(strings::settings_camera_preview_sub().to_owned()),
+            kind: Kind::CameraPreview(voice.camera.clone()),
+        }],
+    }
+}
+
+/// Camera: the camera calls and Test camera use.
+fn camera_group(settings: &VoiceSettings) -> Group {
+    Group {
+        title: Some(strings::settings_camera().to_owned()),
+        rows: vec![Row {
+            id: RowId::Camera,
+            title: strings::settings_camera().to_owned(),
+            sub: None,
+            kind: Kind::Choice(device_name(settings.camera.as_ref()).to_owned()),
+        }],
+    }
 }
 
 /// The Voice and video nav row's one line.

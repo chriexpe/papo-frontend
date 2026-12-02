@@ -40,6 +40,7 @@ impl Shell {
     pub(crate) fn close_settings(&mut self) {
         if self.settings.take().is_some() {
             self.stop_microphone_test();
+            self.stop_camera_test();
             self.voice_drag_cancelled();
         }
     }
@@ -112,8 +113,9 @@ impl Shell {
         let left = panel.page();
         panel.go(page);
         if left == PageId::Voice && page != PageId::Voice {
-            // The microphone closes when its page goes.
+            // The microphone and the camera close when their page goes.
             self.stop_microphone_test();
+            self.stop_camera_test();
         }
         match page {
             PageId::Voice => self.want_devices(),

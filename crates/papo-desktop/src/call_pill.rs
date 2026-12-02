@@ -118,14 +118,17 @@ pub(crate) fn slot_key(slot: &str, look: &Look) -> String {
     format!("{}:{slot}", look.font(TYPE_BODY_STRONG).line_px())
 }
 
+/// The controls' buttons after the hairline: microphone, camera, Leave.
+const CONTROL_BUTTONS: f32 = 3.0;
+
 /// The pill's width showing `parts` of `call`, its name slot `slot_pt` wide.
 pub(crate) fn width_pt(call: &PillCall, parts: Parts, slot_pt: f32, look: &Look) -> f32 {
     let pad = pad_pt(look);
     let controls = if parts.controls {
-        2.0 * PILL_CALL_GAP_PT
+        CONTROL_BUTTONS * PILL_CALL_GAP_PT
             + PILL_HAIRLINE_PT[0]
             + 2.0 * PILL_HAIRLINE_MARGIN_PT
-            + 2.0 * PILL_BUTTON_PT
+            + CONTROL_BUTTONS * PILL_BUTTON_PT
     } else {
         0.0
     };

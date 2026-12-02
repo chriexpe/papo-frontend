@@ -12,7 +12,7 @@
 use rune::{El, LoopSpec, col, icon, row, text};
 
 use super::ending;
-use super::parts::{hairline, leave, mic, problem_colour};
+use super::parts::{camera, hairline, leave, mic, problem_colour};
 use crate::call::pill::{Pill, PillCall};
 use crate::design::{
     ACCOUNT_CALL_BUTTON_PT, ACCOUNT_CALL_HEIGHT_PT, ACCOUNT_CALL_SPINNER_PT, FOCUS_RING_PT, Look,
@@ -105,11 +105,12 @@ pub(crate) fn rows(shown: &ShownAccountPill<'_>, prefix: &str, look: &Look) -> [
     ]
 }
 
-/// The hairline, the microphone and Leave.
+/// The hairline, the microphone, the camera and Leave.
 fn controls(call: &PillCall, prefix: &str, look: &Look) -> Vec<El> {
     vec![
         hairline(look),
         mic(call.audio, prefix, ACCOUNT_CALL_BUTTON_PT, look),
+        camera(call.camera_on, prefix, ACCOUNT_CALL_BUTTON_PT, look),
         leave(call, prefix, ACCOUNT_CALL_BUTTON_PT, look),
     ]
 }

@@ -10,6 +10,7 @@ mod call_input;
 mod camera;
 mod camera_capture;
 mod camera_send;
+mod camera_test;
 mod capture;
 mod cpu_video;
 mod device_catalog;
@@ -28,6 +29,7 @@ mod microphone_test;
 mod negotiation;
 mod opus_latency;
 mod pipeline;
+mod pipewire_camera;
 pub mod platform;
 mod receive_audio;
 mod receive_video;
@@ -49,6 +51,7 @@ mod video_pixels;
 mod video_route;
 
 pub use audio_processing::audio_processing_available;
+pub use camera_test::{CameraTest, CameraTestEnd};
 pub use cpu_video::{ArrivalClock, CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
 pub use device_catalog::{
     AudioDevice, AudioDeviceId, DeviceCatalog, DeviceCatalogUnavailable, DeviceChanges,
@@ -57,6 +60,7 @@ pub use device_choice::SelectedDevices;
 pub use gstreamer_init::{GstreamerUnavailable, init_gstreamer};
 pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch, call_sink_refused};
 pub use microphone_test::{MicrophoneTest, MicrophoneTestSettings};
+pub use pipewire_camera::{CameraDevice, CameraDeviceId, list_cameras, open_camera};
 pub use platform::{DeviceChoice, MediaDevices};
 pub use slots::ReceiveSlots;
 pub use synthetic_camera::{

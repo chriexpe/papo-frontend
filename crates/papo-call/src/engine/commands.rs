@@ -44,6 +44,10 @@ impl Engine {
             }
             MediaCommand::RemoteAnswer { ref sdp } | MediaCommand::RemoteOffer { ref sdp } => {
                 let is_offer = matches!(command, MediaCommand::RemoteOffer { .. });
+                if !is_offer {
+                    // Before the camera reconciles: a publication offered earlier is answered.
+                    self.camera.answered(std::time::Instant::now());
+                }
                 let codec = self.codec.ok_or(MediaFatalError::NegotiationFailed)?;
                 reports.extend(self.negotiation.apply_remote(sdp, is_offer, codec).await?);
                 // Without feedback on the microphone's line, nothing moves the estimate.
@@ -95,10 +99,18 @@ impl Engine {
                 self.mic
                     .devices_changed(graph, devices, muted, moved, &mut reports)
                     .await;
+                // Another camera chosen reopens an open camera.
+                self.update_camera(&mut reports).await?;
             }
             MediaCommand::SetCamera { on, request } => {
                 self.camera.set_publish(on, request);
                 self.update_camera(&mut reports).await?;
+            }
+            MediaCommand::CameraAnnounced { announced } => {
+                crate::diagnostics::camera_announced(announced);
+                self.camera.announced(announced, std::time::Instant::now());
+                // Announced, the publication may be suspended, and is shown as sent.
+                self.fit_camera(&mut reports).await?;
             }
             MediaCommand::SetCameraFacing { facing } => {
                 self.camera.set_facing(facing);

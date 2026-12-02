@@ -1,6 +1,7 @@
 //! The call's camera through a real engine, on the synthetic camera: the local preview without
 //! anyone receiving, sharing one capture with publication, failures and what they leave
-//! running, and what the end of the call takes back. Publication to another endpoint is the
+//! running, a Test camera giving the camera up to the call, and what the end of the call takes
+//! back. Publication to another endpoint is the
 //! SFU proof's (`tests/call-sfu`).
 
 mod synthetic_call;
@@ -13,7 +14,7 @@ use std::{
     sync::{Arc, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
-use synthetic_call::{Call, Cameras, next_frame, numbers_over, preview, show};
+use synthetic_call::{Call, Cameras, factory, next_frame, numbers_over, preview, show};
 
 #[tokio::test]
 async fn the_preview_shows_live_frames_before_anyone_receives_the_call() {
@@ -261,4 +262,71 @@ async fn camera_toggles_plateau() {
     );
     assert!(last.0 <= first.0 + 2 && last.1 <= first.1 + 2);
     assert!(peak.0 <= first.0 + 6 && peak.1 <= first.1 + 6);
+}
+
+#[tokio::test]
+async fn a_test_camera_lets_the_camera_go_before_the_call_opens_it() {
+    let cameras = Arc::new(Cameras::default());
+    let factory = factory(&cameras);
+    let tested = preview(7);
+    let (tell, told) = std::sync::mpsc::channel();
+    let test = factory.device_tests().test_camera(
+        Arc::clone(&tested) as Arc<dyn papo_sdk::VideoDestination>,
+        move |end| {
+            let _ = tell.send(end);
+        },
+    );
+    next_frame(&tested).await;
+    assert_eq!(cameras.opened(), 1);
+
+    // A call that only negotiates leaves the test alone.
+    let mut call = Call::start_from(&factory).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(told.try_recv().is_err());
+
+    call.send(MediaCommand::SetCamera {
+        on: true,
+        request: 1,
+    });
+    assert_eq!(call.camera_state().await, CaptureState::Active);
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(1)),
+        Ok(papo_call::CameraTestEnd::CallTookIt),
+        "the test ended before the call opened the camera"
+    );
+    assert_eq!(cameras.opened(), 2);
+    assert!(tested.is_revoked());
+    drop(test);
+    call.drain().await;
+}
+
+#[tokio::test]
+async fn another_camera_chosen_reopens_an_open_camera_and_nothing_else_does() {
+    let cameras = Arc::new(Cameras::default());
+    let mut call = Call::start(&cameras).await;
+    let destination = preview(1);
+    call.send(show(&destination));
+    assert_eq!(call.camera_state().await, CaptureState::Active);
+    next_frame(&destination).await;
+
+    // A device change that isn't the camera's leaves it open.
+    call.send(MediaCommand::DevicesChanged);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(cameras.opened(), 1);
+
+    cameras
+        .selection
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    call.send(MediaCommand::DevicesChanged);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cameras.opened() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("reopened within 5 s");
+    let _ = destination.take();
+    next_frame(&destination).await;
+    assert_eq!(cameras.opened(), 2);
+    call.drain().await;
 }

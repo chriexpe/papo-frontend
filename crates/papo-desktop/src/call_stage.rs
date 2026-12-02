@@ -3,9 +3,12 @@
 //! there: 64 pt, "Nobody's in the call" and the join controls. People there, or you in a
 //! voice-only call: the 112 pt strip of their avatars, then what to say and the controls.
 //!
+//! Joined, with anyone's video on: the video stage (`video`).
+//!
 //! A glass panel like the header pills, in the theme's tokens (Christian, 2026-11-30: one
-//! surface family for the stage, the call pill and the call's video). Voice only for now (slice A): the camera and Share screen controls, tiles,
-//! Hide chat and shrinking come with video, left out until then rather than greyed.
+//! surface family for the stage, the call pill and the call's video). Share screen, Hide chat,
+//! shrinking and the stage's drag come with their slices (B4.2, B4.3, C), left out until then
+//! rather than greyed.
 //!
 //! Owns the stage's look, its controls' presses and what assistive technology hears; what it
 //! shows is `call::shown`'s.
@@ -16,6 +19,7 @@ use rune::{El, col, el, icon, row, text};
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::Setback;
 use crate::call::shown::{JoinControls, Person, PersonAudio, Stage};
+use crate::call_videos::CallVideos;
 use crate::design::Surfaces;
 use crate::design::{
     AVATAR_STRIP, CONTROL_GAP_PT, Look, RADIUS_PILL, ROW_ICON_PT, SPACE_LG, STAGE_EMPTY_HEIGHT_PT,
@@ -29,8 +33,10 @@ use crate::shell::Shell;
 use crate::strings;
 
 mod controls;
+mod tiles;
+mod video;
 
-use controls::{connecting, divider, join_controls, leave, mic_control, sound_control};
+use controls::{call_controls, connecting, join_controls, leave};
 
 /// The stage's element key.
 pub(crate) const STAGE_KEY: &str = "call-stage";
@@ -40,6 +46,8 @@ pub(crate) const JOIN_KEY: &str = "call-join";
 pub(crate) const MIC_KEY: &str = "call-mic";
 /// The sound control's key.
 pub(crate) const SOUND_KEY: &str = "call-sound";
+/// The camera control's key (before Join: how you arrive).
+pub(crate) const CAMERA_KEY: &str = "call-camera";
 /// Leave's key.
 pub(crate) const LEAVE_KEY: &str = "call-leave";
 /// The stage's controls: a call's notices sit one gap above them (§17.6).
@@ -53,8 +61,12 @@ pub(crate) struct Shown<'a> {
     /// The channel's name, for the stage's spoken name.
     pub(crate) channel: &'a str,
     pub(crate) photos: &'a AvatarPhotos,
-    /// The stage's parts as last laid out: how many avatars fit.
+    /// The stage's parts as last laid out: how many avatars fit, how wide the tiles' room is.
     pub(crate) widths: StageWidths,
+    /// The call's presenters, for the tiles' pictures.
+    pub(crate) videos: &'a CallVideos,
+    /// How tall the video stage is, from the conversation's height.
+    pub(crate) video_height_pt: f32,
 }
 
 /// What the stage's parts measured at the last layout, in points; none before the first.
@@ -80,6 +92,16 @@ pub(crate) enum StagePart {
 /// The stage.
 pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
     let ink = StageInk::of(look);
+    if let Stage::Inside {
+        people,
+        connecting: waiting,
+        audio,
+        camera,
+    } = shown.stage
+        && shown.stage.has_video()
+    {
+        return video::stage(shown, people, *waiting, *audio, *camera, &ink, look);
+    }
     let (people, height) = match shown.stage {
         Stage::Outside { people, .. } if people.is_empty() => (people, STAGE_EMPTY_HEIGHT_PT),
         Stage::Outside { people, .. }
@@ -113,16 +135,13 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
             people,
             connecting: waiting,
             audio,
+            camera,
         } => {
-            let mut controls = row().gap(CONTROL_GAP_PT).center_y();
-            if *waiting {
-                controls = controls.child(connecting(look));
-            }
-            let controls = controls
-                .child(mic_control(*audio, &ink, look))
-                .child(sound_control(*audio, &ink, look))
-                .child(divider(&ink))
-                .child(leave(&ink, look));
+            let controls = row()
+                .gap(CONTROL_GAP_PT)
+                .center_y()
+                .children(waiting.then(|| connecting(look)))
+                .child(call_controls(*audio, *camera, &ink, look));
             strip_row(shown, people, None, Some(controls), &ink, look)
         }
     };

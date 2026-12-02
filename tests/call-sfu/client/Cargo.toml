@@ -25,4 +25,4 @@ papo-call = { path = "../../../crates/papo-call" }
 # The production call-video presenter the Rune proof measures (`rune_proof.rs`).
 papo-desktop = { path = "../../../crates/papo-desktop", optional = true }
 papo-sdk = { path = "../../../crates/sdk/core" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }

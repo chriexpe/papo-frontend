@@ -15,11 +15,17 @@
 //!   offer without bound. A preview alone never touches the line or the offer.
 //! - The size and rate the line sends at, and suspension when the network can't carry it, are
 //!   the send-rate owner's (`camera/congestion.rs`); suspension is not turning off.
+//! - A publication counts as received once the server announces it (`camera/confirmation.rs`):
+//!   not suspended before, and failed if it isn't announced in time.
 //! - A failure (the device, the capture or the send line) closes the capture, stops
 //!   publication and holds the camera closed until a new request: turning it on, a new facing
 //!   or a new preview. Audio is never touched.
 
+mod confirmation;
 mod congestion;
+mod wanted;
+
+pub(crate) use confirmation::CONFIRM_TIMEOUT;
 
 use crate::{
     camera_capture::{CameraCapture, failure_of},
@@ -60,6 +66,8 @@ pub(crate) struct Camera {
     /// The last offer went with the camera published: a change needs a new offer.
     published: bool,
     congestion: congestion::Congestion,
+    /// Whether the server announces the publication.
+    confirmation: confirmation::Confirmation,
     /// The capture state last reported.
     reported: CaptureState,
 }
@@ -78,6 +86,8 @@ enum Encoder {
 struct OpenCapture {
     capture: CameraCapture,
     facing: CameraFacing,
+    /// The host's camera choice it was opened under (`MediaDevices::camera_selection`).
+    selection: u64,
 }
 
 /// What keeping the camera in step asks of the engine.
@@ -113,6 +123,7 @@ impl Camera {
             events,
             published: false,
             congestion: congestion::Congestion::default(),
+            confirmation: confirmation::Confirmation::default(),
             reported: CaptureState::Inactive,
         }
     }
@@ -160,8 +171,7 @@ impl Camera {
     /// Opens, attaches, detaches and closes what the camera needs now.
     pub async fn reconcile(&mut self, host: &Host<'_>) -> Steps {
         let mut steps = Steps::default();
-        let wanted = self.publish || self.preview.is_some();
-        if !wanted {
+        if !self.wanted() {
             self.capture = None;
             self.report(CaptureState::Inactive, &mut steps);
         } else if !self.failed
@@ -190,11 +200,12 @@ impl Camera {
             // The capture's format comes with the codec: it waits for it.
             Encoder::NotYet => return Ok(()),
         };
-        // A new facing is another device.
+        // A new facing, or another camera chosen, is another device.
+        let selection = host.devices.camera_selection();
         if self
             .capture
             .as_ref()
-            .is_some_and(|open| open.facing != self.facing)
+            .is_some_and(|open| open.facing != self.facing || open.selection != selection)
         {
             self.capture = None;
         }
@@ -206,6 +217,7 @@ impl Camera {
             self.capture = Some(OpenCapture {
                 capture: CameraCapture::open(host.graph, source, format)?,
                 facing: self.facing,
+                selection,
             });
             self.report(CaptureState::Active, steps);
         }
@@ -237,6 +249,7 @@ impl Camera {
         // A suspension was for the publication that stopped; the next one starts sending.
         self.congestion.suspended = false;
         if negotiated && std::mem::take(&mut self.published) {
+            self.confirmation.forget();
             steps.offer = true;
         }
     }
@@ -335,6 +348,7 @@ impl Camera {
         self.failed = true;
         self.publish = false;
         self.congestion.suspended = false;
+        self.confirmation.forget();
         // Waiting for an answer, the line stops at the next reconcile instead.
         if negotiated && std::mem::take(&mut self.published) {
             steps.offer = true;

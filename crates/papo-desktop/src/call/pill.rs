@@ -54,6 +54,8 @@ pub(crate) struct PillCall {
     pub(crate) problem: Option<Problem>,
     /// Your microphone and sound, as you asked for them.
     pub(crate) audio: LocalAudio,
+    /// Your camera is on.
+    pub(crate) camera_on: bool,
 }
 
 /// What is wrong with a call under way, as its pill says it.
@@ -135,6 +137,7 @@ impl CallState {
                 ringed: people.iter().any(|person| person.talking && !person.you),
                 problem,
                 audio: active.settings.audio,
+                camera_on: active.settings.camera_on,
             }));
         }
         let ending = self.shown_ending()?;

@@ -114,6 +114,8 @@ pub(crate) enum RowId {
     FollowsAccount,
     /// Notifications › Channel notifications: the server card.
     ChannelNotifications,
+    /// Voice and video's preview of what others see, with Test camera.
+    CameraPreview,
     /// Voice and video › Microphone.
     Microphone,
     /// Voice and video › Input volume.
@@ -130,6 +132,8 @@ pub(crate) enum RowId {
     OutputVolume,
     /// Voice and video › Play a test sound.
     TestSound,
+    /// Voice and video › Camera.
+    Camera,
     /// Voice and video › Call controls.
     CallControls,
     /// Voice and video › Join with the microphone off.

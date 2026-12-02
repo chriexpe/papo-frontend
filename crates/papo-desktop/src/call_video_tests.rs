@@ -35,6 +35,18 @@ fn nv12(width: i32, height: i32) -> gst::Sample {
     gst::Sample::builder().caps(&caps).buffer(&buffer).build()
 }
 
+/// Whether `done` holds within [`PATIENCE`], asked every few milliseconds.
+fn eventually(mut done: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + PATIENCE;
+    while Instant::now() < until {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    false
+}
+
 /// A presenter whose pushes arrive on the returned channel.
 fn presenter(destination: &Arc<CpuVideoDestination>) -> (CallVideo, mpsc::Receiver<PushedFrame>) {
     let video = CallVideo::new(Arc::clone(destination));
@@ -76,9 +88,10 @@ fn frames_already_waiting_are_shown_by_a_new_presenter() {
     let destination = destination();
     let route = destination.start_route();
     assert!(destination.offer(route, &nv12(16, 16)));
-    let (video, pushed) = presenter(&destination);
-    pushed.recv_timeout(PATIENCE).unwrap();
-    assert!(video.surface().latest().is_some());
+    // The presenter takes the waiting frame at once, possibly before an observer could be set:
+    // the surface is what shows it.
+    let video = CallVideo::new(Arc::clone(&destination));
+    assert!(eventually(|| video.surface().latest().is_some()));
 }
 
 #[test]
@@ -134,8 +147,9 @@ fn letting_the_presenter_go_clears_the_picture_and_stops_its_frames() {
     drop(video);
     assert!(surface.latest().is_none());
     assert!(destination.offer(route, &nv12(16, 16)));
-    // Nobody was woken to take it: it still waits, and the surface stays empty.
-    assert!(destination.take().is_some());
+    // Nobody was woken to take it: it still waits (once the packer let the first frame's lease
+    // go, which may come just after the push was observed), and the surface stays empty.
+    assert!(eventually(|| destination.take().is_some()));
     assert!(surface.latest().is_none());
     assert!(pushed.try_recv().is_err());
 }
@@ -170,4 +184,44 @@ fn your_camera_is_mirrored_on_the_surface_only() {
     let video = CallVideo::new(destination());
     video.set_mirrored(true);
     assert!(video.surface().is_mirrored());
+}
+
+#[test]
+fn a_view_draws_the_picture_only_while_it_is_the_current_route_s() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    assert!(!video.has_picture(), "nothing came yet");
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(16, 16)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    assert!(video.has_picture());
+
+    // A new route hides the picture at once, before the packer clears the surface.
+    let _next = destination.start_route();
+    assert!(!video.has_picture());
+}
+
+#[test]
+fn a_revoked_destination_has_no_picture_at_once() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(16, 16)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    destination.revoke();
+    assert!(!video.has_picture());
+}
+
+#[test]
+fn a_tile_is_shaped_by_the_picture_shown() {
+    let destination = destination();
+    let (video, pushed) = presenter(&destination);
+    assert_eq!(video.picture_aspect(), None);
+    let route = destination.start_route();
+    assert!(destination.offer(route, &nv12(36, 64)));
+    pushed.recv_timeout(PATIENCE).unwrap();
+    let aspect = video.picture_aspect().unwrap();
+    assert!((aspect - 36.0 / 64.0).abs() < 1e-6, "portrait: {aspect}");
+    let _next = destination.start_route();
+    assert_eq!(video.picture_aspect(), None, "a new route has no shape yet");
 }

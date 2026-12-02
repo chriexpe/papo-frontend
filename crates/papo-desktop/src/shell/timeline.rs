@@ -360,7 +360,8 @@ impl Shell {
         let list_closed = self.poll_reactions() | self.poll_emoji_picker(tx);
         let card_closed = self.poll_card();
         let searched = self.poll_search(clock_s) | self.poll_gif_search(clock_s, tx);
-        let call_ticked = self.poll_call(clock_s, tx);
+        let call_ticked =
+            self.poll_call(clock_s, tx) | self.poll_call_videos() | self.poll_camera_test();
         restored
             || copied_ended
             || new_day

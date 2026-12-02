@@ -60,6 +60,9 @@ pub(crate) struct CallState {
     /// What `join_mic` goes back to after each Join: the desktop's default (§17.2), not the
     /// SDK's safe one, which is off.
     join_mic_default: bool,
+    /// Whether the next Join arrives with the camera on (the stage's camera button); back to
+    /// off after each Join, as the camera always starts off (§17.2).
+    join_camera: bool,
     /// A Join on its way, until the client's call shows it or it fails.
     joining: Option<Joining>,
     /// A Join the SDK refused before any call started, until the next.
@@ -115,6 +118,7 @@ impl CallState {
             now,
             join_mic: join_mic_default,
             join_mic_default,
+            join_camera: false,
             joining: None,
             refused: None,
             seen_attempt: None,
@@ -149,6 +153,11 @@ impl CallState {
                 self.join_mic = !self.join_mic;
                 Effects::none()
             }
+            Event::JoinCameraPressed => {
+                self.join_camera = !self.join_camera;
+                Effects::none()
+            }
+            Event::CameraPressed => self.camera_control(),
             Event::MicPressed => self.control(|audio| Control::Mute(!audio.mic_muted())),
             Event::SoundPressed => self.control(|audio| Control::SoundOff(!audio.sound_off())),
             Event::LeavePressed { account, channel } => self.leave_pressed(account, channel),
@@ -219,6 +228,11 @@ impl CallState {
         self.join_mic
     }
 
+    /// Whether the next Join arrives with the camera on.
+    pub(crate) fn join_camera(&self) -> bool {
+        self.join_camera
+    }
+
     /// When a ring on screen next goes with no new view, if one will: in the call, or in a room
     /// of `shown` (the account whose channels the list shows); and, while the call pill shows
     /// its recent talkers (`recent_shown`), when one of them goes. Rooms elsewhere wait for
@@ -263,8 +277,9 @@ impl CallState {
                 });
                 if shows_join {
                     self.joining = None;
-                    // Joined as chosen: the next Join starts from the default again.
+                    // Joined as chosen: the next Join starts from the defaults again.
                     self.join_mic = self.join_mic_default;
+                    self.join_camera = false;
                 }
             }
             Some(ClientCall::Ended(ending)) => {
@@ -298,6 +313,18 @@ impl CallState {
                 .observe_room(room, self.now);
         }
         self.accounts.insert(account, Arc::new(view));
+    }
+
+    /// The camera control: off if the call's camera is on, else on.
+    fn camera_control(&self) -> Effects<Effect> {
+        let Some(active) = self.active() else {
+            return Effects::none();
+        };
+        Effects::one(Effect::Control {
+            account: active.account,
+            attempt: active.attempt,
+            control: Control::Camera(!active.settings.camera_on),
+        })
     }
 
     /// A control for the call on screen, from its local audio now.

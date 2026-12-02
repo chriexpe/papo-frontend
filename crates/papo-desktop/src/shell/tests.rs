@@ -15,6 +15,7 @@ mod accounts;
 mod app_keys;
 mod audio;
 mod avatars;
+mod call_camera;
 mod call_pill;
 mod call_quit;
 mod calls;

@@ -15,12 +15,18 @@ use super::{CallState, Control, Effect, Joining, Refused};
 impl CallState {
     /// Join pressed on `channel`'s stage, seen from `account`, with the stage's microphone.
     pub(super) fn join_pressed(&mut self, account: AccountId, channel: Uuid) -> Effects<Effect> {
-        let mic_on = self.join_mic;
-        self.join(account, channel, mic_on)
+        let (mic_on, camera_on) = (self.join_mic, self.join_camera);
+        self.join(account, channel, mic_on, camera_on)
     }
 
-    /// Joins `channel` on `account` with the microphone on or off.
-    fn join(&mut self, account: AccountId, channel: Uuid, mic_on: bool) -> Effects<Effect> {
+    /// Joins `channel` on `account` with the microphone and camera on or off.
+    fn join(
+        &mut self,
+        account: AccountId,
+        channel: Uuid,
+        mic_on: bool,
+        camera_on: bool,
+    ) -> Effects<Effect> {
         let already_in = self
             .active()
             .is_some_and(|active| active.account == account && active.channel == channel);
@@ -52,8 +58,8 @@ impl CallState {
             channel,
             settings: CallSettings {
                 audio,
-                // The camera always starts off (§17.2).
-                camera_on: false,
+                // Off unless turned on beside Join (§17.2).
+                camera_on,
                 volumes: self.voice.volumes,
                 processing: self.voice.processing,
                 ..CallSettings::default()
@@ -87,7 +93,8 @@ impl CallState {
             Some((last, audio)) if last == attempt => !audio.mic_muted(),
             _ => self.join_mic_default,
         };
-        self.join(account, channel, mic_on)
+        // The camera starts off on every join, a Rejoin included (§17.2).
+        self.join(account, channel, mic_on, false)
     }
 
     /// The pill's ✕ on the ending of `account`'s `attempt`.

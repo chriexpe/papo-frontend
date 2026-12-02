@@ -1,11 +1,16 @@
-//! The camera's own decisions on a real graph with an unnegotiated peer: what is attached and
-//! what is offered. Negotiated publication is `tests/camera.rs`'s and the SFU proof's.
+//! The camera's own decisions on a real graph with an unnegotiated peer: what is attached, what is
+//! offered, and when the network may suspend a publication or it fails unannounced. Negotiated
+//! publication is `tests/camera.rs`'s and the SFU proof's.
 
 use super::*;
+use crate::send_rate::CameraTarget;
 use crate::{pipeline::element, synthetic_camera::synthetic_camera};
 use gst::prelude::*;
 use papo_sdk::{Uuid, VideoDestinationId, VideoKind, VideoTarget};
-use std::{any::Any, time::Duration};
+use std::{
+    any::Any,
+    time::{Duration, Instant},
+};
 
 struct Synthetic;
 
@@ -156,6 +161,7 @@ async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turn
     let watch = first_frame(&mut events).await;
     assert!(camera.frames_flowing(watch));
     assert!(camera.reconcile(&graph.host(true)).await.offer);
+    camera.announced(true, Instant::now());
     assert!(camera.apply(crate::send_rate::CameraTarget::Suspended));
     camera.reconcile(&graph.host(true)).await;
     assert!(camera.suspended());
@@ -170,4 +176,130 @@ async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turn
         "the suspension was the earlier publication's"
     );
     assert!(publishing(&camera));
+}
+
+/// Publishes `camera` as request `request`: its first frame out and its offer asked for, the
+/// server not yet heard from.
+async fn publish(
+    camera: &mut Camera,
+    events: &mut mpsc::Receiver<Event>,
+    graph: &Graph,
+    request: u64,
+) {
+    camera.set_publish(true, request);
+    camera.reconcile(&graph.host(true)).await;
+    let watch = first_frame(events).await;
+    assert!(camera.frames_flowing(watch));
+    assert!(camera.reconcile(&graph.host(true)).await.offer);
+}
+
+#[tokio::test]
+async fn the_network_suspends_a_publication_only_once_the_server_announces_it() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    publish(&mut camera, &mut events, &graph, 1).await;
+
+    assert!(!camera.apply(CameraTarget::Suspended));
+    assert!(
+        !camera.suspended(),
+        "unannounced: its packets must reach the server"
+    );
+    assert!(!camera.received());
+
+    camera.announced(true, Instant::now());
+    assert!(camera.received());
+    assert!(camera.apply(CameraTarget::Suspended));
+    assert!(camera.suspended());
+}
+
+#[tokio::test]
+async fn an_announcement_belongs_to_the_publication_it_was_made_for() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    publish(&mut camera, &mut events, &graph, 1).await;
+    camera.announced(true, Instant::now());
+
+    // Off (offered), then on again: the server hasn't yet withdrawn the earlier announcement.
+    camera.set_publish(false, 2);
+    assert!(camera.reconcile(&graph.host(true)).await.offer);
+    assert!(!camera.received(), "stopping forgets what the server said");
+    camera.set_publish(true, 3);
+    camera.reconcile(&graph.host(true)).await;
+    assert!(!camera.apply(CameraTarget::Suspended));
+}
+
+#[tokio::test]
+async fn an_unannounced_publication_fails_from_the_answer_to_its_offer() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    let before = Instant::now();
+    camera.transport_connected(true, before);
+    // An answer before anything was published starts nothing.
+    camera.answered(before);
+    publish(&mut camera, &mut events, &graph, 1).await;
+    assert!(!camera.unannounced_at(before + 10 * CONFIRM_TIMEOUT));
+
+    let answered = Instant::now();
+    camera.answered(answered);
+    // A later answer (another renegotiation) doesn't move the deadline.
+    camera.answered(answered + CONFIRM_TIMEOUT / 2);
+    assert!(!camera.unannounced_at(answered + CONFIRM_TIMEOUT - Duration::from_millis(1)));
+    assert!(camera.unannounced_at(answered + CONFIRM_TIMEOUT));
+
+    let steps = camera.failed(None, true);
+    assert!(steps.reports.iter().any(|report| matches!(
+        report,
+        MediaReportKind::CameraFailed {
+            failure: CameraFailure::Unavailable,
+            request: 1
+        }
+    )));
+    assert!(!camera.unannounced_at(answered + 10 * CONFIRM_TIMEOUT));
+}
+
+#[tokio::test]
+async fn an_announced_publication_has_no_deadline() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    publish(&mut camera, &mut events, &graph, 1).await;
+    let answered = Instant::now();
+    camera.transport_connected(true, answered);
+    camera.answered(answered);
+    camera.announced(true, Instant::now());
+    assert!(!camera.unannounced_at(answered + 10 * CONFIRM_TIMEOUT));
+}
+
+#[tokio::test]
+async fn the_deadline_counts_only_connected_time_and_starts_over_on_reconnecting() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    publish(&mut camera, &mut events, &graph, 1).await;
+    let answered = Instant::now();
+    // Answered before the transport connected: nothing runs yet.
+    camera.answered(answered);
+    assert!(!camera.unannounced_at(answered + 10 * CONFIRM_TIMEOUT));
+
+    let connected = answered + CONFIRM_TIMEOUT;
+    camera.transport_connected(true, connected);
+    assert!(!camera.unannounced_at(connected + CONFIRM_TIMEOUT / 2));
+    // Dropped and back: the time starts over.
+    camera.transport_connected(false, connected + CONFIRM_TIMEOUT / 2);
+    let back = connected + CONFIRM_TIMEOUT;
+    camera.transport_connected(true, back);
+    assert!(!camera.unannounced_at(back + CONFIRM_TIMEOUT - Duration::from_millis(1)));
+    assert!(camera.unannounced_at(back + CONFIRM_TIMEOUT));
+}
+
+#[tokio::test]
+async fn a_withdrawal_nobody_asked_for_waits_for_the_next_announcement_with_a_deadline() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    let now = Instant::now();
+    camera.transport_connected(true, now);
+    publish(&mut camera, &mut events, &graph, 1).await;
+    camera.announced(true, now);
+    // Still published, the server says it no longer has it.
+    camera.announced(false, now);
+    assert!(!camera.apply(CameraTarget::Suspended), "unconfirmed again");
+    assert!(camera.unannounced_at(now + CONFIRM_TIMEOUT));
 }

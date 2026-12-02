@@ -1,7 +1,7 @@
-//! The call's local camera: whether it is published (`voice_camera` and the media lease), which
-//! way it faces, the local preview that shows it to the person, and what a camera failure does
-//! to all three. The device and its capture are the media engine's; the attempt and its fences
-//! are the coordinator's.
+//! The call's local camera: whether it is published (`voice_camera` and the media lease) and
+//! whether the server announces it, which way it faces, the local preview that shows it to the
+//! person, and what a camera failure does to all three. The device and its capture are the media
+//! engine's; the attempt and its fences are the coordinator's.
 //!
 //! A camera that fails is turned off for good: the intent goes off and the server is told, so
 //! nobody waits on a picture that will not come. The engine names the request that failed, so a
@@ -176,6 +176,24 @@ impl SessionCalls {
             }
         }
         self.publish_active_locked(guard);
+    }
+}
+
+impl SessionCalls {
+    /// The server now announces this peer's camera as `announced`: the engine hears of each
+    /// change, and counts a publication it made as received only once it is announced.
+    pub(crate) fn note_camera_announced_locked(
+        guard: &mut CoordinatorState,
+        announced: bool,
+        effects: &mut SideEffects,
+    ) {
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
+        if std::mem::replace(&mut active.camera_announced, announced) == announced {
+            return;
+        }
+        Self::enqueue_media_locked(guard, MediaCommand::CameraAnnounced { announced }, effects);
     }
 }
 

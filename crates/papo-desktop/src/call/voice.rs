@@ -38,20 +38,28 @@ pub(crate) enum CallNotice {
     },
     /// Echo cancellation and noise suppression failed and stay off for the rest of the call.
     ProcessingOff,
+    /// The camera couldn't be used: another app holds it (`busy`), or it couldn't start or be
+    /// sent. It is off again.
+    CameraFailed { busy: bool },
+    /// Turning the camera on was refused before it could start: access declined, no camera, or
+    /// no way to reach one (the shell's, from the Camera portal's answer).
+    CameraRefused(crate::camera_source::Refusal),
 }
 
 impl CallNotice {
     /// Which says most, when several appear at once (the notice pill holds one): no
-    /// microphone, then a microphone standing in, then a speaker, then processing.
+    /// microphone, then the camera (it follows a press), then a microphone standing in, then a
+    /// speaker, then processing.
     pub(crate) fn rank(self) -> u8 {
         match self {
             CallNotice::NoMicrophone => 0,
+            CallNotice::CameraFailed { .. } | CallNotice::CameraRefused(_) => 1,
             CallNotice::FellBack {
                 device: AudioDeviceKind::Microphone,
                 ..
-            } => 1,
-            CallNotice::FellBack { .. } => 2,
-            CallNotice::ProcessingOff => 3,
+            } => 2,
+            CallNotice::FellBack { .. } => 3,
+            CallNotice::ProcessingOff => 4,
         }
     }
 
@@ -67,8 +75,9 @@ impl CallNotice {
                 reason,
             }),
             CallWarning::AudioProcessingUnavailable => Some(CallNotice::ProcessingOff),
-            // The pill and the stage say Reconnecting; the rest belong to later slices (camera,
-            // video) or say nothing.
+            CallWarning::CameraBusy => Some(CallNotice::CameraFailed { busy: true }),
+            CallWarning::CameraUnavailable => Some(CallNotice::CameraFailed { busy: false }),
+            // The pill and the stage say Reconnecting; the rest say nothing.
             _ => None,
         }
     }

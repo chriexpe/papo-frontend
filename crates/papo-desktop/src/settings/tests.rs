@@ -48,6 +48,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
             devices_unavailable: false,
             processing_available: false,
             meter: super::rows::Meter::Off,
+            camera: super::rows::CameraPreview::default(),
         },
     }
 }
@@ -236,7 +237,7 @@ fn voice_rows(processing_available: bool) -> Vec<RowId> {
     let cx = Context {
         voice: super::rows::VoiceFacts {
             processing_available,
-            ..base.voice
+            ..base.voice.clone()
         },
         ..base
     };
@@ -248,17 +249,19 @@ fn voice_rows(processing_available: bool) -> Vec<RowId> {
 }
 
 #[test]
-fn voice_and_video_has_slice_a_s_rows_and_the_processing_switches_only_where_they_run() {
+fn voice_and_video_has_its_rows_and_the_processing_switches_only_where_they_run() {
     let without = voice_rows(false);
     assert_eq!(
         without,
         [
+            RowId::CameraPreview,
             RowId::Microphone,
             RowId::InputVolume,
             RowId::MicLevel,
             RowId::Speaker,
             RowId::OutputVolume,
             RowId::TestSound,
+            RowId::Camera,
             RowId::CallControls,
             RowId::JoinMicOff,
         ]
@@ -280,7 +283,7 @@ fn without_a_device_catalog_the_device_rows_say_the_system_s_are_used() {
         voice: super::rows::VoiceFacts {
             devices_unavailable: true,
             tests_ready: false,
-            ..base.voice
+            ..base.voice.clone()
         },
         ..base
     };

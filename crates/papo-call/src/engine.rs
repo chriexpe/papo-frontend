@@ -217,7 +217,7 @@ impl Engine {
                 () = overflow.cancelled() => return Err(MediaFatalError::Internal),
                 _ = round_trip_timer.tick() => {
                     self.round_trip.ask(&self.negotiation.webrtc);
-                    let mut fitted = Vec::new();
+                    let mut fitted = self.camera_unannounced(std::time::Instant::now()).await?;
                     self.fit_camera(&mut fitted).await?;
                     send_reports(reports, attempt, fitted)?;
                 }

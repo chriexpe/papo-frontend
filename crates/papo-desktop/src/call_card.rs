@@ -28,7 +28,7 @@ use crate::design::{
     PARTICIPANT_RING_PT, PILL_CALL_GAP_PT, RADIUS_PILL, ROW_ICON_PT, SPACE_MD, SPACE_SM, Surfaces,
     TYPE_BODY, TYPE_CAPTION,
 };
-use crate::icons::{CHEVRON_RIGHT, HEADPHONES, HEADPHONES_OFF, JUMP, MIC, MIC_OFF};
+use crate::icons::{CAMERA, CHEVRON_RIGHT, HEADPHONES, HEADPHONES_OFF, JUMP, MIC, MIC_OFF};
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -41,9 +41,10 @@ pub(crate) const CARD_PREFIX: &str = "call-card";
 pub(crate) const CARD_SOUND_KEY: &str = "call-card-sound";
 /// The element key of the way back to the call's channel.
 pub(crate) const CARD_GO_KEY: &str = "call-card-go";
-/// The element keys of Microphone › and Speaker ›.
+/// The element keys of Microphone ›, Speaker › and Camera ›.
 pub(crate) const CARD_MIC_KEY: &str = "call-card-microphone";
 pub(crate) const CARD_SPEAKER_KEY: &str = "call-card-speaker";
+pub(crate) const CARD_CAMERA_KEY: &str = "call-card-camera";
 
 /// The element key of person `user`'s row on the card.
 pub(crate) fn card_person_key(user: Uuid) -> String {
@@ -75,6 +76,8 @@ pub(crate) struct ShownCard<'a> {
     /// The microphone and the speaker chosen for calls, by name ("System default").
     pub(crate) microphone: &'a str,
     pub(crate) speaker: &'a str,
+    /// The camera chosen, or "System default".
+    pub(crate) camera: &'a str,
 }
 
 /// The card, over everything; none until its pill has been laid out.
@@ -278,8 +281,8 @@ fn person_row(shown: &ShownCard<'_>, person: &Person, look: &Look) -> El {
     row
 }
 
-/// Turn off (on) sound, Microphone › and Speaker › with their devices, and the way back to the
-/// call's channel.
+/// Turn off (on) sound, Microphone ›, Speaker › and Camera › with their devices, and the way
+/// back to the call's channel.
 fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
     let sound_on = !shown.call.audio.sound_off();
     // The icon says the sound as it is, the words what a press does.
@@ -304,25 +307,43 @@ fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
     section(look)
         .child(sound)
         .child(device_row(
-            AudioDeviceKind::Microphone,
+            CardDevice::Audio(AudioDeviceKind::Microphone),
             shown.microphone,
             look,
         ))
-        .child(device_row(AudioDeviceKind::Speaker, shown.speaker, look))
+        .child(device_row(
+            CardDevice::Audio(AudioDeviceKind::Speaker),
+            shown.speaker,
+            look,
+        ))
+        .child(device_row(CardDevice::Camera, shown.camera, look))
         .child(go)
 }
 
-/// Microphone › or Speaker ›, its device under it: the devices of its kind beside it.
-fn device_row(kind: AudioDeviceKind, device: &str, look: &Look) -> El {
+/// A device row's kind.
+#[derive(Clone, Copy)]
+enum CardDevice {
+    Audio(AudioDeviceKind),
+    Camera,
+}
+
+/// Microphone ›, Speaker › or Camera ›, its device under it: the devices of its kind beside it.
+fn device_row(kind: CardDevice, device: &str, look: &Look) -> El {
     let (key, mark, title) = match kind {
-        AudioDeviceKind::Microphone => (CARD_MIC_KEY, &MIC, strings::settings_microphone()),
-        AudioDeviceKind::Speaker => (CARD_SPEAKER_KEY, &HEADPHONES, strings::settings_speaker()),
+        CardDevice::Audio(AudioDeviceKind::Microphone) => {
+            (CARD_MIC_KEY, &MIC, strings::settings_microphone())
+        }
+        CardDevice::Audio(AudioDeviceKind::Speaker) => {
+            (CARD_SPEAKER_KEY, &HEADPHONES, strings::settings_speaker())
+        }
+        CardDevice::Camera => (CARD_CAMERA_KEY, &CAMERA, strings::settings_camera()),
     };
     choice(key.to_owned(), look)
         .role("button")
         .label(format!("{title}, {device}"))
-        .on_press_tx(move |shell: &mut Shell, tx| {
-            shell.open_device_menu(kind, key.to_owned(), tx);
+        .on_press_tx(move |shell: &mut Shell, tx| match kind {
+            CardDevice::Audio(kind) => shell.open_device_menu(kind, key.to_owned(), tx),
+            CardDevice::Camera => shell.open_camera_menu(key.to_owned(), tx),
         })
         .child(icon(mark, ROW_ICON_PT).color(look.palette.text_secondary))
         .child(

@@ -17,7 +17,12 @@ fn matches(page: PageId, query: &str, cx: &Context<'_>) -> Vec<Row> {
         .into_iter()
         .flat_map(|group: Group| group.rows)
         // Test microphone runs only on its own page, where its meter stays in view.
-        .filter(|row| !matches!(row.kind, rows::Kind::Meter(_)))
+        .filter(|row| {
+            !matches!(
+                row.kind,
+                rows::Kind::Meter(_) | rows::Kind::CameraPreview(_)
+            )
+        })
         .filter(|row| {
             rows::searchable(row)
                 .iter()

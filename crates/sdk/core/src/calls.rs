@@ -18,6 +18,7 @@ pub(crate) mod local_audio;
 pub(crate) mod media_messages;
 pub(crate) mod media_port;
 pub(crate) mod media_reports;
+pub(crate) mod media_status;
 pub(crate) mod model;
 pub(crate) mod processing;
 pub(crate) mod reducer;

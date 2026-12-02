@@ -26,6 +26,7 @@ use papo_sdk::operations::profile::ProfileChange;
 
 mod account_forms;
 mod actions;
+mod camera_preview;
 mod chip;
 pub(crate) mod colour_field;
 mod colour_tools;

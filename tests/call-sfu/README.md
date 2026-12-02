@@ -79,6 +79,45 @@ For isolated CPU packing costs, with no decode or rendering, run
 Profiles are `360p`, `720p`, `1080p` and `four` (four 720p planes per batch);
 paths are `nv12` and `bgra`. These measurements exclude rendering and decode.
 
+## Testing the desktop's video by hand
+
+The desktop has no camera of its own in a development build unless asked: build
+it with the `synthetic-camera` feature and run it with `PAPO_SYNTHETIC_CAMERA=1`
+to use papo-call's synthetic camera (moving bars with a frame number) in calls
+and Test camera. Without both, it uses the Camera portal, and a missing camera
+is never replaced by a picture.
+
+```sh
+PAPO_SYNTHETIC_CAMERA=1 cargo run --locked -p papo-desktop --features synthetic-camera
+```
+
+For someone to see, the proof client's peer mode joins a call channel as a
+second account with the synthetic 720p zone plate and a 330 Hz tone, receives
+every camera the server announces (yours included, as a viewer would), and
+leaves on Ctrl+C. A camera nobody receives is suspended within seconds on the
+pinned backend: its estimate collapses without a subscriber. Sign the desktop in to the same server as
+another account, open the channel, and Join:
+
+```sh
+PAPO_CALL_PROOF_ADDRESS=https://papo.example \
+PAPO_CALL_PEER=<call channel id> \
+PAPO_PEER_USERNAME=<second account> PAPO_PROOF_PASSWORD=<its password> \
+    cargo run --locked -p papo-call-proof
+```
+
+`PAPO_PEER_CAMERA=off` joins without the camera. Several peers (different
+accounts) fill the grid. The server must run the SDK's protocol pin (B-043 for
+cameras turned off and on again). Against a disposable local backend
+(`target/papo-backend-proof` with `DATABASE_URL` as above, its address in the
+file named by `PAPO_PROOF_ADDRESS_FILE`), add `PAPO_PEER_REGISTER=1` to create the
+peer's account first; media still reaches the backend over the host's own network
+address, as in the Rune proof.
+
+What this covers: the desktop's camera controls, preview, tiles, presenters and
+publication against a real SFU, with synthetic sources. It doesn't cover a
+physical camera, the Camera portal's dialog or a camera's own buffer pool: those
+need a real device.
+
 ## Lease pressure and resource counts
 
 ```sh

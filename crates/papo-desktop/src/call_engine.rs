@@ -29,6 +29,7 @@ impl CallMedia {
         let devices = Arc::new(CallDevices::new(
             chosen.microphone.as_ref().map(|device| device.id.clone()),
             chosen.speaker.as_ref().map(|device| device.id.clone()),
+            chosen.camera.as_ref().map(|device| device.id.clone()),
         ));
         let factory = papo_call::GstreamerMediaFactory::new(
             Arc::clone(&devices) as Arc<dyn papo_call::MediaDevices>,

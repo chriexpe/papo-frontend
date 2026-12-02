@@ -5,9 +5,9 @@ use crate::Uuid;
 use std::{any::Any, fmt, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::mpsc;
 
-pub use super::media_messages::{
-    CameraFailure, CaptureState, MediaCommand, MediaFatalError, MediaReport, MediaReportKind,
-    MediaTransportState, MediaWarning,
+pub use super::media_messages::{MediaCommand, MediaReport, MediaReportKind};
+pub use super::media_status::{
+    CameraFailure, CaptureState, MediaFatalError, MediaTransportState, MediaWarning,
 };
 use super::model::{
     AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CameraFacing, LocalVolumes, VideoKind,

@@ -90,6 +90,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     let body = match setting.kind {
         Kind::Slider(slider) => super::slider::view(&setting, slider, cx),
         Kind::Meter(meter) => super::meter::view(&setting, meter, look),
+        Kind::CameraPreview(ref preview) => super::camera_preview::view(&setting, preview, look),
         Kind::ColourField => colour_field::view(cx.appearance, cx.colour, look),
         Kind::Directions(current) => directions(&setting, current, look),
         Kind::DomainField => super::domain_field::view(cx.domain, look),
@@ -260,6 +261,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
             ),
         Kind::Slider(_)
         | Kind::Meter(_)
+        | Kind::CameraPreview(_)
         | Kind::ColourField
         | Kind::Directions(_)
         | Kind::DomainField

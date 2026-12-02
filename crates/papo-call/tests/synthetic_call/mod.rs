@@ -26,6 +26,8 @@ use tokio::sync::mpsc;
 pub struct Cameras {
     pub missing: AtomicBool,
     pub opened: AtomicUsize,
+    /// The host's camera choice, as `MediaDevices::camera_selection`.
+    pub selection: std::sync::atomic::AtomicU64,
     pub latest: Mutex<Option<gst::Element>>,
 }
 
@@ -58,6 +60,10 @@ impl MediaDevices for Cameras {
         None
     }
 
+    fn camera_selection(&self) -> u64 {
+        self.selection.load(Ordering::Relaxed)
+    }
+
     fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
         self.opened.fetch_add(1, Ordering::Relaxed);
         if self.missing.load(Ordering::Relaxed) {
@@ -69,6 +75,17 @@ impl MediaDevices for Cameras {
     }
 }
 
+/// The media factory over `cameras`.
+pub fn factory(cameras: &Arc<Cameras>) -> GstreamerMediaFactory {
+    GstreamerMediaFactory::new(
+        Arc::clone(cameras) as Arc<dyn MediaDevices>,
+        ReceiveSlots::default(),
+    )
+}
+
+/// How long a report may take: several calls' graphs share a CI runner's two cores.
+pub const PATIENCE: Duration = Duration::from_secs(15);
+
 pub struct Call {
     pub lease: Box<dyn MediaLease>,
     pub reports: mpsc::Receiver<MediaReport>,
@@ -78,10 +95,11 @@ impl Call {
     /// A call whose room codec is known and whose offer went out, with no answer: nobody
     /// receives anything from it.
     pub async fn start(cameras: &Arc<Cameras>) -> Self {
-        let factory = GstreamerMediaFactory::new(
-            Arc::clone(cameras) as Arc<dyn MediaDevices>,
-            ReceiveSlots::default(),
-        );
+        Self::start_from(&factory(cameras)).await
+    }
+
+    /// As [`Call::start`], from `factory` (whose device tests a test also uses).
+    pub async fn start_from(factory: &GstreamerMediaFactory) -> Self {
         let (sink, reports) = MediaReportSink::channel(256);
         let lease = factory
             .start(
@@ -105,9 +123,9 @@ impl Call {
         self.lease.send(command).unwrap();
     }
 
-    /// The next report `wanted` accepts, within 5 s; a fatal one fails the test.
+    /// The next report `wanted` accepts, within [`PATIENCE`]; a fatal one fails the test.
     pub async fn next(&mut self, wanted: impl Fn(&MediaReportKind) -> bool) -> MediaReportKind {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(PATIENCE, async {
             loop {
                 let report = self.reports.recv().await.expect("reports");
                 if let MediaReportKind::Fatal(error) = report.kind {
@@ -119,7 +137,7 @@ impl Call {
             }
         })
         .await
-        .expect("the report within 5 s")
+        .expect("the report in time")
     }
 
     pub async fn camera_state(&mut self) -> CaptureState {

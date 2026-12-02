@@ -1,6 +1,6 @@
 //! The call pill's parts (`docs/design.md` §17.3), which the card's first row shares: the body
 //! (who is talking and the call's name, or its problem, or the call icon when both went), a
-//! hairline, the microphone (its strongest off state) and Leave. Each set of parts is keyed by
+//! hairline, the microphone (its strongest off state), the camera and Leave. Each set of parts is keyed by
 //! its own prefix, so the pill and the card's row never share a key.
 //!
 //! Owns the parts' look and widths; which parts show is `call_pill`'s.
@@ -17,7 +17,9 @@ use crate::design::{
     PILL_CALL_ICON_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_TALKER_GAP_PT,
     PILL_TALKER_RING_PT, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG,
 };
-use crate::icons::{HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER};
+use crate::icons::{
+    CAMERA, CAMERA_OFF, HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER,
+};
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -107,6 +109,7 @@ pub(crate) fn call_row(
     if parts.controls {
         children.push(hairline(look));
         children.push(mic(call.audio, prefix, PILL_BUTTON_PT, look));
+        children.push(camera(call.camera_on, prefix, PILL_BUTTON_PT, look));
         children.push(leave(call, prefix, PILL_BUTTON_PT, look));
     }
     children
@@ -259,6 +262,24 @@ pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) ->
         ink.off_ink
     } else {
         ink.icon
+    };
+    button.child(icon(mark, PILL_CALL_ICON_PT).color(colour).a11y_hidden())
+}
+
+/// The camera: the accent while on, at rest while off. A press turns it off, or on once it may
+/// be opened (`shell/call_camera.rs`).
+pub(super) fn camera(on: bool, prefix: &str, side_pt: f32, look: &Look) -> El {
+    let ink = StageInk::of(look);
+    let mut button = pill_button(format!("{prefix}-camera"), side_pt, look)
+        .label(strings::call_camera(on))
+        .on_press(|shell: &mut Shell| shell.call_camera_pressed());
+    let (mark, colour) = if on {
+        button = button
+            .fill(look.palette.accent)
+            .hover_fill(look.palette.accent);
+        (&CAMERA, look.palette.accent_on)
+    } else {
+        (&CAMERA_OFF, ink.icon)
     };
     button.child(icon(mark, PILL_CALL_ICON_PT).color(colour).a11y_hidden())
 }

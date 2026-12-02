@@ -82,6 +82,9 @@ pub(crate) struct ActiveAttempt {
     pub camera_request: u64,
     /// The host destination showing the local camera, while one is bound.
     pub local_preview: Option<Arc<dyn VideoDestination>>,
+    /// The server's `camera_on` for this peer as last told to the engine
+    /// (`MediaCommand::CameraAnnounced`).
+    pub camera_announced: bool,
     pub subscriptions: VideoSubscriptionPlanner,
     pub scheduled_wakeup: Option<Instant>,
     pub video_slot_plan_revision: u64,
@@ -154,6 +157,7 @@ impl ActiveAttempt {
             destinations: BTreeMap::new(),
             camera_request: 0,
             local_preview: None,
+            camera_announced: false,
             subscriptions: VideoSubscriptionPlanner::default(),
             scheduled_wakeup: None,
             video_slot_plan_revision: 0,

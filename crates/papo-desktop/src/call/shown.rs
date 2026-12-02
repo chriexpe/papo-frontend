@@ -1,9 +1,9 @@
 //! What a call channel's stage and its rows in the channel list show (`docs/design.md` §17.1,
-//! §17.2), read from [`CallState`]: who is in the room, who talks, their marks, whether you are
-//! in, joining or outside, and what to say. Pure; the drawing is `call_stage`'s and
+//! §17.2), read from [`CallState`]: who is in the room, who talks, their marks and cameras,
+//! whether you are in, joining or outside, your camera, and what to say. Pure; the drawing is `call_stage`'s and
 //! `channel_pane`'s.
 
-use papo_sdk::{AccountId, CallPhase, LocalAudio, ServerId, Uuid};
+use papo_sdk::{AccountId, CallPhase, CameraTransmission, LocalAudio, ServerId, Uuid};
 use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
 use super::{CallState, Setback};
@@ -20,6 +20,9 @@ pub(crate) struct Person {
     pub(crate) talking: bool,
     /// Whether they can be heard, and hear.
     pub(crate) audio: PersonAudio,
+    /// Their camera is on (yours: as you asked; others': as the server announces it). Only in
+    /// the call you are in: outside it nobody's video shows (§17.2).
+    pub(crate) camera: bool,
 }
 
 /// Whether a person can be heard and hear the call, as far as is known.
@@ -73,7 +76,38 @@ pub(crate) enum Stage {
         connecting: bool,
         /// Your microphone and sound, as you asked for them.
         audio: LocalAudio,
+        /// Your camera.
+        camera: YourCamera,
     },
+}
+
+/// Your camera in the call you are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct YourCamera {
+    /// You turned it on.
+    pub(crate) on: bool,
+    /// While on: starting (the server hasn't received it yet), sent, or paused for the
+    /// connection. `None` until the engine says, and while off.
+    pub(crate) transmission: Option<CameraTransmission>,
+}
+
+impl Stage {
+    /// Who is on it.
+    pub(crate) fn people(&self) -> &[Person] {
+        match self {
+            Stage::Outside { people, .. }
+            | Stage::Joining { people }
+            | Stage::Inside { people, .. } => people,
+        }
+    }
+
+    /// Whether anyone's video shows on it: the video stage rather than the strip.
+    pub(crate) fn has_video(&self) -> bool {
+        match self {
+            Stage::Inside { people, .. } => people.iter().any(|person| person.camera),
+            Stage::Outside { .. } | Stage::Joining { .. } => false,
+        }
+    }
 }
 
 /// The controls before Join: how you arrive.
@@ -81,6 +115,8 @@ pub(crate) enum Stage {
 pub(crate) struct JoinControls {
     /// The call is joined with the microphone on.
     pub(crate) mic_on: bool,
+    /// The call is joined with the camera on.
+    pub(crate) camera_on: bool,
 }
 
 impl CallState {
@@ -91,6 +127,10 @@ impl CallState {
                 people: self.people(account, channel),
                 connecting: active.phase != CallPhase::Connected,
                 audio: active.settings.audio,
+                camera: YourCamera {
+                    on: active.settings.camera_on,
+                    transmission: active.camera_transmission,
+                },
             };
         }
         let people = self.people(account, channel);
@@ -103,6 +143,7 @@ impl CallState {
         let access = self.access(account, channel);
         let join = (access == VoiceCapability::Allowed).then_some(JoinControls {
             mic_on: self.join_mic,
+            camera_on: self.join_camera,
         });
         let setback = if access == VoiceCapability::Denied {
             Some(Setback::CantJoin)
@@ -142,6 +183,11 @@ impl CallState {
                                 participant.device.is_some_and(|device| device.muted),
                             ),
                         },
+                        camera: if you {
+                            active.settings.camera_on
+                        } else {
+                            participant.device.is_some_and(|device| device.camera_on)
+                        },
                     }
                 })
                 .collect()
@@ -170,6 +216,7 @@ impl CallState {
                     audio: PersonAudio::of_device(
                         participant.device.is_some_and(|device| device.muted),
                     ),
+                    camera: false,
                 })
                 .collect()
         };
