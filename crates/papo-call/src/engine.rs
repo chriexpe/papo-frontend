@@ -146,11 +146,13 @@ impl Engine {
             tx,
             overflow.clone(),
             Arc::clone(&latency_queued),
+            gate.clone(),
         )?;
         ensure_start_active(stop)?;
         let volumes = settings.volumes;
         let reference = EchoReference::new();
-        let processing = Processing::new(reference.as_ref(), settings.processing);
+        let mut processing = Processing::new(reference.as_ref(), settings.processing);
+        processing.detect_speech(settings.mic_gate.sends == papo_sdk::Sends::Speech);
         let mic = Mic::new(&graph, &peer, volumes.input_percent, processing, gate)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let mut audio = ReceiveAudio::new(

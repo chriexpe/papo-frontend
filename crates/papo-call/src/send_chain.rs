@@ -69,7 +69,7 @@ mod tests {
 
     const CLOSED: MicGate = MicGate {
         open: false,
-        threshold_dbov: None,
+        sends: papo_sdk::Sends::Everything,
     };
 
     /// One RTP packet as sent: sequence number, timestamp, audio level (dB below the overload

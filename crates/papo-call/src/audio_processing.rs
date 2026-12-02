@@ -10,9 +10,12 @@
 //! echo in the first half second after an unmute and 35 dB after that; after a speaker switch,
 //! 33–41 dB from the start, where one kept through it let most of the echo through for 3 s. One
 //! kept across a mute was measured only outside a call, where it let nearly all the echo through
-//! for about 200 ms after unmute. Gain control, voice detection and the high-pass filter stay
-//! off: measured so far, gain control raised quiet speech and the noise between words alike, and
-//! nothing needs voice detection yet.
+//! for about 200 ms after unmute. Gain control and the high-pass filter stay off: measured so
+//! far, gain control raised quiet speech and the noise between words alike.
+//!
+//! Every processor also detects speech, for voice activity's automatic sensitivity
+//! (`transmission_gate.rs` reads it); detection only listens. While that sensitivity is wanted a
+//! capture gets a processor even with both switches off, for its detector alone.
 
 use crate::{
     diagnostics,
@@ -135,6 +138,8 @@ pub(crate) struct Processing {
     /// Whether `webrtcdsp` runs here and hasn't failed.
     available: bool,
     settings: AudioProcessing,
+    /// Voice activity's automatic sensitivity wants a speech detector.
+    detects_speech: bool,
 }
 
 impl Processing {
@@ -143,6 +148,7 @@ impl Processing {
             available: reference.is_some(),
             reference: reference.map(EchoReference::name),
             settings,
+            detects_speech: false,
         }
     }
 
@@ -153,6 +159,7 @@ impl Processing {
             reference: None,
             available: audio_processing_available(),
             settings,
+            detects_speech: false,
         }
     }
 
@@ -161,6 +168,17 @@ impl Processing {
     pub fn change(&mut self, settings: AudioProcessing) -> bool {
         let changed = self.settings != settings && self.available;
         self.settings = settings;
+        changed
+    }
+
+    /// Records whether a speech detector is wanted; `true` if captures are now built differently:
+    /// only with both switches off does a capture's processor come or go with it.
+    pub fn detect_speech(&mut self, wanted: bool) -> bool {
+        let changed = self.detects_speech != wanted
+            && self.available
+            && !self.cancels_echo()
+            && !self.settings.noise_suppression;
+        self.detects_speech = wanted;
         changed
     }
 
@@ -174,15 +192,16 @@ impl Processing {
         self.available = false;
     }
 
-    /// The processor for a new capture, or `None` when nothing is switched on or processing
-    /// can't run: the capture then passes the microphone through as it is.
+    /// The processor for a new capture, or `None` when nothing is switched on, no speech
+    /// detector is wanted, or processing can't run: the capture then passes the microphone
+    /// through as it is.
     pub fn processor(&self) -> MediaResult<Option<gst::Element>> {
         if !self.available {
             return Ok(None);
         }
         let echo_cancellation = self.cancels_echo();
         let noise_suppression = self.settings.noise_suppression;
-        if !echo_cancellation && !noise_suppression {
+        if !echo_cancellation && !noise_suppression && !self.detects_speech {
             return Ok(None);
         }
         let processor = element("webrtcdsp")?;
@@ -197,6 +216,8 @@ impl Processing {
         // On by default in `webrtcdsp`; nothing has shown they help yet.
         processor.set_property("gain-control", false);
         processor.set_property("high-pass-filter", false);
+        // Only listens; it posts `voice-activity` as speech starts and stops.
+        processor.set_property("voice-detection", true);
         Ok(Some(processor))
     }
 }
@@ -323,7 +344,10 @@ mod tests {
         assert!(!processor.property::<bool>("noise-suppression"));
         assert!(!processor.property::<bool>("gain-control"));
         assert!(!processor.property::<bool>("high-pass-filter"));
-        assert!(!processor.property::<bool>("voice-detection"));
+        assert!(
+            processor.property::<bool>("voice-detection"),
+            "it only listens"
+        );
     }
 
     #[test]
@@ -334,6 +358,24 @@ mod tests {
         if webrtcdsp_here() {
             assert!(processing(false, false).processor().unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn speech_detection_alone_takes_a_processor_only_with_both_switches_off() {
+        if !webrtcdsp_here() {
+            return;
+        }
+        let mut off = processing(false, false);
+        assert!(off.detect_speech(true), "captures now get a processor");
+        let processor = off.processor().unwrap().unwrap();
+        assert!(!processor.property::<bool>("echo-cancel"));
+        assert!(!processor.property::<bool>("noise-suppression"));
+        assert!(processor.property::<bool>("voice-detection"));
+        assert!(off.detect_speech(false));
+        assert!(off.processor().unwrap().is_none());
+
+        let mut on = processing(true, true);
+        assert!(!on.detect_speech(true), "its processor already detects");
     }
 
     #[test]

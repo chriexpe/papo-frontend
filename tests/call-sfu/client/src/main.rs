@@ -23,6 +23,7 @@ mod heard_tones;
 mod message_load;
 mod peer;
 mod process_usage;
+mod proof_mic;
 mod ptt_proof;
 #[cfg(feature = "rune-proof")]
 mod rune_bench;
@@ -32,6 +33,7 @@ mod screen_audio_proof;
 mod screen_backend_proof;
 mod screen_publisher;
 mod screen_publisher_graph;
+mod speech_proof;
 mod upstream_log;
 #[cfg(target_os = "linux")]
 mod virtual_devices;

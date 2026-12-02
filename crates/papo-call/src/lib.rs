@@ -83,7 +83,7 @@ use engine::{Engine, QUEUE_CAPACITY};
 use papo_sdk::{
     CallAttemptId, IceServerConfig, InitialMediaSettings, MediaCommand, MediaEngineFactory,
     MediaLease, MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
-    MediaStartFuture,
+    MediaStartFuture, Sends,
 };
 use platform::DefaultDevices;
 use std::sync::{
@@ -149,6 +149,8 @@ struct Lease {
     /// The microphone's transmission gate, set here as soon as the SDK says, never queued
     /// behind the engine's other commands.
     gate: TransmissionGate,
+    /// Whether the gate last passed on to the engine wanted speech detected.
+    detects_speech: AtomicBool,
     stop: CancellationToken,
     /// A `DevicesChanged` waits in the queue. The engine reads the current choice and list
     /// when it handles one, so a burst of notifications needs only one queued.
@@ -162,7 +164,12 @@ impl MediaLease for Lease {
         }
         if let MediaCommand::SetMicGate(gate) = command {
             self.gate.set(gate);
-            return Ok(());
+            // The engine hears the gate only when speech detection became wanted or unwanted:
+            // that may change how the microphone's capture is built.
+            let detects = gate.sends == Sends::Speech;
+            if self.detects_speech.swap(detects, Ordering::AcqRel) == detects {
+                return Ok(());
+            }
         }
         let devices = matches!(command, MediaCommand::DevicesChanged);
         if devices && self.devices_queued.swap(true, Ordering::AcqRel) {
@@ -212,6 +219,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
             let lease = Lease {
                 tx,
                 gate: gate.clone(),
+                detects_speech: AtomicBool::new(settings.mic_gate.sends == Sends::Speech),
                 stop: stop.clone(),
                 devices_queued: Arc::clone(&devices_queued),
             };
@@ -299,6 +307,7 @@ mod tests {
         let lease = Lease {
             tx,
             gate: TransmissionGate::new(papo_sdk::MicGate::OPEN),
+            detects_speech: AtomicBool::new(false),
             stop: CancellationToken::new(),
             devices_queued: Arc::new(AtomicBool::new(false)),
         };

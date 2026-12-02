@@ -44,6 +44,8 @@ pub(crate) struct Mic {
     /// capture's sound in place, so its processor can't be swapped.
     line_flowing: bool,
     route: DeviceRoute,
+    /// The line's transmission gate, told which processor detects speech.
+    gate: TransmissionGate,
     _line: Branch,
     _silence: Branch,
 }
@@ -106,6 +108,7 @@ impl Mic {
             processing_lost: false,
             line_flowing: false,
             route: DeviceRoute::new(AudioDeviceKind::Microphone),
+            gate: gate.clone(),
             _line: line,
             _silence: silence,
         })
@@ -167,6 +170,22 @@ impl Mic {
         reports: &mut Vec<MediaReportKind>,
     ) {
         if self.processing.change(settings) && self.capture.is_some() {
+            self.refresh(graph, devices).await;
+            self.report(false, reports);
+        }
+    }
+
+    /// Whether voice activity's automatic sensitivity wants speech detected. Only with both
+    /// processing switches off does that change how a capture is built: an open microphone then
+    /// gets a processor for its detector, or loses it.
+    pub async fn detect_speech(
+        &mut self,
+        graph: &gst::Pipeline,
+        devices: &dyn MediaDevices,
+        wanted: bool,
+        reports: &mut Vec<MediaReportKind>,
+    ) {
+        if self.processing.detect_speech(wanted) && self.capture.is_some() {
             self.refresh(graph, devices).await;
             self.report(false, reports);
         }
@@ -251,6 +270,9 @@ impl Mic {
     }
 
     fn report(&mut self, muted: bool, reports: &mut Vec<MediaReportKind>) {
+        // Every change of capture ends here: the gate hears only the processor open now.
+        self.gate
+            .detect_with(self.capture.as_ref().and_then(Capture::processor));
         let state = if muted {
             CaptureState::Inactive
         } else if self.capture.is_some() {
@@ -289,6 +311,7 @@ impl Mic {
 
     pub fn release(&mut self) {
         self.capture = None;
+        self.gate.detect_with(None);
         self.route.closed();
     }
 }

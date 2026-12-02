@@ -20,23 +20,19 @@ use super::{
     devices_proof::until,
     endpoint::Endpoint,
     login,
+    proof_mic::ProofMic,
+    speech_proof,
     upstream_log::{Packet, carrying_between, first_after, now_ns, summary, upstream},
 };
-use gst::prelude::*;
-use gstreamer as gst;
-use papo_call::MediaDevices;
-use papo_sdk::{AudioProcessing, CameraFacing, InitialMediaSettings, MediaCommand, MicGate};
+use papo_sdk::{AudioProcessing, InitialMediaSettings, MediaCommand, MicGate, Sends};
 use std::{
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
 const CLOSED: MicGate = MicGate {
     open: false,
-    threshold_dbov: None,
+    sends: Sends::Everything,
 };
 /// The tone's loudness while "speaking", and while "quiet" (−13 and about −53 dBov).
 const LOUD: f64 = 0.3;
@@ -45,52 +41,8 @@ const PRESSES: usize = 20;
 /// The loud tone's level arrives at about 13 dB below the overload point.
 const LOUD_LEVEL: i64 = 20;
 
-/// A tone microphone whose loudness the proof sets, counting how often it is opened.
-struct ToneMic {
-    opened: AtomicUsize,
-    tone: Mutex<Option<gst::Element>>,
-}
-
-impl ToneMic {
-    fn loudness(&self, volume: f64) {
-        if let Some(tone) = self
-            .tone
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            tone.set_property("volume", volume);
-        }
-    }
-}
-
-impl MediaDevices for ToneMic {
-    fn microphone(&self) -> Option<gst::Element> {
-        self.opened.fetch_add(1, Ordering::Relaxed);
-        let tone = gst::ElementFactory::make("audiotestsrc")
-            .property("is-live", true)
-            .property("freq", 1000.0f64)
-            .property("volume", LOUD)
-            .build()
-            .ok()?;
-        *self.tone.lock().unwrap_or_else(PoisonError::into_inner) = Some(tone.clone());
-        Some(tone)
-    }
-
-    fn camera(&self, _: CameraFacing) -> Option<gst::Element> {
-        None
-    }
-
-    fn speaker(&self) -> Option<gst::Element> {
-        gst::ElementFactory::make("fakesink")
-            .property("sync", true)
-            .build()
-            .ok()
-    }
-}
-
 /// Keeps the call going (its reports and events handled) for `span`.
-async fn idle(client: &mut Endpoint, span: Duration) -> Result {
+pub(super) async fn idle(client: &mut Endpoint, span: Duration) -> Result {
     let end = tokio::time::Instant::now() + span;
     while tokio::time::Instant::now() < end {
         tokio::select! {
@@ -110,10 +62,7 @@ struct Cycle {
 
 pub(super) async fn run(address: &str) -> Result {
     papo_call::init_gstreamer()?;
-    let mic = Arc::new(ToneMic {
-        opened: AtomicUsize::new(0),
-        tone: Mutex::new(None),
-    });
+    let mic = Arc::new(ProofMic::new());
     let rest = login(address, "fixture", "", false).await?;
     let gateway = papo_api::gateway::Gateway::connect(&rest).await?;
     // Joined in push to talk with the microphone on: the device opens, nothing is sent. Echo
@@ -208,7 +157,7 @@ pub(super) async fn run(address: &str) -> Result {
     // Voice activity with a manual sensitivity at −30 dBov.
     let mark = MicGate {
         open: true,
-        threshold_dbov: Some(-30),
+        sends: Sends::LouderThan { dbov: -30 },
     };
     mic.loudness(QUIET);
     idle(&mut client, Duration::from_millis(300)).await?;
@@ -229,6 +178,7 @@ pub(super) async fn run(address: &str) -> Result {
     idle(&mut client, Duration::from_millis(300)).await?;
     let opened_total = mic.opened.load(Ordering::Relaxed);
     let packets = upstream(address)?;
+    let automatic = speech_proof::run(&mut client, &mic, address).await?;
     client.leave().await?;
 
     // Presses: when the microphone arrived, and when silence did.
@@ -356,5 +306,8 @@ pub(super) async fn run(address: &str) -> Result {
         "{}",
         summary("quiet again -> silence (hold 400 ms)", &mut hold)
     );
+    for line in automatic {
+        println!("{line}");
+    }
     Ok(())
 }
