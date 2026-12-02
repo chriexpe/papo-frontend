@@ -32,11 +32,11 @@ use std::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-fn id(n: u128) -> Uuid {
+pub(super) fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
-fn account(n: u128) -> AccountId {
+pub(super) fn account(n: u128) -> AccountId {
     let server = ServerAddress::parse("https://voice.example").unwrap().id();
     AccountId::new(server, id(n))
 }
@@ -77,7 +77,7 @@ impl IceFetcher for ScriptedIce {
     }
 }
 
-fn resources(
+pub(super) fn resources(
     generation: Generation,
     user: Uuid,
     role: Uuid,
@@ -158,7 +158,7 @@ fn resources(
     Arc::new(snapshot)
 }
 
-async fn next_sent(
+pub(super) async fn next_sent(
     calls: &SessionCalls,
     gen_id: Generation,
     rx: &mut VoiceCommandReceiver,
@@ -310,7 +310,7 @@ async fn leave_before_socket_drains_voice_join_skips_wire_leave_and_preserves_ne
     assert_eq!(h2.snapshot().peer_id.as_deref(), Some("peer-live"));
 }
 
-fn deliver_joined(
+pub(super) fn deliver_joined(
     calls: &Arc<SessionCalls>,
     gen_id: Generation,
     channel: Uuid,
@@ -331,7 +331,7 @@ fn deliver_joined(
     );
 }
 
-fn deliver_error(
+pub(super) fn deliver_error(
     calls: &Arc<SessionCalls>,
     generation: Generation,
     code: &str,
@@ -368,7 +368,7 @@ fn deliver_self_leave(
     );
 }
 
-fn join_now(
+pub(super) fn join_now(
     calls: &Arc<SessionCalls>,
     media: &Arc<FakeMediaFactory>,
     channel: Uuid,
@@ -935,7 +935,7 @@ async fn unsubscribe_race_with_stale_video_routes_never_sticks_target_requested(
     );
 }
 
-fn deliver_video_routes(
+pub(super) fn deliver_video_routes(
     calls: &Arc<SessionCalls>,
     gen_id: Generation,
     channel: Uuid,

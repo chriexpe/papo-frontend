@@ -138,8 +138,9 @@ pub(crate) enum PersonAction {
 /// What a person's menu in a call does about them (§17.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CallPersonAction {
-    /// Set their microphone aside for you, or bring it back, keeping its volume.
-    MuteForMe,
+    /// Set their voice or their share's sound aside for you, or bring it back, keeping its
+    /// volume.
+    MuteForMe(papo_sdk::AudioSource),
     /// The menu turns into their profile card.
     ViewProfile,
 }
@@ -466,19 +467,23 @@ pub(crate) fn pointer_point(menu: &OpenMenu) -> Option<El> {
 
 fn line(entry: &Entry, first: bool, images: &crate::emoji_images::EmojiLooks, look: &Look) -> El {
     match entry {
-        Entry::Header(words) => el()
-            .w_full()
-            .px(look.space(SPACE_LG))
-            .py(look.space(SPACE_MD))
-            .child(
-                text(words.clone())
-                    .font(look.font(TYPE_CAPTION))
-                    .color(look.palette.text_muted),
-            ),
+        Entry::Header(words) => header_line(words, look),
         Entry::Strip(strip) => strip::view(strip, first, images, look),
         Entry::Item(item) => item_row(item, first, look),
         Entry::Divider => divider_line(look),
     }
+}
+
+/// A line of text that is not an item: a menu's header, or a group's name.
+pub(crate) fn header_line(words: &str, look: &Look) -> El {
+    el().w_full()
+        .px(look.space(SPACE_LG))
+        .py(look.space(SPACE_MD))
+        .child(
+            text(words.to_owned())
+                .font(look.font(TYPE_CAPTION))
+                .color(look.palette.text_muted),
+        )
 }
 
 /// The hairline between a menu's groups.

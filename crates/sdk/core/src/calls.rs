@@ -50,6 +50,8 @@ mod reducer_tests;
 mod regression_tests;
 #[cfg(test)]
 mod round_trip_tests;
+#[cfg(test)]
+mod screen_audio_tests;
 
 pub use connection_quality::{ConnectionMetrics, ConnectionQuality};
 pub use errors::{

@@ -317,7 +317,9 @@ impl SessionCalls {
         }
     }
 
-    /// Reconciles pending video subscriptions against current publishers and pacing limits.
+    /// Reconciles subscriptions (video and screen audio) against current publishers and pacing
+    /// limits. A share's sound withdrawn or newly asked for changes what the engine may play, so
+    /// its routes go again.
     pub(crate) fn reconcile_subscriptions_locked(
         &self,
         guard: &mut CoordinatorState,
@@ -332,12 +334,24 @@ impl SessionCalls {
         let generation = active.generation;
         let attempt = active.attempt;
         let now = Instant::now();
+        let heard_before = active.subscriptions.heard_screen_audio();
         let commands = active.subscriptions.reconcile(
             active.channel,
             self.account.user(),
             &guard.reducer,
             now,
         );
+        if active.subscriptions.heard_screen_audio() != heard_before {
+            let (revision, routes) = active.audio_route_plan(&guard.reducer);
+            Self::enqueue_media_locked(
+                guard,
+                MediaCommand::SetAudioRoutes { revision, routes },
+                effects,
+            );
+        }
+        let Some(active) = guard.active.as_mut() else {
+            return;
+        };
         if let Some(at) =
             active
                 .subscriptions

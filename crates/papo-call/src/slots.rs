@@ -6,19 +6,28 @@
 pub struct ReceiveSlots {
     /// Maximum simultaneous camera and screen streams requested together.
     pub video: u8,
-    /// Maximum simultaneous audio streams requested.
+    /// Maximum simultaneous microphone streams requested.
     pub audio: u8,
+    /// Maximum simultaneous screen-share sound streams requested, offered after the microphone
+    /// lines: the SFU gives its first audio lines to microphones and the next ones to shares'
+    /// sound (the backend's `VOICE_AUDIO_SLOTS` + `VOICE_SCREEN_AUDIO_SLOTS`). The SDK asks
+    /// for at most this many shares at once.
+    pub screen_audio: u8,
 }
 
 impl Default for ReceiveSlots {
     fn default() -> Self {
-        Self { video: 6, audio: 8 }
+        Self {
+            video: 6,
+            audio: 8,
+            screen_audio: 2,
+        }
     }
 }
 
 impl ReceiveSlots {
     /// Bounds negotiation and leaves room for microphone and camera publication.
     pub(crate) fn is_supported(self) -> bool {
-        u16::from(self.video) + u16::from(self.audio) <= 62
+        u16::from(self.video) + u16::from(self.audio) + u16::from(self.screen_audio) <= 62
     }
 }

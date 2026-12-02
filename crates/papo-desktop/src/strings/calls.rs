@@ -191,6 +191,21 @@ pub(crate) fn call_volume(name: &str) -> String {
     template!("call.volume", "name" => name)
 }
 
+/// A person's share's sound slider, spoken: "Volume for {name}'s screen".
+pub(crate) fn call_screen_volume(name: &str) -> String {
+    template!("call.screen_volume", "name" => name)
+}
+
+/// A person's menu's voice group, while their share's sound has its own: "Voice".
+pub(crate) fn call_person_voice() -> &'static str {
+    text!("call.person_voice")
+}
+
+/// A person's menu's group for their share's sound: "Screen sound".
+pub(crate) fn call_person_screen_sound() -> &'static str {
+    text!("call.person_screen_sound")
+}
+
 /// A volume's value: "{n} %".
 pub(crate) fn call_volume_value(percent: u16) -> String {
     template!("call.volume_value", "n" => percent.to_string())

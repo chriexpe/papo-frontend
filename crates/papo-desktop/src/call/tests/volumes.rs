@@ -46,7 +46,10 @@ fn playback_of(effect: &Effect) -> (u128, PlaybackSettings) {
 fn a_kept_volume_plays_from_the_call_s_start_and_when_they_arrive() {
     let t0 = Instant::now();
     let mut state: CallState = with_room(t0);
-    state.remember_volumes(BTreeMap::from([(user(3), quiet())]));
+    state.remember_volumes(BTreeMap::from([(
+        AudioTarget::microphone(user(3)),
+        quiet(),
+    )]));
     let sent = effects(&mut state, Event::ClientPosted(Some(call(&[2]))), t0);
     assert!(
         sent.iter()
@@ -84,7 +87,7 @@ fn setting_a_volume_plays_it_now_and_back_to_full_forgets_it() {
     let sent = effects(
         &mut state,
         Event::VolumeSet {
-            user: user(2),
+            target: AudioTarget::microphone(user(2)),
             playback: muted,
         },
         t0,
@@ -93,10 +96,10 @@ fn setting_a_volume_plays_it_now_and_back_to_full_forgets_it() {
         sent.iter().map(playback_of).collect::<Vec<_>>(),
         [(2, muted)]
     );
-    assert_eq!(state.volume(user(2)), muted);
+    assert_eq!(state.volume(AudioTarget::microphone(user(2))), muted);
     state.step(
         Event::VolumeSet {
-            user: user(2),
+            target: AudioTarget::microphone(user(2)),
             playback: PlaybackSettings::default(),
         },
         t0,
@@ -112,10 +115,36 @@ fn setting_a_volume_plays_it_now_and_back_to_full_forgets_it() {
 fn your_own_volume_is_never_set() {
     let t0 = Instant::now();
     let mut state = with_room(t0);
-    state.remember_volumes(BTreeMap::from([(me().user(), quiet())]));
+    state.remember_volumes(BTreeMap::from([
+        (AudioTarget::microphone(me().user()), quiet()),
+        (AudioTarget::screen(me().user()), quiet()),
+    ]));
     let sent = effects(&mut state, Event::ClientPosted(Some(call(&[2]))), t0);
     assert!(
         sent.iter()
             .all(|effect| !matches!(effect, Effect::Control { .. }))
+    );
+}
+
+#[test]
+fn a_share_s_volume_is_its_own_and_never_moves_the_voice() {
+    let t0 = Instant::now();
+    let mut state = with_room(t0);
+    state.remember_volumes(BTreeMap::from([(AudioTarget::screen(user(3)), quiet())]));
+    let sent = effects(&mut state, Event::ClientPosted(Some(call(&[2, 3]))), t0);
+    let playbacks: Vec<_> = sent
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Control {
+                control: Control::Playback { target, playback },
+                ..
+            } => Some((*target, *playback)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(playbacks, [(AudioTarget::screen(user(3)), quiet())]);
+    assert_eq!(
+        state.volume(AudioTarget::microphone(user(3))),
+        PlaybackSettings::default()
     );
 }

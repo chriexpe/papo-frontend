@@ -4220,6 +4220,8 @@ version = "0.0.0"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-sdp",
+ "gstreamer-webrtc",
  "log",
  "papo-api",
  "papo-call",

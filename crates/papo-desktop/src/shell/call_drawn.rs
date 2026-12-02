@@ -50,7 +50,7 @@ impl Shell {
                 .menu
                 .as_ref()
                 .and_then(|menu| menu.call_person)
-                .map(|person| self.call.volume(person.user)),
+                .and_then(|person| self.call_person_volumes(person.user)),
         }
     }
 
@@ -87,5 +87,5 @@ pub(super) struct CallDrawn {
     server: Option<papo_sdk::ServerId>,
     rooms: Vec<(papo_sdk::Uuid, Vec<papo_sdk::Uuid>)>,
     round_trip_ms: Option<u32>,
-    menu_volume: Option<papo_sdk::PlaybackSettings>,
+    menu_volume: Option<crate::call_card::person_menu::Volumes>,
 }

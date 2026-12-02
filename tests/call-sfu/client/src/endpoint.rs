@@ -12,11 +12,11 @@ use papo_call::{
     CpuVideoDestination, DeviceTests, GstreamerMediaFactory, MediaDevices, ReceiveSlots,
 };
 use papo_sdk::{
-    AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, CallAttemptId, CameraFacing,
-    CameraFailure, CameraTransmission, CaptureState, FallbackReason, InitialMediaSettings,
-    MediaCommand, MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink,
-    MediaTransportState, SendAdaptation, Uuid, VideoCodec, VideoDestinationId, VideoKind,
-    VideoRouteFence, VideoSlotBinding, VideoTarget,
+    AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, AudioTarget, CallAttemptId,
+    CameraFacing, CameraFailure, CameraTransmission, CaptureState, FallbackReason,
+    InitialMediaSettings, MediaCommand, MediaEngineFactory, MediaLease, MediaReport,
+    MediaReportKind, MediaReportSink, MediaTransportState, PlaybackSettings, SendAdaptation, Uuid,
+    VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use std::{
     collections::HashMap,
@@ -119,6 +119,12 @@ impl MediaDevices for Devices {
     }
 }
 
+/// What an endpoint waits for.
+pub(super) enum Input {
+    Event(Option<Event>),
+    Report(MediaReport),
+}
+
 pub(super) struct Endpoint {
     gateway: Gateway,
     pub(super) lease: Box<dyn MediaLease>,
@@ -170,6 +176,10 @@ pub(super) struct Endpoint {
     pub(super) camera: Arc<Mutex<Option<gst::Element>>>,
     /// Each participant's `camera_on`, as the server last published it.
     pub(super) cameras_on: HashMap<Uuid, bool>,
+    /// Each participant's `screen_audio`, as the server last published it.
+    pub(super) screen_audio_on: HashMap<Uuid, bool>,
+    /// The audio routes the server last sent.
+    pub(super) audio_routes: Vec<AudioRoute>,
     /// This endpoint's own user, once known (`known_as`).
     me: Option<Uuid>,
 }
@@ -283,19 +293,34 @@ impl Endpoint {
             cameras_opened: Arc::new(AtomicUsize::new(0)),
             camera: Arc::new(Mutex::new(None)),
             cameras_on: HashMap::new(),
+            screen_audio_on: HashMap::new(),
+            audio_routes: Vec::new(),
             me: None,
         })
     }
 
     pub(super) async fn step(&mut self) -> Result {
+        let input = self.input().await?;
+        self.handle(input).await
+    }
+
+    /// Waits for the next server event or engine report. Only this waits, so a proof driving
+    /// several participants can race it without losing one half-handled (`handle` does that).
+    pub(super) async fn input(&mut self) -> Result<Input> {
         tokio::select! {
-            event = self.gateway.next() => {
-                if let Some(Event::Known(event)) = event? {
-                    self.receive(event).await?;
-                }
-            }
+            event = self.gateway.next() => Ok(Input::Event(event?)),
             report = self.reports.recv() => {
-                let report = report.ok_or("media report stream closed")?;
+                Ok(Input::Report(report.ok_or("media report stream closed")?))
+            }
+        }
+    }
+
+    /// Hands a server event to the engine, or an engine report to the server.
+    pub(super) async fn handle(&mut self, input: Input) -> Result {
+        match input {
+            Input::Event(Some(Event::Known(event))) => self.receive(event).await?,
+            Input::Event(_) => {}
+            Input::Report(report) => {
                 if let Some(command) = self.report(report.kind)? {
                     self.gateway.send(&command).await?;
                 }
@@ -319,7 +344,11 @@ impl Endpoint {
                     .push(sdp.lines().filter(|line| line.starts_with("m=")).count());
                 if self.answer_count == 0 {
                     assert_eq!(sdp.lines().filter(|l| l.starts_with("m=video ")).count(), 6);
-                    assert_eq!(sdp.lines().filter(|l| l.starts_with("m=audio ")).count(), 9);
+                    // The microphone, then eight microphone and two share-sound slots.
+                    assert_eq!(
+                        sdp.lines().filter(|l| l.starts_with("m=audio ")).count(),
+                        11
+                    );
                     assert_eq!(
                         sdp.lines()
                             .find(|l| l.starts_with("m="))
@@ -386,6 +415,10 @@ impl Endpoint {
     async fn receive(&mut self, event: KnownEvent) -> Result {
         let command = match event {
             KnownEvent::VoiceJoined(event) => {
+                for member in &event.members {
+                    self.screen_audio_on
+                        .insert(member.user_id.parse()?, member.screen_audio);
+                }
                 let codec = VideoCodec::from_wire(&event.video_codec);
                 self.codec = Some(codec);
                 self.peer = Some(event.peer_id);
@@ -418,7 +451,8 @@ impl Endpoint {
                             user: route.user_id.parse()?,
                         })
                     })
-                    .collect::<Result<_>>()?;
+                    .collect::<Result<Vec<_>>>()?;
+                self.audio_routes.clone_from(&routes);
                 MediaCommand::SetAudioRoutes {
                     revision: event.revision,
                     routes,
@@ -462,6 +496,7 @@ impl Endpoint {
             }
             KnownEvent::VoiceStateUpdate(event) => {
                 let user: Uuid = event.user_id.parse()?;
+                self.screen_audio_on.insert(user, event.screen_audio);
                 let before = self.cameras_on.insert(user, event.camera_on);
                 if Some(user) == self.me && before != Some(event.camera_on) {
                     self.lease.send(MediaCommand::CameraAnnounced {
@@ -612,6 +647,35 @@ impl Endpoint {
             }
         };
         self.gateway.send(&command).await?;
+        Ok(())
+    }
+
+    /// Asks for `who`'s share's sound, or stops.
+    pub(super) async fn screen_audio(&mut self, who: Uuid, on: bool) -> Result {
+        let channel_id = self.channel.clone();
+        let publisher_id = who.to_string();
+        let kind = TrackKind::ScreenAudio;
+        let command = if on {
+            Command::TrackSubscribe {
+                channel_id,
+                publisher_id,
+                kind,
+            }
+        } else {
+            Command::TrackUnsubscribe {
+                channel_id,
+                publisher_id,
+                kind,
+            }
+        };
+        self.gateway.send(&command).await?;
+        Ok(())
+    }
+
+    /// Plays `target` at `playback`, as a person's menu does.
+    pub(super) fn playback(&self, target: AudioTarget, playback: PlaybackSettings) -> Result {
+        self.lease
+            .send(MediaCommand::SetPlayback { target, playback })?;
         Ok(())
     }
 

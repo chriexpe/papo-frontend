@@ -146,7 +146,8 @@ func (p *peer) join(channel string) error {
 	if err != nil {
 		return err
 	}
-	// Same m-line order as the production SFU: upstream mic, six video and eight audio slots.
+	// Same m-line order as the production SFU: upstream mic, six video, eight audio and two
+	// screen-audio slots (the last two carry nothing here: no fixture peer shares sound).
 	_, err = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
 	if err != nil {
 		_ = pc.Close()
@@ -193,6 +194,17 @@ func (p *peer) join(channel string) error {
 				}
 			}
 		}()
+	}
+	for i := 0; i < 2; i++ {
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, fmt.Sprintf("papo-screen-audio-%d", i), "papo-screen-audio")
+		if err != nil {
+			_ = pc.Close()
+			return err
+		}
+		if _, err := pc.AddTransceiverFromTrack(track, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly}); err != nil {
+			_ = pc.Close()
+			return err
+		}
 	}
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c != nil {

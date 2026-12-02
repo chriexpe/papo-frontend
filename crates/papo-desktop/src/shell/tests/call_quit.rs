@@ -37,7 +37,7 @@ fn controls(commands: &[Command]) -> Vec<Control> {
                     (lumen(), CallAttemptId::from_raw(7)),
                     "fenced to the call"
                 );
-                Some(*control)
+                Some(control.clone())
             }
             _ => None,
         })

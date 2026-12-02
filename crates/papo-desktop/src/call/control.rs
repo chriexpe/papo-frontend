@@ -168,6 +168,7 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
         Control::Playback { target, playback } => {
             handle.set_playback(target, playback.gain_percent, playback.muted)
         }
+        Control::ShareSound(publishers) => handle.set_screen_audio_interest(publishers),
         Control::InputVolume(percent) => handle.set_input_volume(percent),
         Control::OutputVolume(percent) => handle.set_output_volume(percent),
         Control::Processing(processing) => handle

@@ -33,7 +33,8 @@ impl Engine {
                 for _ in 0..self.slots.video {
                     self.negotiation.receive_line(&codec.receive_caps())?;
                 }
-                for _ in 0..self.slots.audio {
+                // Microphones first, then shares' sound: the SFU assigns them in this order.
+                for _ in 0..self.slots.audio + self.slots.screen_audio {
                     self.negotiation.receive_line(&opus_receive_caps())?;
                 }
                 self.mic_capture(&mut reports);

@@ -290,6 +290,22 @@ impl CallHandle {
         controls::set_video_interest(&self.calls, self.attempt, targets, &self.runtime)
     }
 
+    /// Sets whose screen-share sound to receive, highest priority first; video interest is
+    /// untouched, so a share is heard whether or not its picture is wanted.
+    ///
+    /// A publisher is subscribed only while they send their share's sound (`screen_audio` in
+    /// their device state), and at most two at once (the call's screen-audio receive lines):
+    /// the first ones in this order win, and a later one waits until one of them stops or is
+    /// withdrawn. A publisher left out is unsubscribed, and their share's sound is silenced at
+    /// once, without waiting for the server. Never subscribes this account's own share. The
+    /// interest lasts for this attempt: a share that stops and starts again is subscribed again.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_screen_audio_interest(&self, publishers: Vec<Uuid>) -> Result<(), CallError> {
+        controls::set_screen_audio_interest(&self.calls, self.attempt, publishers, &self.runtime)
+    }
+
     /// Attaches a host video destination to `(participant, kind)`.
     ///
     /// # Errors
