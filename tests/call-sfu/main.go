@@ -37,6 +37,34 @@ var packetsAudio atomic.Uint64
 // or -1 before one arrives. The device proof reads it to tell which capture device is sent.
 var upstreamLevel atomic.Int64
 
+// upstreamPacket is one upstream microphone packet as it arrived: when (Unix nanoseconds), its
+// RTP sequence number and timestamp, and its RFC 6464 level (-dBov, 0..127; -1 without one).
+type upstreamPacket struct {
+	ArrivedNs int64
+	Seq       uint16
+	Timestamp uint32
+	Level     int
+	Bytes     int
+}
+
+// upstreamLog keeps the latest upstream microphone packets for /upstream (the push-to-talk
+// proof's timing), bounded to about five minutes of 20 ms packets.
+var upstreamLog struct {
+	sync.Mutex
+	packets []upstreamPacket
+}
+
+const upstreamLogLimit = 15000
+
+func logUpstream(packet upstreamPacket) {
+	upstreamLog.Lock()
+	defer upstreamLog.Unlock()
+	if len(upstreamLog.packets) >= upstreamLogLimit {
+		upstreamLog.packets = upstreamLog.packets[len(upstreamLog.packets)/2:]
+	}
+	upstreamLog.packets = append(upstreamLog.packets, packet)
+}
+
 const audioLevelURI = "urn:ietf:params:rtp-hdrext:ssrc-audio-level"
 
 var packetsVideo atomic.Uint64
@@ -226,9 +254,18 @@ func (p *peer) join(channel string) error {
 			}
 			if track.Kind() == webrtc.RTPCodecTypeAudio {
 				packetsAudio.Add(1)
+				logged := upstreamPacket{
+					ArrivedNs: time.Now().UnixNano(),
+					Seq:       packet.SequenceNumber,
+					Timestamp: packet.Timestamp,
+					Level:     -1,
+					Bytes:     len(packet.Payload),
+				}
 				if level := packet.GetExtension(levelID); levelID != 0 && len(level) > 0 {
 					upstreamLevel.Store(int64(level[0] & 0x7f))
+					logged.Level = int(level[0] & 0x7f)
 				}
+				logUpstream(logged)
 			} else {
 				packetsVideo.Add(1)
 			}
@@ -486,6 +523,17 @@ func httpAPI(w http.ResponseWriter, r *http.Request) {
 			"reuse_staged":   staged,
 			"reuse_advanced": advanced,
 		}
+	case "/upstream":
+		// One line per packet, "arrived_ns seq timestamp level bytes": read without a JSON
+		// library by the proof client.
+		upstreamLog.Lock()
+		packets := append([]upstreamPacket(nil), upstreamLog.packets...)
+		upstreamLog.Unlock()
+		w.Header().Set("Content-Type", "text/plain")
+		for _, p := range packets {
+			fmt.Fprintf(w, "%d %d %d %d %d\n", p.ArrivedNs, p.Seq, p.Timestamp, p.Level, p.Bytes)
+		}
+		return
 	case "/control/kick":
 		peers.Range(func(k, v any) bool {
 			p := k.(*peer)
