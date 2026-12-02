@@ -4,10 +4,11 @@
 //! A capture (`capture.rs`) is the device, conversion to the line's format, and audio processing
 //! (echo cancellation, noise suppression; `audio_processing.rs`), which closes with the device
 //! and starts fresh when it opens, when the speaker changes and when a switch does. The line:
-//! the mixer (capture and a device-free silence), the input volume (the person's gain), `level`
-//! (the RFC 6464 level reflects what is sent), Opus, RTP. The input volume comes after
-//! processing, so a gain above 100 % that clips never reaches the echo canceller, whose model of
-//! the echo is linear.
+//! the mixer (capture and a device-free silence), the input volume (the person's gain), a
+//! `level` measuring what the microphone gives (the Test microphone's meter), the transmission
+//! gate's valve (push to talk, sensitivity; `transmission_gate.rs`), a `level` measuring what is
+//! sent (the RFC 6464 level), Opus, RTP. The input volume comes after processing, so a gain
+//! above 100 % that clips never reaches the echo canceller, whose model of the echo is linear.
 
 use crate::{
     audio_processing::Processing,
@@ -15,23 +16,22 @@ use crate::{
     device_route::DeviceRoute,
     diagnostics,
     negotiation::{opus_caps, sender},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad},
+    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence},
     platform::MediaDevices,
-    send_level::level_writer,
+    send_chain::SendChain,
+    transmission_gate::TransmissionGate,
     transport_cc,
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use gstreamer_rtp as rtp;
-use papo_sdk::{
-    AudioDeviceKind, AudioProcessing, CaptureState, MediaFatalError, MediaReportKind, MediaWarning,
-};
-use rtp::prelude::*;
+use papo_sdk::{AudioDeviceKind, AudioProcessing, CaptureState, MediaReportKind, MediaWarning};
 
 pub(crate) struct Mic {
     input: gst::Element,
     pub rtp: gst::Pad,
-    /// Where the line's sound leaves `level`, carrying its sent level.
+    /// Where the line's sound leaves the `level` ahead of the gate, carrying the microphone's
+    /// level as it would be sent: the Test microphone's meter while the call's microphone is
+    /// open, whether push to talk lets it through or not.
     pub level_out: gst::Pad,
     capture: Option<Capture>,
     /// The person's microphone gain, on the line so it outlives every capture device.
@@ -63,26 +63,14 @@ impl Mic {
         peer: &gst::Element,
         input_volume_percent: u16,
         processing: Processing,
+        gate: &TransmissionGate,
     ) -> MediaResult<Self> {
         let input = element("audiomixer")?;
         input.set_property("ignore-inactive-pads", true);
         let input_volume = element("volume")?;
         input_volume.set_property("volume", gain(input_volume_percent));
-        let level = level_writer()?;
-        let level_out = pad(&level, "src")?;
-        let encoder = element("opusenc")?;
-        encoder.set_property("bitrate", 48_000i32);
-        encoder.set_property("inband-fec", true);
-        encoder.set_property("packet-loss-percentage", 10i32);
-        encoder.set_property_from_str("audio-type", "voice");
-        let pay = element("rtpopuspay")?;
-        pay.set_property("pt", 111u32);
-        let extension =
-            rtp::RTPHeaderExtension::create_from_uri("urn:ietf:params:rtp-hdrext:ssrc-audio-level")
-                .ok_or(MediaFatalError::DeviceError)?;
-        extension.set_id(9);
-        pay.emit_by_name::<()>("add-extension", &[&extension]);
-        transport_cc::stamp(&pay)?;
+        let sending = SendChain::new(gate)?;
+        let level_out = sending.measured.clone();
         let caps = opus_caps();
         let mut advertised = caps.clone();
         if let Some(fields) = advertised.make_mut().structure_mut(0) {
@@ -94,20 +82,10 @@ impl Mic {
         transport_cc::offer(advertised.make_mut());
         let (target, _) = sender(peer, &advertised)?;
         let rtp = target.pad.clone();
-        let line = Branch::attach(
-            graph,
-            vec![
-                input.clone(),
-                filter(&pcm_caps())?,
-                input_volume.clone(),
-                level,
-                encoder,
-                pay,
-                filter(&caps)?,
-            ],
-            None,
-            Some(target),
-        )?;
+        let mut elements = vec![input.clone(), filter(&pcm_caps())?, input_volume.clone()];
+        elements.extend(sending.elements);
+        elements.push(filter(&caps)?);
+        let line = Branch::attach(graph, elements, None, Some(target))?;
 
         // A device-free source keeps the RTP caps, Opus timestamps and microphone m-line
         // stable while muted. Receivers can hear audio even if capture fails to open.

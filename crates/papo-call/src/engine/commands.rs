@@ -76,6 +76,8 @@ impl Engine {
                 self.mic.set_input_volume(volumes.input_percent);
                 self.audio.set_output_volume(volumes.output_percent);
             }
+            // The lease sets the gate itself, at once (`transmission_gate.rs`).
+            MediaCommand::SetMicGate(_) => {}
             MediaCommand::SetAudioProcessing { processing } => {
                 let devices = self.devices.as_ref();
                 self.mic

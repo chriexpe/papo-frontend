@@ -37,6 +37,7 @@ mod round_trip;
 mod screen;
 mod screen_capture;
 mod screen_source;
+mod send_chain;
 mod send_level;
 mod send_line;
 mod send_rate;
@@ -47,6 +48,7 @@ mod synthetic_camera;
 pub mod telemetry;
 mod test_session;
 mod test_sound;
+mod transmission_gate;
 mod transport_cc;
 mod transport_metrics;
 mod video_colour;
@@ -93,6 +95,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 use tokio_util::sync::CancellationToken;
+use transmission_gate::TransmissionGate;
 
 /// Injectable GStreamer factory. Use with the SDK's asynchronous client runtime.
 pub struct GstreamerMediaFactory {
@@ -143,6 +146,9 @@ impl GstreamerMediaFactory {
 
 struct Lease {
     tx: mpsc::Sender<MediaCommand>,
+    /// The microphone's transmission gate, set here as soon as the SDK says, never queued
+    /// behind the engine's other commands.
+    gate: TransmissionGate,
     stop: CancellationToken,
     /// A `DevicesChanged` waits in the queue. The engine reads the current choice and list
     /// when it handles one, so a burst of notifications needs only one queued.
@@ -153,6 +159,10 @@ impl MediaLease for Lease {
     fn send(&self, command: MediaCommand) -> Result<(), MediaLeaseError> {
         if self.stop.is_cancelled() {
             return Err(MediaLeaseError::Closed);
+        }
+        if let MediaCommand::SetMicGate(gate) = command {
+            self.gate.set(gate);
+            return Ok(());
         }
         let devices = matches!(command, MediaCommand::DevicesChanged);
         if devices && self.devices_queued.swap(true, Ordering::AcqRel) {
@@ -198,8 +208,10 @@ impl MediaEngineFactory for GstreamerMediaFactory {
             let (ready, started) = oneshot::channel();
             let stop = CancellationToken::new();
             let devices_queued = Arc::new(AtomicBool::new(false));
+            let gate = TransmissionGate::new(settings.mic_gate);
             let lease = Lease {
                 tx,
+                gate: gate.clone(),
                 stop: stop.clone(),
                 devices_queued: Arc::clone(&devices_queued),
             };
@@ -215,6 +227,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                     settings,
                     &stop,
                     devices_queued,
+                    &gate,
                     &local_playback,
                     &call_lines,
                 );
@@ -285,6 +298,7 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(2);
         let lease = Lease {
             tx,
+            gate: TransmissionGate::new(papo_sdk::MicGate::OPEN),
             stop: CancellationToken::new(),
             devices_queued: Arc::new(AtomicBool::new(false)),
         };
