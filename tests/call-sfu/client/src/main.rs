@@ -32,6 +32,7 @@ mod screen_audio_proof;
 mod screen_backend_proof;
 mod screen_publisher;
 mod screen_publisher_graph;
+mod upstream_log;
 #[cfg(target_os = "linux")]
 mod virtual_devices;
 

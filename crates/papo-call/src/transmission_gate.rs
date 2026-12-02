@@ -148,7 +148,11 @@ impl Judge {
                 true
             }
             Some(end) => {
-                let held = self.heard_until.is_some_and(|until| end <= until);
+                // Held from the loud buffer's end, which is never more than `VOICE_HOLD` before
+                // the hold's end: a time further back means the line's times started over.
+                let held = self
+                    .heard_until
+                    .is_some_and(|until| end <= until && end + VOICE_HOLD >= until);
                 if !held {
                     self.heard_until = None;
                 }
@@ -202,6 +206,10 @@ mod tests {
         assert!(!judge.buffer(Some(60), ms(20 + 410)), "then closed");
         assert!(!judge.buffer(Some(60), ms(1000)));
         assert!(judge.buffer(Some(40), ms(1010)), "−40 is at the mark: sent");
+        assert!(
+            !judge.buffer(Some(60), ms(5)),
+            "times that start over hold nothing"
+        );
     }
 
     /// The level of each 10 ms buffer of `speech` (a WAV file) mixed with pink noise `noise`

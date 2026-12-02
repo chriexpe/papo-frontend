@@ -1,4 +1,4 @@
-//! Push to talk and voice activity's sensitivity on the negotiated microphone line (D11 D1):
+//! Push to talk and voice activity's sensitivity on the negotiated microphone line:
 //! papo-call's real send line against the loopback fixture, which logs every upstream packet
 //! as it arrives (`/upstream`: arrival time, sequence number, timestamp, RFC 6464 level). The
 //! microphone is a synthetic tone whose loudness the proof sets; nothing physical is opened.
@@ -7,8 +7,7 @@
 //! carrying the microphone, a release to the first silent packet, the same release while the
 //! engine is busy renewing the microphone's processing, and what is still sent after a close
 //! (in flight, versus leaked). Checks the stream never breaks (sequence numbers and 20 ms
-//! timestamps across every press), that the device opened once for all of it, and, for §9's
-//! comparison, how long a hard mute's reopen takes to reach the fixture. Then the sensitivity:
+//! timestamps across every press), that the device opened once for all of it, and, for comparison, how long a hard mute's reopen takes to reach the fixture. Then the sensitivity:
 //! quiet sound under the mark never opens it, a loud onset opens it, and it closes after the
 //! hold. The SDK's own timing (the release delay, its fences) is proven on its paused clock.
 //!
@@ -16,18 +15,23 @@
 //! `PAPO_CALL_PROOF_PTT=1 PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 cargo run -p
 //! papo-call-proof`.
 
-use super::{FIXTURE_CHANNEL, Result, devices_proof::until, endpoint::Endpoint, login};
+use super::{
+    FIXTURE_CHANNEL, Result,
+    devices_proof::until,
+    endpoint::Endpoint,
+    login,
+    upstream_log::{Packet, carrying_between, first_after, now_ns, summary, upstream},
+};
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_call::MediaDevices;
 use papo_sdk::{AudioProcessing, CameraFacing, InitialMediaSettings, MediaCommand, MicGate};
 use std::{
-    io::{Read, Write},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const CLOSED: MicGate = MicGate {
@@ -37,8 +41,6 @@ const CLOSED: MicGate = MicGate {
 /// The tone's loudness while "speaking", and while "quiet" (−13 and about −53 dBov).
 const LOUD: f64 = 0.3;
 const QUIET: f64 = 0.003;
-/// A packet this loud or louder carries the microphone; the closed line sends 127.
-const CARRIES: i64 = 100;
 const PRESSES: usize = 20;
 /// The loud tone's level arrives at about 13 dB below the overload point.
 const LOUD_LEVEL: i64 = 20;
@@ -87,58 +89,6 @@ impl MediaDevices for ToneMic {
     }
 }
 
-/// One upstream packet as the fixture logged it.
-#[derive(Clone, Copy, Debug)]
-struct Packet {
-    arrived_ns: i64,
-    seq: u16,
-    timestamp: u32,
-    level: i64,
-}
-
-impl Packet {
-    fn carries(&self) -> bool {
-        (0..=CARRIES).contains(&self.level)
-    }
-}
-
-fn now_ns() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
-        })
-}
-
-/// The fixture's upstream log (loopback HTTP, no client library).
-fn upstream(address: &str) -> Result<Vec<Packet>> {
-    let host = address.trim_start_matches("http://").trim_end_matches('/');
-    let mut stream = std::net::TcpStream::connect(host)?;
-    write!(stream, "GET /upstream HTTP/1.0\r\nHost: {host}\r\n\r\n")?;
-    let mut body = String::new();
-    stream.read_to_string(&mut body)?;
-    let lines = body.split("\r\n\r\n").nth(1).ok_or("no /upstream body")?;
-    lines
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let fields: Vec<i64> = line
-                .split(' ')
-                .map(str::parse)
-                .collect::<std::result::Result<_, _>>()?;
-            let [arrived_ns, seq, timestamp, level, _bytes] = fields[..] else {
-                return Err(format!("bad /upstream line {line:?}").into());
-            };
-            Ok(Packet {
-                arrived_ns,
-                seq: u16::try_from(seq)?,
-                timestamp: u32::try_from(timestamp)?,
-                level,
-            })
-        })
-        .collect()
-}
-
 /// Keeps the call going (its reports and events handled) for `span`.
 async fn idle(client: &mut Endpoint, span: Duration) -> Result {
     let end = tokio::time::Instant::now() + span;
@@ -149,36 +99,6 @@ async fn idle(client: &mut Endpoint, span: Duration) -> Result {
         }
     }
     Ok(())
-}
-
-/// Milliseconds from `from_ns` to the first packet after it that `wanted` picks.
-fn first_after(packets: &[Packet], from_ns: i64, wanted: impl Fn(&Packet) -> bool) -> Option<f64> {
-    packets
-        .iter()
-        .find(|packet| packet.arrived_ns >= from_ns && wanted(packet))
-        .map(|packet| (packet.arrived_ns - from_ns) as f64 / 1e6)
-}
-
-/// Packets carrying the microphone that arrived in `[from_ns, to_ns)`.
-fn carrying_between(packets: &[Packet], from_ns: i64, to_ns: i64) -> usize {
-    packets
-        .iter()
-        .filter(|packet| packet.arrived_ns >= from_ns && packet.arrived_ns < to_ns)
-        .filter(|packet| packet.carries())
-        .count()
-}
-
-fn summary(name: &str, values: &mut [f64]) -> String {
-    values.sort_by(f64::total_cmp);
-    let at = |share: f64| values[((values.len() - 1) as f64 * share).round() as usize];
-    format!(
-        "{name}: n={} min {:.1} p50 {:.1} p95 {:.1} max {:.1} ms",
-        values.len(),
-        values[0],
-        at(0.5),
-        at(0.95),
-        values[values.len() - 1]
-    )
 }
 
 /// What arrived between a press at `press_ns` and its release at `release_ns`, until `end_ns`.
@@ -256,7 +176,7 @@ pub(super) async fn run(address: &str) -> Result {
     }
     let opened_while_gating = mic.opened.load(Ordering::Relaxed);
 
-    // §9's comparison: a hard mute and unmute reopens the device and its processing.
+    // For comparison: a hard mute and unmute reopens the device and its processing.
     let mut reopens = Vec::new();
     for _ in 0..5 {
         client.lease.send(MediaCommand::SetMuted { muted: true })?;
