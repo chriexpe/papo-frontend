@@ -31,6 +31,9 @@ fn call(talkers: usize) -> PillCall {
         problem: None,
         audio: LocalAudio::Live,
         camera_on: false,
+        video_available: false,
+        elsewhere: crate::call_presentation::Elsewhere::Pill,
+        stage_layout: crate::call_arrangement::CallLayout::Automatic,
     }
 }
 
@@ -50,17 +53,19 @@ fn slots(look: &Look) -> HashMap<String, f32> {
 }
 
 #[test]
-fn the_pill_sheds_the_name_then_the_talkers_then_everything_but_the_call_icon() {
+fn the_pill_sheds_the_name_then_the_talkers_then_its_views_then_everything_but_the_call_icon() {
     let look = Look::new(Theme::Graphite);
     let call = call(2);
     let at = |shed: Shed| width_pt(&call, shed.parts(), 70.0, &look);
     assert!(at(Shed::Nothing) > at(Shed::Name));
     assert!(at(Shed::Name) > at(Shed::Talkers));
+    assert!(at(Shed::Talkers) > at(Shed::Views));
     for (available, expected) in [
         (at(Shed::Nothing), Shed::Nothing),
         (at(Shed::Nothing) - 1.0, Shed::Name),
         (at(Shed::Name) - 1.0, Shed::Talkers),
-        (at(Shed::Talkers) - 1.0, Shed::Everything),
+        (at(Shed::Talkers) - 1.0, Shed::Views),
+        (at(Shed::Views) - 1.0, Shed::Everything),
     ] {
         assert_eq!(
             shed(

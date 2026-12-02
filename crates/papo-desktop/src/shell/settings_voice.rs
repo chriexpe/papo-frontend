@@ -18,9 +18,9 @@ use rune::Tx;
 
 use super::{SettingChoice, Shell};
 use crate::menu::{MenuAction, MenuItem};
-use crate::settings::rows::{call_controls_name, volume_percent};
+use crate::settings::rows::{call_controls_name, leaving_name, volume_percent};
 use crate::settings::{Change, PageId, RowId};
-use crate::voice_settings::{CallControls, VoiceSettings};
+use crate::voice_settings::{CallControls, LeavingShows, VoiceSettings};
 
 /// Test microphone, running.
 pub(crate) struct MicTest {
@@ -213,6 +213,22 @@ impl Shell {
     }
 }
 
+/// Leaving the call's channel's menu: all three, `current` ticked.
+pub(super) fn leaving_items(current: LeavingShows) -> Vec<MenuItem> {
+    LeavingShows::ALL
+        .into_iter()
+        .map(|leaving| {
+            MenuItem::plain(
+                &format!("settings-leaving-call-{}", leaving.saved()),
+                leaving_name(leaving),
+                MenuAction::Setting(SettingChoice::LeavingCall(leaving)),
+                false,
+            )
+            .with_radio(leaving == current)
+        })
+        .collect()
+}
+
 /// Call controls' menu: both places, `current` ticked.
 pub(super) fn call_controls_items(current: CallControls) -> Vec<MenuItem> {
     CallControls::ALL
@@ -247,6 +263,7 @@ fn applied(current: &VoiceSettings, change: &Change) -> Option<VoiceSettings> {
             ..
         } => next.output_percent = volume_percent(value),
         Change::CallControls(controls) => next.controls = controls,
+        Change::LeavingCall(leaving) => next.leaving = leaving,
         _ => return None,
     }
     Some(next)

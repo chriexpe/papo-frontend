@@ -206,6 +206,7 @@ impl Shell {
             || self.resend.is_some()
             || self.deleting.is_some()
             || self.shortcuts_open
+            || self.calls.presentation.viewer().is_some()
             || self.jump.is_some()
             || self.leaving.is_some()
             || self.leaving_call.is_some()

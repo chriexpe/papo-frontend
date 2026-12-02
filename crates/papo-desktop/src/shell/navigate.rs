@@ -428,6 +428,9 @@ impl Shell {
             }
             MenuAction::Person { key, user, action } => self.person_action(key, user, action, tx),
             MenuAction::CallPerson { user, action } => self.call_person_action(user, action, tx),
+            action @ (MenuAction::CallPlace(_)
+            | MenuAction::CallHereLayout(_)
+            | MenuAction::CallLayout { .. }) => self.call_view_picked(&action, tx),
             MenuAction::Setting(choice) => self.settings_chosen(choice, tx),
             MenuAction::NotifyMode {
                 server,

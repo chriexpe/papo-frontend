@@ -140,3 +140,24 @@ pub(crate) fn call_device_gone(device: &str) -> String {
 pub(crate) fn call_device_missing(device: &str) -> String {
     template!("call.device_missing", "device" => device)
 }
+
+/// Voice and video › Leaving the call's channel.
+pub(crate) fn settings_leaving_call() -> &'static str {
+    text!("settings.leaving_call")
+}
+
+pub(crate) fn settings_leaving_call_sub() -> &'static str {
+    text!("settings.leaving_call_sub")
+}
+
+pub(crate) fn settings_leaving_call_pill() -> &'static str {
+    text!("settings.leaving_call_pill")
+}
+
+pub(crate) fn settings_leaving_call_pip() -> &'static str {
+    text!("settings.leaving_call_pip")
+}
+
+pub(crate) fn settings_leaving_call_here() -> &'static str {
+    text!("settings.leaving_call_here")
+}

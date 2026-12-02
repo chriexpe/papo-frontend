@@ -1,0 +1,104 @@
+//! The edge under the call's video stage (`docs/design.md` §17.2): a drag resizes the stage,
+//! held between its least height and its largest share, saved for its channel when let go
+//! (`call_stage_heights`); a cancelled drag puts it back, a double click resets it.
+//!
+//! Owns the drag; the edge itself is `call_stage`'s.
+
+use rune::{Drag, Phase, Tx};
+
+use super::Shell;
+use crate::call_stage_heights::StageAt;
+use crate::design::{VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT};
+
+/// A channel's stage height before its edge was dragged, put back on a cancel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum HeightWas {
+    /// It had been dragged to this share of the conversation.
+    Share(f32),
+    /// It was the default.
+    Default,
+}
+
+impl Shell {
+    /// The edge under the video stage dragged (§17.2): the stage follows the pointer, held
+    /// between its least height and its largest share, and is saved for its channel when let
+    /// go; a cancelled drag puts it back, and a double click resets it.
+    pub(crate) fn call_stage_dragged(&mut self, drag: &mut Drag, tx: &mut Tx) {
+        let Some(channel) = self.stage_channel() else {
+            return;
+        };
+        let conversation_pt = self.conversation_rect[3];
+        if conversation_pt <= 0.0 {
+            return;
+        }
+        let heights = &mut self.calls.stage_heights;
+        match drag.phase {
+            Phase::Down if drag.clicks == 2 => {
+                heights.reset(channel);
+                self.save_stage_heights(tx);
+            }
+            Phase::Down => {
+                // The height it started at, and what to put back on a cancel.
+                drag.data = self.calls.stage_drawn_pt;
+                self.calls.stage_drag_was = Some(match heights.share(channel) {
+                    Some(share) => HeightWas::Share(share),
+                    None => HeightWas::Default,
+                });
+            }
+            // A double click's second press set nothing to move from.
+            Phase::Move if self.calls.stage_drag_was.is_none() => {}
+            Phase::Move => {
+                let height_pt = (drag.data + drag.dy)
+                    .max(VIDEO_STAGE_MIN_PT)
+                    .min(conversation_pt * VIDEO_STAGE_MAX_SHARE);
+                heights.set(channel, height_pt / conversation_pt);
+            }
+            Phase::Up => {
+                let Some(was) = self.calls.stage_drag_was.take() else {
+                    return;
+                };
+                let now = match heights.share(channel) {
+                    Some(share) => HeightWas::Share(share),
+                    None => HeightWas::Default,
+                };
+                if drag.cancelled() {
+                    match was {
+                        HeightWas::Share(share) => heights.set(channel, share),
+                        HeightWas::Default => heights.reset(channel),
+                    }
+                } else if now != was {
+                    self.save_stage_heights(tx);
+                }
+            }
+        }
+    }
+
+    /// The video stage was drawn `height_pt` tall: where a drag of its edge starts.
+    pub(crate) fn call_stage_drawn(&mut self, height_pt: f32) {
+        self.calls.stage_drawn_pt = height_pt;
+    }
+
+    /// Where the drawn stage's height belongs: its channel, or here.
+    fn stage_channel(&self) -> Option<StageAt> {
+        self.drawn_stage()
+            .map(super::call_stage_view::DrawnStage::height_at)
+    }
+
+    fn save_stage_heights(&mut self, tx: &mut Tx) {
+        if let Some(write) = self.calls.stage_heights.save() {
+            self.write_stage_heights(write, tx);
+        }
+    }
+
+    fn write_stage_heights(&mut self, write: crate::device_settings::Write, tx: &mut Tx) {
+        self.run_write(
+            write,
+            |shell, ok, tx| {
+                if let Some(next) = shell.calls.stage_heights.written(ok) {
+                    shell.write_stage_heights(next, tx);
+                }
+            },
+            tx,
+        );
+    }
+}

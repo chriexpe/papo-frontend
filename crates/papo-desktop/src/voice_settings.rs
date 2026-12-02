@@ -34,6 +34,46 @@ const JOIN_MIC_OFF_KEY: &str = "call_join_mic_off";
 /// "Call controls": `floating` or `above_account`.
 const CONTROLS_KEY: &str = "call_controls";
 
+/// "Leaving the call's channel": `pill`, `picture_in_picture` or `here`.
+const LEAVING_KEY: &str = "call_leaving_shows";
+
+/// What shows in another conversation when you leave a call's channel while someone's video is
+/// on (§17.4; Christian, 2026-12-02: a choice, with the floating pill only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum LeavingShows {
+    /// Only the pill.
+    Pill,
+    /// The floating video under the pill.
+    #[default]
+    PictureInPicture,
+    /// The call's stage, brought into the conversation.
+    Here,
+}
+
+impl LeavingShows {
+    /// All three, in the menu's order.
+    pub(crate) const ALL: [LeavingShows; 3] = [
+        LeavingShows::Pill,
+        LeavingShows::PictureInPicture,
+        LeavingShows::Here,
+    ];
+
+    /// How it is saved.
+    pub(crate) fn saved(self) -> &'static str {
+        match self {
+            LeavingShows::Pill => "pill",
+            LeavingShows::PictureInPicture => "picture_in_picture",
+            LeavingShows::Here => "here",
+        }
+    }
+
+    fn of_saved(saved: &str) -> Option<LeavingShows> {
+        LeavingShows::ALL
+            .into_iter()
+            .find(|shows| shows.saved() == saved)
+    }
+}
+
 /// A device chosen for calls: its stable id, and its name when it was chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChosenDevice {
@@ -88,6 +128,8 @@ pub(crate) struct VoiceSettings {
     /// A Join starts with the microphone off.
     pub(crate) join_mic_off: bool,
     pub(crate) controls: CallControls,
+    /// What shows when you leave the call's channel with video on (the floating pill only).
+    pub(crate) leaving: LeavingShows,
 }
 
 impl Default for VoiceSettings {
@@ -105,6 +147,7 @@ impl Default for VoiceSettings {
             noise_suppression: processing.noise_suppression,
             join_mic_off: false,
             controls: CallControls::Floating,
+            leaving: LeavingShows::PictureInPicture,
         }
     }
 }
@@ -167,6 +210,10 @@ impl VoiceStore {
                 .get::<String>(CONTROLS_KEY)
                 .and_then(|saved| CallControls::of_saved(&saved))
                 .unwrap_or(defaults.controls),
+            leaving: prefs
+                .get::<String>(LEAVING_KEY)
+                .and_then(|saved| LeavingShows::of_saved(&saved))
+                .unwrap_or(defaults.leaving),
         };
         VoiceStore {
             stored: Stored::new(settings),
@@ -237,6 +284,7 @@ fn entries(settings: &VoiceSettings) -> Vec<(&'static str, Value)> {
         (NOISE_KEY, json!(settings.noise_suppression)),
         (JOIN_MIC_OFF_KEY, json!(settings.join_mic_off)),
         (CONTROLS_KEY, json!(settings.controls.saved())),
+        (LEAVING_KEY, json!(settings.leaving.saved())),
     ]
 }
 
@@ -246,7 +294,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CallControls, ChosenDevice, INPUT_VOLUME_KEY, MICROPHONE_KEY, VoiceSettings, VoiceStore,
+        CallControls, ChosenDevice, INPUT_VOLUME_KEY, LeavingShows, MICROPHONE_KEY, VoiceSettings,
+        VoiceStore,
     };
 
     #[test]
@@ -276,6 +325,7 @@ mod tests {
             noise_suppression: true,
             join_mic_off: true,
             controls: CallControls::AboveAccount,
+            leaving: LeavingShows::Here,
         };
         let written = store.change(changed.clone()).expect("a write");
         store.write_of(&written).run().unwrap();

@@ -38,8 +38,8 @@ pub(crate) use conversations::{
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
 pub(crate) use voice::{
-    CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name, voice_summary,
-    volume_percent,
+    CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name, leaving_name,
+    voice_summary, volume_percent,
 };
 
 /// A group of rows: one block of tiles, with an optional title.

@@ -75,18 +75,21 @@ pub(super) fn view(setting: &Row, preview: &CameraPreview, look: &Look) -> El {
     let mut words = col()
         .max_w(WORDS_MAX_PT)
         .min_w(0.0)
+        .grow(1.0)
         .shrink()
         .gap(look.space(SPACE_SM))
         .child(
             text(setting.title.clone())
                 .font(look.font(TYPE_BODY_MEDIUM))
-                .color(look.palette.text_primary),
+                .color(look.palette.text_primary)
+                .wrap(),
         );
     if let Some(sub) = &setting.sub {
         words = words.child(
             text(sub.clone())
                 .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_muted),
+                .color(look.palette.text_muted)
+                .wrap(),
         );
     }
     words = words.child(el().pt(look.space(SPACE_SM)).child(button));

@@ -3,12 +3,11 @@
 //! there: 64 pt, "Nobody's in the call" and the join controls. People there, or you in a
 //! voice-only call: the 112 pt strip of their avatars, then what to say and the controls.
 //!
-//! Joined, with anyone's video on: the video stage (`video`).
+//! Joined, with anyone's video on: the video stage (`video`). The strip's avatars are `strip`'s.
 //!
 //! A glass panel like the header pills, in the theme's tokens (Christian, 2026-11-30: one
-//! surface family for the stage, the call pill and the call's video). Share screen, Hide chat,
-//! shrinking and the stage's drag come with their slices (B4.2, B4.3, C), left out until then
-//! rather than greyed.
+//! surface family for the stage, the call pill and the call's video). Share screen comes with
+//! slice C, left out until then rather than greyed.
 //!
 //! Owns the stage's look, its controls' presses and what assistive technology hears; what it
 //! shows is `call::shown`'s.
@@ -18,25 +17,29 @@ use rune::{El, col, el, icon, row, text};
 
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::Setback;
-use crate::call::shown::{JoinControls, Person, PersonAudio, Stage};
+use crate::call::shown::{JoinControls, Stage};
 use crate::call_videos::CallVideos;
 use crate::design::Surfaces;
 use crate::design::{
-    AVATAR_STRIP, CONTROL_GAP_PT, Look, RADIUS_PILL, ROW_ICON_PT, SPACE_LG, STAGE_EMPTY_HEIGHT_PT,
-    STAGE_MARK_RADIUS, STAGE_MARK_TILE_PT, STAGE_PAD_PT, STAGE_STRIP_HEIGHT_PT, STRIP_COLUMN_PT,
-    STRIP_GAP_PT, STRIP_NAME_GAP_PT, STRIP_RING_PT, STRIP_RING_REACH_PT, StageInk,
+    CONTROL_GAP_PT, Look, RADIUS_PILL, ROW_ICON_PT, SPACE_LG, STAGE_EMPTY_HEIGHT_PT,
+    STAGE_MARK_RADIUS, STAGE_MARK_TILE_PT, STAGE_PAD_PT, STAGE_STRIP_HEIGHT_PT, StageInk,
     TYPE_BODY_STRONG, TYPE_CAPTION,
 };
-use crate::icons::{MIC_OFF, SPEAKER};
-use crate::person_avatar::person_avatar;
+use crate::icons::SPEAKER;
 use crate::shell::Shell;
 use crate::strings;
 
 mod controls;
+mod stage_controls;
+mod strip;
+mod tile_buttons;
 pub(crate) mod tiles;
 mod video;
+pub(crate) mod viewer;
 
 use controls::{call_controls, connecting, join_controls, leave, status};
+use stage_controls::ControlsExtra;
+use strip::strip_row;
 
 /// The stage's element key.
 pub(crate) const STAGE_KEY: &str = "call-stage";
@@ -48,6 +51,14 @@ pub(crate) const MIC_KEY: &str = "call-mic";
 pub(crate) const SOUND_KEY: &str = "call-sound";
 /// The camera control's key (before Join: how you arrive).
 pub(crate) const CAMERA_KEY: &str = "call-camera";
+/// Hide chat's key (the video stage's).
+pub(crate) const CHAT_KEY: &str = "call-chat";
+/// The stage's Full screen.
+pub(crate) const FULL_SCREEN_KEY: &str = "call-full-screen";
+/// The stage's layout button.
+pub(crate) const LAYOUT_KEY: &str = "call-layout";
+/// The video stage's shrink, and the strip's way back to it.
+pub(crate) const SHRINK_KEY: &str = "call-shrink";
 /// Leave's key.
 pub(crate) const LEAVE_KEY: &str = "call-leave";
 /// The stage's controls: a call's notices sit one gap above them (§17.6).
@@ -67,8 +78,29 @@ pub(crate) struct Shown<'a> {
     pub(crate) videos: &'a CallVideos,
     /// How tall the video stage is, from the conversation's height.
     pub(crate) video_height_pt: f32,
-    /// The spotlit tile, if one is.
+    /// The spotlit tile, if one is (brought here: the one picture the call features).
     pub(crate) spotlit: Option<crate::call_spotlight::TileKey>,
+    /// Where the stage is drawn.
+    pub(crate) place: StagePlace,
+    /// How a spotlight arranges everyone else (`call_arrangement`).
+    pub(crate) layout: crate::call_arrangement::CallLayout,
+    /// The video stage is shrunk to its strip.
+    pub(crate) shrunk: bool,
+    /// The chat is hidden: the video stage takes the conversation.
+    pub(crate) chat_hidden: bool,
+}
+
+/// Where a call's stage is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StagePlace {
+    /// In its call channel, under the header pills.
+    Channel,
+    /// Brought into another conversation (Show the call here): no controls, 360 pt with video
+    /// unless dragged, the strip without.
+    Here,
+    /// The call viewer's Grid, over the stage: its tiles keyed apart from the stage's, and a
+    /// press shows the tile there alone.
+    Viewer,
 }
 
 /// What the stage's parts measured at the last layout, in points; none before the first.
@@ -100,9 +132,26 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         audio,
         camera,
     } = shown.stage
-        && shown.stage.has_video()
     {
-        return video::stage(shown, people, *problem, *audio, *camera, &ink, look);
+        let here = shown.place == StagePlace::Here;
+        match (here, shown.stage.has_video() && !shown.shrunk) {
+            (true, true) => return video::here(shown, people, *camera, look),
+            (true, false) => {
+                return el()
+                    .key(STAGE_KEY)
+                    .w_full()
+                    .h(STAGE_STRIP_HEIGHT_PT)
+                    .radius(look.radius(RADIUS_PILL))
+                    .pill_surface(look)
+                    .role("region")
+                    .label(strings::call_stage_label(shown.channel, people.len()))
+                    .child(strip_row(shown, people, None, None, &ink, look));
+            }
+            (false, true) => {
+                return video::stage(shown, people, *problem, *audio, *camera, &ink, look);
+            }
+            (false, false) => {}
+        }
     }
     let (people, height) = match shown.stage {
         Stage::Outside { people, .. } if people.is_empty() => (people, STAGE_EMPTY_HEIGHT_PT),
@@ -143,7 +192,18 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
                 .gap(CONTROL_GAP_PT)
                 .center_y()
                 .children(problem.map(|problem| status(problem, look)))
-                .child(call_controls(*audio, *camera, &ink, look));
+                .child(call_controls(
+                    *audio,
+                    *camera,
+                    ControlsExtra {
+                        resize: (shown.shrunk && shown.stage.has_video()).then_some(false),
+                        chat_hidden: None,
+                        layout: None,
+                        full_screen: false,
+                    },
+                    &ink,
+                    look,
+                ));
             strip_row(shown, people, None, Some(controls), &ink, look)
         }
     };
@@ -200,173 +260,6 @@ fn nobody(join: Option<JoinControls>, setback: Option<Setback>, ink: &StageInk, 
         .child(lines)
         .child(el().grow(1.0))
         .children(join.map(|join| join_controls(join, ink, look)))
-}
-
-/// The strip: the avatars, then `room` (what is said beside them), then `controls` at the end.
-fn strip_row(
-    shown: &Shown<'_>,
-    people: &[Person],
-    room: Option<El>,
-    controls: Option<El>,
-    ink: &StageInk,
-    look: &Look,
-) -> El {
-    let fit = fitting(
-        shown.widths,
-        people.len(),
-        room.is_some(),
-        controls.is_some(),
-    );
-    // It gives way before the controls do: shrunk and clipped until the next layout says how
-    // many avatars fit.
-    let mut strip = row()
-        .key("call-strip")
-        .gap(STRIP_GAP_PT)
-        .center_y()
-        .shrink()
-        .min_w(0.0)
-        // Room inside the clip for the talking ring, which sits outside the avatar.
-        .padding(STRIP_RING_REACH_PT)
-        .clip_rounded(0.0)
-        .role("list");
-    let shown_people = if people.len() > fit {
-        fit.saturating_sub(1)
-    } else {
-        people.len()
-    };
-    for person in &people[..shown_people] {
-        strip = strip.child(strip_person(shown, person, ink, look));
-    }
-    if people.len() > shown_people {
-        strip = strip.child(more(people.len() - shown_people, ink, look));
-    }
-    row()
-        .w_full()
-        .h_full()
-        .px(STAGE_PAD_PT - STRIP_RING_REACH_PT)
-        .gap(STRIP_GAP_PT)
-        .center_y()
-        .child(strip)
-        .children(room.map(|room| measured(room, StagePart::Line)))
-        .child(el().grow(1.0))
-        .children(
-            controls.map(|controls| measured(controls.key(CONTROLS_KEY), StagePart::Controls)),
-        )
-}
-
-/// `part`, reporting its width to the shell at each layout.
-fn measured(part: El, which: StagePart) -> El {
-    part.on_layout(move |shell: &mut Shell, rect: [f32; 4]| shell.stage_measured(which, rect[2]))
-}
-
-/// How many avatar columns fit beside the `line` and the `controls` the strip shows, as last
-/// measured (all of them before the stage's first layout).
-fn fitting(widths: StageWidths, people: usize, line: bool, controls: bool) -> usize {
-    let Some(stage_pt) = widths.stage else {
-        return people;
-    };
-    let part = |shown: bool, width: Option<f32>| {
-        if shown {
-            width.unwrap_or(0.0) + STRIP_GAP_PT
-        } else {
-            0.0
-        }
-    };
-    // The strip, the line, the spacer and the controls sit a gap apart.
-    let room_pt = stage_pt
-        - 2.0 * STAGE_PAD_PT
-        - part(line, widths.line)
-        - part(controls, widths.controls)
-        - STRIP_GAP_PT;
-    let column_pt = STRIP_COLUMN_PT + STRIP_GAP_PT;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a small count of whole columns, floored at one"
-    )]
-    let fits = ((room_pt + STRIP_GAP_PT) / column_pt).floor().max(1.0) as usize;
-    fits.min(people)
-}
-
-/// One person on the strip: their avatar, ringed while they talk, their one badge (microphone
-/// off, else sound off), and their name under it ("You" for you).
-fn strip_person(shown: &Shown<'_>, person: &Person, ink: &StageInk, look: &Look) -> El {
-    // The avatar is theirs (your own initial or photo); the caption says "You" for you.
-    let own_name = person.name.as_deref().unwrap_or(strings::someone());
-    let name = if person.you {
-        strings::call_you()
-    } else {
-        own_name
-    };
-    let photo = shown.photos.user(shown.account, person.user);
-    let mut avatar = el()
-        .size(AVATAR_STRIP.side_pt, AVATAR_STRIP.side_pt)
-        .radius(look.radius(AVATAR_STRIP.radius))
-        .child(person_avatar(
-            own_name,
-            photo,
-            AVATAR_STRIP,
-            None,
-            ink.badge,
-            look,
-        ));
-    if person.talking {
-        avatar = avatar.outline(STRIP_RING_PT, STRIP_RING_PT, look.palette.call_speaking);
-    }
-    // One badge: microphone off, else sound off (sound off has the microphone off too).
-    let badge = match person.audio {
-        PersonAudio::Heard => None,
-        PersonAudio::MicOff | PersonAudio::SoundOff => Some(&MIC_OFF),
-    };
-    if let Some(mark) = badge {
-        let offset_pt = AVATAR_STRIP.side_pt - AVATAR_STRIP.ring_pt + AVATAR_STRIP.overhang_pt;
-        avatar = avatar.child(
-            el().absolute(offset_pt, offset_pt)
-                .size(AVATAR_STRIP.ring_pt, AVATAR_STRIP.ring_pt)
-                .radius(AVATAR_STRIP.ring_pt / 2.0)
-                .fill(ink.badge)
-                .outline(STRIP_RING_PT, 0.0, ink.badge)
-                .center()
-                .a11y_hidden()
-                .child(icon(mark, AVATAR_STRIP.mark_pt).color(ink.badge_ink)),
-        );
-    }
-    col()
-        .key(format!("call-strip-{}", person.user))
-        .w(STRIP_COLUMN_PT)
-        .items_center()
-        .gap(STRIP_NAME_GAP_PT)
-        .role("listitem")
-        .label(strings::call_person(name, person.talking, person.audio))
-        .child(avatar)
-        .child(
-            text(name)
-                .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_secondary)
-                .max_lines(1)
-                .a11y_hidden(),
-        )
-}
-
-/// The last place on a strip with no room for everyone: "+n".
-fn more(rest: usize, ink: &StageInk, look: &Look) -> El {
-    col()
-        .w(STRIP_COLUMN_PT)
-        .items_center()
-        .role("listitem")
-        .label(strings::call_more(rest))
-        .child(
-            el().size(AVATAR_STRIP.side_pt, AVATAR_STRIP.side_pt)
-                .radius(look.radius(AVATAR_STRIP.radius))
-                .fill(ink.tile)
-                .center()
-                .child(
-                    text(format!("+{rest}"))
-                        .font(look.font(TYPE_BODY_STRONG))
-                        .color(look.palette.text_primary)
-                        .a11y_hidden(),
-                ),
-        )
 }
 
 /// Beside the avatars when you're not in the call: "{n} in the call", and under it what

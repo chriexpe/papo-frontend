@@ -8,7 +8,8 @@
 use papo_sdk::LocalAudio;
 use rune::{El, Icon, LoopSpec, el, icon, row, text};
 
-use super::{CAMERA_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY};
+use super::stage_controls::ControlsExtra;
+use super::{CAMERA_KEY, CHAT_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY};
 use crate::call::pill::Problem;
 use crate::call::shown::{JoinControls, YourCamera};
 use crate::call_pill::parts::problem_colour;
@@ -19,7 +20,8 @@ use crate::design::{
     TYPE_BODY_STRONG, TYPE_SMALL,
 };
 use crate::icons::{
-    CAMERA, CAMERA_OFF, CHEVRON_DOWN, HEADPHONES, HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPINNER,
+    CAMERA, CAMERA_OFF, CHAT, CHAT_OFF, CHEVRON_DOWN, HEADPHONES, HEADPHONES_OFF, LEAVE_CALL, MIC,
+    MIC_OFF, SPINNER,
 };
 use crate::shell::Shell;
 use crate::shell::call_camera::STAGE_CAMERAS_KEY;
@@ -107,41 +109,92 @@ pub(super) fn join_controls(join: JoinControls, ink: &StageInk, look: &Look) -> 
 pub(super) fn call_controls(
     audio: LocalAudio,
     camera: YourCamera,
+    extra: ControlsExtra,
     ink: &StageInk,
     look: &Look,
 ) -> El {
-    row()
-        .gap(CONTROL_GAP_PT)
-        .center_y()
+    let chat = extra.chat_hidden.map(|hidden| {
+        let (mark, tone) = if hidden {
+            (&CHAT, Tone::On)
+        } else {
+            (&CHAT_OFF, Tone::Rest)
+        };
+        control(CHAT_KEY, mark, tone, ink, look)
+            .label(strings::call_chat(hidden))
+            .on_press(|shell: &mut Shell| shell.call_chat_pressed())
+    });
+    let mut controls = row().gap(CONTROL_GAP_PT).center_y();
+    // The stage's size, layout and full screen, first and apart: never over a tile's corner
+    // (Christian, 2026-12-01).
+    let leading = super::stage_controls::leading(extra, ink, look);
+    if !leading.is_empty() {
+        controls = controls.children(leading).child(divider(ink));
+    }
+    let mut controls = controls
         .child(mic_control(audio, ink, look))
         .child(camera_control(camera, ink, look))
         .child(sound_control(audio, ink, look))
-        .child(divider(ink))
-        .child(leave(ink, look))
+        .child(divider(ink));
+    // Hide chat only on the video stage, between its own dividers (§17.2).
+    if let Some(chat) = chat {
+        controls = controls.child(chat).child(divider(ink));
+    }
+    controls.child(leave(ink, look))
 }
 
 /// The call's microphone: off (`danger` washed) while muted or while sound is off, the
 /// strongest off state.
 fn mic_control(audio: LocalAudio, ink: &StageInk, look: &Look) -> El {
+    with_caret(
+        mic_button(audio, MIC_KEY, ink, look),
+        Caret::Devices,
+        mic_tone(audio),
+        ink,
+        look,
+    )
+}
+
+/// The microphone's button alone, keyed `key`, without its ⌄.
+pub(super) fn mic_button(audio: LocalAudio, key: &'static str, ink: &StageInk, look: &Look) -> El {
     let on = !audio.mic_muted();
-    let (mark, tone) = if on {
-        (&MIC, Tone::Rest)
-    } else {
-        (&MIC_OFF, Tone::Off)
-    };
-    let mic = control(MIC_KEY, mark, tone, ink, look)
+    let mark = if on { &MIC } else { &MIC_OFF };
+    control(key, mark, mic_tone(audio), ink, look)
         .label(strings::call_mic(on))
-        .on_press(|shell: &mut Shell| shell.call_mic_pressed());
-    with_caret(mic, Caret::Devices, tone, ink, look)
+        .on_press(|shell: &mut Shell| shell.call_mic_pressed())
+}
+
+/// The microphone on is at rest; off, the strongest off.
+fn mic_tone(audio: LocalAudio) -> Tone {
+    if audio.mic_muted() {
+        Tone::Off
+    } else {
+        Tone::Rest
+    }
 }
 
 /// The call's camera: the accent while on (starting and paused included: it is on), at rest
 /// while off; its ⌄ opens the cameras.
 fn camera_control(camera: YourCamera, ink: &StageInk, look: &Look) -> El {
-    let button = camera_button(camera.on, ink, look)
+    with_caret(
+        camera_toggle(camera, CAMERA_KEY, ink, look),
+        Caret::Cameras,
+        camera_tone(camera.on),
+        ink,
+        look,
+    )
+}
+
+/// The camera's button alone, keyed `key`, without its ⌄.
+pub(super) fn camera_toggle(
+    camera: YourCamera,
+    key: &'static str,
+    ink: &StageInk,
+    look: &Look,
+) -> El {
+    camera_button(camera.on, ink, look)
+        .key(key)
         .label(strings::call_camera(camera.on))
-        .on_press(|shell: &mut Shell| shell.call_camera_pressed());
-    with_caret(button, Caret::Cameras, camera_tone(camera.on), ink, look)
+        .on_press(|shell: &mut Shell| shell.call_camera_pressed())
 }
 
 /// A camera button on or off, without its press.
@@ -202,13 +255,23 @@ fn with_caret(button: El, caret: Caret, tone: Tone, ink: &StageInk, look: &Look)
 
 /// The call's sound: off turns the microphone off too (the SDK's rule).
 fn sound_control(audio: LocalAudio, ink: &StageInk, look: &Look) -> El {
+    sound_button(audio, SOUND_KEY, ink, look)
+}
+
+/// The sound's button, keyed `key`.
+pub(super) fn sound_button(
+    audio: LocalAudio,
+    key: &'static str,
+    ink: &StageInk,
+    look: &Look,
+) -> El {
     let on = !audio.sound_off();
     let (mark, tone) = if on {
         (&HEADPHONES, Tone::Rest)
     } else {
         (&HEADPHONES_OFF, Tone::Off)
     };
-    control(SOUND_KEY, mark, tone, ink, look)
+    control(key, mark, tone, ink, look)
         .label(strings::call_sound(on))
         .on_press(|shell: &mut Shell| shell.call_sound_pressed())
 }
@@ -239,7 +302,7 @@ pub(super) fn divider(ink: &StageInk) -> El {
 
 /// How a control reads: at rest, off where you'd expect on, or on where you'd expect off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
+pub(super) enum Tone {
     Rest,
     Off,
     On,
@@ -247,7 +310,11 @@ enum Tone {
 
 impl Tone {
     /// Its fill, its fill under the pointer and its icon's colour.
-    fn colours(self, ink: &StageInk, look: &Look) -> (rune::Color, rune::Color, rune::Color) {
+    pub(super) fn colours(
+        self,
+        ink: &StageInk,
+        look: &Look,
+    ) -> (rune::Color, rune::Color, rune::Color) {
         match self {
             Tone::Rest => (ink.control, ink.control_hover, ink.icon),
             Tone::Off => (ink.off, ink.off, ink.off_ink),
@@ -261,7 +328,13 @@ impl Tone {
 }
 
 /// A 40 pt squircle control with `mark`, in `tone`.
-fn control(key: &'static str, mark: &'static Icon, tone: Tone, ink: &StageInk, look: &Look) -> El {
+pub(super) fn control(
+    key: &'static str,
+    mark: &'static Icon,
+    tone: Tone,
+    ink: &StageInk,
+    look: &Look,
+) -> El {
     let (fill, hover, ink_colour) = tone.colours(ink, look);
     row()
         .key(key)

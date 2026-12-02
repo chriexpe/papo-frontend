@@ -37,6 +37,7 @@ pub(crate) enum SettingChoice {
     Camera(Option<u64>),
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
+    LeavingCall(crate::voice_settings::LeavingShows),
     /// The stage's devices menu: Voice and video settings.
     VoiceSettings,
 }
@@ -130,6 +131,9 @@ impl Shell {
             RowId::CallControls => {
                 super::settings_voice::call_controls_items(self.voice_settings().controls)
             }
+            RowId::LeavingCall => {
+                super::settings_voice::leaving_items(self.voice_settings().leaving)
+            }
             _ => return,
         };
         self.nav.menu = Some(OpenMenu::new(
@@ -152,6 +156,7 @@ impl Shell {
             SettingChoice::MediaSize(size) => Change::MediaSize(size),
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
+            SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
             SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),

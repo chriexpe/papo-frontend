@@ -235,7 +235,43 @@ line_icon!(
     "spotlight"
 );
 line_icon!(
-    /// Show everyone (§17.2): the grid back, from the spotlit tile.
+    /// The call's layout: Automatic (beside or below, as the room suits).
+    LAYOUT_AUTO,
+    "layout-auto"
+);
+line_icon!(
+    /// The call's layout: the spotlit picture, everyone else beside it.
+    LAYOUT_BESIDE,
+    "layout-beside"
+);
+line_icon!(
+    /// The call's layout: the spotlit picture, everyone else below it.
+    LAYOUT_BELOW,
+    "layout-below"
+);
+line_icon!(
+    /// The call viewer's layout: the picture alone, the talker in its corner.
+    LAYOUT_ALONE,
+    "layout-alone"
+);
+line_icon!(
+    /// Shrink the call's video stage to its strip (§17.2).
+    CHEVRON_UP,
+    "chevron-up"
+);
+line_icon!(
+    /// Hide chat (§17.2): the video stage takes the conversation.
+    CHAT_OFF,
+    "chat-off"
+);
+line_icon!(
+    /// The call's video elsewhere (§17.4): the pill's Video, the floating picture.
+    PIP,
+    "pip"
+);
+line_icon!(
+    /// Show everyone (§17.2): the grid back, from the spotlit tile; the pill's Show the call
+    /// here (§17.4).
     GRID,
     "grid"
 );

@@ -19,6 +19,7 @@ mod call_camera;
 mod call_pill;
 mod call_quit;
 mod call_stage;
+mod call_viewer;
 mod calls;
 mod channel_keys;
 mod composer;

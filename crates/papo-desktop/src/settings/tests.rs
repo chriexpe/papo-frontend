@@ -263,6 +263,7 @@ fn voice_and_video_has_its_rows_and_the_processing_switches_only_where_they_run(
             RowId::TestSound,
             RowId::Camera,
             RowId::CallControls,
+            RowId::LeavingCall,
             RowId::JoinMicOff,
         ]
     );

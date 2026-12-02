@@ -2,10 +2,17 @@
 //! spotlights it, and a press on the spotlit one (or its Show everyone) puts everyone back. The
 //! newest screen share takes the spotlight by itself, unless someone is spotlit by hand; your own
 //! share never does. Show everyone puts every share's spotlight back until a newer share starts.
-//! There is no active-speaker switching: nothing moves because someone talks.
+//!
+//! Otherwise the featured picture follows the speaker (Christian, 2026-12-02, replacing "no
+//! active-speaker switching"): whoever talks with their camera on, else the camera already
+//! featured, else the newest camera; it moves to a new speaker no sooner than
+//! [`SPEAKER_HOLD`] after its last move, so it never jumps between words or people talking over
+//! each other. Your own camera is never featured.
 //!
 //! Owns the selection, kept per call, and which tiles the stage has; the stage's look is the
 //! views'.
+
+use std::time::{Duration, Instant};
 
 use papo_sdk::{AccountId, CallAttemptId, Uuid, VideoKind};
 
@@ -50,6 +57,9 @@ pub(crate) fn on_stage(people: &[Person]) -> Vec<TileKey> {
         .collect()
 }
 
+/// The least time between two moves of the featured picture to a new speaker.
+pub(crate) const SPEAKER_HOLD: Duration = Duration::from_secs(3);
+
 /// The stage's selection for the client's call.
 #[derive(Debug, Default)]
 pub(crate) struct Spotlight {
@@ -59,14 +69,29 @@ pub(crate) struct Spotlight {
     by_hand: Option<TileKey>,
     /// Others' screen shares, oldest first.
     shares: Vec<TileKey>,
+    /// Others' cameras, oldest turned on first.
+    cameras: Vec<TileKey>,
     /// The shares Show everyone put back, while they last: none takes the spotlight again.
     put_back: Vec<TileKey>,
+    /// Show everyone was the last choice: nothing is featured in its place (brought here, the
+    /// featured picture would otherwise come straight back) until a tile is spotlit.
+    everyone_chosen: bool,
+    /// The camera the speaker rule features, and when it last moved there.
+    speaker: Option<(TileKey, Instant)>,
 }
 
 impl Spotlight {
     /// The client's call is `call`, with `people` on its stage now; a new call starts with
     /// everyone in the grid.
-    pub(crate) fn observe(&mut self, call: Option<(AccountId, CallAttemptId)>, people: &[Person]) {
+    ///
+    /// The speaker rule moves at `now`; returns when it would move to a waiting speaker, to
+    /// look again then.
+    pub(crate) fn observe(
+        &mut self,
+        call: Option<(AccountId, CallAttemptId)>,
+        people: &[Person],
+        now: Instant,
+    ) -> Option<Instant> {
         if self.call != call {
             *self = Spotlight {
                 call,
@@ -77,19 +102,85 @@ impl Spotlight {
         if self.by_hand.is_some_and(|hand| !on_stage.contains(&hand)) {
             self.by_hand = None;
         }
-        let sharing: Vec<TileKey> = people
-            .iter()
-            .filter(|person| !person.you && person.sharing)
-            .map(|person| TileKey::screen(person.user))
-            .collect();
-        self.shares.retain(|share| sharing.contains(share));
-        for share in sharing {
-            if !self.shares.contains(&share) {
-                self.shares.push(share);
-            }
-        }
+        let others = || people.iter().filter(|person| !person.you);
+        keep_in_order(
+            &mut self.shares,
+            others()
+                .filter(|person| person.sharing)
+                .map(|person| TileKey::screen(person.user)),
+        );
+        keep_in_order(
+            &mut self.cameras,
+            others()
+                .filter(|person| person.camera)
+                .map(|person| TileKey::camera(person.user)),
+        );
         let shares = &self.shares;
         self.put_back.retain(|share| shares.contains(share));
+        let talking: Vec<TileKey> = others()
+            .filter(|person| person.talking && person.camera)
+            .map(|person| TileKey::camera(person.user))
+            .collect();
+        // Someone featured who is still talking stays, whoever else cuts in.
+        let featured = self.speaker.map(|(tile, _)| tile);
+        let next = if featured.is_some_and(|tile| talking.contains(&tile)) {
+            None
+        } else {
+            talking.first().copied()
+        };
+        self.follow_speaker(next, now)
+    }
+
+    /// The speaker rule: the featured camera moves to `talking` (someone talking with their
+    /// camera on) once [`SPEAKER_HOLD`] passed since its last move; a featured camera that went
+    /// off gives way at once. Returns when a waiting speaker would be featured.
+    fn follow_speaker(&mut self, talking: Option<TileKey>, now: Instant) -> Option<Instant> {
+        let current = self.speaker.filter(|(tile, _)| self.cameras.contains(tile));
+        let Some((tile, since)) = current else {
+            let first = talking.or_else(|| self.cameras.last().copied());
+            self.speaker = first.map(|tile| (tile, now));
+            return None;
+        };
+        match talking {
+            Some(next) if next != tile => {
+                let due = since + SPEAKER_HOLD;
+                if now >= due {
+                    self.speaker = Some((next, now));
+                    None
+                } else {
+                    Some(due)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The one picture featured (the floating video, §17.4; the stage's spotlight unless the
+    /// Grid is chosen): the spotlit tile, else the newest share, else the speaker's camera,
+    /// else the newest camera.
+    pub(crate) fn featured(&self, on_stage: &[TileKey]) -> Option<TileKey> {
+        self.spotlit(on_stage)
+            .or_else(|| {
+                self.newest_share()
+                    .filter(|share| on_stage.contains(share) && !self.put_back.contains(share))
+            })
+            .or_else(|| {
+                self.speaker
+                    .map(|(tile, _)| tile)
+                    .filter(|tile| on_stage.contains(tile))
+            })
+            .or_else(|| {
+                self.cameras
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|camera| on_stage.contains(camera))
+            })
+    }
+
+    /// The tile spotlit by hand among `on_stage`, if one is (a share's own spotlight aside).
+    pub(crate) fn by_hand(&self, on_stage: &[TileKey]) -> Option<TileKey> {
+        self.by_hand.filter(|hand| on_stage.contains(hand))
     }
 
     /// The spotlit tile among `on_stage`, if one is.
@@ -108,14 +199,31 @@ impl Spotlight {
         if self.spotlit(on_stage) == Some(tile) {
             self.everyone();
         } else {
-            self.by_hand = Some(tile);
+            self.spotlight(tile);
         }
+    }
+
+    /// `tile` spotlit by hand (a tile's layout dropdown), whatever was before.
+    pub(crate) fn spotlight(&mut self, tile: TileKey) {
+        self.by_hand = Some(tile);
+        self.everyone_chosen = false;
     }
 
     /// Show everyone: the grid back, and every share's spotlight put back.
     pub(crate) fn everyone(&mut self) {
         self.by_hand = None;
         self.put_back.clone_from(&self.shares);
+        self.everyone_chosen = true;
+    }
+
+    /// A spotlight layout was chosen: the featured picture takes the stage again.
+    pub(crate) fn feature_again(&mut self) {
+        self.everyone_chosen = false;
+    }
+
+    /// Whether Show everyone was the last choice (`everyone_chosen`).
+    pub(crate) fn everyone_chosen(&self) -> bool {
+        self.everyone_chosen
     }
 
     fn newest_share(&self) -> Option<TileKey> {
@@ -123,112 +231,18 @@ impl Spotlight {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::call::fixtures::{me, user};
-
-    fn call(attempt: u64) -> (AccountId, CallAttemptId) {
-        (me(), CallAttemptId::from_raw(attempt))
-    }
-
-    /// `present` on the stage, `sharing` of them sharing their screens.
-    fn people(present: &[u128], sharing: &[u128]) -> Vec<Person> {
-        present
-            .iter()
-            .map(|&n| Person {
-                user: user(n),
-                name: None,
-                you: false,
-                talking: false,
-                audio: crate::call::shown::PersonAudio::Heard,
-                camera: false,
-                sharing: sharing.contains(&n),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_press_spotlights_a_tile_and_a_press_on_it_puts_everyone_back() {
-        let mut spot = Spotlight::default();
-        let people = people(&[2, 3], &[]);
-        spot.observe(Some(call(1)), &people);
-        let on_stage = on_stage(&people);
-        assert_eq!(spot.spotlit(&on_stage), None);
-        spot.pressed(TileKey::camera(user(2)), &on_stage);
-        assert_eq!(spot.spotlit(&on_stage), Some(TileKey::camera(user(2))));
-        spot.pressed(TileKey::camera(user(2)), &on_stage);
-        assert_eq!(spot.spotlit(&on_stage), None);
-    }
-
-    #[test]
-    fn the_newest_share_takes_the_spotlight_unless_someone_is_spotlit_by_hand() {
-        let mut spot = Spotlight::default();
-        let one = people(&[2, 3], &[2]);
-        spot.observe(Some(call(1)), &one);
-        assert_eq!(
-            spot.spotlit(&on_stage(&one)),
-            Some(TileKey::screen(user(2)))
-        );
-
-        let two = people(&[2, 3], &[2, 3]);
-        spot.observe(Some(call(1)), &two);
-        let on_stage = on_stage(&two);
-        assert_eq!(
-            spot.spotlit(&on_stage),
-            Some(TileKey::screen(user(3))),
-            "newest"
-        );
-
-        spot.pressed(TileKey::camera(user(2)), &on_stage);
-        assert_eq!(spot.spotlit(&on_stage), Some(TileKey::camera(user(2))));
-    }
-
-    #[test]
-    fn your_own_share_never_takes_the_spotlight() {
-        let mut spot = Spotlight::default();
-        let mut people = people(&[2], &[2]);
-        people[0].you = true;
-        spot.observe(Some(call(1)), &people);
-        assert_eq!(spot.spotlit(&on_stage(&people)), None);
-    }
-
-    #[test]
-    fn show_everyone_puts_every_share_back_until_a_newer_one_starts() {
-        let mut spot = Spotlight::default();
-        let two = people(&[2, 3], &[2, 3]);
-        spot.observe(Some(call(1)), &two);
-        spot.everyone();
-        assert_eq!(spot.spotlit(&on_stage(&two)), None);
-        // The newest share stops: the older one was put back too.
-        let one = people(&[2, 3], &[2]);
-        spot.observe(Some(call(1)), &one);
-        assert_eq!(spot.spotlit(&on_stage(&one)), None);
-        // A newer one starts.
-        let newer = people(&[2, 3, 4], &[2, 4]);
-        spot.observe(Some(call(1)), &newer);
-        assert_eq!(
-            spot.spotlit(&on_stage(&newer)),
-            Some(TileKey::screen(user(4)))
-        );
-    }
-
-    #[test]
-    fn a_spotlit_tile_that_leaves_is_forgotten_and_a_new_call_gives_the_grid_back() {
-        let mut spot = Spotlight::default();
-        let both = people(&[2, 3], &[]);
-        spot.observe(Some(call(1)), &both);
-        spot.pressed(TileKey::camera(user(2)), &on_stage(&both));
-        spot.observe(Some(call(1)), &people(&[3], &[]));
-        spot.observe(Some(call(1)), &both);
-        assert_eq!(
-            spot.spotlit(&on_stage(&both)),
-            None,
-            "they left and came back"
-        );
-
-        spot.pressed(TileKey::camera(user(2)), &on_stage(&both));
-        spot.observe(Some(call(2)), &both);
-        assert_eq!(spot.spotlit(&on_stage(&both)), None, "a new call");
+/// `kept` follows `now`: what went goes, what came is added at the end, the rest keep their
+/// order.
+fn keep_in_order(kept: &mut Vec<TileKey>, now: impl Iterator<Item = TileKey>) {
+    let now: Vec<TileKey> = now.collect();
+    kept.retain(|tile| now.contains(tile));
+    for tile in now {
+        if !kept.contains(&tile) {
+            kept.push(tile);
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "call_spotlight_tests.rs"]
+mod tests;
