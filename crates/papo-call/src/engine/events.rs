@@ -74,13 +74,9 @@ impl Engine {
                 }
             }
             Event::PadAdded(pad, _block) => match self.negotiation.track(&pad) {
-                Some(ReceiveTrack::Video {
-                    id,
-                    route_extension,
-                }) => {
+                Some(ReceiveTrack::Video(id)) => {
                     let codec = self.codec.ok_or(MediaFatalError::UnsupportedCodec)?;
-                    self.video
-                        .attach(&self.graph, &pad, id, codec, route_extension)?;
+                    self.video.attach(&self.graph, &pad, id, codec)?;
                 }
                 Some(ReceiveTrack::Audio(id)) => self.audio.attach(&self.graph, &pad, id)?,
                 None => {

@@ -134,13 +134,11 @@ pub trait VideoDestination: Send + Sync + 'static {
     fn as_any(&self) -> &(dyn Any + Send + Sync);
 }
 
-/// RTP extension and assignment IDs for a single SFU video slot assignment.
+/// RTP CSRC assignment ID for a single SFU video slot assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoRouteFence {
-    /// RFC 8285 one-byte extension ID (1–14).
-    pub extension_id: u8,
-    /// Nonzero assignment ID, stable until the slot is reused or rebound.
-    pub assignment_id: u64,
+    /// Nonzero RFC 3550 CSRC assignment ID, stable until the slot is reused, rebound, or rotated.
+    pub assignment_id: u32,
 }
 
 /// One slot entry in the media engine's active video slot plan.

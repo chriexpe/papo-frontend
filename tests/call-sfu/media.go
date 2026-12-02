@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -20,9 +19,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const videoRouteURI = "urn:papo:rtp-hdrext:video-route-v1"
-const videoRouteExtensionID = 14
-
 const red = "00000000-0000-4000-8000-000000000101"
 const green = "00000000-0000-4000-8000-000000000102"
 const blue = "00000000-0000-4000-8000-000000000103"
@@ -35,8 +31,7 @@ type publisher struct {
 type videoSlot struct {
 	track      *webrtc.TrackLocalStaticRTP
 	publisher  publisher
-	assignment uint64
-	first      *uint16
+	assignment uint32
 	next       uint16
 	written    bool
 	pending    *rtp.Packet
@@ -137,7 +132,7 @@ type roomMedia struct {
 	emit          func(map[string]any)
 	emitLog       *emitLogger
 	revision      uint64
-	assignment    uint64
+	assignment    uint32
 	audioTurn     uint64
 	swapAudio     bool
 	rejected      bool
@@ -186,11 +181,8 @@ func (m *roomMedia) subscribe(emit func(map[string]any), target publisher, enabl
 			slot.publisher = target
 			m.assignment++
 			slot.assignment = m.assignment
-			slot.first = nil
 			slot.frame = 0
 			if slot.written {
-				first := slot.next
-				slot.first = &first
 				reused = slot
 			}
 			break
@@ -230,10 +222,7 @@ func (m *roomMedia) buildRoutesLocked() map[string]any {
 		}
 		route := map[string]any{
 			"track_id": slot.track.ID(), "user_id": slot.publisher.user, "kind": slot.publisher.kind,
-			"rtp_route_id": slot.assignment, "rtp_route_ext_id": videoRouteExtensionID,
-		}
-		if slot.first != nil {
-			route["first_seq"] = *slot.first
+			"rtp_route_id": slot.assignment,
 		}
 		routes = append(routes, route)
 	}
@@ -291,8 +280,6 @@ func (m *roomMedia) advanceReuseRoute() (map[string]any, error) {
 	} else {
 		m.assignment = newAssignment
 	}
-	first := slot.next
-	slot.first = &first
 	slot.publisher = publisher{green, "video"}
 	slot.assignment = newAssignment
 	slot.frame = 0
@@ -501,17 +488,14 @@ func sendVideoFrameWithStep(slot *videoSlot, delayLast bool, stampStep uint32, e
 	frame := frames[slot.frame%len(frames)]
 	slot.frame++
 	payloads := slot.payloader.Payload(1150, frame)
-	var assignment [8]byte
-	binary.BigEndian.PutUint64(assignment[:], slot.assignment)
+	csrc := []uint32{slot.assignment}
 	sent := 0
 	for index, payload := range payloads {
 		isLast := index == len(payloads)-1
 		packet := &rtp.Packet{Header: rtp.Header{
 			Version: 2, Marker: isLast, SequenceNumber: slot.next, Timestamp: slot.stamp,
+			CSRC: csrc,
 		}, Payload: payload}
-		if err := packet.SetExtension(videoRouteExtensionID, assignment[:]); err != nil {
-			return sent
-		}
 		if packet.Marker && delayLast {
 			slot.pending = packet
 		} else {

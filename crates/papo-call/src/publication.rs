@@ -84,6 +84,9 @@ pub(crate) struct Host<'a> {
     /// most one: with two new sending lines and both intents on, the server can't tell the camera
     /// from the screen.
     pub introduction: Cell<bool>,
+    /// Recently signalled RFC 3550 CSRC assignment IDs on this PeerConnection; newly created
+    /// video senders pick a local SSRC outside this bounded window on a best-effort basis.
+    pub avoid_ssrcs: &'a [u32],
 }
 
 impl Host<'_> {
@@ -163,6 +166,7 @@ impl Publication {
                     encoder.1,
                     feed.caps().as_ref(),
                     start,
+                    host.avoid_ssrcs,
                 )
                 .map_err(|_| LineFailed)?;
                 // A line made again (after a failure) sends what the owner last asked.

@@ -101,15 +101,10 @@ impl VoiceReducer {
             if !members.is_some_and(|m| m.contains_key(&participant)) {
                 continue;
             }
-            let fence = match (route.rtp_route_ext_id, route.rtp_route_id) {
-                (Some(extension_id @ 1..=14), Some(assignment_id)) if assignment_id != 0 => {
-                    Some(VideoRouteFence {
-                        extension_id,
-                        assignment_id,
-                    })
-                }
-                _ => None,
-            };
+            let fence = route
+                .rtp_route_id
+                .filter(|&id| id != 0)
+                .map(|assignment_id| VideoRouteFence { assignment_id });
             self.video_routes.insert(
                 route.track_id.clone(),
                 ReducedVideoRoute {
@@ -117,7 +112,6 @@ impl VoiceReducer {
                     participant,
                     kind,
                     fence,
-                    first_seq: route.first_seq,
                 },
             );
         }

@@ -166,7 +166,7 @@ async fn fixture(address: &str) -> Result {
             pcm_ok |= tone(&samples, 440.0) > 100.0 && tone(&samples, 880.0) > 100.0;
         }
     }
-    let first_slot = client.publisher_tracks[&(red, VideoKind::Camera)].0.clone();
+    let (first_slot, first_route_id) = client.publisher_tracks[&(red, VideoKind::Camera)].clone();
     let gain = PlaybackSettings::new(160, false);
     client.lease.send(MediaCommand::SetPlayback {
         target: AudioTarget::microphone(red),
@@ -186,9 +186,10 @@ async fn fixture(address: &str) -> Result {
         frame_chroma(&client, red, VideoKind::Camera, (90, 240))?;
         if frame_chroma(&client, blue, VideoKind::Camera, (202, 222))? && client.audio_revision >= 2
         {
-            let (track, first_seq) = &client.publisher_tracks[&(blue, VideoKind::Camera)];
+            let (track, route_id) = &client.publisher_tracks[&(blue, VideoKind::Camera)];
             assert_eq!(track, &first_slot);
-            assert!(first_seq.is_some());
+            assert!(route_id.is_some());
+            assert_ne!(route_id, &first_route_id);
             break;
         }
     }
@@ -365,9 +366,8 @@ async fn backend(address: &str, password: &str, codec: VideoCodec) -> Result {
             hear_receiver |= tone(&samples, 760.0) > 100.0;
         }
     }
-    let first_slot = receiver.publisher_tracks[&(owner, VideoKind::Camera)]
-        .0
-        .clone();
+    let (first_slot, first_route_id) =
+        receiver.publisher_tracks[&(owner, VideoKind::Camera)].clone();
     publisher.leave().await?;
     while receiver
         .publisher_tracks
@@ -414,9 +414,10 @@ async fn backend(address: &str, password: &str, codec: VideoCodec) -> Result {
         drive(&mut publisher, &mut receiver).await?;
         assert!(receiver.video[&(owner, VideoKind::Camera)].take().is_none());
         if frame_chroma(&receiver, replacement, VideoKind::Camera, (240, 110))? {
-            let (track, first_seq) = &receiver.publisher_tracks[&(replacement, VideoKind::Camera)];
+            let (track, route_id) = &receiver.publisher_tracks[&(replacement, VideoKind::Camera)];
             assert_eq!(track, &first_slot);
-            assert!(first_seq.is_some());
+            assert!(route_id.is_some());
+            assert_ne!(route_id, &first_route_id);
             break;
         }
     }

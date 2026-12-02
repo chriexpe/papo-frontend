@@ -26,5 +26,7 @@ gstreamer-webrtc = { version = "0.24", features = ["v1_20"] }
 gstreamer-sdp = "0.24"
 gstreamer-rtp = { version = "0.24", features = ["v1_20"] }
 log = "0.4"
+# Local video sender SSRCs draw from OS entropy to avoid signalled CSRC values.
+getrandom = "0.3"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 tokio-util = "0.7"

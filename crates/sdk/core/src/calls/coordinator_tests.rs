@@ -593,9 +593,7 @@ async fn assert_stale_peer_events_dropped(
                 track_id: "papo-video-0".into(),
                 user_id: remote.to_string(),
                 kind: "video".into(),
-                first_seq: None,
                 rtp_route_id: Some(1),
-                rtp_route_ext_id: Some(14),
             }],
         },
     )));
@@ -844,7 +842,7 @@ fn assert_video_reassignment(
         .unwrap();
 
     let lease = h.media.latest_lease().unwrap();
-    let apply = |revision, participant: Uuid, rtp_route_id, rtp_route_ext_id| {
+    let apply = |revision, participant: Uuid, rtp_route_id| {
         h.deliver(KnownEvent::VoiceVideoRoutes(Box::new(
             VoiceVideoRoutesEvent {
                 channel_id: channel.to_string(),
@@ -854,9 +852,7 @@ fn assert_video_reassignment(
                     track_id: "papo-video-0".into(),
                     user_id: participant.to_string(),
                     kind: "video".into(),
-                    first_seq: Some(900),
                     rtp_route_id,
-                    rtp_route_ext_id,
                 }],
             },
         )));
@@ -883,27 +879,18 @@ fn assert_video_reassignment(
         (fence, destination_id)
     };
 
-    let (old_fence, old_destination) = apply(1, ana, Some(41), Some(14));
-    let (new_fence, new_destination) = apply(2, beto, Some(42), Some(14));
+    let (old_fence, old_destination) = apply(1, ana, Some(41));
+    let (new_fence, new_destination) = apply(2, beto, Some(42));
     let old_fence = old_fence.unwrap();
     let new_fence = new_fence.unwrap();
     assert_eq!(old_destination, Some(VideoDestinationId::from_raw(1)));
     assert_eq!(new_destination, Some(VideoDestinationId::from_raw(2)));
-    assert_eq!(old_fence.extension_id, new_fence.extension_id);
-    assert_eq!(new_fence.extension_id, 14);
     assert_eq!(old_fence.assignment_id, 41);
     assert_eq!(new_fence.assignment_id, 42);
 
-    // Even with a legacy sequence hint, incomplete or invalid fences cannot render.
-    for (revision, (assignment, extension)) in (3u64..).zip([
-        (None, None),
-        (Some(42), None),
-        (None, Some(14)),
-        (Some(0), Some(14)),
-        (Some(42), Some(0)),
-        (Some(42), Some(15)),
-    ]) {
-        assert_eq!(apply(revision, beto, assignment, extension), (None, None));
+    // Missing or zero CSRC assignment IDs cannot render.
+    for (revision, assignment) in (3u64..).zip([None, Some(0)]) {
+        assert_eq!(apply(revision, beto, assignment), (None, None));
     }
     (dest_ana, dest_beto)
 }

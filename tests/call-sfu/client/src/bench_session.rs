@@ -139,12 +139,12 @@ pub(super) async fn receive(
                             let participant: Uuid = route.user_id.parse().ok()?;
                             let kind = VideoKind::from_wire(&route.kind)?;
                             let dest = targets.iter().position(|t| *t == (participant, kind)).map(|i| destinations[i].clone() as Arc<_>);
-                            let (Some(extension_id @ 1..=14), Some(assignment_id @ 1..)) = (route.rtp_route_ext_id, route.rtp_route_id) else {
+                            let Some(assignment_id @ 1..) = route.rtp_route_id else {
                                 return None;
                             };
                             Some(VideoSlotBinding {
                                 track_id: route.track_id, participant, kind,
-                                fence: Some(VideoRouteFence { extension_id, assignment_id }),
+                                fence: Some(VideoRouteFence { assignment_id }),
                                 destination: dest,
                             })
                         }).collect();

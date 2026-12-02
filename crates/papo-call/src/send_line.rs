@@ -88,6 +88,7 @@ impl SendLine {
         encoder: &VideoEncoder,
         raw: Option<&gst::Caps>,
         start: LineStart,
+        avoid_ssrcs: &[u32],
     ) -> MediaResult<Self> {
         let LineStart {
             size,
@@ -142,10 +143,14 @@ impl SendLine {
             None => None,
         };
         elements.push(encoder.clone());
+        let ssrc = choose_non_colliding_ssrc(avoid_ssrcs);
         match codec {
             Codec::Vp8 => {
                 let pay = element("rtpvp8pay")?;
                 pay.set_property("pt", 96u32);
+                if let Some(ssrc) = ssrc {
+                    pay.set_property("ssrc", ssrc);
+                }
                 pay.set_property_from_str("picture-id-mode", "15-bit");
                 transport_cc::stamp(&pay)?;
                 elements.push(pay);
@@ -157,6 +162,9 @@ impl SendLine {
                 // write a lower level and different constraint flags in their SPS.
                 advertised.set_property("caps", &caps);
                 pay.set_property("pt", 96u32);
+                if let Some(ssrc) = ssrc {
+                    pay.set_property("ssrc", ssrc);
+                }
                 pay.set_property("config-interval", -1i32);
                 pay.set_property_from_str("aggregate-mode", "zero-latency");
                 transport_cc::stamp(&pay)?;
@@ -365,4 +373,49 @@ fn sized(format: &str, size: Size) -> gst::Caps {
         .field("width", i32::try_from(size.width_px).unwrap_or(i32::MAX))
         .field("height", i32::try_from(size.height_px).unwrap_or(i32::MAX))
         .build()
+}
+
+/// Best-effort selection of a non-zero local RTP SSRC outside `avoid` (recently signalled CSRC
+/// assignment IDs on this PeerConnection), using OS entropy (`getrandom`). Returns `None` if OS
+/// entropy is unavailable, letting GStreamer choose its default SSRC.
+fn choose_non_colliding_ssrc(avoid: &[u32]) -> Option<u32> {
+    choose_non_colliding_ssrc_with(avoid, || getrandom::u32().ok())
+}
+
+fn choose_non_colliding_ssrc_with(
+    avoid: &[u32],
+    mut next: impl FnMut() -> Option<u32>,
+) -> Option<u32> {
+    loop {
+        let candidate = next()?;
+        if candidate != 0 && !avoid.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_zero_and_forbidden_candidates_before_selecting_allowed() {
+        let avoid = [0x1111_2222, 0x3333_4444];
+        let mut draws = [0, 0x1111_2222, 0x3333_4444, 0x5555_6666]
+            .into_iter()
+            .map(Some);
+        let chosen = choose_non_colliding_ssrc_with(&avoid, || draws.next().flatten());
+        assert_eq!(chosen, Some(0x5555_6666));
+    }
+
+    #[test]
+    fn os_entropy_ssrc_is_nonzero_and_avoids_signalled_csrcs() {
+        let mut avoid = Vec::new();
+        for _ in 0..32 {
+            let ssrc = choose_non_colliding_ssrc(&avoid).expect("OS entropy available");
+            assert_ne!(ssrc, 0);
+            assert!(!avoid.contains(&ssrc));
+            avoid.push(ssrc);
+        }
+    }
 }

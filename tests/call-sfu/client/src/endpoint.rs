@@ -146,7 +146,7 @@ pub(super) struct Endpoint {
     pub(super) audio_revision: u64,
     pub(super) video: Publishers,
     pub(super) rejected_subscriptions: u32,
-    pub(super) publisher_tracks: HashMap<(Uuid, VideoKind), (String, Option<u16>)>,
+    pub(super) publisher_tracks: HashMap<(Uuid, VideoKind), (String, Option<u32>)>,
     fallbacks: HashMap<AudioDeviceKind, Option<FallbackReason>>,
     /// How many `MicCapture(Active)` reports the engine sent: every reopen sends one, and so do
     /// updates that keep the microphone as it is.
@@ -505,21 +505,16 @@ impl Endpoint {
                             VideoKind::from_wire(&route.kind).ok_or("unexpected video kind")?;
                         self.publisher_tracks.insert(
                             (participant, kind),
-                            (route.track_id.clone(), route.first_seq),
+                            (route.track_id.clone(), route.rtp_route_id),
                         );
                         Ok(VideoSlotBinding {
                             track_id: route.track_id,
                             participant,
                             kind,
-                            fence: match (route.rtp_route_ext_id, route.rtp_route_id) {
-                                (Some(extension_id @ 1..=14), Some(assignment_id @ 1..)) => {
-                                    Some(VideoRouteFence {
-                                        extension_id,
-                                        assignment_id,
-                                    })
-                                }
-                                _ => None,
-                            },
+                            fence: route
+                                .rtp_route_id
+                                .filter(|&id| id != 0)
+                                .map(|assignment_id| VideoRouteFence { assignment_id }),
                             // Filled from `video` as the plan is sent.
                             destination: None,
                         })

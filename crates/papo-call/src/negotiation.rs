@@ -3,7 +3,6 @@
 use crate::{
     pipeline::{MediaResult, RequestedPad},
     transport_cc,
-    video_route::{negotiated_extension, offer_extension},
 };
 use gst::{glib, prelude::*};
 use gstreamer as gst;
@@ -23,10 +22,7 @@ pub(crate) struct Candidate {
 
 pub(crate) enum ReceiveTrack {
     Audio(String),
-    Video {
-        id: String,
-        route_extension: Option<u8>,
-    },
+    Video(String),
 }
 
 pub(crate) struct Negotiation {
@@ -216,10 +212,7 @@ fn resolve_track(
             })
     })?;
     match kind {
-        "video" => Some(ReceiveTrack::Video {
-            id: track.to_owned(),
-            route_extension: negotiated_extension(media),
-        }),
+        "video" => Some(ReceiveTrack::Video(track.to_owned())),
         "audio" => Some(ReceiveTrack::Audio(track.to_owned())),
         _ => None,
     }
@@ -390,7 +383,6 @@ impl Codec {
 
     pub fn receive_caps(self) -> gst::Caps {
         let mut caps = self.caps();
-        offer_extension(caps.make_mut());
         transport_cc::offer(caps.make_mut());
         caps
     }
