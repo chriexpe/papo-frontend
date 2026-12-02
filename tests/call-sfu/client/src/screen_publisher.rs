@@ -16,7 +16,14 @@ use papo_api::{
     RestClient,
     gateway::{Command, Event, Gateway, KnownEvent},
 };
-use std::time::Duration;
+use papo_sdk::Uuid;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::mpsc;
 
 const SDP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -24,11 +31,17 @@ const SDP_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) struct ScreenPublisher {
     gateway: Gateway,
     channel: String,
+    user: String,
     peer: String,
     pipeline: gst::Pipeline,
     webrtc: gst::Element,
     /// The screen's picture and sound lines.
     screen: [rtc::WebRTCRTPTransceiver; 2],
+    /// Whether this publisher currently intends to share.
+    sharing: bool,
+    /// Opened once the server has announced `screen_sharing: true`, so `screen` and
+    /// `screen_audio` never race the server's concurrent `voice_state_update` broadcasts.
+    screen_audio_open: Arc<AtomicBool>,
     candidates: mpsc::UnboundedReceiver<(u32, String)>,
 }
 
@@ -40,10 +53,11 @@ pub(super) enum Input {
 }
 
 impl ScreenPublisher {
-    /// Joins `channel` as `rest`'s user, unmuted, sharing at once: the microphone sends
+    /// Joins `channel` as `rest`'s user (`user`), unmuted, sharing at once: the microphone sends
     /// `mic_hz`, the share's sound `screen_hz`.
     pub(super) async fn join(
         rest: &RestClient,
+        user: Uuid,
         channel: &str,
         mic_hz: f64,
         screen_hz: f64,
@@ -70,7 +84,7 @@ impl ScreenPublisher {
                 channel_id: channel.into(),
             })
             .await?;
-        let (pipeline, webrtc, screen, candidates) = build(mic_hz, screen_hz)?;
+        let (pipeline, webrtc, screen, screen_audio_open, candidates) = build(mic_hz, screen_hz)?;
         // Each send line declares its SSRC only once its encoder has produced caps; the SFU
         // matches RTP to a line by it, so the first offer waits for them.
         let limit = tokio::time::Instant::now() + SDP_TIMEOUT;
@@ -87,10 +101,13 @@ impl ScreenPublisher {
         let mut publisher = Self {
             gateway,
             channel: channel.into(),
+            user: user.to_string(),
             peer,
             pipeline,
             webrtc,
             screen,
+            sharing: true,
+            screen_audio_open,
             candidates,
         };
         publisher.offer().await?;
@@ -150,6 +167,13 @@ impl ScreenPublisher {
                 self.webrtc
                     .emit_by_name::<()>("add-ice-candidate", &[&index, &candidate.candidate]);
             }
+            KnownEvent::VoiceStateUpdate(state) if state.user_id == self.user => {
+                // Only open on the fresh screen-video announcement (`screen_audio` still false) so
+                // a stale queued update from an earlier share cannot release RTP before it.
+                if self.sharing && state.screen_sharing && !state.screen_audio {
+                    self.screen_audio_open.store(true, Ordering::Release);
+                }
+            }
             KnownEvent::Error(error) => {
                 return Err(format!("the publisher was refused ({:?})", error.code).into());
             }
@@ -160,6 +184,8 @@ impl ScreenPublisher {
 
     /// Stops sharing: the server first, then an offer with the screen's lines inactive.
     pub(super) async fn stop_sharing(&mut self) -> Result {
+        self.sharing = false;
+        self.screen_audio_open.store(false, Ordering::Release);
         self.gateway
             .send(&Command::ScreenShareStop {
                 channel_id: self.channel.clone(),
@@ -171,6 +197,8 @@ impl ScreenPublisher {
 
     /// Shares again on the same lines.
     pub(super) async fn share_again(&mut self) -> Result {
+        self.sharing = true;
+        self.screen_audio_open.store(false, Ordering::Release);
         self.gateway
             .send(&Command::ScreenShareStart {
                 channel_id: self.channel.clone(),

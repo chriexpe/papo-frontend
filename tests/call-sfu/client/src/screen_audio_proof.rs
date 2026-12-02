@@ -156,9 +156,9 @@ pub(super) async fn run(address: &str, password: &str) -> Result {
 
     let listener = Endpoint::join(&listener_rest, &channel, LISTENER_HZ, "red").await?;
     let ana_publisher =
-        ScreenPublisher::join(&ana_rest, &channel, ANA_VOICE_HZ, ANA_SCREEN_HZ).await?;
+        ScreenPublisher::join(&ana_rest, ana, &channel, ANA_VOICE_HZ, ANA_SCREEN_HZ).await?;
     let bia_publisher =
-        ScreenPublisher::join(&bia_rest, &channel, BIA_VOICE_HZ, BIA_SCREEN_HZ).await?;
+        ScreenPublisher::join(&bia_rest, bia, &channel, BIA_VOICE_HZ, BIA_SCREEN_HZ).await?;
     let mut call = Call {
         listener,
         ana: ana_publisher,
@@ -211,23 +211,6 @@ pub(super) async fn run(address: &str, password: &str) -> Result {
         "the share's picture was never asked for"
     );
 
-    // A second share at once, on the other line. Asked for before Ana's share restarts: a
-    // line first received after that stays silent (open in the D11 plan).
-    // One voice event per 200 ms is the server's pace for each connection.
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    call.listener.screen_audio(bia, true).await?;
-    call.until("Bia's share's route", |listener| {
-        route(listener, bia, AudioSource::Screen).is_some()
-    })
-    .await?;
-    let bia_line = call.screen_route(bia).ok_or("no share route")?;
-    assert_ne!(bia_line, ana_line, "two shares, two lines");
-    call.hear(20, 40).await?.expect(
-        "two shares",
-        &[ANA_VOICE_HZ, ANA_SCREEN_HZ, BIA_VOICE_HZ, BIA_SCREEN_HZ],
-        &[],
-    )?;
-
     // Each source's own mute and gain.
     let muted = PlaybackSettings::new(100, true);
     let full = PlaybackSettings::default();
@@ -275,10 +258,12 @@ pub(super) async fn run(address: &str, password: &str) -> Result {
         buffers: Vec::new(),
     };
     let limit = tokio::time::Instant::now() + Duration::from_secs(15);
-    while !call
+    while call
         .listener
-        .publisher_tracks
-        .contains_key(&(ana, VideoKind::Screen))
+        .video
+        .get(&(ana, VideoKind::Screen))
+        .and_then(|destination| destination.take())
+        .is_none()
     {
         if tokio::time::Instant::now() > limit {
             return Err("the share's picture never arrived".into());
@@ -322,6 +307,21 @@ pub(super) async fn run(address: &str, password: &str) -> Result {
         &[],
     )?;
     let ana_line = call.screen_route(ana).ok_or("no share route")?;
+
+    // A second share at once, on the other line (first received well after call start and after
+    // Ana's restart).
+    call.listener.screen_audio(bia, true).await?;
+    call.until("Bia's share's route", |listener| {
+        route(listener, bia, AudioSource::Screen).is_some()
+    })
+    .await?;
+    let bia_line = call.screen_route(bia).ok_or("no share route")?;
+    assert_ne!(bia_line, ana_line, "two shares, two lines");
+    call.hear(20, 40).await?.expect(
+        "two shares",
+        &[ANA_VOICE_HZ, ANA_SCREEN_HZ, BIA_VOICE_HZ, BIA_SCREEN_HZ],
+        &[],
+    )?;
 
     // Ana's share muted for you, then her line given to Bia: Ana's sound never plays as Bia's.
     call.listener.playback(AudioTarget::screen(ana), muted)?;

@@ -6,6 +6,10 @@ use super::Result;
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc as rtc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::sync::mpsc;
 
 /// The receive lines a first offer carries (the backend's default slot counts).
@@ -16,29 +20,41 @@ pub(super) type Built = (
     gst::Pipeline,
     gst::Element,
     [rtc::WebRTCRTPTransceiver; 2],
+    Arc<AtomicBool>,
     mpsc::UnboundedReceiver<(u32, String)>,
 );
 
 /// The publisher's graph, playing: its three send lines first (microphone, screen, screen
-/// sound), then the receive lines, whatever arrives on them thrown away.
+/// sound), then the receive lines, whatever arrives on them thrown away. The returned flag gates
+/// screen-sound RTP (closed at start so `screen` and `screen_audio` don't race the backend's
+/// `voice_state_update` broadcast).
 pub(super) fn build(mic_hz: f64, screen_hz: f64) -> Result<Built> {
     let pipeline = gst::Pipeline::new();
     let webrtc = gst::ElementFactory::make("webrtcbin")
         .property_from_str("bundle-policy", "max-bundle")
         .build()?;
     pipeline.add(&webrtc)?;
-    send(&pipeline, &webrtc, &tone(mic_hz)?, &opus()?, &opus_caps())?;
+    send(
+        &pipeline,
+        &webrtc,
+        &tone(mic_hz)?,
+        &opus()?,
+        &opus_caps(),
+        None,
+    )?;
     let picture = gst::ElementFactory::make("videotestsrc")
         .property("is-live", true)
         .property_from_str("pattern", "ball")
         .build()?;
-    let screen = send(&pipeline, &webrtc, &[picture], &vp8()?, &vp8_caps())?;
+    let screen = send(&pipeline, &webrtc, &[picture], &vp8()?, &vp8_caps(), None)?;
+    let screen_audio_open = Arc::new(AtomicBool::new(false));
     let screen_sound = send(
         &pipeline,
         &webrtc,
         &tone(screen_hz)?,
         &opus()?,
         &opus_caps(),
+        Some(Arc::clone(&screen_audio_open)),
     )?;
     for (count, caps) in [
         (RECEIVE_VIDEO_LINES, vp8_caps()),
@@ -73,26 +89,37 @@ pub(super) fn build(mic_hz: f64, screen_hz: f64) -> Result<Built> {
     webrtc.connect("on-ice-candidate", false, move |values| {
         let index = values.get(1).and_then(|value| value.get::<u32>().ok());
         let candidate = values.get(2).and_then(|value| value.get::<String>().ok());
-        // An empty candidate marks the end of gathering, which the backend has no event for.
+        // An empty candidate marks the end of gathering, and the backend rejects loopback
+        // candidates (validateCandidate).
         if let (Some(index), Some(candidate)) = (index, candidate)
-            && !candidate.is_empty()
+            && !candidate.trim().is_empty()
+            && !loopback(&candidate)
         {
             let _ = sender.send((index, candidate));
         }
         None
     });
     pipeline.set_state(gst::State::Playing)?;
-    Ok((pipeline, webrtc, [screen, screen_sound], candidates))
+    Ok((
+        pipeline,
+        webrtc,
+        [screen, screen_sound],
+        screen_audio_open,
+        candidates,
+    ))
 }
 
 /// Links `source` through `encoder` into a new `sendonly` line on `webrtc` that offers `caps`
 /// (without them, a line whose encoder has yet to start is left out of the first offer).
+/// When `gate` is set, RTP buffers are dropped while it is `false` while sticky `CAPS` events
+/// still reach `webrtcbin` so the offer carries `a=ssrc`.
 fn send(
     pipeline: &gst::Pipeline,
     webrtc: &gst::Element,
     source: &[gst::Element],
     encoder: &[gst::Element],
     caps: &gst::Caps,
+    gate: Option<Arc<AtomicBool>>,
 ) -> Result<rtc::WebRTCRTPTransceiver> {
     let chain: Vec<gst::Element> = source.iter().chain(encoder).cloned().collect();
     pipeline.add_many(&chain)?;
@@ -101,6 +128,18 @@ fn send(
     let input = webrtc
         .request_pad_simple("sink_%u")
         .ok_or("no webrtcbin input")?;
+    if let Some(open) = gate {
+        input.add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+            move |_, _| {
+                if open.load(Ordering::Acquire) {
+                    gst::PadProbeReturn::Ok
+                } else {
+                    gst::PadProbeReturn::Drop
+                }
+            },
+        );
+    }
     last.static_pad("src")
         .ok_or("no source pad")?
         .link(&input)?;
@@ -108,6 +147,14 @@ fn send(
     line.set_property("direction", rtc::WebRTCRTPTransceiverDirection::Sendonly);
     line.set_property("codec-preferences", caps);
     Ok(line)
+}
+
+fn loopback(candidate: &str) -> bool {
+    candidate
+        .split_ascii_whitespace()
+        .nth(4)
+        .and_then(|address| address.parse::<std::net::IpAddr>().ok())
+        .is_some_and(|address| address.is_loopback())
 }
 
 fn tone(frequency_hz: f64) -> Result<Vec<gst::Element>> {

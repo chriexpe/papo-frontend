@@ -6,9 +6,11 @@ use super::{Result, tone};
 
 /// A tone this strong in a buffer is heard; `tone`'s scale, as the other proofs use it.
 const HEARD: f64 = 100.0;
-/// A frequency no participant sends, to tell a tone from a click.
-const UNUSED_HZ: f64 = 1500.0;
-/// How far above the unused frequency a heard tone stands.
+/// Distance to each tone's two flanking unused bins (sent tones sit 400 Hz apart: 500, 900,
+/// 1300, 1700 Hz, so `hz ± 200` are always unused in what the listener receives). Checking both
+/// flanking bins avoids a single-bin sinc null from a brief discontinuity in another tone.
+const FLANK_HZ: f64 = 200.0;
+/// How far above its flanking unused bins a heard tone stands.
 const CLEAR: f64 = 4.0;
 /// Most buffers carry a tone that is heard (opus and the mixer's first buffers aside).
 const MOSTLY: f64 = 0.8;
@@ -36,10 +38,13 @@ impl Heard {
             .buffers
             .iter()
             .filter(|samples| {
-                // A click or a concealed loss spreads over every frequency, the bin nobody
-                // sends included; a tone stands above it.
+                // A click or a concealed loss spreads across frequencies (a single unused bin
+                // can still land on a sinc null of a truncated lower tone); a real tone stands
+                // above both of its flanking unused bins.
                 let level = tone(samples, frequency_hz);
-                level > HEARD && level > CLEAR * tone(samples, UNUSED_HZ)
+                let flank = tone(samples, frequency_hz - FLANK_HZ)
+                    .max(tone(samples, frequency_hz + FLANK_HZ));
+                level > HEARD && level > CLEAR * flank
             })
             .count();
         f64::from(u32::try_from(heard).unwrap_or(0))
@@ -60,5 +65,43 @@ impl Heard {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine_buffer(frequency_hz: f64, amplitude: f64, active_samples: usize) -> Vec<i16> {
+        (0..480)
+            .map(|i| {
+                if i < active_samples {
+                    let phase =
+                        std::f64::consts::TAU * frequency_hz * f64::from(i as u16) / 48_000.0;
+                    (amplitude * phase.sin()) as i16
+                } else {
+                    0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn flanking_bins_reject_truncated_other_tone_but_still_catch_half_buffer_leak() {
+        // A 500 Hz tone truncated at 7 ms (336/480 samples) hits a sinc null at 1500 Hz while
+        // spilling ~120 into 1300 Hz; flanking bins (1100 and 1500 Hz) reject it.
+        let truncated_500 = Heard {
+            buffers: vec![sine_buffer(500.0, 5000.0, 336)],
+        };
+        assert_eq!(truncated_500.share(1300.0), 0.0);
+
+        // Real partial leaks of 1300 Hz are still detected cleanly: both at 5 ms (240 samples,
+        // sinc null at ±200 Hz) and at 6 ms (288 samples, non-zero flanking bins).
+        for active_samples in [240, 288] {
+            let leak_1300 = Heard {
+                buffers: vec![sine_buffer(1300.0, 5000.0, active_samples)],
+            };
+            assert_eq!(leak_1300.share(1300.0), 1.0);
+        }
     }
 }
