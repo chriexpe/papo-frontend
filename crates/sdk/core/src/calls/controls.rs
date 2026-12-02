@@ -213,7 +213,7 @@ pub(crate) fn set_video_interest(
 ) -> Result<(), CallError> {
     control_attempt(calls, attempt, runtime, |this, guard, effects| {
         let active = guard.active.as_mut().ok_or(CallError::Ended)?;
-        let changed = active.subscriptions.set_interest(targets);
+        let changed = active.subscriptions.set_video_interest(targets);
         if changed {
             let (revision, slots) = active.next_slot_plan(&guard.reducer);
             SessionCalls::enqueue_media_locked(
@@ -223,6 +223,22 @@ pub(crate) fn set_video_interest(
             );
             this.publish_active_locked(guard);
         }
+        this.reconcile_subscriptions_locked(guard, effects);
+        Ok(())
+    })
+}
+
+/// Updates whose screen-share sound the client wants to hear and reconciles `track_subscribe` /
+/// `track_unsubscribe` for kind `screen_audio`; video interest is untouched.
+pub(crate) fn set_screen_audio_interest(
+    calls: &Arc<SessionCalls>,
+    attempt: CallAttemptId,
+    publishers: Vec<Uuid>,
+    runtime: &tokio::runtime::Handle,
+) -> Result<(), CallError> {
+    control_attempt(calls, attempt, runtime, |this, guard, effects| {
+        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
+        active.subscriptions.set_screen_audio_interest(publishers);
         this.reconcile_subscriptions_locked(guard, effects);
         Ok(())
     })

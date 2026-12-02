@@ -73,9 +73,14 @@ impl SessionCalls {
                 KnownEvent::VoiceAudioRoutes(payload) => {
                     let state = &mut *guard;
                     let peer_ref = Self::active_peer_ref(state.active.as_ref());
-                    if let Some((revision, routes)) =
-                        state.reducer.apply_audio_routes(peer_ref, payload)
+                    if state
+                        .reducer
+                        .apply_audio_routes(peer_ref, payload)
+                        .is_some()
+                        && let Some(active) = state.active.as_mut()
                     {
+                        active.subscriptions.note_routes(&state.reducer);
+                        let (revision, routes) = active.audio_route_plan(&state.reducer);
                         Self::enqueue_media_locked(
                             state,
                             MediaCommand::SetAudioRoutes { revision, routes },
@@ -93,7 +98,7 @@ impl SessionCalls {
                         .is_some()
                     {
                         if let Some(active) = state.active.as_mut() {
-                            active.subscriptions.note_video_routes(&state.reducer);
+                            active.subscriptions.note_routes(&state.reducer);
                             let (revision, slots) = active.next_slot_plan(&state.reducer);
                             Self::enqueue_media_locked(
                                 state,
@@ -340,9 +345,10 @@ impl SessionCalls {
             if let Some(active) = guard.active.as_mut() {
                 active.subscriptions.note_member_left(user);
             }
-            if outcome.routes.audio_changed {
-                let revision = guard.reducer.audio_revision();
-                let routes = guard.reducer.audio_route_vec();
+            if outcome.routes.audio_changed
+                && let Some(active) = guard.active.as_ref()
+            {
+                let (revision, routes) = active.audio_route_plan(&guard.reducer);
                 Self::enqueue_media_locked(
                     guard,
                     MediaCommand::SetAudioRoutes { revision, routes },

@@ -13,7 +13,7 @@ use super::{
     connection_quality::{ConnectionMetrics, QualityTracker},
     fifo::VoiceCommandSender,
     media_port::{
-        CaptureState, MediaCommand, MediaLease, MediaTransportState, VideoDestination,
+        AudioRoute, CaptureState, MediaCommand, MediaLease, MediaTransportState, VideoDestination,
         VideoSlotBinding,
     },
     model::{
@@ -22,7 +22,7 @@ use super::{
         VideoKind, VideoTarget,
     },
     reducer::{ReducedVideoRoute, VoiceReducer},
-    subscriptions::VideoSubscriptionPlanner,
+    subscriptions::SubscriptionPlanner,
     transmission::{CameraTransmission, SendAdaptation},
 };
 
@@ -85,7 +85,7 @@ pub(crate) struct ActiveAttempt {
     /// The server's `camera_on` for this peer as last told to the engine
     /// (`MediaCommand::CameraAnnounced`).
     pub camera_announced: bool,
-    pub subscriptions: VideoSubscriptionPlanner,
+    pub subscriptions: SubscriptionPlanner,
     pub scheduled_wakeup: Option<Instant>,
     pub video_slot_plan_revision: u64,
     pub pending_media_commands: VecDeque<MediaCommand>,
@@ -158,7 +158,7 @@ impl ActiveAttempt {
             camera_request: 0,
             local_preview: None,
             camera_announced: false,
-            subscriptions: VideoSubscriptionPlanner::default(),
+            subscriptions: SubscriptionPlanner::default(),
             scheduled_wakeup: None,
             video_slot_plan_revision: 0,
             pending_media_commands: VecDeque::new(),
@@ -277,6 +277,23 @@ impl ActiveAttempt {
             })
             .collect();
         (self.video_slot_plan_revision, slots)
+    }
+
+    /// The audio routes the engine may play, for `MediaCommand::SetAudioRoutes`: every
+    /// microphone route, and a share's sound only while this attempt asks for it. A screen-audio
+    /// route the client no longer wants (or never asked for) is left out, so its slot stays
+    /// silent in the engine until the SFU releases it.
+    pub(crate) fn audio_route_plan(&self, reducer: &VoiceReducer) -> (u64, Vec<AudioRoute>) {
+        let heard = self.subscriptions.heard_screen_audio();
+        let routes = reducer
+            .audio_route_vec()
+            .into_iter()
+            .filter(|route| match route.source {
+                AudioSource::Microphone => true,
+                AudioSource::Screen => heard.contains(&route.user),
+            })
+            .collect();
+        (reducer.audio_revision(), routes)
     }
 
     /// Appends `warning` if not already present.

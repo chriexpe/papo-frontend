@@ -202,6 +202,18 @@ impl VoiceReducer {
             })
     }
 
+    /// Returns whether `user` sends their share's sound in `channel` (the server's `screen_audio`:
+    /// true once that track reaches the SFU).
+    #[must_use]
+    pub(crate) fn is_publishing_screen_audio(&self, channel: Uuid, user: Uuid) -> bool {
+        self.rooms
+            .get(&channel)
+            .and_then(|room| room.members.get(&user))
+            .copied()
+            .flatten()
+            .is_some_and(|device| device.screen_audio)
+    }
+
     /// Current audio route knowledge flag for the active call.
     #[must_use]
     pub(crate) const fn audio_routes_known(&self) -> bool {
