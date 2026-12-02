@@ -384,6 +384,7 @@ async fn prove_sdk_rejoin_and_invalid_sdp(
     let active_media = media.latest_lease().ok_or("active_media")?;
     active_media.emit(MediaReportKind::LocalOffer {
         sdp: "not-a-valid-sdp".into(),
+        publishing: papo_sdk::Publishing::default(),
     });
     let ended = wait_phase(&call3, |p| p == CallPhase::Ended(CallEndReason::InvalidSdp)).await?;
     assert_eq!(ended.phase, CallPhase::Ended(CallEndReason::InvalidSdp));

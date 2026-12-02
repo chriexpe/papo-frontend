@@ -87,7 +87,7 @@ pub(super) async fn receive(
             report = reports.recv() => {
                 let Some(report) = report else { return Err("media report stream ended".into()); };
                 let msg = match report.kind {
-                    MediaReportKind::LocalOffer { sdp } => Command::VoiceOffer { channel_id: FIXTURE_CHANNEL.into(), sdp },
+                    MediaReportKind::LocalOffer { sdp, .. } => Command::VoiceOffer { channel_id: FIXTURE_CHANNEL.into(), sdp },
                     MediaReportKind::LocalAnswer { sdp } => Command::VoiceAnswer { channel_id: FIXTURE_CHANNEL.into(), sdp },
                     MediaReportKind::LocalIceCandidate { candidate, sdp_mid, sdp_mline_index } => {
                         Command::VoiceIceCandidate { channel_id: FIXTURE_CHANNEL.into(), candidate, sdp_mid, sdp_mline_index }

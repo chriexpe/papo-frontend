@@ -194,6 +194,9 @@ pub enum CallWarning {
     /// Another application holds the camera, so it was turned off; audio continues
     /// unaffected. Cleared once the camera captures again.
     CameraBusy,
+    /// The shared screen could not be sent, and sharing stopped; the call continues. Cleared
+    /// when the person shares again.
+    ScreenShareFailed,
     /// Media engine fell back to a software codec.
     CodecFallback,
     /// ICE transport is temporarily disconnected and attempting recovery.

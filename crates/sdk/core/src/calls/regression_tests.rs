@@ -13,6 +13,7 @@ use super::{
         AudioTarget, CallConfig, CallEndReason, CallPhase, CallSettings, CallWarning, CameraFacing,
         PlaybackSettings, VideoKind, VideoTarget,
     },
+    publishing::Publishing,
     startup::{IceFetchFuture, IceFetcher},
 };
 use crate::{
@@ -810,6 +811,7 @@ async fn joined_video_receiver() -> VideoTestCall {
         .unwrap()
         .emit(MediaReportKind::LocalOffer {
             sdp: "v=0\r\n".into(),
+            publishing: Publishing::default(),
         });
     assert!(matches!(
         next_sent(&calls, gen1, &mut rx).await,
@@ -1015,10 +1017,6 @@ async fn controls_during_in_flight_media_start_sync_to_lease_on_install() {
     assert!(matches!(
         next_sent(&calls, gen1, &mut rx).await,
         Command::VoiceMute { muted: false, .. }
-    ));
-    assert!(matches!(
-        next_sent(&calls, gen1, &mut rx).await,
-        Command::VoiceCamera { on: true, .. }
     ));
     let lease = media.latest_lease().unwrap();
     let cmds = lease.commands();

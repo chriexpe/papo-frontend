@@ -75,6 +75,7 @@ async fn connected(members: Vec<VoiceState>) -> Call {
         .unwrap()
         .emit(MediaReportKind::LocalOffer {
             sdp: "v=0\r\n".into(),
+            publishing: super::publishing::Publishing::default(),
         });
     assert!(matches!(
         next_sent(&calls, GENERATION, &mut rx).await,

@@ -14,6 +14,8 @@ use super::{
         AudioDeviceKind, AudioProcessing, AudioTarget, CallAttemptId, CameraFacing, FallbackReason,
         LocalVolumes, PlaybackSettings, VideoCodec,
     },
+    publishing::Publishing,
+    screen_share::{ScreenShareEnd, ScreenSource, ScreenTransmission},
     transmission::{CameraTransmission, SendAdaptation},
 };
 
@@ -89,6 +91,23 @@ pub enum MediaCommand {
     /// publication the engine made is received.
     CameraAnnounced {
         /// The server's `camera_on` for this peer now.
+        announced: bool,
+    },
+    /// Shares `source` (`Some`), replacing any screen shared before, or stops sharing (`None`).
+    /// The engine publishes it once negotiation allows, and lets go of a source it no longer
+    /// shares; it never captures another one.
+    SetScreenShare {
+        /// The host's screen, or `None` to stop.
+        source: Option<Arc<dyn ScreenSource>>,
+        /// Numbers this request, increasing within the attempt, from `1`. A
+        /// [`MediaReportKind::ScreenShareEnded`] names the request it ended, so the end of an
+        /// earlier share never stops a later one.
+        request: u64,
+    },
+    /// Whether the server announces this peer's shared screen (its `screen_sharing`), sent on
+    /// each change: `true` is the server's confirmation that the share is received.
+    ScreenAnnounced {
+        /// The server's `screen_sharing` for this peer now.
         announced: bool,
     },
     /// Update desired camera facing direction.
@@ -173,6 +192,15 @@ impl fmt::Debug for MediaCommand {
                 .debug_struct("CameraAnnounced")
                 .field("announced", announced)
                 .finish(),
+            Self::SetScreenShare { source, request } => f
+                .debug_struct("SetScreenShare")
+                .field("source", &source.is_some())
+                .field("request", request)
+                .finish(),
+            Self::ScreenAnnounced { announced } => f
+                .debug_struct("ScreenAnnounced")
+                .field("announced", announced)
+                .finish(),
             Self::SetCameraFacing { facing } => f
                 .debug_struct("SetCameraFacing")
                 .field("facing", facing)
@@ -229,6 +257,8 @@ pub enum MediaReportKind {
     LocalOffer {
         /// SDP offer (redacted in `Debug`).
         sdp: String,
+        /// What the offer sends: the server must hear it before the offer.
+        publishing: Publishing,
     },
     /// Local SDP answer to transmit via `voice_answer`.
     LocalAnswer {
@@ -282,6 +312,22 @@ pub enum MediaReportKind {
     /// The published camera is starting, being sent, or suspended for bandwidth. Sent on each
     /// change.
     CameraTransmission(CameraTransmission),
+    /// The shared screen of request `request` is starting, being sent, or suspended for
+    /// bandwidth. Sent on each change while a share is asked for, and anew for each request.
+    ScreenTransmission {
+        /// How it is sent.
+        transmission: ScreenTransmission,
+        /// The [`MediaCommand::SetScreenShare`] request it is about: a report about an earlier
+        /// share says nothing of a later one.
+        request: u64,
+    },
+    /// The engine stopped sharing the screen of request `request` and let go of its source.
+    ScreenShareEnded {
+        /// Why.
+        end: ScreenShareEnd,
+        /// The [`MediaCommand::SetScreenShare`] request that shared it.
+        request: u64,
+    },
     /// One statistics window's measurements, about every 2 s while the transport is connected.
     /// A window a full queue dropped is gone: the next one follows.
     ConnectionMetrics(ConnectionMetrics),
@@ -294,9 +340,10 @@ pub enum MediaReportKind {
 impl fmt::Debug for MediaReportKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LocalOffer { .. } => f
+            Self::LocalOffer { publishing, .. } => f
                 .debug_struct("LocalOffer")
                 .field("sdp", &"<redacted>")
+                .field("publishing", publishing)
                 .finish(),
             Self::LocalAnswer { .. } => f
                 .debug_struct("LocalAnswer")
@@ -336,6 +383,19 @@ impl fmt::Debug for MediaReportKind {
             Self::CameraTransmission(transmission) => f
                 .debug_tuple("CameraTransmission")
                 .field(transmission)
+                .finish(),
+            Self::ScreenTransmission {
+                transmission,
+                request,
+            } => f
+                .debug_struct("ScreenTransmission")
+                .field("transmission", transmission)
+                .field("request", request)
+                .finish(),
+            Self::ScreenShareEnded { end, request } => f
+                .debug_struct("ScreenShareEnded")
+                .field("end", end)
+                .field("request", request)
                 .finish(),
             Self::ConnectionMetrics(metrics) => {
                 f.debug_tuple("ConnectionMetrics").field(metrics).finish()

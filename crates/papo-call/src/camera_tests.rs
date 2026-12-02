@@ -5,6 +5,7 @@
 use super::*;
 use crate::send_rate::CameraTarget;
 use crate::{pipeline::element, synthetic_camera::synthetic_camera};
+use crate::{platform::MediaDevices, publication::CONFIRM_TIMEOUT};
 use gst::prelude::*;
 use papo_sdk::{Uuid, VideoDestinationId, VideoKind, VideoTarget};
 use std::{
@@ -54,6 +55,7 @@ impl Graph {
             peer: &self.peer,
             devices: &Synthetic,
             negotiated,
+            introduction: std::cell::Cell::new(true),
         }
     }
 }

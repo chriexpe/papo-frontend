@@ -28,6 +28,7 @@ mod rune_bench;
 #[cfg(feature = "rune-proof")]
 mod rune_proof;
 mod screen_audio_proof;
+mod screen_backend_proof;
 mod screen_publisher;
 mod screen_publisher_graph;
 #[cfg(target_os = "linux")]
@@ -577,8 +578,17 @@ async fn main() -> Result {
         return tokio::time::timeout(Duration::from_secs(seconds + 60), run).await?;
     }
     let camera = std::env::var_os("PAPO_CALL_PROOF_CAMERA").is_some();
+    let screen = std::env::var_os("PAPO_CALL_PROOF_SCREEN").is_some();
     let exercise = async {
         match std::env::var("PAPO_CALL_PROOF_CODEC") {
+            Ok(raw) if screen => {
+                screen_backend_proof::run(
+                    &address,
+                    &std::env::var("PAPO_PROOF_PASSWORD")?,
+                    VideoCodec::from_wire(&raw),
+                )
+                .await
+            }
             Ok(raw) if camera => {
                 camera_backend_proof::run(
                     &address,
@@ -599,7 +609,7 @@ async fn main() -> Result {
             Err(_) => fixture(&address).await,
         }
     };
-    // The camera proofs turn the camera off and on several times.
-    let limit = Duration::from_secs(if camera { 120 } else { 45 });
+    // The camera and screen proofs turn them off and on several times.
+    let limit = Duration::from_secs(if camera || screen { 120 } else { 45 });
     tokio::time::timeout(limit, exercise).await?
 }

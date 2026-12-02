@@ -9,7 +9,6 @@ mod bandwidth_estimate;
 mod call_input;
 mod camera;
 mod camera_capture;
-mod camera_send;
 mod camera_test;
 mod capture;
 mod cpu_video;
@@ -31,10 +30,15 @@ mod opus_latency;
 mod pipeline;
 mod pipewire_camera;
 pub mod platform;
+mod publication;
 mod receive_audio;
 mod receive_video;
 mod round_trip;
+mod screen;
+mod screen_capture;
+mod screen_source;
 mod send_level;
+mod send_line;
 mod send_rate;
 mod slots;
 mod speaker;
@@ -62,6 +66,7 @@ pub use local_playback::{LocalPlayback, PlaybackRoute, PlaybackWatch, call_sink_
 pub use microphone_test::{MicrophoneTest, MicrophoneTestSettings};
 pub use pipewire_camera::{CameraDevice, CameraDeviceId, list_cameras, open_camera};
 pub use platform::{DeviceChoice, MediaDevices};
+pub use screen_source::HostScreen;
 pub use slots::ReceiveSlots;
 pub use synthetic_camera::{
     SYNTHETIC_CAMERA_FRAMES_PER_SECOND, SyntheticCamera, SyntheticDetail, synthetic_camera,

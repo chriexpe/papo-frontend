@@ -26,6 +26,11 @@ pub(crate) enum Event {
     /// The camera's encoder put out its first frame from the capture attached under this watch
     /// (`Camera::frames_flowing`).
     CameraFlowing(u64),
+    /// The shared screen's encoder put out its first frame from the capture attached under this
+    /// watch (`Screen::frames_flowing`).
+    ScreenFlowing(u64),
+    /// The source of the screen capture with this serial ended (`Screen::source_ended`).
+    ScreenEnded(u64),
     /// The uplink's estimator has a newer estimate (`BandwidthEstimate::take`).
     BandwidthEstimated,
 }

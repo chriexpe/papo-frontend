@@ -21,7 +21,10 @@ use super::{
         CallSnapshot, CallWarning, ParticipantPlayback, PlaybackSettings, VideoBinding, VideoCodec,
         VideoKind, VideoTarget,
     },
+    publishing::Publishing,
     reducer::{ReducedVideoRoute, VoiceReducer},
+    screen::ScreenShareState,
+    screen_share::ScreenSource,
     subscriptions::SubscriptionPlanner,
     transmission::{CameraTransmission, SendAdaptation},
 };
@@ -85,6 +88,11 @@ pub(crate) struct ActiveAttempt {
     /// The server's `camera_on` for this peer as last told to the engine
     /// (`MediaCommand::CameraAnnounced`).
     pub camera_announced: bool,
+    /// The screen the person shares, and what the server said of it (`screen.rs`).
+    pub screen: ScreenShareState,
+    /// What the server has heard this peer publishes (`voice_camera`, `screen_share_start`),
+    /// told ahead of each offer that changes it.
+    pub heard: Publishing,
     pub subscriptions: SubscriptionPlanner,
     pub scheduled_wakeup: Option<Instant>,
     pub video_slot_plan_revision: u64,
@@ -127,6 +135,7 @@ impl ActiveAttempt {
             connection_quality: None,
             send_adaptation: None,
             camera_transmission: None,
+            screen_share: None,
             warnings: Vec::new(),
             playback: BTreeMap::new(),
             participants: Vec::new(),
@@ -158,6 +167,8 @@ impl ActiveAttempt {
             camera_request: 0,
             local_preview: None,
             camera_announced: false,
+            screen: ScreenShareState::default(),
+            heard: Publishing::default(),
             subscriptions: SubscriptionPlanner::default(),
             scheduled_wakeup: None,
             video_slot_plan_revision: 0,
@@ -234,6 +245,7 @@ impl ActiveAttempt {
             connection_quality: self.quality.quality(),
             send_adaptation: self.send_adaptation,
             camera_transmission: self.camera_transmission,
+            screen_share: self.screen.transmission(),
             warnings: self.warnings.clone(),
             playback: self.playback.clone(),
             participants,
@@ -322,6 +334,8 @@ pub(crate) struct SideEffects {
     pub drain_media: bool,
     pub stop_leases: Vec<(CallAttemptId, Arc<dyn MediaLease>)>,
     pub revoke_destinations: Vec<Arc<dyn VideoDestination>>,
+    /// Shared screens the SDK let go of: dropped after the lock, where the host's release runs.
+    pub release_screens: Vec<Arc<dyn ScreenSource>>,
     pub schedule_retry_at: Option<(CallAttemptId, Instant, CancellationToken)>,
 }
 

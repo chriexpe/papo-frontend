@@ -299,7 +299,7 @@ func activePeer() *peer {
 }
 
 func socket(w http.ResponseWriter, r *http.Request) {
-	ownMuted, ownCamera := true, false
+	ownMuted, ownCamera, ownScreen := true, false, false
 	var pendingICE []webrtc.ICECandidateInit
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -379,12 +379,16 @@ func socket(w http.ResponseWriter, r *http.Request) {
 			var muted bool
 			_ = json.Unmarshal(m["muted"], &muted)
 			ownMuted = muted
-			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": muted, "camera_on": ownCamera, "screen_sharing": false, "screen_audio": false})
+			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": muted, "camera_on": ownCamera, "screen_sharing": ownScreen, "screen_audio": false})
 		case "voice_camera":
 			var on bool
 			_ = json.Unmarshal(m["on"], &on)
 			ownCamera = on
-			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": ownMuted, "camera_on": on, "screen_sharing": false, "screen_audio": false})
+			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": ownMuted, "camera_on": on, "screen_sharing": ownScreen, "screen_audio": false})
+		case "screen_share_start", "screen_share_stop":
+			// Announced on the intent, as the camera is: this fixture doesn't forward a share.
+			ownScreen = kind == "screen_share_start"
+			p.send(map[string]any{"type": "voice_state_update", "channel_id": channel, "user_id": ownID, "muted": ownMuted, "camera_on": ownCamera, "screen_sharing": ownScreen, "screen_audio": false})
 		}
 	}
 }

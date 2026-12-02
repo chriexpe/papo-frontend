@@ -399,6 +399,7 @@ async fn post_join_subscribe_rejection_retries_with_backoff_on_fake_clock() {
     let lease_handle = media.latest_lease().unwrap();
     lease_handle.emit(MediaReportKind::LocalOffer {
         sdp: "v=0\r\n".into(),
+        publishing: super::publishing::Publishing::default(),
     });
     assert!(matches!(
         drain_one(&calls, gen1, &mut rx).await,

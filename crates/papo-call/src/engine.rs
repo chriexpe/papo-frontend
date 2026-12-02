@@ -1,13 +1,13 @@
 //! Implements the SDK lease with a bounded FIFO and separate stop signal. GStreamer state and
-//! teardown live on a blocking worker, whose supervisor reports drain after the worker exits.
-//! The SDK's commands are `engine/commands.rs`'s, the graph's events `engine/events.rs`'s,
-//! publishing the camera `engine/camera_publish.rs`'s. The round trip is read on a timer
+//! teardown live on a blocking worker, whose supervisor reports drain after the worker exits. The
+//! SDK's commands are `engine/commands.rs`'s, the graph's events `engine/events.rs`'s, publishing
+//! the camera and the shared screen `engine/publications.rs`'s. The round trip is read on a timer
 //! while connected (`round_trip.rs`) and reported only when it changes; a report that finds the
-//! sink full is dropped, never ending the call, and the next reading offers it again. A call with an echo reference offers
-//! its output to the client's players (`local_playback.rs`) once its latency is known. When it
-//! stops, it takes no more of their sound, silences its output and withdraws the offer first,
-//! so the players move without waiting for the network to close, and nothing the call still
-//! held is heard after they do.
+//! sink full is dropped, never ending the call, and the next reading offers it again. A call with
+//! an echo reference offers its output to the client's players (`local_playback.rs`) once its
+//! latency is known. When it stops, it takes no more of their sound, silences its output and
+//! withdraws the offer first, so the players move without waiting for the network to close, and
+//! nothing the call still held is heard after they do.
 
 use crate::{
     audio_processing::{EchoReference, Processing},
@@ -25,6 +25,7 @@ use crate::{
     receive_audio::ReceiveAudio,
     receive_video::ReceiveVideo,
     round_trip::{ROUND_TRIP_PERIOD, RoundTrip},
+    screen::Screen,
     send_rate::{CameraTarget, SendRate, Size},
     slots::ReceiveSlots,
     test_session::{CallLineRegistration, CallLines},
@@ -35,15 +36,15 @@ use gstreamer as gst;
 use papo_sdk::{
     CallAttemptId, CameraTransmission, IceServerConfig, InitialMediaSettings, MediaCommand,
     MediaFatalError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
-    SendAdaptation,
+    ScreenTransmission, SendAdaptation,
 };
 use std::sync::{Arc, atomic::AtomicBool};
 use tokio::{runtime::Handle, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
-mod camera_publish;
 mod commands;
 mod events;
+mod publications;
 mod send_rate;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
@@ -58,6 +59,7 @@ pub(crate) struct Engine {
     devices: Arc<dyn MediaDevices>,
     mic: Mic,
     camera: Camera,
+    screen: Screen,
     /// The uplink's estimator, when this host has one.
     estimate: BandwidthEstimate,
     /// The one owner of what the call sends.
@@ -67,6 +69,7 @@ pub(crate) struct Engine {
     camera_target: Option<CameraTarget>,
     /// What was last reported: the camera's transmission, and whether the call adapts.
     transmission: Option<CameraTransmission>,
+    screen_transmission: Option<ScreenTransmission>,
     adaptation: Option<SendAdaptation>,
     audio: ReceiveAudio,
     video: ReceiveVideo,
@@ -167,11 +170,13 @@ impl Engine {
             audio,
             events,
             overflow,
-            camera: Camera::new(&settings, camera_events),
+            camera: Camera::new(&settings, camera_events.clone()),
+            screen: Screen::new(camera_events),
             send_rate: SendRate::new(estimate.available()),
             rate_source: None,
             camera_target: None,
             transmission: None,
+            screen_transmission: None,
             adaptation: None,
             estimate,
             settings,
@@ -217,7 +222,7 @@ impl Engine {
                 () = overflow.cancelled() => return Err(MediaFatalError::Internal),
                 _ = round_trip_timer.tick() => {
                     self.round_trip.ask(&self.negotiation.webrtc);
-                    let mut fitted = self.camera_unannounced(std::time::Instant::now()).await?;
+                    let mut fitted = self.unannounced(std::time::Instant::now()).await?;
                     self.fit_camera(&mut fitted).await?;
                     send_reports(reports, attempt, fitted)?;
                 }
@@ -269,6 +274,7 @@ impl Engine {
         self.playback_offer.withdraw();
         self.video.revoke();
         self.camera.release();
+        self.screen.release();
         self.mic.release();
         // A test reading this call's level goes back to a microphone of its own, now free.
         self.test_line = None;

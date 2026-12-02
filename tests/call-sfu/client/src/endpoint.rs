@@ -15,8 +15,9 @@ use papo_sdk::{
     AudioDeviceKind, AudioProcessing, AudioRoute, AudioSource, AudioTarget, CallAttemptId,
     CameraFacing, CameraFailure, CameraTransmission, CaptureState, FallbackReason,
     InitialMediaSettings, MediaCommand, MediaEngineFactory, MediaLease, MediaReport,
-    MediaReportKind, MediaReportSink, MediaTransportState, PlaybackSettings, SendAdaptation, Uuid,
-    VideoCodec, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
+    MediaReportKind, MediaReportSink, MediaTransportState, PlaybackSettings, Publishing,
+    ScreenShareEnd, ScreenSource, ScreenTransmission, SendAdaptation, Uuid, VideoCodec,
+    VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use std::{
     collections::HashMap,
@@ -180,6 +181,16 @@ pub(super) struct Endpoint {
     pub(super) screen_audio_on: HashMap<Uuid, bool>,
     /// The audio routes the server last sent.
     pub(super) audio_routes: Vec<AudioRoute>,
+    /// Each participant's `screen_sharing`, as the server last published it.
+    pub(super) screens_on: HashMap<Uuid, bool>,
+    /// What the server has heard this endpoint publishes.
+    heard: Publishing,
+    /// The last screen share request sent.
+    screen_request: u64,
+    /// Whether the shared screen is sent now, as the engine last said.
+    pub(super) screen_transmission: Option<ScreenTransmission>,
+    /// How each share the engine ended ended, in order.
+    pub(super) screen_ends: Vec<ScreenShareEnd>,
     /// This endpoint's own user, once known (`known_as`).
     me: Option<Uuid>,
 }
@@ -295,6 +306,11 @@ impl Endpoint {
             cameras_on: HashMap::new(),
             screen_audio_on: HashMap::new(),
             audio_routes: Vec::new(),
+            screens_on: HashMap::new(),
+            heard: Publishing::default(),
+            screen_request: 0,
+            screen_transmission: None,
+            screen_ends: Vec::new(),
             me: None,
         })
     }
@@ -321,7 +337,7 @@ impl Endpoint {
             Input::Event(Some(Event::Known(event))) => self.receive(event).await?,
             Input::Event(_) => {}
             Input::Report(report) => {
-                if let Some(command) = self.report(report.kind)? {
+                for command in self.report(report.kind)? {
                     self.gateway.send(&command).await?;
                 }
             }
@@ -335,10 +351,10 @@ impl Endpoint {
         self.fallbacks.get(&device).copied()
     }
 
-    fn report(&mut self, report: MediaReportKind) -> Result<Option<Command>> {
+    fn report(&mut self, report: MediaReportKind) -> Result<Vec<Command>> {
         let channel_id = self.channel.clone();
         let command = match report {
-            MediaReportKind::LocalOffer { sdp } => {
+            MediaReportKind::LocalOffer { sdp, publishing } => {
                 self.offers += 1;
                 self.offer_lines
                     .push(sdp.lines().filter(|line| line.starts_with("m=")).count());
@@ -357,7 +373,10 @@ impl Endpoint {
                     );
                     assert!(sdp.contains("urn:ietf:params:rtp-hdrext:ssrc-audio-level"));
                 }
-                Command::VoiceOffer { channel_id, sdp }
+                // As the SDK does: the server hears what the offer publishes just ahead of it.
+                let mut commands = self.intents(publishing);
+                commands.push(Command::VoiceOffer { channel_id, sdp });
+                return Ok(commands);
             }
             MediaReportKind::LocalAnswer { sdp } => Command::VoiceAnswer { channel_id, sdp },
             MediaReportKind::LocalIceCandidate {
@@ -372,44 +391,58 @@ impl Endpoint {
             },
             MediaReportKind::TransportState(MediaTransportState::Connected) => {
                 self.connected = true;
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::MicCapture(CaptureState::Active) => {
                 self.active_reports += 1;
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::DeviceFallback { device, reason } => {
                 self.fallbacks.insert(device, reason);
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::CameraCapture(state) => {
                 self.camera_capture = state;
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::CameraFailed { failure, .. } => {
                 self.camera_failures.push(failure);
-                return Ok(None);
+                return Ok(Vec::new());
+            }
+            MediaReportKind::ScreenTransmission {
+                transmission,
+                request,
+            } => {
+                // As the SDK: only the current share's.
+                if request == self.screen_request {
+                    self.screen_transmission = Some(transmission);
+                }
+                return Ok(Vec::new());
+            }
+            MediaReportKind::ScreenShareEnded { end, .. } => {
+                self.screen_ends.push(end);
+                return Ok(Vec::new());
             }
             MediaReportKind::CameraTransmission(transmission) => {
                 self.camera_transmission = Some(transmission);
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::SendAdaptation(adaptation) => {
                 self.send_adaptation = Some(adaptation);
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::RoundTrip { round_trip_ms } => {
                 self.round_trip_ms = Some(round_trip_ms);
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::ConnectionMetrics(metrics) => {
                 self.connection_metrics = Some(metrics);
-                return Ok(None);
+                return Ok(Vec::new());
             }
             MediaReportKind::Fatal(error) => return Err(format!("media fatal: {error:?}").into()),
-            _ => return Ok(None),
+            _ => return Ok(Vec::new()),
         };
-        Ok(Some(command))
+        Ok(vec![command])
     }
 
     async fn receive(&mut self, event: KnownEvent) -> Result {
@@ -503,6 +536,12 @@ impl Endpoint {
                         announced: event.camera_on,
                     })?;
                 }
+                let before = self.screens_on.insert(user, event.screen_sharing);
+                if Some(user) == self.me && before != Some(event.screen_sharing) {
+                    self.lease.send(MediaCommand::ScreenAnnounced {
+                        announced: event.screen_sharing,
+                    })?;
+                }
                 return Ok(());
             }
             KnownEvent::Error(event) if event.code.as_deref() == Some("voice-not-found") => {
@@ -576,20 +615,47 @@ impl Endpoint {
         self.camera(true).await
     }
 
-    /// Turns the camera on or off, as the SDK does: the server first, then the engine.
+    /// Turns the camera on or off, as the SDK does: the engine now, the server with the offer
+    /// that publishes or stops it.
     pub(super) async fn camera(&mut self, on: bool) -> Result {
-        self.gateway
-            .send(&Command::VoiceCamera {
-                channel_id: self.channel.clone(),
-                on,
-            })
-            .await?;
         self.camera_request += 1;
         self.lease.send(MediaCommand::SetCamera {
             on,
             request: self.camera_request,
         })?;
         Ok(())
+    }
+
+    /// Shares `source`, or stops sharing, as the SDK does: the engine now, the server with the
+    /// offer that publishes or stops it.
+    pub(super) fn screen(&mut self, source: Option<Arc<dyn ScreenSource>>) -> Result {
+        self.screen_request += 1;
+        // As the SDK: each request is starting until the engine says otherwise.
+        self.screen_transmission = None;
+        self.lease.send(MediaCommand::SetScreenShare {
+            source,
+            request: self.screen_request,
+        })?;
+        Ok(())
+    }
+
+    /// What of `publishing` the server hasn't heard, as the SDK tells it ahead of an offer.
+    fn intents(&mut self, publishing: Publishing) -> Vec<Command> {
+        let heard = std::mem::replace(&mut self.heard, publishing);
+        let channel_id = self.channel.clone();
+        let mut commands = Vec::new();
+        if heard.camera != publishing.camera {
+            commands.push(Command::VoiceCamera {
+                channel_id: channel_id.clone(),
+                on: publishing.camera,
+            });
+        }
+        match (heard.screen, publishing.screen) {
+            (false, true) => commands.push(Command::ScreenShareStart { channel_id }),
+            (true, false) => commands.push(Command::ScreenShareStop { channel_id }),
+            _ => {}
+        }
+        commands
     }
 
     /// Shows the local camera in `destination`, or stops.

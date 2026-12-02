@@ -71,15 +71,13 @@ async fn joining_with_the_chosen_microphone_and_camera_tells_media_and_then_the_
     assert!(!lease.settings.sound_off);
     assert!(lease.settings.camera_on);
 
-    // The server starts everyone muted with the camera off; voice_joined carries the choice over.
+    // The server starts everyone muted with the camera off; voice_joined carries the microphone
+    // over, and the camera follows with the offer that publishes it.
     joined(&h, c1, me);
     let sent = h.drain_sent_commands();
     assert!(matches!(
         sent.as_slice(),
-        [
-            Command::VoiceMute { muted: false, .. },
-            Command::VoiceCamera { on: true, .. }
-        ]
+        [Command::VoiceMute { muted: false, .. }]
     ));
 }
 

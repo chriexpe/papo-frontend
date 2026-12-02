@@ -1,6 +1,6 @@
 //! The engine's side of the graph's events (`graph_events.rs`): transport changes, latency,
-//! tracks arriving and leaving, the camera's first frame, and failures, by what each means for
-//! the call.
+//! tracks arriving and leaving, the first frame of the camera and of the shared screen, the
+//! screen's source ending, and failures, by what each means for the call.
 
 use super::Engine;
 use crate::{
@@ -21,10 +21,12 @@ impl Engine {
                 if let MediaReportKind::TransportState(state) = report {
                     self.round_trip.transport(state);
                     self.transport_metrics.transport(state);
-                    self.camera.transport_connected(
+                    let (connected, now) = (
                         state == MediaTransportState::Connected,
                         std::time::Instant::now(),
                     );
+                    self.camera.transport_connected(connected, now);
+                    self.screen.transport_connected(connected, now);
                 }
                 // Connected: ICE and DTLS are up, so what the line sends leaves the peer.
                 if matches!(
@@ -39,10 +41,18 @@ impl Engine {
             Event::CameraFlowing(watch) => {
                 let mut reports = Vec::new();
                 if self.camera.frames_flowing(watch) {
-                    self.update_camera(&mut reports).await?;
+                    self.update_publications(&mut reports).await?;
                 }
                 return Ok(reports);
             }
+            Event::ScreenFlowing(watch) => {
+                let mut reports = Vec::new();
+                if self.screen.frames_flowing(watch) {
+                    self.update_publications(&mut reports).await?;
+                }
+                return Ok(reports);
+            }
+            Event::ScreenEnded(serial) => return self.screen_ended(serial).await,
             Event::BandwidthEstimated => {
                 let mut reports = Vec::new();
                 // Only the server's feedback moves the estimate; a call already known not to
@@ -91,6 +101,9 @@ impl Engine {
             }
             Event::Failure(Some(source), error) if self.camera.owns(&source) => {
                 return self.camera_failed(Some(&error)).await;
+            }
+            Event::Failure(Some(source), _) if self.screen.owns(&source) => {
+                return self.screen_failed(&source).await;
             }
             Event::Failure(Some(source), _)
                 if source != *self.graph.upcast_ref::<gst::Object>()

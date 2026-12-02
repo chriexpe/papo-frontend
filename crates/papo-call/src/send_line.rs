@@ -1,40 +1,60 @@
-//! The camera's send line: an `appsrc` taking captured frames, a scaler to the size being sent,
-//! the call's encoder, the payloader and the transceiver it feeds. It is negotiated as sending
-//! once and outlives each capture, so the camera can close (off, a new facing, a failure) or be
-//! suspended for bandwidth without renegotiating it: with no capture attached it sends nothing.
-//! Size and rate change live (`retarget`); the scaler passes frames through untouched while they
-//! are already the size sent. The `appsrc` restamps what it takes and drops the oldest frame when
-//! the encoder falls behind, so publication never queues more than two frames. A capture that
-//! gives the encoder nothing is caught by a watch on its output, which fails the camera the way
-//! any of its elements' errors do, without holding up the engine.
+//! A video publication's send line (the camera's, or a shared screen's): an `appsrc` taking the
+//! source's frames, a scaler to the size being sent (and, for a screen, a cap on its frame rate),
+//! the call's encoder, the payloader and the transceiver it feeds. It is made once per publication
+//! and outlives each feed, so the source can close (off, a new facing, a failure) or be suspended
+//! for bandwidth without renegotiating it: with nothing attached it sends nothing. Its transceiver
+//! is `inactive` until [`SendLine::introduce`] (the offer that first publishes it,
+//! `publication.rs`), then `sendonly` for the call. Its packets go nowhere until that offer is
+//! answered ([`SendLine::answered`]), even once an offer made for another reason carries it: the
+//! server classes a stream by its first packet, by the offer and intents it holds then, so one
+//! that arrived before the introducing offer would never be announced. Size, rate and frame rate
+//! change live (`retarget`); the scaler passes frames through untouched while they are already
+//! the size sent. The `appsrc` restamps what it takes and drops the oldest frame when the encoder falls behind,
+//! so publication never queues more than two frames. A source that gives the encoder nothing is
+//! caught by a watch on its output, which fails the publication the way any of its elements'
+//! errors do, without holding up the engine.
 
 use crate::{
     negotiation::{Codec, sender},
     pipeline::{Branch, MediaResult, PadProbe, element, filter, pad, queue},
     send_rate::Size,
     transport_cc,
-    video_encoder::VideoEncoder,
+    video_encoder::{VideoContent, VideoEncoder},
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as app;
 use gstreamer_video as video;
+use gstreamer_webrtc as rtc;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
 
-/// How long a camera that started publishing has to reach the encoder's output.
+/// How long a source that started publishing has to reach the encoder's output.
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(5);
+
+/// How a new line sends until the send-rate owner retargets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineStart {
+    /// The size frames are scaled to; `None` sends them at the source's own size (a screen's,
+    /// fitted by its capture).
+    pub size: Option<Size>,
+    pub bitrate_bps: u32,
+    /// The encoder's settings follow what is sent.
+    pub content: VideoContent,
+    /// Frames per second at most (a screen's); `None` sends every frame the source gives.
+    pub max_frames_per_second: Option<u32>,
+}
 
 pub(crate) struct SendLine {
     input: app::AppSrc,
-    /// The size frames are scaled to before the encoder.
-    size: gst::Element,
-    sent: Size,
+    /// The size frames are scaled to before the encoder, and the size it asks for; `None` for a
+    /// line sent at its source's size.
+    size: Option<(gst::Element, Size)>,
     format: &'static str,
     encoder: gst::Element,
     rate: VideoEncoder,
@@ -46,46 +66,72 @@ pub(crate) struct SendLine {
     encoded_bytes: Arc<AtomicU64>,
     /// The watch for the first frame of the capture last attached, until it sees one.
     watch: Option<tokio::task::AbortHandle>,
+    transceiver: rtc::WebRTCRTPTransceiver,
+    /// An offer has published the line: its packets leave from then on.
+    /// An offer has published the line (its transceiver is `sendonly`).
+    introduced: AtomicBool,
+    /// The introducing offer was answered: its packets go out.
+    open: Arc<AtomicBool>,
     branch: Branch,
 }
 
 impl SendLine {
-    /// A new line for `codec` on `peer`, taking `raw` frames, sending them at `size` and
-    /// `bitrate_bps` (until [`Self::retarget`]); it starts sending.
+    /// A new line for `codec` on `peer`, taking `raw` frames (or frames that bring their own
+    /// caps) and sending them as `start` says
+    /// (until [`Self::retarget`]); its transceiver is `inactive` until [`Self::introduce`].
     pub fn new(
         graph: &gst::Pipeline,
         peer: &gst::Element,
         codec: Codec,
         encoder: &VideoEncoder,
-        raw: &gst::Caps,
-        (size, bitrate_bps): (Size, u32),
+        raw: Option<&gst::Caps>,
+        start: LineStart,
     ) -> MediaResult<Self> {
+        let LineStart {
+            size,
+            bitrate_bps,
+            content,
+            max_frames_per_second,
+        } = start;
         let input = app::AppSrc::builder()
-            .caps(raw)
             .format(gst::Format::Time)
             .is_live(true)
             .do_timestamp(true)
             .max_buffers(2)
             .leaky_type(app::AppLeakyType::Downstream)
             .build();
+        if let Some(raw) = raw {
+            input.set_caps(Some(raw));
+        }
         let caps = codec.caps();
         let mut offered = caps.clone();
         transport_cc::offer(offered.make_mut());
-        let (target, _) = sender(peer, &offered)?;
+        let (target, transceiver) = sender(peer, &offered)?;
+        // Not sent until an offer publishes it (`publication.rs`).
+        transceiver.set_direction(rtc::WebRTCRTPTransceiverDirection::Inactive);
         let format = encoder.raw_format();
         let rate = encoder.clone();
-        let encoder = encoder.build(bitrate_bps)?;
+        let encoder = encoder.build(content, bitrate_bps)?;
         let encoded = pad(&encoder, "src")?;
         let encoded_bytes = Arc::new(AtomicU64::new(0));
         count(&encoded, &encoded_bytes);
-        let scaled = filter(&sized(format, size))?;
-        let mut elements = vec![
-            input.clone().upcast(),
-            queue(2, 0)?,
-            element("videoscale")?,
-            scaled.clone(),
-            encoder.clone(),
-        ];
+        let mut elements = vec![input.clone().upcast(), queue(2, 0)?];
+        if let Some(rate) = max_frames_per_second {
+            // Drops frames past the cap and never repeats one: a still screen sends none.
+            let limit = element("videorate")?;
+            limit.set_property("drop-only", true);
+            limit.set_property("max-rate", i32::try_from(rate).unwrap_or(i32::MAX));
+            elements.push(limit);
+        }
+        let scaled = match size {
+            Some(size) => {
+                let scaled = filter(&sized(format, size))?;
+                elements.extend([element("videoscale")?, scaled.clone()]);
+                Some((scaled, size))
+            }
+            None => None,
+        };
+        elements.push(encoder.clone());
         match codec {
             Codec::Vp8 => {
                 let pay = element("rtpvp8pay")?;
@@ -116,8 +162,10 @@ impl SendLine {
                 ]);
             }
         }
-        #[cfg(feature = "benchmark-telemetry")]
+        let open = Arc::new(AtomicBool::new(false));
         if let Some(sent) = elements.last() {
+            hold_until(&pad(sent, "src")?, &open);
+            #[cfg(feature = "benchmark-telemetry")]
             crate::telemetry::watch_sent_rtp(&pad(sent, "src")?);
         }
         // Negotiated codec preferences supply the send line's format before the first frame.
@@ -125,7 +173,6 @@ impl SendLine {
         Ok(Self {
             input,
             size: scaled,
-            sent: size,
             format,
             encoder,
             rate,
@@ -133,8 +180,33 @@ impl SendLine {
             encoded,
             encoded_bytes,
             watch: None,
+            transceiver,
+            introduced: AtomicBool::new(false),
+            open,
             branch,
         })
+    }
+
+    /// Whether an offer has published the line.
+    pub fn introduced(&self) -> bool {
+        self.introduced.load(Ordering::Acquire)
+    }
+
+    /// Sends the line from the offer about to be made on, for the rest of the call. Its packets
+    /// wait for that offer's answer ([`Self::answered`]).
+    pub fn introduce(&self) {
+        self.transceiver
+            .set_direction(rtc::WebRTCRTPTransceiverDirection::Sendonly);
+        self.introduced.store(true, Ordering::Release);
+    }
+
+    /// An answer arrived. Lines are introduced only while no offer awaits its answer, so for an
+    /// introduced line still held this is its introducing offer's: its packets go out from here,
+    /// starting with a keyframe (what was encoded before went nowhere).
+    pub fn answered(&self) {
+        if self.introduced() && !self.open.swap(true, Ordering::AcqRel) {
+            self.keyframe();
+        }
     }
 
     /// Where captured frames go in, once [`Self::take`] has said what they are.
@@ -147,12 +219,14 @@ impl SendLine {
         self.input.set_caps(Some(raw));
     }
 
-    /// Sends at `size` and `bitrate_bps` from now on. A new size reaches the encoder with the
-    /// next frame, and its stream starts anew at it.
+    /// Sends at `size` (on a line that scales) and `bitrate_bps` from now on. A new size
+    /// reaches the encoder with the next frame, and its stream starts anew at it.
     pub fn retarget(&mut self, size: Size, bitrate_bps: u32) {
-        if self.sent != size {
-            self.size.set_property("caps", sized(self.format, size));
-            self.sent = size;
+        if let Some((scaled, sent)) = &mut self.size
+            && *sent != size
+        {
+            scaled.set_property("caps", sized(self.format, size));
+            *sent = size;
         }
         // Asked again only when it changed: the estimate moves up to ten times a second.
         if self.asked_bps != bitrate_bps {
@@ -178,7 +252,7 @@ impl SendLine {
     /// `flowing` when it comes: the capture and the encoder work, and the line's format is known.
     /// Watched there, not at the transceiver, where a line not yet negotiated holds frames back.
     /// With none after [`FIRST_FRAME_WAIT`], the encoder posts an error on the graph's bus, which
-    /// the engine handles as the camera's failure. On the engine's runtime; returns at once.
+    /// the engine handles as the publication's failure. On the engine's runtime; returns at once.
     pub fn expect_frames(&mut self, flowing: impl FnOnce() + Send + 'static) {
         self.stop_expecting();
         let encoded = self.encoded.clone();
@@ -190,7 +264,7 @@ impl SendLine {
             if let Some(encoder) = encoded.parent_element() {
                 let error = gst::message::Error::builder(
                     gst::ResourceError::Failed,
-                    "the camera gave the encoder no frames",
+                    "the source gave the encoder no frames",
                 )
                 .src(&encoder)
                 .build();
@@ -216,6 +290,21 @@ impl Drop for SendLine {
     fn drop(&mut self) {
         self.stop_expecting();
     }
+}
+
+/// Drops what leaves through `sent` until `open`, then lets everything through for good.
+fn hold_until(sent: &gst::Pad, open: &Arc<AtomicBool>) {
+    let open = Arc::clone(open);
+    sent.add_probe(
+        gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+        move |_, _| {
+            if open.load(Ordering::Acquire) {
+                gst::PadProbeReturn::Remove
+            } else {
+                gst::PadProbeReturn::Drop
+            }
+        },
+    );
 }
 
 /// Adds what passes `encoded` to `bytes`.

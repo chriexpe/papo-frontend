@@ -14,6 +14,7 @@ use super::{
         AudioTarget, CallConfig, CallEndReason, CallError, CallPhase, CallSettings, CallWarning,
         PlaybackSettings, SpeakingState, VideoCodec, VideoKind, VideoTarget,
     },
+    publishing::Publishing,
     startup::{IceFetchFuture, IceFetcher},
 };
 use crate::{
@@ -1329,7 +1330,13 @@ async fn camera_intent_is_queued_ahead_of_local_offer_in_fifo() {
     let lease = h.media.wait_lease(1).await;
 
     call.set_camera(true).unwrap();
-    lease.emit(MediaReportKind::LocalOffer { sdp: "v=0".into() });
+    lease.emit(MediaReportKind::LocalOffer {
+        sdp: "v=0".into(),
+        publishing: Publishing {
+            camera: true,
+            screen: false,
+        },
+    });
     tokio::task::yield_now().await;
 
     let first = h.next_sent_command().await;
