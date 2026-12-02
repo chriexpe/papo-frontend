@@ -348,9 +348,10 @@ impl Camera {
         self.failed = true;
         self.publish = false;
         self.congestion.suspended = false;
-        self.confirmation.forget();
-        // Waiting for an answer, the line stops at the next reconcile instead.
+        // Waiting for an answer, the line stops at the next reconcile instead, and the server
+        // still has the publication: what it said of it holds until then.
         if negotiated && std::mem::take(&mut self.published) {
+            self.confirmation.forget();
             steps.offer = true;
         }
         self.report(CaptureState::Unavailable, &mut steps);

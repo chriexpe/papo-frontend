@@ -12,7 +12,7 @@ use papo_sdk::{
     AccountId, CallAttemptId, CallPhase, CallWarning, ConnectionQuality, LocalAudio,
     MediaTransportState, Uuid,
 };
-use papo_sdk_ui::VoiceCapability;
+use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
 use super::shown::Person;
 use super::{CallState, Ending, Retry};
@@ -71,6 +71,22 @@ pub(crate) enum Problem {
 }
 
 impl Problem {
+    /// What is wrong with `active` now, the strongest first: not connected yet, then the
+    /// connection coming back, then a weak one. The pill and the stage say the same.
+    pub(crate) fn of(active: &ActiveCallView) -> Option<Problem> {
+        if active.phase != CallPhase::Connected {
+            Some(Problem::Connecting)
+        } else if active.transport == MediaTransportState::Disconnected
+            || active.warnings.contains(&CallWarning::IceDisconnected)
+        {
+            Some(Problem::Reconnecting)
+        } else if active.connection_quality == Some(ConnectionQuality::Weak) {
+            Some(Problem::Weak)
+        } else {
+            None
+        }
+    }
+
     /// Whether the ring goes with it: while something is under way.
     pub(crate) fn ringed(self) -> bool {
         match self {
@@ -118,17 +134,7 @@ impl CallState {
                 .into_iter()
                 .filter_map(|user| people.iter().find(|person| person.user == user).cloned())
                 .collect();
-            let problem = if active.phase != CallPhase::Connected {
-                Some(Problem::Connecting)
-            } else if active.transport == MediaTransportState::Disconnected
-                || active.warnings.contains(&CallWarning::IceDisconnected)
-            {
-                Some(Problem::Reconnecting)
-            } else if active.connection_quality == Some(ConnectionQuality::Weak) {
-                Some(Problem::Weak)
-            } else {
-                None
-            };
+            let problem = Problem::of(active);
             return Some(Pill::Call(PillCall {
                 account: active.account,
                 attempt: active.attempt,

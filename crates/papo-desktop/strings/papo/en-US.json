@@ -932,5 +932,9 @@
   "settings.camera": "Camera",
   "settings.camera_preview": "What others see",
   "settings.camera_preview_sub": "The camera turns on only while you test it here. Others see your picture the right way round.",
-  "settings.test_camera": "Test camera"
+  "settings.test_camera": "Test camera",
+  "call.screen_of": "{{name}}'s screen",
+  "call.spotlight": "Spotlight",
+  "call.show_everyone": "Show everyone",
+  "call.person_menu": "More"
 }

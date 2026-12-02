@@ -303,3 +303,24 @@ async fn a_withdrawal_nobody_asked_for_waits_for_the_next_announcement_with_a_de
     assert!(!camera.apply(CameraTarget::Suspended), "unconfirmed again");
     assert!(camera.unannounced_at(now + CONFIRM_TIMEOUT));
 }
+
+#[tokio::test]
+async fn a_camera_failing_while_an_answer_is_awaited_keeps_what_the_server_said() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    let now = Instant::now();
+    camera.transport_connected(true, now);
+    publish(&mut camera, &mut events, &graph, 1).await;
+    camera.announced(true, now);
+    // An answer is awaited: nothing can be offered, so the server still has the publication.
+    camera.failed(None, false);
+    camera.set_publish(true, 2);
+    assert!(
+        camera.received(),
+        "an immediate re-enable isn't left waiting for it again"
+    );
+    // Once offered, the stop is the server's to withdraw: what it said goes with it.
+    camera.set_publish(false, 3);
+    assert!(camera.reconcile(&graph.host(true)).await.offer);
+    assert!(!camera.received());
+}

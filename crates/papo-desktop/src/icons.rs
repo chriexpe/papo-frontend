@@ -230,6 +230,21 @@ line_icon!(
     "camera-off"
 );
 line_icon!(
+    /// Spotlight a tile (§17.2): the picture large, everyone else in a column beside it.
+    SPOTLIGHT,
+    "spotlight"
+);
+line_icon!(
+    /// Show everyone (§17.2): the grid back, from the spotlit tile.
+    GRID,
+    "grid"
+);
+line_icon!(
+    /// A screen share: a tile's chip on someone's screen (§17.2).
+    SCREEN_SHARE,
+    "screen-share"
+);
+line_icon!(
     /// Leave the call: a handset put down (§17.2).
     LEAVE_CALL,
     "leave-call"

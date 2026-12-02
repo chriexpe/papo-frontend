@@ -24,6 +24,7 @@ fn call(talkers: usize) -> PillCall {
                 talking: n == 0,
                 audio: PersonAudio::Heard,
                 camera: false,
+                sharing: false,
             })
             .collect(),
         ringed: talkers > 0,

@@ -180,7 +180,8 @@ fn body(
 }
 
 /// "Connecting…" in the secondary text, "Reconnecting…" and "Weak connection" in `warning`.
-pub(super) fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
+/// A problem's colour: under way in `text.secondary`, a warning in `warning`.
+pub(crate) fn problem_colour(problem: Problem, look: &Look) -> rune::Color {
     match problem {
         Problem::Connecting => look.palette.text_secondary,
         Problem::Reconnecting | Problem::Weak => look.palette.warning,

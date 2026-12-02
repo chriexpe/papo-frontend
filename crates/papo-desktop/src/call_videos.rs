@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use papo_call::CpuVideoDestination;
 use papo_sdk::{
@@ -95,6 +96,33 @@ pub(crate) enum VideoKey {
     Preview,
 }
 
+/// How long a person's picture may go without a frame before it counts as stuck (§17.2).
+pub(crate) const STUCK_AFTER: Duration = Duration::from_secs(2);
+
+/// What a refresh found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Refresh {
+    /// A picture came, went, changed shape or got stuck or unstuck: redraw.
+    pub(crate) changed: bool,
+    /// When a picture shown now gets stuck if no frame comes: wake then.
+    pub(crate) wake_at: Option<Instant>,
+}
+
+/// A presenter's picture as the views drew it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawn {
+    /// Its shape as a tile takes it; `None` without a picture.
+    shape: Option<f32>,
+    stuck: bool,
+}
+
+/// `video`'s picture's shape as a tile takes it, while it has one.
+fn shape(video: &CallVideo) -> Option<f32> {
+    video
+        .picture_aspect()
+        .map(|aspect| tile_aspect(Some(aspect)))
+}
+
 /// The call's presenters.
 #[derive(Default)]
 pub(crate) struct CallVideos {
@@ -106,8 +134,8 @@ pub(crate) struct CallVideos {
     interest: Option<Vec<VideoTarget>>,
     /// Numbers destinations, so each is told apart in the SDK's views and logs.
     destinations_made: u64,
-    /// Each presenter's picture's shape when the views last drew it; `None` for no picture.
-    drawn: BTreeMap<VideoKey, Option<f32>>,
+    /// Each presenter's picture as the views last drew it.
+    drawn: BTreeMap<VideoKey, Drawn>,
     waker: Option<rune::Waker>,
 }
 
@@ -169,29 +197,41 @@ impl CallVideos {
             .collect()
     }
 
-    /// The window's poll: whether a presenter's picture came, went or changed shape since the
-    /// views last drew (shapes as tiles take them, so a frame a pixel narrower changes nothing).
-    pub(crate) fn pictures_changed(&mut self) -> bool {
-        let shape = |video: &CallVideo| {
-            video
-                .picture_aspect()
-                .map(|aspect| tile_aspect(Some(aspect)))
-        };
-        let now: BTreeMap<VideoKey, Option<f32>> = self
-            .people
-            .iter()
-            .map(|(&(user, kind), video)| (VideoKey::Person(user, kind), shape(video)))
-            .chain(
-                self.preview
-                    .as_ref()
-                    .map(|video| (VideoKey::Preview, shape(video))),
-            )
-            .collect();
-        if now == self.drawn {
-            return false;
+    /// The window's poll at `now`: whether a presenter's picture came, went, changed shape (as
+    /// tiles take it, so a frame a pixel narrower changes nothing) or got stuck or unstuck since
+    /// the views last drew; and when, with no frame coming, a picture shown now gets stuck, to
+    /// wake for it then. A person's picture is stuck [`STUCK_AFTER`] after its last frame; your
+    /// preview never is.
+    pub(crate) fn refresh(&mut self, now: Instant) -> Refresh {
+        let mut wake_at: Option<Instant> = None;
+        let mut now_drawn: BTreeMap<VideoKey, Drawn> = BTreeMap::new();
+        for (&(user, kind), video) in &self.people {
+            let shape = shape(video);
+            let stuck_at = shape
+                .and_then(|_| video.last_frame_at())
+                .map(|last| last + STUCK_AFTER);
+            let stuck = stuck_at.is_some_and(|at| at <= now);
+            if let Some(at) = stuck_at.filter(|_| !stuck) {
+                wake_at = Some(wake_at.map_or(at, |soonest| soonest.min(at)));
+            }
+            now_drawn.insert(VideoKey::Person(user, kind), Drawn { shape, stuck });
         }
-        self.drawn = now;
-        true
+        if let Some(preview) = &self.preview {
+            let drawn = Drawn {
+                shape: shape(preview),
+                stuck: false,
+            };
+            now_drawn.insert(VideoKey::Preview, drawn);
+        }
+        let changed = now_drawn != self.drawn;
+        self.drawn = now_drawn;
+        Refresh { changed, wake_at }
+    }
+
+    /// Whether `key`'s picture was stuck when last refreshed: its last frame dims, and its tile
+    /// says so.
+    pub(crate) fn stuck(&self, key: VideoKey) -> bool {
+        self.drawn.get(&key).is_some_and(|drawn| drawn.stuck)
     }
 
     /// A presenter for each person's video that is on, kept until they leave.
