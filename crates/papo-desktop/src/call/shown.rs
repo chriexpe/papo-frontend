@@ -3,7 +3,7 @@
 //! whether you are in, joining or outside, your camera, and what to say. Pure; the drawing is `call_stage`'s and
 //! `channel_pane`'s.
 
-use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ServerId, Uuid};
+use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ScreenTransmission, ServerId, Uuid};
 use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
 use super::pill::Problem;
@@ -28,8 +28,14 @@ pub(crate) struct Person {
     /// Their camera is on (yours: as you asked; others': as the server announces it). Only in
     /// the call you are in: outside it nobody's video shows (§17.2).
     pub(crate) camera: bool,
-    /// They share their screen (others' only: yours is slice C's). Only in the call you are in.
+    /// They share their screen (yours: as you asked, starting or sent; others': as the server
+    /// announces it). Only in the call you are in.
     pub(crate) sharing: bool,
+}
+
+/// Whether you share your screen in the call `people` are in.
+pub(crate) fn you_share(people: &[Person]) -> bool {
+    people.iter().any(|person| person.you && person.sharing)
 }
 
 /// Whether a person can be heard and hear the call, as far as is known.
@@ -86,6 +92,9 @@ pub(crate) enum Stage {
         audio: LocalAudio,
         /// Your camera.
         camera: YourCamera,
+        /// Your screen, while you share it: starting (the server hasn't received it yet), sent,
+        /// or paused for the connection.
+        share: Option<ScreenTransmission>,
     },
 }
 
@@ -106,6 +115,14 @@ impl Stage {
             Stage::Outside { people, .. }
             | Stage::Joining { people }
             | Stage::Inside { people, .. } => people,
+        }
+    }
+
+    /// Your share, while you share in the call it shows: how it is sent.
+    pub(crate) fn your_share(&self) -> Option<ScreenTransmission> {
+        match self {
+            Stage::Inside { share, .. } => *share,
+            Stage::Outside { .. } | Stage::Joining { .. } => None,
         }
     }
 
@@ -141,6 +158,7 @@ impl CallState {
                     on: active.settings.camera_on,
                     transmission: active.camera_transmission,
                 },
+                share: active.screen_share,
             };
         }
         let people = self.people(account, channel);
@@ -198,10 +216,13 @@ impl CallState {
                         } else {
                             participant.device.is_some_and(|device| device.camera_on)
                         },
-                        sharing: !you
-                            && participant
+                        sharing: if you {
+                            active.screen_share.is_some()
+                        } else {
+                            participant
                                 .device
-                                .is_some_and(|device| device.screen_sharing),
+                                .is_some_and(|device| device.screen_sharing)
+                        },
                     }
                 })
                 .collect()

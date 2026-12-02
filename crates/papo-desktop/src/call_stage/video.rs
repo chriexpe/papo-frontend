@@ -41,6 +41,7 @@ pub(super) fn stage(
         .child(call_controls(
             audio,
             camera,
+            crate::call::shown::you_share(people),
             ControlsExtra {
                 resize: Some(true),
                 chat_hidden: Some(shown.chat_hidden),

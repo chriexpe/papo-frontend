@@ -5,7 +5,8 @@
 use papo_sdk::{
     AccountId, CallAttemptId, CallPhase, CallSettings, CallWarning, CameraTransmission,
     CaptureState, ConnectionQuality, Generation, MediaTransportState, ParticipantPlayback,
-    SpeakingState, Uuid, VideoCodec, VideoDestinationId, VideoKind, VoiceDeviceState,
+    ScreenTransmission, SpeakingState, Uuid, VideoCodec, VideoDestinationId, VideoKind,
+    VoiceDeviceState,
 };
 use std::collections::BTreeMap;
 
@@ -121,6 +122,9 @@ pub struct ActiveCallView {
     /// Whether your camera, while on, is starting (not yet received by the server), sent, or
     /// suspended for bandwidth (still on, capture open); `None` while it is off.
     pub camera_transmission: Option<CameraTransmission>,
+    /// Whether your screen, while you share it, is starting (not yet received by the server),
+    /// sent, or suspended for bandwidth; `None` while you share nothing.
+    pub screen_share: Option<ScreenTransmission>,
     /// Non-fatal warnings.
     pub warnings: Vec<CallWarning>,
     /// Joined participants with admitted names, avatars, speaking state and attached video bindings.

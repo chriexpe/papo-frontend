@@ -10,8 +10,11 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
-use papo_sdk::{AccountId, CallAttemptId, CallError, CallHandle, CallSettings, ClientHandle, Uuid};
+use papo_sdk::{
+    AccountId, CallAttemptId, CallError, CallHandle, CallSettings, ClientHandle, ScreenSource, Uuid,
+};
 use tokio::sync::mpsc;
 
 use super::Control;
@@ -36,12 +39,29 @@ pub(crate) enum Command {
         attempt: CallAttemptId,
         control: Control,
     },
+    /// Share `screen` in the call `account` and `attempt` were, or stop (`None`). A screen
+    /// for a call that is over is let go here, which closes its session.
+    Share {
+        account: AccountId,
+        attempt: CallAttemptId,
+        screen: Option<SharedScreen>,
+    },
     /// A video binding or interest for the call `account` and `attempt` were.
     Video {
         account: AccountId,
         attempt: CallAttemptId,
         video: VideoCommand,
     },
+}
+
+/// A screen the person picked, on its way to the call.
+#[derive(Clone)]
+pub(crate) struct SharedScreen(pub(crate) Arc<dyn ScreenSource>);
+
+impl std::fmt::Debug for SharedScreen {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SharedScreen")
+    }
 }
 
 /// Applies a Join's answer on the UI thread; returns whether the view changed.
@@ -88,6 +108,9 @@ pub(crate) async fn run<S: 'static>(
                 }
                 Some(Command::Control { account, attempt, control }) => {
                     apply(&client, account, attempt, control);
+                }
+                Some(Command::Share { account, attempt, screen }) => {
+                    share(&client, account, attempt, screen);
                 }
                 Some(Command::Video { account, attempt, video }) => {
                     apply_video(&client, account, attempt, video);
@@ -149,6 +172,25 @@ fn apply_video(
     };
     if let Err(error) = done {
         log::debug!("a call video did nothing: {error}");
+    }
+}
+
+/// Shares `screen` in the client's call, or stops, if it is still `account`'s `attempt`.
+fn share(
+    client: &ClientHandle,
+    account: AccountId,
+    attempt: CallAttemptId,
+    screen: Option<SharedScreen>,
+) {
+    let Some(handle) = fenced(client, account, attempt) else {
+        return;
+    };
+    let done = match screen {
+        Some(SharedScreen(source)) => handle.start_screen_share(source),
+        None => handle.stop_screen_share(),
+    };
+    if let Err(error) = done {
+        log::debug!("a screen share did nothing: {error}");
     }
 }
 

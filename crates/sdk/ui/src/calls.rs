@@ -258,6 +258,7 @@ fn active_view(call: &CallSnapshot, participants: Vec<CallParticipantItem>) -> A
         round_trip_ms: call.round_trip_ms,
         connection_quality: call.connection_quality,
         camera_transmission: call.camera_transmission,
+        screen_share: call.screen_share,
         warnings: call.warnings.clone(),
         participants,
         audio_routes_known: call.audio_routes_known,

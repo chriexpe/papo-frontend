@@ -35,6 +35,8 @@ impl Shell {
             CallNotice::CameraFailed { busy: false } => {
                 Some(strings::call_camera_failed().to_owned())
             }
+            CallNotice::ShareFailed => Some(strings::call_share_failed().to_owned()),
+            CallNotice::ShareUnreachable => Some(strings::call_share_unreachable().to_owned()),
             CallNotice::CameraRefused(refusal) => {
                 Some(strings::call_camera_refused(refusal).to_owned())
             }

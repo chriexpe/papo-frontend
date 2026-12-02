@@ -553,6 +553,7 @@ mod call_person;
 mod call_pill;
 pub(crate) mod call_presentation;
 mod call_quit;
+pub(crate) mod call_screen;
 mod call_spotlight;
 mod call_stage_edge;
 pub(crate) mod call_stage_view;
