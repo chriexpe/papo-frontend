@@ -142,6 +142,11 @@ impl Engine {
             }
             MediaCommand::SetAudioRoutes { revision, routes } => self.audio.route(revision, routes),
             MediaCommand::SetVideoSlotPlan { revision, slots } => {
+                for slot in &slots {
+                    if let Some(fence) = slot.fence {
+                        super::record_seen_csrc(&mut self.seen_csrcs, fence.assignment_id);
+                    }
+                }
                 self.video
                     .plan(&self.graph, self.codec, revision, slots)
                     .await?;

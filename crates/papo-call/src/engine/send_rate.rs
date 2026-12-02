@@ -67,7 +67,12 @@ impl Engine {
         // Suspended or back: a line's arm comes off or goes on, never an offer.
         self.report_transmission(reports);
         self.report_screen_transmission(reports);
-        let host = super::publications::host(&self.graph, &self.negotiation, self.devices.as_ref());
+        let host = super::publications::host(
+            &self.graph,
+            &self.negotiation,
+            self.devices.as_ref(),
+            &self.seen_csrcs,
+        );
         let mut steps = Steps::default();
         if camera {
             steps = self.camera.reconcile(&host).await;

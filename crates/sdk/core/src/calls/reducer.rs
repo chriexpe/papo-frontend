@@ -22,10 +22,8 @@ pub(crate) struct ReducedVideoRoute {
     pub participant: Uuid,
     /// Stream kind (`Camera` or `Screen`).
     pub kind: VideoKind,
-    /// Validated RTP assignment fence, if supplied.
+    /// Validated RTP CSRC assignment fence, if supplied.
     pub fence: Option<VideoRouteFence>,
-    /// Legacy sequence hint retained for the public call snapshot only.
-    pub first_seq: Option<u16>,
 }
 
 /// Internal per-room live occupancy and speaker state for one connection generation.

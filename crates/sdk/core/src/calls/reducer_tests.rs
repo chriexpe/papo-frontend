@@ -561,18 +561,14 @@ fn audio_and_video_routes_compare_revision_per_type_and_enforce_peer_id() {
                         track_id: "papo-video-0".into(),
                         user_id: ana.to_string(),
                         kind: "video".into(),
-                        first_seq: None,
                         rtp_route_id: Some(1),
-                        rtp_route_ext_id: Some(14),
                     },
                     // Ghost is not in room -> dropped.
                     VoiceVideoRoute {
                         track_id: "papo-video-1".into(),
                         user_id: ghost.to_string(),
                         kind: "video".into(),
-                        first_seq: None,
                         rtp_route_id: Some(1),
-                        rtp_route_ext_id: Some(14),
                     },
                 ],
             },
@@ -625,7 +621,7 @@ fn video_routes_handle_reassignment_departed_member_and_release() {
         peer_id: "peer-cur",
     };
 
-    // Reassignment of papo-video-0 from ana to beto with first_seq.
+    // Reassignment of papo-video-0 from ana to beto with a new CSRC assignment ID.
     assert_eq!(
         reducer.apply_video_routes(
             Some(active),
@@ -637,9 +633,7 @@ fn video_routes_handle_reassignment_departed_member_and_release() {
                     track_id: "papo-video-0".into(),
                     user_id: beto.to_string(),
                     kind: "screen".into(),
-                    first_seq: Some(4200),
-                    rtp_route_id: Some(1),
-                    rtp_route_ext_id: Some(14),
+                    rtp_route_id: Some(4200),
                 }],
             },
         ),
@@ -650,7 +644,12 @@ fn video_routes_handle_reassignment_departed_member_and_release() {
         reducer.video_routes()["papo-video-0"].kind,
         VideoKind::Screen
     );
-    assert_eq!(reducer.video_routes()["papo-video-0"].first_seq, Some(4200));
+    assert_eq!(
+        reducer.video_routes()["papo-video-0"]
+            .fence
+            .map(|fence| fence.assignment_id),
+        Some(4200)
+    );
 
     // When beto leaves, their video route is dropped immediately.
     let leave = reducer.apply_leave(
