@@ -38,7 +38,7 @@ pub(crate) fn gate_of(active: &ActiveAttempt) -> MicGate {
         };
     MicGate {
         open,
-        threshold_dbov: input.threshold_dbov(),
+        sends: input.sends(),
     }
 }
 

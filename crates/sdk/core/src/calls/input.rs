@@ -3,7 +3,7 @@
 //! is sent unless the key is held or its release delay runs. A device setting the client stores
 //! and passes at join and on change.
 //!
-//! Owns the settings, the gate the engine applies ([`MicGate`]) and what clients are shown
+//! Owns the settings, the gate the engine applies ([`MicGate`], [`Sends`]) and what clients are shown
 //! ([`MicTransmission`]). The gate never opens or closes the device: turning the microphone off
 //! does (`local_audio.rs`), and always wins. Holding push to talk is `push_to_talk.rs`'s; how
 //! the attempt turns both into the engine's gate is `mic_gate.rs`'s.
@@ -19,7 +19,8 @@ pub const MIN_SENSITIVITY_DBOV: i8 = -80;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum InputMode {
-    /// Sent whenever the microphone is on; with a manual sensitivity, only sound above it.
+    /// Sent whenever the microphone is on: only speech (automatic sensitivity), or only sound
+    /// above a manual sensitivity.
     #[default]
     VoiceActivity,
     /// Sent only while the push-to-talk key is held, and for the release delay after.
@@ -32,8 +33,8 @@ pub enum InputMode {
 pub struct InputSettings {
     /// Voice activity or push to talk.
     pub mode: InputMode,
-    /// Voice activity: whether Papo decides what is speech. While on, everything is sent: no
-    /// automatic detection exists yet, so nothing is held back.
+    /// Voice activity: whether the engine's speech detector decides what is sent. An engine
+    /// without one sends everything.
     pub automatic_sensitivity: bool,
     /// Voice activity with automatic sensitivity off: sound quieter than this, in dBov
     /// (`MIN_SENSITIVITY_DBOV..=0`), is not sent.
@@ -65,15 +66,35 @@ impl InputSettings {
         }
     }
 
-    /// The level under which voice activity sends nothing, in dBov; `None` sends everything
-    /// (automatic sensitivity, or push to talk, whose gate is the key).
+    /// What of the open microphone these settings send: push to talk everything (the key is
+    /// its gate), voice activity speech or sound above the mark.
     #[must_use]
-    pub const fn threshold_dbov(self) -> Option<i8> {
+    pub const fn sends(self) -> Sends {
         match self.mode {
-            InputMode::VoiceActivity if !self.automatic_sensitivity => Some(self.sensitivity_dbov),
-            _ => None,
+            InputMode::VoiceActivity if self.automatic_sensitivity => Sends::Speech,
+            InputMode::VoiceActivity => Sends::LouderThan {
+                dbov: self.sensitivity_dbov,
+            },
+            _ => Sends::Everything,
         }
     }
+}
+
+/// What of an open gate's sound is sent. Whatever is held back goes as silence; after speech
+/// or sound above the mark the engine keeps sending briefly, so words aren't cut between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Sends {
+    /// Everything the microphone picks up.
+    Everything,
+    /// What the engine's speech detector takes for speech; an engine without a detector sends
+    /// everything.
+    Speech,
+    /// Sound at least this loud, in dBov, measured after the input volume.
+    LouderThan {
+        /// The mark, `MIN_SENSITIVITY_DBOV..=0`.
+        dbov: i8,
+    },
 }
 
 /// What the engine lets through from an open microphone to what it sends. A closed gate sends
@@ -83,10 +104,8 @@ impl InputSettings {
 pub struct MicGate {
     /// Whether the microphone's sound may be sent at all (push to talk held, or voice activity).
     pub open: bool,
-    /// While open, sound under this level (dBov, measured after the input volume) is not sent;
-    /// the engine holds the gate open briefly after speech so words aren't cut between them.
-    /// `None` sends everything.
-    pub threshold_dbov: Option<i8>,
+    /// While open, what of it is sent.
+    pub sends: Sends,
 }
 
 impl MicGate {
@@ -94,7 +113,7 @@ impl MicGate {
     /// sensitivity.
     pub const OPEN: Self = Self {
         open: true,
-        threshold_dbov: None,
+        sends: Sends::Everything,
     };
 }
 
@@ -124,19 +143,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_voice_activity_with_a_manual_sensitivity_has_a_threshold() {
+    fn voice_activity_sends_speech_or_sound_above_the_mark_and_push_to_talk_everything() {
         let settings = InputSettings::default();
-        assert_eq!(settings.threshold_dbov(), None);
+        assert_eq!(settings.sends(), Sends::Speech);
         let manual = InputSettings {
             automatic_sensitivity: false,
             ..settings
         };
-        assert_eq!(manual.threshold_dbov(), Some(-52));
+        assert_eq!(manual.sends(), Sends::LouderThan { dbov: -52 });
         let push = InputSettings {
             mode: InputMode::PushToTalk,
             ..manual
         };
-        assert_eq!(push.threshold_dbov(), None);
+        assert_eq!(push.sends(), Sends::Everything);
     }
 
     #[test]

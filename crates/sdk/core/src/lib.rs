@@ -27,8 +27,8 @@ pub use calls::{
     MediaReportSinkError, MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning,
     MicGate, MicTransmission, ParticipantPlayback, PlaybackSettings, Publishing, PushToTalkSource,
     RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource, ScreenTransmission, SendAdaptation,
-    SpeakingState, VideoBinding, VideoCodec, VideoDestination, VideoDestinationId, VideoKind,
-    VideoRouteFence, VideoSlotBinding, VideoTarget, VoiceDeviceState, VoiceErrorCode,
+    Sends, SpeakingState, VideoBinding, VideoCodec, VideoDestination, VideoDestinationId,
+    VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget, VoiceDeviceState, VoiceErrorCode,
     VoiceErrorDisposition, VoiceRoom, classify_voice_error, is_fatal_voice_code,
 };
 #[cfg(any(test, feature = "test-support"))]

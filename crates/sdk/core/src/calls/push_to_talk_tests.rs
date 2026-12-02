@@ -9,7 +9,7 @@ use super::{
     coordinator_tests::{FakeIceFetcher, Harness, id},
     fake_media::FakeMediaLeaseHandle,
     handle::CallHandle,
-    input::{InputMode, InputSettings, MicGate, MicTransmission},
+    input::{InputMode, InputSettings, MicGate, MicTransmission, Sends},
     media_port::{CaptureState, MediaCommand, MediaReportKind},
     model::{AudioDeviceKind, CallError, CallSettings, FallbackReason, LocalAudio},
     push_to_talk::PushToTalkSource,
@@ -21,9 +21,14 @@ const KEY: PushToTalkSource = PushToTalkSource::from_raw(1);
 const GLOBAL: PushToTalkSource = PushToTalkSource::from_raw(2);
 const CLOSED: MicGate = MicGate {
     open: false,
-    threshold_dbov: None,
+    sends: Sends::Everything,
 };
 const OPEN: MicGate = MicGate::OPEN;
+/// Voice activity's default: speech only.
+const SPEECH: MicGate = MicGate {
+    open: true,
+    sends: Sends::Speech,
+};
 
 fn push_to_talk(release_delay_ms: u16) -> InputSettings {
     InputSettings {
@@ -216,14 +221,14 @@ async fn a_new_mode_ends_the_hold_and_voice_activity_ignores_presses() {
     let h = harness();
     let (call, lease) = live_call(&h, push_to_talk(500)).await;
     call.press_push_to_talk(KEY).unwrap();
-    // Voice activity sends: the gate opens for the mode, not for the key.
+    // Voice activity sends speech: the gate opens for the mode, not for the key.
     call.set_input(InputSettings::default()).unwrap();
-    assert_eq!(gates(&lease), [OPEN]);
+    assert_eq!(gates(&lease), [OPEN, SPEECH]);
     call.press_push_to_talk(KEY).unwrap();
     call.set_input(push_to_talk(500)).unwrap();
     assert_eq!(
         gates(&lease),
-        [OPEN, CLOSED],
+        [OPEN, SPEECH, CLOSED],
         "the key held before isn't inherited"
     );
 
@@ -231,7 +236,7 @@ async fn a_new_mode_ends_the_hold_and_voice_activity_ignores_presses() {
     call.set_input(push_to_talk(100)).unwrap();
     assert_eq!(
         gates(&lease),
-        [OPEN, CLOSED, OPEN],
+        [OPEN, SPEECH, CLOSED, OPEN],
         "a new delay keeps the hold"
     );
     call.release_push_to_talk(KEY).unwrap();
@@ -239,16 +244,16 @@ async fn a_new_mode_ends_the_hold_and_voice_activity_ignores_presses() {
     settle().await;
     assert_eq!(
         gates(&lease),
-        [OPEN, CLOSED, OPEN, CLOSED],
+        [OPEN, SPEECH, CLOSED, OPEN, CLOSED],
         "with the new delay"
     );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_manual_sensitivity_reaches_the_engine_and_automatic_sends_everything() {
+async fn voice_activity_sends_speech_or_sound_above_a_manual_mark() {
     let h = harness();
     let (call, lease) = live_call(&h, InputSettings::default()).await;
-    assert_eq!(lease.settings.mic_gate, OPEN);
+    assert_eq!(lease.settings.mic_gate, SPEECH);
     let manual = InputSettings {
         automatic_sensitivity: false,
         sensitivity_dbov: -40,
@@ -261,9 +266,9 @@ async fn a_manual_sensitivity_reaches_the_engine_and_automatic_sends_everything(
         [
             MicGate {
                 open: true,
-                threshold_dbov: Some(-40),
+                sends: Sends::LouderThan { dbov: -40 },
             },
-            OPEN
+            SPEECH
         ]
     );
     assert_eq!(call.snapshot().mic_transmission, MicTransmission::Sending);
@@ -396,9 +401,12 @@ async fn turning_the_microphone_off_closes_the_gate_at_once_in_voice_activity_to
     let (call, lease) = live_call(&h, InputSettings::default()).await;
     call.set_muted(true).unwrap();
     let commands = lease.commands();
-    let gate = commands
-        .iter()
-        .position(|command| matches!(command, MediaCommand::SetMicGate(CLOSED)));
+    let gate = commands.iter().position(|command| {
+        matches!(
+            command,
+            MediaCommand::SetMicGate(MicGate { open: false, .. })
+        )
+    });
     let mute = commands
         .iter()
         .position(|command| matches!(command, MediaCommand::SetMuted { muted: true }));
@@ -407,7 +415,11 @@ async fn turning_the_microphone_off_closes_the_gate_at_once_in_voice_activity_to
         "the gate closes ahead of the device: {commands:?}"
     );
     call.set_muted(false).unwrap();
-    assert_eq!(gates(&lease), [CLOSED, OPEN]);
+    let speech_closed = MicGate {
+        open: false,
+        ..SPEECH
+    };
+    assert_eq!(gates(&lease), [speech_closed, SPEECH]);
 }
 
 #[tokio::test(start_paused = true)]

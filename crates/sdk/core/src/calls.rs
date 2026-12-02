@@ -70,6 +70,7 @@ pub use errors::{
 pub use handle::{CallHandle, Calls};
 pub use input::{
     InputMode, InputSettings, MAX_RELEASE_DELAY_MS, MIN_SENSITIVITY_DBOV, MicGate, MicTransmission,
+    Sends,
 };
 pub use media_port::{
     AudioRoute, CameraFailure, CaptureState, IceServerConfig, InitialMediaSettings,
