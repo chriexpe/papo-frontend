@@ -166,26 +166,78 @@ impl Negotiation {
     }
 
     pub fn track(&self, pad: &gst::Pad) -> Option<ReceiveTrack> {
-        let line = pad.property::<Option<rtc::WebRTCRTPTransceiver>>("transceiver")?;
-        let media = self.remote.as_ref()?.sdp().media(line.mlineindex())?;
-        let track = media.attribute_val("msid").and_then(track_id).or_else(|| {
-            media
-                .attributes()
-                .filter(|attr| attr.key() == "ssrc")
-                .find_map(|attr| {
-                    let (_, msid) = attr.value()?.split_once(" msid:")?;
-                    track_id(msid)
-                })
-        })?;
-        match media.media()? {
-            "video" => Some(ReceiveTrack::Video {
-                id: track.to_owned(),
-                route_extension: negotiated_extension(media),
-            }),
-            "audio" => Some(ReceiveTrack::Audio(track.to_owned())),
-            _ => None,
-        }
+        let sdp = self.remote.as_ref()?.sdp();
+        let mline = pad
+            .property::<Option<rtc::WebRTCRTPTransceiver>>("transceiver")
+            .map(|line| line.mlineindex());
+        let (ssrc, pad_media) = pad_rtp_identity(pad);
+        resolve_track(sdp, ssrc, pad_media.as_deref(), mline)
     }
+}
+
+fn pad_rtp_identity(pad: &gst::Pad) -> (Option<u32>, Option<String>) {
+    let Some(caps) = pad.current_caps() else {
+        return (None, None);
+    };
+    let Some(structure) = caps.structure(0) else {
+        return (None, None);
+    };
+    let ssrc = structure.get::<u32>("ssrc").ok();
+    let media = structure.get::<&str>("media").ok().map(str::to_owned);
+    (ssrc, media)
+}
+
+/// Identifies a newly added receive pad against the negotiated remote SDP.
+///
+/// Under `max-bundle`, `webrtcbin` removes an idle slot's SSRC from its internal SSRC map once
+/// `rtpbin` fires `on-sender-timeout` (~5 s without RTP), and later attaches that slot's first
+/// pad to the bundle's first transceiver (the sendonly mic). Matching the pad's SSRC against the
+/// remote SDP's `a=ssrc` lines finds the slot reliably; the transceiver's `mline` stays as a
+/// fallback for peers that signal by MID without `a=ssrc`.
+fn resolve_track(
+    sdp: &sdp::SDPMessageRef,
+    ssrc: Option<u32>,
+    pad_media: Option<&str>,
+    mline: Option<u32>,
+) -> Option<ReceiveTrack> {
+    let media = ssrc
+        .and_then(|ssrc| media_for_ssrc(sdp, ssrc))
+        .or_else(|| sdp.media(mline?).filter(|media| media.port() != 0))?;
+    let kind = media.media()?;
+    if pad_media.is_some_and(|expected| expected != kind) {
+        return None;
+    }
+    let track = media.attribute_val("msid").and_then(track_id).or_else(|| {
+        media
+            .attributes()
+            .filter(|attr| attr.key() == "ssrc")
+            .find_map(|attr| {
+                let (_, msid) = attr.value()?.split_once(" msid:")?;
+                track_id(msid)
+            })
+    })?;
+    match kind {
+        "video" => Some(ReceiveTrack::Video {
+            id: track.to_owned(),
+            route_extension: negotiated_extension(media),
+        }),
+        "audio" => Some(ReceiveTrack::Audio(track.to_owned())),
+        _ => None,
+    }
+}
+
+fn media_for_ssrc(sdp: &sdp::SDPMessageRef, ssrc: u32) -> Option<&sdp::SDPMediaRef> {
+    sdp.medias().find(|media| {
+        media.port() != 0
+            && media.attributes().any(|attr| {
+                attr.key() == "ssrc"
+                    && attr
+                        .value()
+                        .and_then(|value| value.split_ascii_whitespace().next())
+                        .and_then(|token| token.parse::<u32>().ok())
+                        == Some(ssrc)
+            })
+    })
 }
 
 fn track_id(msid: &str) -> Option<&str> {
@@ -400,31 +452,5 @@ fn loopback(candidate: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trickle_ice_checks_mid_and_index_together() {
-        gst::init().unwrap();
-        let sdp = sdp::SDPMessage::parse_buffer(b"v=0\r\nm=audio 9 RTP/AVP 111\r\na=mid:audio\r\nm=video 9 RTP/AVP 96\r\na=mid:video\r\n").unwrap();
-        let mut candidate = Candidate {
-            text: String::new(),
-            mid: Some("video".into()),
-            index: None,
-        };
-        assert_eq!(candidate_index(&sdp, &candidate), Some(1));
-        for index in [0, 2, -1] {
-            candidate.index = Some(index);
-            assert_eq!(candidate_index(&sdp, &candidate), None);
-        }
-        candidate.index = Some(1);
-        assert_eq!(candidate_index(&sdp, &candidate), Some(1));
-    }
-
-    #[test]
-    fn local_ice_omits_loopback_candidates() {
-        assert!(loopback("candidate:x 1 UDP 1 127.0.0.1 9 typ host"));
-        assert!(loopback("candidate:x 1 UDP 1 ::1 9 typ host"));
-        assert!(!loopback("candidate:x 1 UDP 1 192.0.2.1 9 typ host"));
-    }
-}
+#[path = "negotiation_tests.rs"]
+mod tests;
