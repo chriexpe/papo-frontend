@@ -41,21 +41,36 @@ pub(crate) fn encoder_excluded(factory: &str, node: Option<&str>, kernel_driver:
     );
 }
 
-pub(crate) fn camera_target(target: crate::send_rate::CameraTarget, encoded_bps: Option<u32>) {
-    use crate::send_rate::CameraTarget;
+/// What the send-rate owner asks of a publication (`what`: "camera", "screen"), beside what its
+/// encoder put out.
+pub(crate) fn video_target(
+    what: &str,
+    target: crate::send_rate::VideoTarget,
+    encoded_bps: Option<u32>,
+) {
+    use crate::send_rate::VideoTarget;
     let encoded = encoded_bps.map_or_else(
         || "unmeasured".to_owned(),
         |bps| format!("{} kb/s", bps / 1000),
     );
     match target {
-        CameraTarget::Send { size, bitrate_bps } => log::info!(
-            "Call camera sends {}x{} at {} kb/s (encoder put out {encoded})",
-            size.width_px,
-            size.height_px,
-            bitrate_bps / 1000
-        ),
-        CameraTarget::Suspended => {
-            log::info!("Call camera suspended for bandwidth (encoder put out {encoded})");
+        VideoTarget::Send {
+            size,
+            frames_per_second,
+            bitrate_bps,
+        } => {
+            let size = size.map_or_else(
+                || "its own size".to_owned(),
+                |size| format!("{}x{}", size.width_px, size.height_px),
+            );
+            let rate = frames_per_second.map_or_else(String::new, |most| format!(", {most} fps"));
+            log::info!(
+                "Call {what} sends {size}{rate} at {} kb/s (encoder put out {encoded})",
+                bitrate_bps / 1000
+            );
+        }
+        VideoTarget::Suspended => {
+            log::info!("Call {what} suspended for bandwidth (encoder put out {encoded})");
         }
     }
 }

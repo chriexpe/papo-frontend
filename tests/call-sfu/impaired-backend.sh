@@ -11,9 +11,10 @@
 #
 #   tests/call-sfu/impaired-backend.sh <backend checkout> <vp8|h264> <database> <schedule> [log]
 #
-# <database> is a fresh database on the PostgreSQL at 127.0.0.1:55432 (user postgres, password
-# proof). <schedule> holds one change per line, "<seconds> <up|down> <tc qdisc arguments|none>",
-# applied that long after the client starts, for example:
+# <database> is a fresh database on the PostgreSQL at 127.0.0.1:55432, or at the port in
+# PAPO_IMPAIRED_DATABASE_PORT (user postgres, password proof). <schedule> holds one change per
+# line, "<seconds> <up|down> <tc qdisc arguments|none>", applied that long after the client starts,
+# for example:
 #   0  up   tbf rate 1mbit burst 16kb latency 60ms
 #   0  down netem delay 50ms 10ms
 #   30 up   none
@@ -38,7 +39,7 @@ if [[ "${PAPO_IMPAIRED_INSIDE:-}" != 1 ]]; then
     (cd "$backend/backend" && go build -o "$root/target/papo-backend-proof" ./cmd/sdk-proof)
     cargo build -q --locked -p papo-call-proof --features telemetry
     work=$(mktemp -d /tmp/papo-impaired.XXXXXX)
-    socat UNIX-LISTEN:"$work/pg.sock",fork TCP:127.0.0.1:55432 > /dev/null 2>&1 &
+    socat UNIX-LISTEN:"$work/pg.sock",fork TCP:127.0.0.1:"${PAPO_IMPAIRED_DATABASE_PORT:-55432}" > /dev/null 2>&1 &
     database_relay=$!
     trap 'kill $database_relay 2>/dev/null; rm -rf "$work"' EXIT
     status=0

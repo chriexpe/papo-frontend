@@ -24,7 +24,7 @@ use crate::{
     pipeline::MediaResult,
     publication::{Encoder, Feed, Host, Publication, Steps},
     send_line::LineStart,
-    send_rate::{CameraTarget, FIXED_BPS, Size},
+    send_rate::{FIXED_BPS, Size, VideoTarget},
     video_encoder::VideoContent,
 };
 use gstreamer as gst;
@@ -316,7 +316,7 @@ impl Camera {
 
     /// Applies the owner's `target`; returns whether suspension changed, so the camera must be
     /// reconciled.
-    pub fn apply(&mut self, target: CameraTarget) -> bool {
+    pub fn apply(&mut self, target: VideoTarget) -> bool {
         self.publication.apply(target)
     }
 

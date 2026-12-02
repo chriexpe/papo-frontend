@@ -114,7 +114,7 @@ impl Engine {
                 crate::diagnostics::camera_announced(announced);
                 self.camera.announced(announced, std::time::Instant::now());
                 // Announced, the publication may be suspended, and is shown as sent.
-                self.fit_camera(&mut reports).await?;
+                self.fit_video(&mut reports).await?;
             }
             MediaCommand::SetScreenShare { source, request } => {
                 self.screen.set_share(source, request);

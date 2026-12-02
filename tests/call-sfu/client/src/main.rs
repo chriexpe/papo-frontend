@@ -464,7 +464,9 @@ async fn plateau(address: &str) -> Result {
     let me = endpoint::whoami(&rest).await?;
     let mut gateway = papo_api::gateway::Gateway::connect(&rest).await?;
     let mut samples = Vec::new();
-    for cycle in 0..110 {
+    let released = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    const CYCLES: usize = 110;
+    for cycle in 0..CYCLES {
         let mut client = Endpoint::rejoin(gateway, FIXTURE_CHANNEL, 660.0, "red")
             .await?
             .known_as(me);
@@ -482,12 +484,37 @@ async fn plateau(address: &str) -> Result {
                 () = tokio::time::sleep(Duration::from_millis(10)) => {}
             }
         }
+        // A shared screen beside the camera, introduced by the next offer; the drain lets go of
+        // it.
+        let counted = Arc::clone(&released);
+        let screen =
+            papo_call::HostScreen::synthetic(papo_call::SyntheticCamera::default(), move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            });
+        client.screen(Some(Arc::new(screen)))?;
+        while client.answer_count < 3 {
+            tokio::select! {
+                result = client.step() => result?,
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+        }
         gateway = client.leave_open().await?;
         if cycle >= 10 {
             samples.push((count("/proc/self/task")?, count("/proc/self/fd")?));
         }
     }
     gateway.close().await?;
+    let limit = tokio::time::Instant::now() + Duration::from_secs(5);
+    while released.load(std::sync::atomic::Ordering::Acquire) != CYCLES {
+        if tokio::time::Instant::now() > limit {
+            return Err(format!(
+                "{} of {CYCLES} shared screens released",
+                released.load(std::sync::atomic::Ordering::Acquire)
+            )
+            .into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let (first_threads, first_fds) = samples[0];
     let (last_threads, last_fds) = samples[samples.len() - 1];
     let max_threads = samples
@@ -501,7 +528,7 @@ async fn plateau(address: &str) -> Result {
         .max()
         .ok_or("no samples")?;
     println!(
-        "100 joined, negotiated and drained leases, camera published and previewed: threads {first_threads} → {last_threads} (peak {max_threads}), FDs {first_fds} → {last_fds} (peak {max_fds})"
+        "100 joined, negotiated and drained leases, camera published and previewed, a screen shared and released each time: threads {first_threads} → {last_threads} (peak {max_threads}), FDs {first_fds} → {last_fds} (peak {max_fds})"
     );
     assert!(last_threads <= first_threads + 2 && last_fds <= first_fds + 2);
     assert!(max_threads <= first_threads + 6 && max_fds <= first_fds + 6);

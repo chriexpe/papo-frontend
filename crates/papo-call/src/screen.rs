@@ -17,10 +17,11 @@
 use crate::{
     graph_events::Event,
     negotiation::Codec,
-    publication::{Encoder, Host, Publication, Steps},
+    publication::{Encoder, Feed, Host, Publication, Steps},
     screen_capture::ScreenCapture,
     screen_source::HostScreen,
     send_line::LineStart,
+    send_rate::VideoTarget,
     video_encoder::VideoContent,
 };
 use gstreamer as gst;
@@ -28,8 +29,9 @@ use papo_sdk::{MediaReportKind, ScreenShareEnd, ScreenSource};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::mpsc;
 
-/// A screen's bitrate until the send-rate owner fits it, in bits per second.
-const FIXED_BPS: u32 = 1_000_000;
+/// A screen's bitrate until the send-rate owner fits it, in bits per second: the owner takes the
+/// share over once an offer publishes it, before its packets leave.
+const START_BPS: u32 = 600_000;
 /// A screen's frame rate at most.
 const MAX_FRAMES_PER_SECOND: u32 = 30;
 
@@ -139,7 +141,7 @@ impl Screen {
         } else if host.negotiated {
             let start = LineStart {
                 size: None,
-                bitrate_bps: FIXED_BPS,
+                bitrate_bps: START_BPS,
                 content: VideoContent::Screen,
                 max_frames_per_second: Some(MAX_FRAMES_PER_SECOND),
             };
@@ -263,6 +265,21 @@ impl Screen {
     /// Whether the budget can't carry the share now: nothing is sent.
     pub fn suspended(&self) -> bool {
         self.publication.suspended()
+    }
+
+    /// Applies the send-rate owner's `target`; returns whether suspension changed, so the share
+    /// must be reconciled.
+    pub fn apply(&mut self, target: VideoTarget) -> bool {
+        self.publication.apply(target)
+    }
+
+    /// What the encoder put out over the last full window, in bits per second.
+    pub fn encoded_bps(&mut self, now: Instant) -> Option<u32> {
+        let feeding = self
+            .capture
+            .as_ref()
+            .is_some_and(|open| open.capture.feeding());
+        self.publication.encoded_bps(now, feeding)
     }
 }
 

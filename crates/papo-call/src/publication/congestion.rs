@@ -7,7 +7,7 @@
 //! the line and for the server to announce it.
 
 use super::Publication;
-use crate::send_rate::{CameraTarget, Size};
+use crate::send_rate::{Size, VideoTarget};
 use std::time::{Duration, Instant};
 
 /// How long the encoder's output is counted over before its rate is known.
@@ -16,8 +16,8 @@ const MEASURE_WINDOW: Duration = Duration::from_secs(2);
 /// A publication's congestion state.
 #[derive(Default)]
 pub(super) struct Congestion {
-    /// The size and bitrate last asked for, for the next line made.
-    pub target: Option<(Size, u32)>,
+    /// The size, frame rate and bitrate last asked for, for the next line made.
+    pub target: Option<(Option<Size>, Option<u32>, u32)>,
     /// The budget can't carry the publication: nothing is sent.
     pub suspended: bool,
     /// Where the current measurement window started: when, and the bytes counted by then.
@@ -29,18 +29,22 @@ pub(super) struct Congestion {
 impl Publication {
     /// Applies the owner's `target`; returns whether suspension changed, so the publication must
     /// be reconciled (attached again, or detached).
-    pub fn apply(&mut self, target: CameraTarget) -> bool {
+    pub fn apply(&mut self, target: VideoTarget) -> bool {
         match target {
-            CameraTarget::Send { size, bitrate_bps } => {
-                self.congestion.target = Some((size, bitrate_bps));
+            VideoTarget::Send {
+                size,
+                frames_per_second,
+                bitrate_bps,
+            } => {
+                self.congestion.target = Some((size, frames_per_second, bitrate_bps));
                 if let Some(line) = self.line.as_mut() {
-                    line.retarget(size, bitrate_bps);
+                    line.retarget(size, frames_per_second, bitrate_bps);
                 }
                 std::mem::take(&mut self.congestion.suspended)
             }
             // A publication's frames go out whatever the budget until the server announces it.
-            CameraTarget::Suspended if !self.confirmed() => false,
-            CameraTarget::Suspended => !std::mem::replace(&mut self.congestion.suspended, true),
+            VideoTarget::Suspended if !self.confirmed() => false,
+            VideoTarget::Suspended => !std::mem::replace(&mut self.congestion.suspended, true),
         }
     }
 

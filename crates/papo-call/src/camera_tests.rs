@@ -3,7 +3,7 @@
 //! publication is `tests/camera.rs`'s and the SFU proof's.
 
 use super::*;
-use crate::send_rate::CameraTarget;
+use crate::send_rate::VideoTarget as RateTarget;
 use crate::{pipeline::element, synthetic_camera::synthetic_camera};
 use crate::{platform::MediaDevices, publication::CONFIRM_TIMEOUT};
 use gst::prelude::*;
@@ -164,7 +164,7 @@ async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turn
     assert!(camera.frames_flowing(watch));
     assert!(camera.reconcile(&graph.host(true)).await.offer);
     camera.announced(true, Instant::now());
-    assert!(camera.apply(crate::send_rate::CameraTarget::Suspended));
+    assert!(camera.apply(crate::send_rate::VideoTarget::Suspended));
     camera.reconcile(&graph.host(true)).await;
     assert!(camera.suspended());
     assert!(!publishing(&camera));
@@ -201,7 +201,7 @@ async fn the_network_suspends_a_publication_only_once_the_server_announces_it() 
     let (mut camera, mut events) = camera();
     publish(&mut camera, &mut events, &graph, 1).await;
 
-    assert!(!camera.apply(CameraTarget::Suspended));
+    assert!(!camera.apply(RateTarget::Suspended));
     assert!(
         !camera.suspended(),
         "unannounced: its packets must reach the server"
@@ -210,7 +210,7 @@ async fn the_network_suspends_a_publication_only_once_the_server_announces_it() 
 
     camera.announced(true, Instant::now());
     assert!(camera.received());
-    assert!(camera.apply(CameraTarget::Suspended));
+    assert!(camera.apply(RateTarget::Suspended));
     assert!(camera.suspended());
 }
 
@@ -227,7 +227,7 @@ async fn an_announcement_belongs_to_the_publication_it_was_made_for() {
     assert!(!camera.received(), "stopping forgets what the server said");
     camera.set_publish(true, 3);
     camera.reconcile(&graph.host(true)).await;
-    assert!(!camera.apply(CameraTarget::Suspended));
+    assert!(!camera.apply(RateTarget::Suspended));
 }
 
 #[tokio::test]
@@ -302,7 +302,7 @@ async fn a_withdrawal_nobody_asked_for_waits_for_the_next_announcement_with_a_de
     camera.announced(true, now);
     // Still published, the server says it no longer has it.
     camera.announced(false, now);
-    assert!(!camera.apply(CameraTarget::Suspended), "unconfirmed again");
+    assert!(!camera.apply(RateTarget::Suspended), "unconfirmed again");
     assert!(camera.unannounced_at(now + CONFIRM_TIMEOUT));
 }
 
