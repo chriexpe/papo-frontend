@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use std::time::{Duration, Instant};
+
 use papo_sdk::{CallAttemptId, CallPhase, LocalAudio, Uuid};
 use papo_sdk_ui::ClientCall;
 use rune::Runtime;
@@ -25,7 +27,7 @@ use crate::camera_source::CameraSource;
 use crate::channel_pane::channel_key;
 
 /// The app with an engine whose camera is `ready` (else access must be asked for first).
-fn with_camera(ready: bool) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
+pub(super) fn with_camera(ready: bool) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
     let (mut rt, inbox) = with_room(&[2], &[]);
     let devices = Arc::new(CallDevices::with_camera(CameraSource::for_test(ready)));
     let tests = papo_call::GstreamerMediaFactory::new(
@@ -39,7 +41,7 @@ fn with_camera(ready: bool) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>
 
 /// The client's call, attempt `attempt` on hangout with person 2, your camera `camera_on`, and
 /// person 2's `their_camera`.
-fn call(attempt: u64, camera_on: bool, their_camera: bool) -> ClientCall {
+pub(super) fn call(attempt: u64, camera_on: bool, their_camera: bool) -> ClientCall {
     let ClientCall::Active(mut view) = active(
         lumen(),
         attempt,
@@ -62,7 +64,7 @@ fn call(attempt: u64, camera_on: bool, their_camera: bool) -> ClientCall {
     ClientCall::Active(view)
 }
 
-fn post(rt: &mut Runtime<Shell>, call: ClientCall) {
+pub(super) fn post(rt: &mut Runtime<Shell>, call: ClientCall) {
     rt.update(move |shell, tx| {
         shell.client_call_posted(Some(call), tx);
     });
@@ -70,7 +72,7 @@ fn post(rt: &mut Runtime<Shell>, call: ClientCall) {
 }
 
 /// The commands sent, named for what they do.
-fn said(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<String> {
+pub(super) fn said(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<String> {
     sent(inbox)
         .into_iter()
         .map(|command| match command {
@@ -243,8 +245,19 @@ fn the_camera_beside_join_turns_on_once_it_may_be_opened() {
     );
 }
 
-/// A frame of `width` × `height` reaching person 2's presenter, as their decoder would send it.
-fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
+/// A frame of `width` × `height` reaching person 2's camera presenter.
+pub(super) fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
+    frame_to(rt, papo_sdk::VideoKind::Camera, width, height);
+}
+
+/// A frame of `width` × `height` reaching person 2's `kind` presenter, as their decoder would
+/// send it.
+pub(super) fn frame_to(
+    rt: &mut Runtime<Shell>,
+    kind: papo_sdk::VideoKind,
+    width: i32,
+    height: i32,
+) {
     use gstreamer as gst;
     gst::init().unwrap();
     let caps = gst::Caps::builder("video/x-raw")
@@ -262,7 +275,7 @@ fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
         .videos
         .video(crate::call_videos::VideoKey::Person(
             Uuid::from_u128(2),
-            papo_sdk::VideoKind::Camera,
+            kind,
         ))
         .expect("their presenter");
     let destination = video.destination();
@@ -276,11 +289,11 @@ fn their_frame(rt: &mut Runtime<Shell>, width: i32, height: i32) {
 
 /// Polls the window until its poll says something changed, within 5 s (the packer pushes on a
 /// thread of its own).
-fn poll_until_changed(rt: &mut Runtime<Shell>) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+pub(super) fn poll_until_changed(rt: &mut Runtime<Shell>) {
+    let until = Instant::now() + Duration::from_secs(5);
     loop {
         let changed = std::cell::Cell::new(false);
-        rt.update(|shell, _| changed.set(shell.poll_call_videos()));
+        rt.update(|shell, tx| changed.set(shell.poll_call_videos(0.0, tx)));
         if changed.get() {
             // Past the tile's resize.
             for _ in 0..60 {
@@ -288,8 +301,8 @@ fn poll_until_changed(rt: &mut Runtime<Shell>) {
             }
             return;
         }
-        assert!(std::time::Instant::now() < until, "no picture within 5 s");
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert!(Instant::now() < until, "no picture within 5 s");
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -305,8 +318,8 @@ fn a_picture_arriving_turns_a_square_avatar_tile_into_the_picture_s_shape() {
         "no picture yet: square, {width}×{height}"
     );
     // The new presenter itself is a change the window takes in once.
-    rt.update(|shell, _| {
-        shell.poll_call_videos();
+    rt.update(|shell, tx| {
+        shell.poll_call_videos(0.0, tx);
     });
 
     their_frame(&mut rt, 360, 640);
@@ -320,7 +333,7 @@ fn a_picture_arriving_turns_a_square_avatar_tile_into_the_picture_s_shape() {
 
     // The same shape again redraws nothing.
     let changed = std::cell::Cell::new(true);
-    rt.update(|shell, _| changed.set(shell.poll_call_videos()));
+    rt.update(|shell, tx| changed.set(shell.poll_call_videos(0.0, tx)));
     assert!(!changed.get());
 }
 

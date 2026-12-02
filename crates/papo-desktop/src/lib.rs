@@ -23,6 +23,7 @@ mod call_devices;
 mod call_engine;
 mod call_layout;
 mod call_pill;
+mod call_spotlight;
 mod call_stage;
 pub mod call_video;
 mod call_videos;

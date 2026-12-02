@@ -15,7 +15,7 @@
 
 pub(crate) mod account;
 mod ending;
-mod parts;
+pub(crate) mod parts;
 #[cfg(test)]
 mod tests;
 

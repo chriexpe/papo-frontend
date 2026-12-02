@@ -3,13 +3,18 @@
 //! whether you are in, joining or outside, your camera, and what to say. Pure; the drawing is `call_stage`'s and
 //! `channel_pane`'s.
 
-use papo_sdk::{AccountId, CallPhase, CameraTransmission, LocalAudio, ServerId, Uuid};
+use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ServerId, Uuid};
 use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
+use super::pill::Problem;
 use super::{CallState, Setback};
 
 /// One person in a room.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of a person (you, talking, camera, sharing), not a mode"
+)]
 pub(crate) struct Person {
     pub(crate) user: Uuid,
     /// Their nickname, else username, once the account's resources name them.
@@ -23,6 +28,8 @@ pub(crate) struct Person {
     /// Their camera is on (yours: as you asked; others': as the server announces it). Only in
     /// the call you are in: outside it nobody's video shows (§17.2).
     pub(crate) camera: bool,
+    /// They share their screen (others' only: yours is slice C's). Only in the call you are in.
+    pub(crate) sharing: bool,
 }
 
 /// Whether a person can be heard and hear the call, as far as is known.
@@ -72,8 +79,9 @@ pub(crate) enum Stage {
     /// You are in it.
     Inside {
         people: Vec<Person>,
-        /// Not connected yet: the ring and "Connecting…" before the controls.
-        connecting: bool,
+        /// What is wrong with the call, as the pill says it: Connecting and Reconnecting with
+        /// the ring, Weak connection without.
+        problem: Option<Problem>,
         /// Your microphone and sound, as you asked for them.
         audio: LocalAudio,
         /// Your camera.
@@ -104,7 +112,9 @@ impl Stage {
     /// Whether anyone's video shows on it: the video stage rather than the strip.
     pub(crate) fn has_video(&self) -> bool {
         match self {
-            Stage::Inside { people, .. } => people.iter().any(|person| person.camera),
+            Stage::Inside { people, .. } => {
+                people.iter().any(|person| person.camera || person.sharing)
+            }
             Stage::Outside { .. } | Stage::Joining { .. } => false,
         }
     }
@@ -125,7 +135,7 @@ impl CallState {
         if let Some(active) = self.active_on(account, channel) {
             return Stage::Inside {
                 people: self.people(account, channel),
-                connecting: active.phase != CallPhase::Connected,
+                problem: Problem::of(active),
                 audio: active.settings.audio,
                 camera: YourCamera {
                     on: active.settings.camera_on,
@@ -188,6 +198,10 @@ impl CallState {
                         } else {
                             participant.device.is_some_and(|device| device.camera_on)
                         },
+                        sharing: !you
+                            && participant
+                                .device
+                                .is_some_and(|device| device.screen_sharing),
                     }
                 })
                 .collect()
@@ -217,6 +231,7 @@ impl CallState {
                         participant.device.is_some_and(|device| device.muted),
                     ),
                     camera: false,
+                    sharing: false,
                 })
                 .collect()
         };

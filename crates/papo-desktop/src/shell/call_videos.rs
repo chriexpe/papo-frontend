@@ -1,7 +1,7 @@
 //! The shell's side of the call's videos (`docs/design.md` §17.2, §17.5): what the views want
 //! (`call_videos::Wanted`) from what is on screen, the presenters kept in step with it and with
 //! the call, the commands that go to the SDK through the control task, and the window's poll
-//! that redraws when a picture comes or goes.
+//! that redraws when a picture comes, goes or gets stuck.
 //!
 //! Received video follows what shows: the call's own stage on screen in a window that shows.
 //! A window off screen or closed to the tray receives none, and gets it back when it shows
@@ -11,7 +11,10 @@
 //! Owns the mapping from screen to wants; the presenters are `call_videos`', the stage
 //! `call_stage`'s.
 
+use std::time::Duration;
+
 use papo_sdk::{VideoKind, VideoTarget};
+use rune::Tx;
 
 use super::{Presence, Shell};
 use crate::call::control::Command;
@@ -55,16 +58,26 @@ impl Shell {
         let stage = stage_shown
             .then(|| self.call.stage(active.account, active.channel))
             .filter(crate::call::shown::Stage::has_video);
+        // Every tile on the stage shows its picture, spotlit or in the column.
         let interest = stage
             .as_ref()
             .map(|stage| {
-                stage
-                    .people()
-                    .iter()
-                    .filter(|person| !person.you && person.camera)
-                    .map(|person| VideoTarget {
-                        participant: person.user,
-                        kind: VideoKind::Camera,
+                let people = stage.people();
+                crate::call_spotlight::on_stage(people)
+                    .into_iter()
+                    .filter(|tile| {
+                        people.iter().any(|person| {
+                            person.user == tile.user
+                                && !person.you
+                                && match tile.kind {
+                                    VideoKind::Screen => person.sharing,
+                                    VideoKind::Camera => person.camera,
+                                }
+                        })
+                    })
+                    .map(|tile| VideoTarget {
+                        participant: tile.user,
+                        kind: tile.kind,
                     })
                     .collect()
             })
@@ -77,15 +90,28 @@ impl Shell {
         }
     }
 
-    /// The window's poll: a picture came or went on a tile or on Test camera's preview (the
-    /// presenters redraw their frames themselves; this redraws what shows them). Keeps the
-    /// presenters in step too, so nothing that changes what shows is missed.
-    pub(super) fn poll_call_videos(&mut self) -> bool {
-        self.follow_call_videos();
-        let tiles = self.calls.videos.pictures_changed();
+    /// The window's poll: a picture came, went, changed shape or got stuck on a tile, or came or
+    /// went on Test camera's preview (the presenters redraw their frames themselves; this redraws
+    /// what shows them), and the wake for the next picture that would get stuck. Nothing polls:
+    /// frames wake the window, and a stuck picture is a timed wake.
+    pub(super) fn poll_call_videos(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
+        let now = (self.instants)();
+        let refresh = self.calls.videos.refresh(now);
+        if let Some(at) = refresh.wake_at {
+            let wait = at.saturating_duration_since(now);
+            let wake_s = clock_s + wait.as_secs_f64();
+            if self
+                .calls
+                .stuck_wake_s
+                .is_none_or(|planned| planned <= clock_s || wake_s < planned)
+            {
+                self.calls.stuck_wake_s = Some(wake_s);
+                tx.wake_after(wait.max(Duration::from_millis(1)));
+            }
+        }
         let test = self.camera_test_picture();
         let test_changed = test != self.voice.camera_test_drawn;
         self.voice.camera_test_drawn = test;
-        tiles || test_changed
+        refresh.changed || test_changed
     }
 }

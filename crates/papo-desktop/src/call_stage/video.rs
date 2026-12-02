@@ -4,8 +4,9 @@
 
 use rune::{El, col, el, row};
 
-use super::controls::{call_controls, connecting};
+use super::controls::{call_controls, status};
 use super::{CONTROLS_KEY, STAGE_KEY, Shown, StagePart, tiles};
+use crate::call::pill::Problem;
 use crate::call::shown::{Person, YourCamera};
 use crate::design::{
     CONTROL_GAP_PT, Look, RADIUS_PILL, StageInk, Surfaces, VIDEO_CONTROLS_ROW_PT,
@@ -18,7 +19,7 @@ use crate::strings;
 pub(super) fn stage(
     shown: &Shown<'_>,
     people: &[Person],
-    waiting: bool,
+    problem: Option<Problem>,
     audio: papo_sdk::LocalAudio,
     camera: YourCamera,
     ink: &StageInk,
@@ -33,7 +34,7 @@ pub(super) fn stage(
         .key(CONTROLS_KEY)
         .gap(CONTROL_GAP_PT)
         .center_y()
-        .children(waiting.then(|| connecting(look)))
+        .children(problem.map(|problem| status(problem, look)))
         .child(call_controls(audio, camera, ink, look));
     el().key(STAGE_KEY)
         .w_full()
@@ -55,7 +56,7 @@ pub(super) fn stage(
                         .min_h(0.0)
                         .px(VIDEO_STAGE_PAD_PT)
                         .pt(VIDEO_STAGE_PAD_PT)
-                        .child(tiles::grid(shown, people, camera, room, look)),
+                        .child(tiles::arrangement(shown, people, camera, room, look)),
                 )
                 .child(
                     row()

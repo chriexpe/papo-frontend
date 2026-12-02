@@ -48,6 +48,14 @@ impl Confirmation {
         };
     }
 
+    /// The publication stopped being wanted while still published (it failed with an answer
+    /// awaited): what the server said holds, but nothing waits for an announcement any more, so
+    /// the failure isn't reported again and a re-enable gets a deadline of its own.
+    pub(super) fn stop_waiting(&mut self) {
+        self.awaited = false;
+        self.deadline = None;
+    }
+
     /// Waits for the announcement from `now`, while connected, unless already waiting.
     fn await_from(&mut self, now: Instant) {
         self.awaited = true;
@@ -101,9 +109,11 @@ impl Camera {
         self.confirmation.announced
     }
 
-    /// The publication is still unannounced at `now`, past its deadline.
+    /// The publication is still wanted and unannounced at `now`, past its deadline. A failed
+    /// camera's publication isn't wanted: it can't fail again.
     pub fn unannounced_at(&self, now: Instant) -> bool {
-        self.published
+        self.publish
+            && self.published
             && !self.confirmation.announced
             && self
                 .confirmation

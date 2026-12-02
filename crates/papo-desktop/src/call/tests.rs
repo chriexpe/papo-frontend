@@ -193,12 +193,12 @@ fn a_join_shows_connecting_until_the_call_connects() {
     );
     state.step(Event::ClientPosted(Some(preparing)), t0);
     let Stage::Inside {
-        people, connecting, ..
+        people, problem, ..
     } = state.stage(me(), channel(1))
     else {
         panic!("not inside");
     };
-    assert!(connecting);
+    assert_eq!(problem, Some(crate::call::pill::Problem::Connecting));
     assert!(
         people.last().is_some_and(|person| person.you),
         "you go last"
@@ -215,10 +215,7 @@ fn a_join_shows_connecting_until_the_call_connects() {
     state.step(Event::ClientPosted(Some(connected)), t0);
     assert!(matches!(
         state.stage(me(), channel(1)),
-        Stage::Inside {
-            connecting: false,
-            ..
-        }
+        Stage::Inside { problem: None, .. }
     ));
 }
 

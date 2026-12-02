@@ -1,6 +1,6 @@
-//! The camera's strings in calls and Voice and video (`docs/design.md` §17.2, §17.6, §17.9,
-//! §17.11): its controls, Join with it, what is said when it can't be used or isn't sent, and
-//! Test camera.
+//! The call's video strings (`docs/design.md` §17.2, §17.6, §17.9, §17.11): the camera's controls,
+//! Join with it, what is said when it can't be used or isn't sent, Test camera, and the tiles'
+//! names and buttons.
 
 use super::{I18N, Key, catalog};
 use crate::camera_source::Refusal;
@@ -90,4 +90,24 @@ pub(crate) fn settings_camera_preview_sub() -> &'static str {
 /// Test camera.
 pub(crate) fn settings_test_camera() -> &'static str {
     text!("settings.test_camera")
+}
+
+/// A screen share's tile: "{name}'s screen".
+pub(crate) fn call_screen_of(name: &str) -> String {
+    template!("call.screen_of", "name" => name)
+}
+
+/// A tile's Spotlight.
+pub(crate) fn call_spotlight(name: &str) -> String {
+    template!("call.spotlight", "name" => name)
+}
+
+/// The spotlit tile's Show everyone: the grid back.
+pub(crate) fn call_show_everyone() -> &'static str {
+    text!("call.show_everyone")
+}
+
+/// A tile's More: the person's menu.
+pub(crate) fn call_person_menu(name: &str) -> String {
+    template!("call.person_menu", "name" => name)
 }

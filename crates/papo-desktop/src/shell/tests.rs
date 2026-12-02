@@ -18,6 +18,7 @@ mod avatars;
 mod call_camera;
 mod call_pill;
 mod call_quit;
+mod call_stage;
 mod calls;
 mod channel_keys;
 mod composer;

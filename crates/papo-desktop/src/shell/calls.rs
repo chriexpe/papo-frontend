@@ -48,6 +48,10 @@ pub(crate) struct CallSide {
     pub(super) go_waiting: Option<(AccountId, Uuid)>,
     /// The call's presenters (`call_videos`).
     pub(super) videos: crate::call_videos::CallVideos,
+    /// When, on the window's clock, the shell wakes for a picture that gets stuck.
+    pub(super) stuck_wake_s: Option<f64>,
+    /// Which picture the stage spotlights (`call_spotlight`).
+    pub(super) spotlight: crate::call_spotlight::Spotlight,
     /// What presses asked the camera's access for, until the portal answers (`call_camera`).
     pub(super) camera_wishes: Vec<super::call_camera::CameraWish>,
 }
@@ -93,6 +97,7 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        self.spotlight_follows_call();
         self.follow_call_videos();
         self.tray_follows_call();
         let question_gone = self.call_ended_while_asking(tx);
@@ -253,6 +258,10 @@ impl Shell {
         let key = self.shown_call_channel()?;
         let channel = self.shown_channel_name().unwrap_or_default();
         let stage = self.call.stage(key.account, key.channel);
+        let spotlit = self
+            .calls
+            .spotlight
+            .spotlit(&crate::call_spotlight::on_stage(stage.people()));
         let shown = crate::call_stage::Shown {
             stage: &stage,
             account: key.account,
@@ -261,6 +270,7 @@ impl Shell {
             widths: self.calls.stage_widths,
             videos: &self.calls.videos,
             video_height_pt: crate::design::video_stage_height(self.conversation_rect[3]),
+            spotlit,
         };
         Some(
             el().w_full()

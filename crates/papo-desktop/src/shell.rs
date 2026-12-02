@@ -549,6 +549,7 @@ mod call_notice;
 mod call_person;
 mod call_pill;
 mod call_quit;
+mod call_spotlight;
 mod call_videos;
 mod calls;
 mod camera_test;

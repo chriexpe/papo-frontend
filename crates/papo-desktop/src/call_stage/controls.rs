@@ -9,7 +9,9 @@ use papo_sdk::LocalAudio;
 use rune::{El, Icon, LoopSpec, el, icon, row, text};
 
 use super::{CAMERA_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SOUND_KEY};
+use crate::call::pill::Problem;
 use crate::call::shown::{JoinControls, YourCamera};
+use crate::call_pill::parts::problem_colour;
 use crate::design::{
     CONTROL_DIVIDER_MARGIN_PT, CONTROL_DIVIDER_PT, CONTROL_GAP_PT, CONTROL_ICON_PT, CONTROL_PT,
     CONTROL_RADIUS, DEVICES_CARET_ICON_PT, DEVICES_CARET_PT, DEVICES_SPLIT_PT, FOCUS_RING_PT,
@@ -26,22 +28,31 @@ use crate::strings;
 
 /// The ring and "Connecting…", before the controls until the call answers.
 pub(super) fn connecting(look: &Look) -> El {
+    status(Problem::Connecting, look)
+}
+
+/// What is wrong with the call, before its controls, as the pill says it (§17.3): Connecting
+/// and Reconnecting with the ring, Weak connection without, Reconnecting winning.
+pub(super) fn status(problem: Problem, look: &Look) -> El {
+    let colour = problem_colour(problem, look);
+    let words = match problem {
+        Problem::Connecting => strings::call_connecting(),
+        Problem::Reconnecting => strings::call_reconnecting(),
+        Problem::Weak => strings::call_weak(),
+    };
     row()
+        .key("call-stage-status")
         .gap(look.space(SPACE_MD))
         .mr(look.space(SPACE_SM))
         .center_y()
         .role("status")
-        .child(
+        .children(problem.ringed().then(|| {
             icon(&SPINNER, ROW_ICON_PT)
-                .color(look.palette.text_secondary)
+                .color(colour)
                 .looping(LoopSpec::rotation(SPINNER_PERIOD_S))
-                .a11y_hidden(),
-        )
-        .child(
-            text(strings::call_connecting())
-                .font(look.font(TYPE_SMALL))
-                .color(look.palette.text_secondary),
-        )
+                .a11y_hidden()
+        }))
+        .child(text(words).font(look.font(TYPE_SMALL)).color(colour))
 }
 
 /// Before Join: the microphone and camera you arrive with, then Join.

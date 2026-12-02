@@ -33,10 +33,10 @@ use crate::shell::Shell;
 use crate::strings;
 
 mod controls;
-mod tiles;
+pub(crate) mod tiles;
 mod video;
 
-use controls::{call_controls, connecting, join_controls, leave};
+use controls::{call_controls, connecting, join_controls, leave, status};
 
 /// The stage's element key.
 pub(crate) const STAGE_KEY: &str = "call-stage";
@@ -67,6 +67,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) videos: &'a CallVideos,
     /// How tall the video stage is, from the conversation's height.
     pub(crate) video_height_pt: f32,
+    /// The spotlit tile, if one is.
+    pub(crate) spotlit: Option<crate::call_spotlight::TileKey>,
 }
 
 /// What the stage's parts measured at the last layout, in points; none before the first.
@@ -94,13 +96,13 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
     let ink = StageInk::of(look);
     if let Stage::Inside {
         people,
-        connecting: waiting,
+        problem,
         audio,
         camera,
     } = shown.stage
         && shown.stage.has_video()
     {
-        return video::stage(shown, people, *waiting, *audio, *camera, &ink, look);
+        return video::stage(shown, people, *problem, *audio, *camera, &ink, look);
     }
     let (people, height) = match shown.stage {
         Stage::Outside { people, .. } if people.is_empty() => (people, STAGE_EMPTY_HEIGHT_PT),
@@ -133,14 +135,14 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         }
         Stage::Inside {
             people,
-            connecting: waiting,
+            problem,
             audio,
             camera,
         } => {
             let controls = row()
                 .gap(CONTROL_GAP_PT)
                 .center_y()
-                .children(waiting.then(|| connecting(look)))
+                .children(problem.map(|problem| status(problem, look)))
                 .child(call_controls(*audio, *camera, &ink, look));
             strip_row(shown, people, None, Some(controls), &ink, look)
         }

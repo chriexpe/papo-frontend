@@ -37,6 +37,15 @@ pub(crate) const TILE_CHIP_INSET_PT: f32 = 8.0;
 pub(crate) const TILE_CHIP_PAD_PT: f32 = 8.0;
 /// The chip's corner radius.
 pub(crate) const TILE_CHIP_RADIUS: Radius = Radius(7.0);
+/// The pointer's buttons at a tile's top right (§17.2): 28 pt dark glass, 16 pt icons, 4 pt
+/// apart, as far in as the chips.
+pub(crate) const TILE_BUTTON_PT: f32 = 28.0;
+pub(crate) const TILE_BUTTON_ICON_PT: f32 = 16.0;
+pub(crate) const TILE_BUTTON_GAP_PT: f32 = 4.0;
+/// The column the others go to while a tile is spotlit.
+pub(crate) const SPOTLIGHT_COLUMN_PT: f32 = 128.0;
+/// A stuck picture's opacity: the last frame dims (§17.2).
+pub(crate) const STUCK_PICTURE_OPACITY: f32 = 0.45;
 /// A mark leading the name on the chip (microphone off).
 pub(crate) const TILE_CHIP_MARK_PT: f32 = 12.0;
 /// Between a chip's mark and its words.
@@ -96,6 +105,8 @@ pub(crate) struct TileInk {
     pub(crate) chip_ink: Color,
     /// A chip's mark that says something is off (microphone off): `danger` washed for dark.
     pub(crate) chip_off: Color,
+    /// A chip that warns (a stuck picture's "Weak connection"): `warning`, lifted for dark glass.
+    pub(crate) chip_warning: Color,
     /// The talking ring.
     pub(crate) ring: Color,
 }
@@ -109,6 +120,7 @@ impl TileInk {
             letterbox: Color::BLACK,
             chip_ink: Color::WHITE,
             chip_off: rune::oklch(0.74, 0.14, 25.0),
+            chip_warning: rune::oklch(0.84, 0.14, 85.0),
             ring: palette.call_speaking,
         }
     }
