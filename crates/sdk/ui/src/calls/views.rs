@@ -4,9 +4,9 @@
 
 use papo_sdk::{
     AccountId, CallAttemptId, CallPhase, CallSettings, CallWarning, CameraTransmission,
-    CaptureState, ConnectionQuality, Generation, MediaTransportState, ParticipantPlayback,
-    ScreenTransmission, SpeakingState, Uuid, VideoCodec, VideoDestinationId, VideoKind,
-    VoiceDeviceState,
+    CaptureState, ConnectionQuality, Generation, MediaTransportState, MicTransmission,
+    ParticipantPlayback, ScreenTransmission, SpeakingState, Uuid, VideoCodec, VideoDestinationId,
+    VideoKind, VoiceDeviceState,
 };
 use std::collections::BTreeMap;
 
@@ -107,6 +107,9 @@ pub struct ActiveCallView {
     pub settings: CallSettings,
     /// Actual local microphone capture state.
     pub mic_capture: CaptureState,
+    /// Whether the microphone is sent now: off, waiting for push to talk, or sending. Push to
+    /// talk keeps the device open (`mic_capture`) while nothing is sent.
+    pub mic_transmission: MicTransmission,
     /// Actual local camera capture state: open while the camera is published or previewed.
     pub camera_capture: CaptureState,
     /// The host destination showing the local camera, if one is bound.

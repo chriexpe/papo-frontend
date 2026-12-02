@@ -9,13 +9,14 @@ use super::{
     fifo::QueuedVoiceCommand,
     local_audio,
     media_port::{MediaCommand, VideoDestination},
+    mic_gate,
     model::{
         AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallPhase,
         LocalAudio, LocalVolumes, PlaybackSettings, VideoKind, VideoTarget,
     },
 };
 
-pub(super) fn control_attempt(
+pub(crate) fn control_attempt(
     calls: &Arc<SessionCalls>,
     attempt: CallAttemptId,
     runtime: &tokio::runtime::Handle,
@@ -60,6 +61,11 @@ fn apply_local_audio(
     let active = guard.active.as_mut().ok_or(CallError::Ended)?;
     let previous = active.settings.audio;
     active.settings.audio = next;
+    // Turning the microphone off ends push to talk before the device closes: a key held then
+    // never reopens it.
+    if next.mic_muted() {
+        mic_gate::end_holds(active);
+    }
     let mic_sent = resend_mic || previous.mic_muted() != next.mic_muted();
     let wire =
         (mic_sent && matches!(active.phase, CallPhase::Joined | CallPhase::Connected)).then(|| {
@@ -78,6 +84,7 @@ fn apply_local_audio(
     {
         return Err(CallError::Ended);
     }
+    mic_gate::sync_locked(guard, effects);
     for command in
         local_audio::media_commands(previous.mic_muted(), previous.sound_off(), next, resend_mic)
     {
@@ -124,14 +131,22 @@ pub(crate) fn set_sound_off(
 }
 
 /// Tells the media lease that the device choice or the device list changed. Nothing reaches the
-/// server and no call state changes here: the engine reports any fallback it makes.
+/// server: the engine reports any fallback it makes. Push to talk held on the device before
+/// ends, since the microphone may be another one now.
 pub(crate) fn devices_changed(
     calls: &Arc<SessionCalls>,
     attempt: CallAttemptId,
     runtime: &tokio::runtime::Handle,
 ) -> Result<(), CallError> {
-    control_attempt(calls, attempt, runtime, |_this, guard, effects| {
+    control_attempt(calls, attempt, runtime, |this, guard, effects| {
+        let active = guard.active.as_mut().ok_or(CallError::Ended)?;
+        let held = active.push_to_talk.open();
+        mic_gate::end_holds(active);
+        mic_gate::sync_locked(guard, effects);
         SessionCalls::enqueue_media_locked(guard, MediaCommand::DevicesChanged, effects);
+        if held {
+            this.publish_active_locked(guard);
+        }
         Ok(())
     })
 }

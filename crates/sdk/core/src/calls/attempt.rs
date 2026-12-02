@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     connection_quality::{ConnectionMetrics, QualityTracker},
     fifo::VoiceCommandSender,
+    input::{MicGate, MicTransmission},
     media_port::{
         AudioRoute, CaptureState, MediaCommand, MediaLease, MediaTransportState, VideoDestination,
         VideoSlotBinding,
@@ -22,6 +23,7 @@ use super::{
         VideoKind, VideoTarget,
     },
     publishing::Publishing,
+    push_to_talk::{PushToTalk, ReleaseDue},
     reducer::{ReducedVideoRoute, VoiceReducer},
     screen::ScreenShareState,
     screen_share::ScreenSource,
@@ -79,6 +81,10 @@ pub(crate) struct ActiveAttempt {
     pub send_adaptation: Option<SendAdaptation>,
     pub camera_transmission: Option<CameraTransmission>,
     pub warnings: Vec<CallWarning>,
+    /// Who holds push to talk now, and its release delay (`push_to_talk.rs`).
+    pub push_to_talk: PushToTalk,
+    /// The gate as last computed: what the engine was told, or starts from (`mic_gate.rs`).
+    pub mic_gate: MicGate,
     pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     pub destinations: BTreeMap<(Uuid, VideoKind), Arc<dyn VideoDestination>>,
     /// The latest camera request (`MediaCommand::SetCamera`), `0` for the initial settings.
@@ -137,6 +143,7 @@ impl ActiveAttempt {
             camera_transmission: None,
             screen_share: None,
             warnings: Vec::new(),
+            mic_transmission: MicTransmission::Off,
             playback: BTreeMap::new(),
             participants: Vec::new(),
             audio_routes_known: false,
@@ -145,7 +152,7 @@ impl ActiveAttempt {
             host_audio_focus: true,
         };
         let cell = StateCell::new(initial);
-        let active = Self {
+        let mut active = Self {
             attempt,
             generation,
             channel,
@@ -162,6 +169,8 @@ impl ActiveAttempt {
             send_adaptation: None,
             camera_transmission: None,
             warnings: Vec::new(),
+            push_to_talk: PushToTalk::default(),
+            mic_gate: MicGate::OPEN,
             playback: BTreeMap::new(),
             destinations: BTreeMap::new(),
             camera_request: 0,
@@ -181,6 +190,8 @@ impl ActiveAttempt {
             snapshot_cell: Arc::clone(&cell),
             version: 1,
         };
+        // Push to talk starts closed: nothing is held yet.
+        active.mic_gate = super::mic_gate::gate_of(&active);
         (active, cell)
     }
 
@@ -247,6 +258,7 @@ impl ActiveAttempt {
             camera_transmission: self.camera_transmission,
             screen_share: self.screen.transmission(),
             warnings: self.warnings.clone(),
+            mic_transmission: super::mic_gate::transmission_of(self),
             playback: self.playback.clone(),
             participants,
             audio_routes_known: reducer.audio_routes_known(),
@@ -337,6 +349,8 @@ pub(crate) struct SideEffects {
     /// Shared screens the SDK let go of: dropped after the lock, where the host's release runs.
     pub release_screens: Vec<Arc<dyn ScreenSource>>,
     pub schedule_retry_at: Option<(CallAttemptId, Instant, CancellationToken)>,
+    /// A push-to-talk release delay to wait out, fenced by its attempt and epoch.
+    pub push_to_talk_release: Option<(CallAttemptId, ReleaseDue, CancellationToken)>,
 }
 
 /// Mutable state guarded by `SessionCalls::state`.
