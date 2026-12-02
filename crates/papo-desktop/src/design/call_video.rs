@@ -18,6 +18,8 @@ pub(crate) const VIDEO_STAGE_MIN_PT: f32 = 240.0;
 pub(crate) const VIDEO_STAGE_MAX_SHARE: f32 = 0.70;
 /// The controls' own row under the tiles, never over a face.
 pub(crate) const VIDEO_CONTROLS_ROW_PT: f32 = 64.0;
+/// The call's stage brought into another conversation, with video (§17.4).
+pub(crate) const HERE_VIDEO_PT: f32 = 360.0;
 /// The tiles' padding inside the stage, above and at the sides.
 pub(crate) const VIDEO_STAGE_PAD_PT: f32 = 12.0;
 /// Between tiles.
@@ -44,6 +46,16 @@ pub(crate) const TILE_BUTTON_ICON_PT: f32 = 16.0;
 pub(crate) const TILE_BUTTON_GAP_PT: f32 = 4.0;
 /// The column the others go to while a tile is spotlit.
 pub(crate) const SPOTLIGHT_COLUMN_PT: f32 = 128.0;
+/// The least a tile is tall before the stage grows by itself for it (Christian, 2026-12-02):
+/// in the grid, and in the column or row beside a spotlight.
+pub(crate) const MIN_GRID_TILE_PT: f32 = 96.0;
+pub(crate) const MIN_SIDE_TILE_PT: f32 = 72.0;
+/// The least the spotlit picture is tall before the stage grows for it.
+pub(crate) const MIN_SPOTLIT_PT: f32 = 240.0;
+/// The row under a spotlit picture (people below): its share of the room's height, and its
+/// largest height.
+pub(crate) const SPOTLIGHT_ROW_SHARE: f32 = 0.25;
+pub(crate) const SPOTLIGHT_ROW_MAX_PT: f32 = 160.0;
 /// A stuck picture's opacity: the last frame dims (§17.2).
 pub(crate) const STUCK_PICTURE_OPACITY: f32 = 0.45;
 /// A mark leading the name on the chip (microphone off).
@@ -55,10 +67,16 @@ pub(crate) const TILE_CHIP_GAP_PT: f32 = 4.0;
 /// 240 pt, and at most 70 %, which wins in a conversation too short for both, so the chat keeps
 /// its share. Before the conversation is first measured: 240 pt.
 pub(crate) fn video_stage_height(conversation_pt: f32) -> f32 {
+    video_stage_height_at(conversation_pt, VIDEO_STAGE_SHARE)
+}
+
+/// The video stage's height at `share` of a conversation `conversation_pt` tall (dragged, §17.2):
+/// held between its least height and its largest share, as the default is.
+pub(crate) fn video_stage_height_at(conversation_pt: f32, share: f32) -> f32 {
     if conversation_pt <= 0.0 {
         return VIDEO_STAGE_MIN_PT;
     }
-    (conversation_pt * VIDEO_STAGE_SHARE)
+    (conversation_pt * share)
         .max(VIDEO_STAGE_MIN_PT)
         .min(conversation_pt * VIDEO_STAGE_MAX_SHARE)
         .round()

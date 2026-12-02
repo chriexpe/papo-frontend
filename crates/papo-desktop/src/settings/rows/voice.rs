@@ -16,7 +16,7 @@ use papo_sdk::AudioDeviceKind;
 use super::{Context, Group, Kind, Row, Slider, Track};
 use crate::settings::RowId;
 use crate::strings;
-use crate::voice_settings::{CallControls, ChosenDevice, VoiceSettings};
+use crate::voice_settings::{CallControls, ChosenDevice, LeavingShows, VoiceSettings};
 
 /// What the page shows that its settings don't hold.
 #[derive(Clone, Debug)]
@@ -134,20 +134,27 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
         camera_group(settings),
         Group {
             title: Some(strings::settings_group_calls().to_owned()),
-            rows: vec![
-                Row {
-                    id: RowId::CallControls,
-                    title: strings::settings_call_controls().to_owned(),
-                    sub: Some(strings::settings_call_controls_sub().to_owned()),
-                    kind: Kind::Choice(call_controls_name(settings.controls).to_owned()),
-                },
-                switch_row(
-                    RowId::JoinMicOff,
-                    strings::settings_join_muted(),
-                    Some(strings::settings_join_muted_sub()),
-                    settings.join_mic_off,
-                ),
-            ],
+            rows: vec![Row {
+                id: RowId::CallControls,
+                title: strings::settings_call_controls().to_owned(),
+                sub: Some(strings::settings_call_controls_sub().to_owned()),
+                kind: Kind::Choice(call_controls_name(settings.controls).to_owned()),
+            }]
+            .into_iter()
+            // Above your account there is no floating pill to hang anything under.
+            .chain((settings.controls == CallControls::Floating).then(|| Row {
+                id: RowId::LeavingCall,
+                title: strings::settings_leaving_call().to_owned(),
+                sub: Some(strings::settings_leaving_call_sub().to_owned()),
+                kind: Kind::Choice(leaving_name(settings.leaving).to_owned()),
+            }))
+            .chain([switch_row(
+                RowId::JoinMicOff,
+                strings::settings_join_muted(),
+                Some(strings::settings_join_muted_sub()),
+                settings.join_mic_off,
+            )])
+            .collect(),
         },
     ]
 }
@@ -188,6 +195,15 @@ pub(crate) fn call_controls_name(controls: CallControls) -> &'static str {
     match controls {
         CallControls::Floating => strings::settings_call_controls_floating(),
         CallControls::AboveAccount => strings::settings_call_controls_account(),
+    }
+}
+
+/// Leaving the call's channel's choices as its row and menu name them.
+pub(crate) fn leaving_name(leaving: LeavingShows) -> &'static str {
+    match leaving {
+        LeavingShows::Pill => strings::settings_leaving_call_pill(),
+        LeavingShows::PictureInPicture => strings::settings_leaving_call_pip(),
+        LeavingShows::Here => strings::settings_leaving_call_here(),
     }
 }
 

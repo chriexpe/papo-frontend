@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use papo_sdk::{AccountId, CallAttemptId, CallError, Uuid};
 use papo_sdk_ui::{CallView, ClientCall};
-use rune::{El, Tx, el};
+use rune::Tx;
 use tokio::sync::mpsc;
 
 use super::Shell;
@@ -19,7 +19,6 @@ use crate::avatar_photos::AvatarOwner;
 use crate::call::control::Command;
 use crate::call::pill::Pill;
 use crate::call::{self, Effect, Event};
-use crate::design::{Look, SPACE_MD, STAGE_INSET_PT};
 use crate::menu::Placement;
 use crate::sdk_bridge::Sdk;
 use crate::timeline::TimelineKey;
@@ -32,7 +31,7 @@ pub(crate) struct CallSide {
     /// When, on the window's clock, the shell wakes for a ring's hold or a talker's recency.
     pub(super) wake_s: Option<f64>,
     /// The stage's parts as last laid out, for how many avatars fit.
-    stage_widths: crate::call_stage::StageWidths,
+    pub(super) stage_widths: crate::call_stage::StageWidths,
     /// The call pill's name slot texts as last laid out: a shed name keeps its width.
     pub(super) slots: HashMap<String, f32>,
     /// The open call card: the attempt it shows and the pill it grew from.
@@ -50,8 +49,22 @@ pub(crate) struct CallSide {
     pub(super) videos: crate::call_videos::CallVideos,
     /// When, on the window's clock, the shell wakes for a picture that gets stuck.
     pub(super) stuck_wake_s: Option<f64>,
+    /// When a speaker waiting their turn is featured (`call_spotlight`), to wake for it.
+    pub(super) speaker_due: Option<Instant>,
     /// Which picture the stage spotlights (`call_spotlight`).
     pub(super) spotlight: crate::call_spotlight::Spotlight,
+    /// How the call shows besides its stage (`call_presentation`).
+    pub(super) presentation: crate::call_presentation::Presentation,
+    /// The call viewer's room, as last laid out: its picture's or Grid's width and height.
+    pub(super) viewer_room: [f32; 2],
+    /// Each call channel's video stage height (`call_stage_heights`).
+    pub(super) stage_heights: crate::call_stage_heights::CallStageHeights,
+    /// The layouts chosen on this device (`call_layouts`).
+    pub(super) layouts: crate::call_layouts::CallLayouts,
+    /// The video stage's height as last drawn, where a drag of its edge starts.
+    pub(super) stage_drawn_pt: f32,
+    /// While its edge is dragged: the channel's height before, put back on a cancel.
+    pub(super) stage_drag_was: Option<super::call_stage_edge::HeightWas>,
     /// What presses asked the camera's access for, until the portal answers (`call_camera`).
     pub(super) camera_wishes: Vec<super::call_camera::CameraWish>,
 }
@@ -97,7 +110,9 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
-        self.spotlight_follows_call();
+        // The spotlight first: the presentation asks it what is featured.
+        self.spotlight_follows_call(tx);
+        self.presentation_follows_call(tx);
         self.follow_call_videos();
         self.tray_follows_call();
         let question_gone = self.call_ended_while_asking(tx);
@@ -182,15 +197,21 @@ impl Shell {
         self.call_press(Event::SoundPressed);
     }
 
-    /// Leave, on the shown call channel's stage.
+    /// Leave, on a stage or in the call viewer: the shown call channel's call, else the
+    /// client's (the viewer opened from picture in picture or from the call shown here).
     pub(crate) fn call_leave_pressed(&mut self) {
-        let Some(key) = self.shown_call_channel() else {
+        let shown = self
+            .shown_call_channel()
+            .map(|key| (key.account, key.channel));
+        let client = self
+            .call
+            .active()
+            .map(|active| (active.account, active.channel));
+        // The call you're in first: a stage you're outside has no Leave.
+        let Some((account, channel)) = client.or(shown) else {
             return;
         };
-        self.call_press(Event::LeavePressed {
-            account: key.account,
-            channel: key.channel,
-        });
+        self.call_press(Event::LeavePressed { account, channel });
     }
 
     /// A person's row under call channel `channel`: their card opens beside it.
@@ -252,36 +273,8 @@ impl Shell {
         before != self.call_drawn()
     }
 
-    /// The stage of the shown call channel, under the header pills; none for other
-    /// conversations.
-    pub(super) fn stage(&self, look: &Look) -> Option<El> {
-        let key = self.shown_call_channel()?;
-        let channel = self.shown_channel_name().unwrap_or_default();
-        let stage = self.call.stage(key.account, key.channel);
-        let spotlit = self
-            .calls
-            .spotlight
-            .spotlit(&crate::call_spotlight::on_stage(stage.people()));
-        let shown = crate::call_stage::Shown {
-            stage: &stage,
-            account: key.account,
-            channel,
-            photos: &self.avatar_photos(),
-            widths: self.calls.stage_widths,
-            videos: &self.calls.videos,
-            video_height_pt: crate::design::video_stage_height(self.conversation_rect[3]),
-            spotlit,
-        };
-        Some(
-            el().w_full()
-                .px(STAGE_INSET_PT)
-                .pt(look.space(SPACE_MD))
-                .child(crate::call_stage::view(&shown, look)),
-        )
-    }
-
     /// The shown server channel's name.
-    fn shown_channel_name(&self) -> Option<&str> {
+    pub(super) fn shown_channel_name(&self) -> Option<&str> {
         let server = self.nav.selected()?;
         let id = self.nav.selected_channel()?;
         let entry = server.channels.iter().find(|entry| entry.id == id)?;

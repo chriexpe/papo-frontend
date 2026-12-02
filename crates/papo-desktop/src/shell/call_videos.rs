@@ -3,7 +3,9 @@
 //! the call, the commands that go to the SDK through the control task, and the window's poll
 //! that redraws when a picture comes, goes or gets stuck.
 //!
-//! Received video follows what shows: the call's own stage on screen in a window that shows.
+//! Received video follows what shows, in a window that shows: the call's stage (in its channel,
+//! or brought here, not shrunk), the floating video and the call viewer, one subscription each
+//! however many of them show it.
 //! A window off screen or closed to the tray receives none, and gets it back when it shows
 //! again; audio is never touched. Your preview is bound while your tile shows it (your camera on,
 //! the video stage on screen) or Test camera runs through the call.
@@ -18,6 +20,7 @@ use rune::Tx;
 
 use super::{Presence, Shell};
 use crate::call::control::Command;
+use crate::call_spotlight::TileKey;
 use crate::call_videos::Wanted;
 
 impl Shell {
@@ -51,39 +54,54 @@ impl Shell {
         };
         let in_test = self.camera_test_in_call();
         let on_screen = self.window.presence == Presence::Shown;
-        let stage_shown = on_screen
-            && self
-                .shown_call_channel()
-                .is_some_and(|key| key.account == active.account && key.channel == active.channel);
+        // The whole stage shows: the call channel's own, or brought here; shrunk, it shows none.
+        let stage_shown = on_screen && self.client_stage_drawn();
         let stage = stage_shown
             .then(|| self.call.stage(active.account, active.channel))
             .filter(crate::call::shown::Stage::has_video);
-        // Every tile on the stage shows its picture, spotlit or in the column.
-        let interest = stage
+        // Elsewhere, the floating video shows one picture.
+        let floating = on_screen
+            .then(|| self.floating_tile())
+            .flatten()
+            .filter(|tile| tile.user != active.account.user())
+            .map(|tile| VideoTarget {
+                participant: tile.user,
+                kind: tile.kind,
+            });
+        // Every tile shown shows its picture: the stage's, spotlit or in the column; the
+        // floating one; the call viewer's.
+        let people = self.call.stage(active.account, active.channel);
+        let people = people.people();
+        let viewer = if on_screen {
+            self.call_viewer_tiles()
+        } else {
+            Vec::new()
+        };
+        let mut shown: Vec<TileKey> = stage
             .as_ref()
-            .map(|stage| {
-                let people = stage.people();
-                crate::call_spotlight::on_stage(people)
-                    .into_iter()
-                    .filter(|tile| {
-                        people.iter().any(|person| {
-                            person.user == tile.user
-                                && !person.you
-                                && match tile.kind {
-                                    VideoKind::Screen => person.sharing,
-                                    VideoKind::Camera => person.camera,
-                                }
-                        })
-                    })
-                    .map(|tile| VideoTarget {
-                        participant: tile.user,
-                        kind: tile.kind,
-                    })
-                    .collect()
-            })
+            .map(|stage| crate::call_spotlight::on_stage(stage.people()))
             .unwrap_or_default();
+        shown.extend(viewer.iter().copied());
+        let mut interest: Vec<VideoTarget> = Vec::new();
+        for tile in shown
+            .iter()
+            .copied()
+            .filter(|tile| has_video(people, *tile))
+        {
+            let target = VideoTarget {
+                participant: tile.user,
+                kind: tile.kind,
+            };
+            if !interest.contains(&target) {
+                interest.push(target);
+            }
+        }
+        if let Some(floating) = floating.filter(|target| !interest.contains(target)) {
+            interest.push(floating);
+        }
+        let your_tile = TileKey::camera(active.account.user());
         Wanted {
-            preview: in_test || (stage.is_some() && active.settings.camera_on),
+            preview: in_test || (shown.contains(&your_tile) && active.settings.camera_on),
             // Test camera draws it as others see it; your tile, as a mirror.
             mirrored: !in_test,
             interest,
@@ -114,4 +132,16 @@ impl Shell {
         self.voice.camera_test_drawn = test;
         refresh.changed || test_changed
     }
+}
+
+/// Whether `tile` is someone else's video that is on: their camera, or a screen they share.
+fn has_video(people: &[crate::call::shown::Person], tile: TileKey) -> bool {
+    people.iter().any(|person| {
+        person.user == tile.user
+            && !person.you
+            && match tile.kind {
+                VideoKind::Screen => person.sharing,
+                VideoKind::Camera => person.camera,
+            }
+    })
 }

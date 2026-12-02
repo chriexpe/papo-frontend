@@ -12,13 +12,14 @@ use super::button_radius;
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::pill::{PillCall, Problem};
 use crate::call::shown::Person;
+use crate::call_presentation::Elsewhere;
 use crate::design::{
     AVATAR_PILL_TALKER, FOCUS_RING_PT, Look, PILL_BODY_GAP_PT, PILL_BODY_PAD_PT, PILL_BUTTON_PT,
     PILL_CALL_ICON_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_TALKER_GAP_PT,
     PILL_TALKER_RING_PT, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG,
 };
 use crate::icons::{
-    CAMERA, CAMERA_OFF, HEADPHONES_OFF, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER,
+    CAMERA, CAMERA_OFF, HEADPHONES_OFF, JUMP, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER,
 };
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
@@ -26,12 +27,18 @@ use crate::strings;
 
 /// Which of the pill's parts show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "which parts show, each on its own as the pill sheds, not a mode"
+)]
 pub(crate) struct Parts {
     /// Who is talking.
     pub(crate) talkers: bool,
     /// The call's name, or its problem.
     pub(crate) name: bool,
-    /// The hairline, the microphone and Leave.
+    /// Go to the call and the layout picker.
+    pub(crate) views: bool,
+    /// The hairline, the microphone, the camera and Leave.
     pub(crate) controls: bool,
 }
 
@@ -40,6 +47,7 @@ impl Parts {
     pub(crate) const ALL: Parts = Parts {
         talkers: true,
         name: true,
+        views: true,
         controls: true,
     };
 
@@ -48,6 +56,7 @@ impl Parts {
         Parts {
             talkers: !self.talkers,
             name: !self.name,
+            views: !self.views,
             controls: !self.controls,
         }
     }
@@ -106,6 +115,9 @@ pub(crate) fn call_row(
     look: &Look,
 ) -> Vec<El> {
     let mut children = vec![body(call, parts, prefix, channel, expanded, photos, look)];
+    if parts.views {
+        children.extend(views(call, prefix, PILL_BUTTON_PT, look));
+    }
     if parts.controls {
         children.push(hairline(look));
         children.push(mic(call.audio, prefix, PILL_BUTTON_PT, look));
@@ -265,6 +277,48 @@ pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) ->
         ink.icon
     };
     button.child(icon(mark, PILL_CALL_ICON_PT).color(colour).a11y_hidden())
+}
+
+/// Go to the call (`jump`), then the layout picker: the stage's
+/// chosen layout's icon, the accent while the call shows here or as picture in picture; it
+/// always opens its dropdown (the layouts, Picture in picture, Hide the call) (Christian,
+/// 2026-12-02).
+pub(super) fn views(call: &PillCall, prefix: &str, side_pt: f32, look: &Look) -> Vec<El> {
+    // There is no pill in the call's own channel: Go to the call always has somewhere to go.
+    let go = view_button(format!("{prefix}-go"), &JUMP, false, side_pt, look)
+        .label(strings::call_go_to_call())
+        .on_press_tx(|shell: &mut Shell, tx| shell.call_card_go_pressed(tx));
+    let mark = crate::shell::call_layout_menu::layout_icon(call.stage_layout);
+    let on = call.elsewhere != Elsewhere::Pill;
+    let key = format!("{prefix}-view");
+    let trigger = key.clone();
+    let view = view_button(key, mark, on, side_pt, look)
+        .label(strings::call_view_menu())
+        .on_press_tx(move |shell: &mut Shell, tx| {
+            shell.open_call_view_menu(trigger.clone(), tx);
+        });
+    vec![go, view]
+}
+
+/// A pill button with `mark`, the accent while `on`.
+fn view_button(key: String, mark: &'static rune::Icon, on: bool, side_pt: f32, look: &Look) -> El {
+    let button = pill_button(key, side_pt, look);
+    if on {
+        button
+            .fill(look.palette.accent)
+            .hover_fill(look.palette.accent)
+            .child(
+                icon(mark, PILL_CALL_ICON_PT)
+                    .color(look.palette.accent_on)
+                    .a11y_hidden(),
+            )
+    } else {
+        button.child(
+            icon(mark, PILL_CALL_ICON_PT)
+                .color(StageInk::of(look).icon)
+                .a11y_hidden(),
+        )
+    }
 }
 
 /// The camera: the accent while on, at rest while off. A press turns it off, or on once it may

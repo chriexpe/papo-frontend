@@ -56,6 +56,13 @@ pub(crate) struct PillCall {
     pub(crate) audio: LocalAudio,
     /// Your camera is on.
     pub(crate) camera_on: bool,
+    /// Someone else has a camera or a share on: the pill offers Video (§17.3).
+    pub(crate) video_available: bool,
+    /// Where the call shows besides the pill (the shell's choice, `call_presentation`).
+    pub(crate) elsewhere: crate::call_presentation::Elsewhere,
+    /// The stage's layout chosen on this device: the view button shows it while the call is
+    /// shown here.
+    pub(crate) stage_layout: crate::call_arrangement::CallLayout,
 }
 
 /// What is wrong with a call under way, as its pill says it.
@@ -144,6 +151,11 @@ impl CallState {
                 problem,
                 audio: active.settings.audio,
                 camera_on: active.settings.camera_on,
+                video_available: people
+                    .iter()
+                    .any(|person| !person.you && (person.camera || person.sharing)),
+                elsewhere: crate::call_presentation::Elsewhere::Pill,
+                stage_layout: crate::call_arrangement::CallLayout::Automatic,
             }));
         }
         let ending = self.shown_ending()?;

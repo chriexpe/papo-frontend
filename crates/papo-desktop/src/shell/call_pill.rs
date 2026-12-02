@@ -52,6 +52,7 @@ impl Shell {
             .filter(|key| Some(*key) == now)
             .map(|key| (key.account, key.channel));
         let (_, from) = std::mem::replace(&mut self.calls.place, (now, stage));
+        self.left_call_stage(from);
         self.call_press(Event::MovedOn { from });
         // The stage came or went: its videos are received, or no longer.
         self.follow_call_videos();
@@ -68,12 +69,23 @@ impl Shell {
         let stage = self
             .shown_call_channel()
             .map(|key| (key.account, key.channel));
-        self.call.pill(stage).filter(|pill| match pill {
+        let pill = self.call.pill(stage).filter(|pill| match pill {
             Pill::Ended(ending) if ending.ending == crate::call::Ending::Left => {
                 !self.call_names(ending.account, ending.channel).0.is_empty()
             }
             _ => true,
-        })
+        });
+        match pill {
+            Some(Pill::Call(mut call)) => {
+                call.elsewhere = self.calls.presentation.elsewhere();
+                call.stage_layout = self
+                    .calls
+                    .layouts
+                    .get(crate::call_layouts::LayoutSurface::Stage);
+                Some(Pill::Call(call))
+            }
+            other => other,
+        }
     }
 
     /// Where the pill shows the call, as Voice and video's Call controls places it (§17.3):

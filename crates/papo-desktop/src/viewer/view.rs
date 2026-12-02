@@ -341,8 +341,30 @@ fn actions_pill(shown: &Shown<'_>, look: &Look) -> El {
         ))
 }
 
+/// An icon button on a pill whose name is made as it is drawn (`button`'s is fixed).
+pub(crate) fn button_with(
+    key: &'static str,
+    glyph: &'static Icon,
+    label: String,
+    look: &Look,
+    press: impl Fn(&mut Shell, &mut rune::Tx) + 'static,
+) -> El {
+    el().key(key)
+        .size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
+        .center()
+        .radius(VIEWER_BUTTON_PT / 2.0)
+        .hover_fill(look.palette.surface_hover)
+        .role("button")
+        .label(label.clone())
+        .help(label)
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+        .on_press_tx(press)
+        .child(icon(glyph, PILL_ICON_PT).color(look.palette.text_secondary))
+}
+
 /// An icon button on a pill.
-pub(super) fn button(
+pub(crate) fn button(
     key: &'static str,
     glyph: &'static Icon,
     label: &'static str,

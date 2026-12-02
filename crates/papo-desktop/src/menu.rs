@@ -95,6 +95,17 @@ pub(crate) enum MenuAction {
     SearchScope { channel: bool },
     /// A settings choice's value (`docs/design.md` §8: a menu under the row).
     Setting(crate::shell::SettingChoice),
+    /// Where the call shows besides the pill (its layout picker).
+    CallPlace(crate::call_presentation::Elsewhere),
+    /// A layout from the pill's picker: the call shown here in it.
+    CallHereLayout(crate::call_arrangement::CallLayout),
+    /// A call layout chosen for a surface (`call_arrangement`).
+    CallLayout {
+        surface: crate::call_layouts::LayoutSurface,
+        layout: crate::call_arrangement::CallLayout,
+        /// Chosen from this tile's dropdown: the spotlight goes to it.
+        tile: Option<crate::call_spotlight::TileKey>,
+    },
     /// Something a person's menu in a call does about `user` (§17.6).
     CallPerson {
         user: Uuid,

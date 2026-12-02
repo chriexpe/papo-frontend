@@ -188,9 +188,20 @@ fn a_camera_is_received_only_while_the_stage_shows_in_a_window_that_shows() {
     rt.update(|shell, tx| shell.window_visibility(true, tx));
     assert_eq!(said(&mut inbox), ["interest [2]"]);
 
-    // Another conversation: nothing shows it, so nothing receives it; still bound.
+    // Another conversation: the video you watched follows you (the floating video), with no
+    // second subscription; hidden, nothing receives it, still bound.
     click(&mut rt, &channel_key(&channel_id(1)));
     rt.frame(FRAME_S);
+    assert_eq!(
+        said(&mut inbox),
+        Vec::<String>::new(),
+        "the same video, kept"
+    );
+    assert!(
+        rt.find(crate::shell::call_presentation::FLOATING_VIDEO_KEY)
+            .is_some()
+    );
+    rt.update(|shell, _| shell.call_video_pressed());
     assert_eq!(said(&mut inbox), ["interest []"]);
     open_hangout(&mut rt);
     rt.frame(FRAME_S);

@@ -218,7 +218,7 @@ fn a_settled_app_with_servers_asks_for_no_more_frames() {
     assert!(settles(&mut rt), "an idle rail keeps drawing");
 }
 
-fn center(rt: &Runtime<Shell>, key: &str) -> (f32, f32) {
+pub(super) fn center(rt: &Runtime<Shell>, key: &str) -> (f32, f32) {
     let element = rt
         .elements()
         .into_iter()

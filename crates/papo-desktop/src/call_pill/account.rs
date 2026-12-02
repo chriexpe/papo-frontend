@@ -1,8 +1,8 @@
 //! The call pill above your account (`docs/design.md` §17.3), one gap over the account pill
-//! and as wide: 48 pt on two rows. The first holds the call's name at 600, a hairline, the
-//! microphone and Leave on 24 pt buttons (Video, Show the call here and the camera come with
-//! slice B); the second, in `type.caption`, the server and the round trip, swapped for the
-//! problem in its colour. An ending keeps the name and puts its retry and ✕ in place of the
+//! and as wide: 48 pt on two rows. The first holds the call's name at 600, Go to the call, the
+//! layout picker, a hairline, the microphone, the camera and Leave on 24 pt buttons; the
+//! second, in `type.caption`, the server and the round trip, swapped for the problem in its
+//! colour. An ending keeps the name and puts its retry and ✕ in place of the
 //! buttons, its line under it. The name and the line open the card, which grows upward.
 //!
 //! Until Settings › Voice and video › Call controls (A3.3) chooses one, it shows together with
@@ -12,7 +12,7 @@
 use rune::{El, LoopSpec, col, icon, row, text};
 
 use super::ending;
-use super::parts::{camera, hairline, leave, mic, problem_colour};
+use super::parts::{camera, hairline, leave, mic, problem_colour, views};
 use crate::call::pill::{Pill, PillCall};
 use crate::design::{
     ACCOUNT_CALL_BUTTON_PT, ACCOUNT_CALL_HEIGHT_PT, ACCOUNT_CALL_SPINNER_PT, FOCUS_RING_PT, Look,
@@ -105,14 +105,16 @@ pub(crate) fn rows(shown: &ShownAccountPill<'_>, prefix: &str, look: &Look) -> [
     ]
 }
 
-/// The hairline, the microphone, the camera and Leave.
+/// Go to the call and the layout picker, the hairline, the microphone, the camera and Leave.
 fn controls(call: &PillCall, prefix: &str, look: &Look) -> Vec<El> {
-    vec![
+    let mut controls = views(call, prefix, ACCOUNT_CALL_BUTTON_PT, look);
+    controls.extend([
         hairline(look),
         mic(call.audio, prefix, ACCOUNT_CALL_BUTTON_PT, look),
         camera(call.camera_on, prefix, ACCOUNT_CALL_BUTTON_PT, look),
         leave(call, prefix, ACCOUNT_CALL_BUTTON_PT, look),
-    ]
+    ]);
+    controls
 }
 
 /// The second row of a call under way: "{server} · {ms} ms", or the problem (with its ring

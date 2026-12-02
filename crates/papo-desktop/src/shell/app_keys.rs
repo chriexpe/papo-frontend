@@ -84,7 +84,7 @@ impl Shell {
             return false;
         }
         // The viewer keeps the keyboard: the app's keys wait until it closes.
-        if self.viewer.is_some() {
+        if self.viewer.is_some() || self.calls.presentation.viewer().is_some() {
             return false;
         }
         // The picker holds the keyboard: its tabs' keys switch it or close it, the app's wait.

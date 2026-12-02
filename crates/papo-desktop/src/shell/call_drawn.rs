@@ -1,5 +1,5 @@
 //! What the window draws of the client's call (`docs/design.md` §17): the pill, the card while
-//! open, the stage of the channel shown, the people under the call's channel, the rings in the
+//! open, the stage of the channel shown (and the call's own while it shows elsewhere), the people under the call's channel, the rings in the
 //! rooms the list shows and the rail's disc, so a post the window doesn't show redraws nothing:
 //! a speaker change nobody draws, who talks while the pill above the account shows (it shows
 //! nobody talking), a round trip while neither that pill nor the card shows it. And closing a
@@ -13,7 +13,8 @@ use crate::call::shown::{Person, Stage};
 
 impl Shell {
     /// Everything drawn from the client's call: the pill, the card while open, the stage of
-    /// the channel shown, the people under the call's channel when the list shows its server,
+    /// the channel shown, the call's own while it shows elsewhere (here, picture in picture, the
+    /// viewer), the people under the call's channel when the list shows its server,
     /// and the rail's disc.
     pub(super) fn call_drawn(&self) -> CallDrawn {
         let shown = self.shown_account();
@@ -33,6 +34,7 @@ impl Shell {
             stage: self
                 .shown_call_channel()
                 .map(|key| self.call.stage(key.account, key.channel)),
+            elsewhere: self.call_shown_elsewhere(),
             list,
             server: self.call.call_server(),
             rooms: shown
@@ -78,6 +80,9 @@ pub(super) struct CallDrawn {
     pill: Option<Pill>,
     card: Option<CallCard>,
     stage: Option<Stage>,
+    /// The client's call's stage while it shows outside its channel: brought here, as picture
+    /// in picture, or in the call viewer.
+    elsewhere: Option<Stage>,
     list: Option<Vec<Person>>,
     server: Option<papo_sdk::ServerId>,
     rooms: Vec<(papo_sdk::Uuid, Vec<papo_sdk::Uuid>)>,

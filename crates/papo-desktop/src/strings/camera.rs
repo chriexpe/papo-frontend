@@ -111,3 +111,88 @@ pub(crate) fn call_show_everyone() -> &'static str {
 pub(crate) fn call_person_menu(name: &str) -> String {
     template!("call.person_menu", "name" => name)
 }
+
+/// The floating video's ✕.
+pub(crate) fn call_hide_video() -> &'static str {
+    text!("call.hide_video")
+}
+
+/// The layout picker's Hide the call, while the call shows here.
+pub(crate) fn call_hide_here() -> &'static str {
+    text!("call.stage_hide")
+}
+
+/// Hide chat, named for what pressing it does.
+pub(crate) fn call_chat(hidden: bool) -> &'static str {
+    if hidden {
+        text!("call.show_chat")
+    } else {
+        text!("call.hide_chat")
+    }
+}
+
+/// The video stage's ⌃ (`shrink`), or the shrunk strip's way back.
+pub(crate) fn call_shrink(shrink: bool) -> &'static str {
+    if shrink {
+        text!("call.shrink")
+    } else {
+        text!("call.grow")
+    }
+}
+
+/// A tile's (and the floating video's) Full screen: the call viewer.
+pub(crate) fn call_full_screen() -> &'static str {
+    text!("call.full_screen")
+}
+
+/// The call viewer's second line: "Hangout · Lumen · 4 in the call".
+pub(crate) fn call_viewer_about(channel: &str, server: &str, count: usize) -> String {
+    template!(
+        "call.viewer_about",
+        "channel" => channel,
+        "server" => server,
+        "count" => count.to_string()
+    )
+}
+
+/// The call viewer's first line on its Grid.
+pub(crate) fn call_viewer_everyone() -> &'static str {
+    text!("call.viewer_everyone")
+}
+
+/// A call layout's name (`call_arrangement`).
+pub(crate) fn call_layout_name(layout: crate::call_arrangement::CallLayout) -> &'static str {
+    use crate::call_arrangement::CallLayout;
+    match layout {
+        CallLayout::Automatic => text!("call.layout_automatic"),
+        CallLayout::Grid => text!("call.layout_grid"),
+        CallLayout::Beside => text!("call.layout_beside"),
+        CallLayout::Below => text!("call.layout_below"),
+        CallLayout::Alone => text!("call.layout_alone"),
+    }
+}
+
+/// The layout button's spoken name: "Layout: Automatic".
+pub(crate) fn call_layout(layout: crate::call_arrangement::CallLayout) -> String {
+    template!("call.layout", "name" => call_layout_name(layout))
+}
+
+/// The pill's Go to the call.
+pub(crate) fn call_go_to_call() -> &'static str {
+    text!("call.go_to_call")
+}
+
+/// The pill's view button, which opens where the call shows and its layout.
+pub(crate) fn call_view_menu() -> &'static str {
+    text!("call.view_menu")
+}
+
+/// A tile's ⌄: every layout, for this person's tile.
+pub(crate) fn call_layouts_of(name: &str) -> String {
+    template!("call.layouts_of", "name" => name)
+}
+
+/// The layout picker's toggle for the floating video.
+pub(crate) fn call_picture_in_picture() -> &'static str {
+    text!("call.picture_in_picture")
+}

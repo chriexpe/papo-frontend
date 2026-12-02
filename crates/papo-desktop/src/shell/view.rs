@@ -78,6 +78,9 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 if let Some(server) = connected {
                     app = app.child(connected_pill(server, &look));
                 }
+                // The floating video, over the conversation and under every overlay (the
+                // pickers, Settings, the viewers, the call card) (§17.4).
+                app = app.children(shell.floating_video_view(cx, &look));
                 if let Some(((key, _), picker)) =
                     shell.composer.shown().zip(shell.composer.picker())
                 {
@@ -110,6 +113,8 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 }
                 // The call card, under any menu: a person's menu opens over it.
                 app = app.children(shell.call_card_view(cx, &look));
+                // The call viewer, under the menu: its layout's dropdown opens over it.
+                app = app.children(shell.call_viewer_view(cx));
                 if let Some(menu) = &shell.nav.menu {
                     app = app.children(menu::pointer_point(menu));
                     let body = if menu.description.is_some() {
@@ -402,11 +407,18 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .fill(look.palette.surface_content)
-        .child(timeline::view(shell, style))
-        .children(header)
-        .child(foot)
-        .children(panel);
+        .fill(look.palette.surface_content);
+    // Hide chat (§17.2): the call's video stage takes the conversation, the composer goes too.
+    let conversation = if shell.call_chat_hidden_here() {
+        // The header's search and pins still open their panels.
+        conversation.children(header).children(panel)
+    } else {
+        conversation
+            .child(timeline::view(shell, style))
+            .children(header)
+            .child(foot)
+            .children(panel)
+    };
     let edge = || el().w(PANE_EDGE_PT).h_full().fill(look.palette.line_subtle);
     row()
         .w_full()

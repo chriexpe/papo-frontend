@@ -12,10 +12,9 @@
 //! tile is your camera's preview, mirrored, and says while others don't see it yet (starting) or
 //! while it isn't sent for the connection's sake (paused): the camera itself is still on then.
 //!
-//! The pointer over a tile (or the keyboard in it) shows its buttons at the top right: Spotlight,
-//! or Show everyone on the spotlit one, and More, the person's menu. A press on a tile, or Enter
-//! or Space on it, spotlights it, or puts everyone back from the spotlit one. Full screen comes
-//! with the call viewer (B4.3).
+//! The pointer over a tile (or the keyboard in it) shows its buttons at the top right
+//! (`tile_buttons`). A press on a tile, or Enter or Space on it, spotlights it, or puts everyone
+//! back from the spotlit one; F opens the call viewer on it.
 //!
 //! Owns a tile's look and the arrangement; what each tile shows is `call::shown`'s and the
 //! presenters' (`call_videos`), which tile is spotlit `call_spotlight`'s.
@@ -24,18 +23,20 @@ use papo_sdk::{CameraTransmission, VideoKind};
 use rune::{El, SurfaceFit, el, icon, row, text};
 
 use super::Shown;
+use super::StagePlace;
+use super::tile_buttons::buttons;
 use crate::call::shown::{Person, PersonAudio, YourCamera};
+use crate::call_arrangement::{Arrangement, arrange, below_room, beside_room};
 use crate::call_layout::{Room, layout, tile_aspect};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
 use crate::design::{
-    FOCUS_RING_PT, Look, SPOTLIGHT_COLUMN_PT, STUCK_PICTURE_OPACITY, TILE_BUTTON_GAP_PT,
-    TILE_BUTTON_ICON_PT, TILE_BUTTON_PT, TILE_CHIP_GAP_PT, TILE_CHIP_INSET_PT, TILE_CHIP_MARK_PT,
-    TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS, TILE_GAP_PT, TILE_RADIUS, TILE_RING_PT,
-    TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
+    FOCUS_RING_PT, Look, SPOTLIGHT_COLUMN_PT, STUCK_PICTURE_OPACITY, TILE_CHIP_GAP_PT,
+    TILE_CHIP_INSET_PT, TILE_CHIP_MARK_PT, TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS,
+    TILE_RADIUS, TILE_RING_PT, TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
 };
-use crate::icons::{GRID, MIC_OFF, MORE, SCREEN_SHARE, SPOTLIGHT, WARNING};
+use crate::icons::{MIC_OFF, SCREEN_SHARE, WARNING};
 use crate::message_media::video_bar::glass;
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
@@ -71,12 +72,12 @@ pub(super) fn arrangement(
         })
         .collect();
     // Every tile is the stage's own child wherever it goes (the grid, the spotlight, the
-    // column), so the keyboard stays on a tile that moves: focus follows an element's path.
-    let place = |drawn: &[Tile<'_>], room: Room, left_pt: f32| -> Vec<El> {
-        let aspects: Vec<f32> = drawn
-            .iter()
-            .map(|tile| tile_aspect(picture(shown, tile).and_then(CallVideo::picture_aspect)))
-            .collect();
+    // column or row), so the keyboard stays on a tile that moves: focus follows an element's
+    // path.
+    let aspect_of =
+        |tile: &Tile<'_>| tile_aspect(picture(shown, tile).and_then(CallVideo::picture_aspect));
+    let place = |drawn: &[&Tile<'_>], room: Room, [left_pt, top_pt]: [f32; 2]| -> Vec<El> {
+        let aspects: Vec<f32> = drawn.iter().map(|tile| aspect_of(tile)).collect();
         let laid = layout(&aspects, room);
         laid.places(&aspects, room)
             .into_iter()
@@ -84,50 +85,62 @@ pub(super) fn arrangement(
             .map(|([x, y, width, height], drawn)| {
                 tile(shown, drawn, camera, [width, height], &ink, look).pin(
                     Some(left_pt + x),
-                    Some(y),
+                    Some(top_pt + y),
                     None,
                     None,
                 )
             })
             .collect()
     };
-    let (main, others): (Vec<Tile<'_>>, Vec<Tile<'_>>) =
-        drawn.into_iter().partition(|tile| tile.spotlit);
-    let tiles: Vec<El> = if main.is_empty() {
-        place(&others, room, 0.0)
-    } else {
-        let column_pt = if others.is_empty() {
-            0.0
-        } else {
-            SPOTLIGHT_COLUMN_PT + TILE_GAP_PT
-        };
-        let main_room = Room {
-            width_pt: room.width_pt - column_pt,
-            height_pt: room.height_pt,
-        };
-        let column_room = Room {
-            width_pt: SPOTLIGHT_COLUMN_PT,
-            height_pt: room.height_pt,
-        };
-        let mut tiles = place(&main, main_room, 0.0);
-        tiles.extend(place(
-            &others,
-            column_room,
-            room.width_pt - SPOTLIGHT_COLUMN_PT,
-        ));
-        tiles
+    let main: Vec<&Tile<'_>> = drawn.iter().filter(|tile| tile.spotlit).collect();
+    let others: Vec<&Tile<'_>> = drawn.iter().filter(|tile| !tile.spotlit).collect();
+    let spotlit_aspect = main.first().map(|tile| aspect_of(tile));
+    let tiles: Vec<El> = match arrange(shown.layout, spotlit_aspect, others.len(), room) {
+        Arrangement::Grid => place(&drawn.iter().collect::<Vec<_>>(), room, [0.0, 0.0]),
+        // Alone, or nobody else beside or below it: the picture takes the room.
+        Arrangement::Alone | Arrangement::Beside | Arrangement::Below if others.is_empty() => {
+            place(&main, room, [0.0, 0.0])
+        }
+        Arrangement::Alone => place(&main, room, [0.0, 0.0]),
+        Arrangement::Beside => {
+            let column_room = Room {
+                width_pt: SPOTLIGHT_COLUMN_PT,
+                height_pt: room.height_pt,
+            };
+            let mut tiles = place(&main, beside_room(room), [0.0, 0.0]);
+            tiles.extend(place(
+                &others,
+                column_room,
+                [room.width_pt - SPOTLIGHT_COLUMN_PT, 0.0],
+            ));
+            tiles
+        }
+        Arrangement::Below => {
+            let (main_room, row_room) = below_room(room);
+            let mut tiles = place(&main, main_room, [0.0, 0.0]);
+            tiles.extend(place(
+                &others,
+                row_room,
+                [0.0, room.height_pt - row_room.height_pt],
+            ));
+            tiles
+        }
     };
-    el().key("call-tiles")
-        .size(room.width_pt.max(0.0), room.height_pt.max(0.0))
-        .role("list")
-        .children(tiles)
+    el().key(if shown.place == StagePlace::Viewer {
+        "call-viewer-tiles"
+    } else {
+        "call-tiles"
+    })
+    .size(room.width_pt.max(0.0), room.height_pt.max(0.0))
+    .role("list")
+    .children(tiles)
 }
 
 /// One tile to draw: whose, which of their videos, and whether it is the spotlit one.
-struct Tile<'a> {
-    key: TileKey,
-    person: &'a Person,
-    spotlit: bool,
+pub(super) struct Tile<'a> {
+    pub(super) key: TileKey,
+    pub(super) person: &'a Person,
+    pub(super) spotlit: bool,
 }
 
 /// The presenter of `tile`, while it has a picture to draw.
@@ -170,20 +183,43 @@ fn tile(
     };
     let radius = look.radius(TILE_RADIUS);
     let key = drawn.key;
-    let element_key = tile_key(key);
+    let element_key = if shown.place == StagePlace::Viewer {
+        format!("viewer-{}", tile_key(key))
+    } else {
+        tile_key(key)
+    };
+    let in_viewer = shown.place == StagePlace::Viewer;
+    let key_from = element_key.clone();
     let mut tile = el()
         .key(element_key.clone())
         .size(width_pt, height_pt)
         .radius(radius)
         .clip_rounded(radius)
+        // No opacity entrance: its glass chips would show solid while it faded in.
+        .transition(rune::Transition::identity())
         .hover_group()
+        .hover_motion(
+            rune::Curve::tween(crate::design::VIDEO_FADE_S, rune::Easing::EASE_OUT),
+            rune::Curve::tween(crate::design::VIDEO_FADE_S, rune::Easing::EASE_OUT),
+        )
         .role("button")
         .label(tile_label(&name, person, screen))
         .focusable(true)
         .press_on_return()
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .on_press(move |shell: &mut Shell| shell.call_tile_pressed(key));
-    if !person.you {
+        // No double click for the viewer: its first press already spotlights and moves the
+        // tile, so the second lands elsewhere. Full screen and F open it.
+        .on_press(move |shell: &mut Shell| shell.call_tile_pressed(key))
+        .on_key(move |shell: &mut Shell, typed, tx| {
+            let f = typed.mods == rune::Mods::default()
+                && matches!(&typed.key, rune::Key::Text(letter) if letter.eq_ignore_ascii_case("f"));
+            if f && !in_viewer {
+                shell.call_full_screen_pressed(key, key_from.clone(), tx);
+            }
+            f && !in_viewer
+        });
+    // No person's menu over the call viewer: none could open above it.
+    if !person.you && !in_viewer {
         let anchor = element_key.clone();
         tile = tile.on_secondary_press(move |shell: &mut Shell, _, tx| {
             shell.call_tile_person_pressed(key, anchor.clone(), tx);
@@ -211,7 +247,7 @@ fn tile(
             )
             .child(chip(mark, &name, ink.chip_ink, look).a11y_hidden()),
         )
-        .child(buttons(drawn, &element_key, own_name, ink));
+        .child(buttons(drawn, &element_key, own_name, in_viewer, ink));
     if person.talking && !screen {
         tile = tile.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -279,56 +315,6 @@ fn face(
                 )),
         ),
     }
-}
-
-/// The tile's buttons at its top right, shown while the pointer or the keyboard is on it:
-/// Spotlight (Show everyone on the spotlit tile), then More, the person's menu (not on yours).
-fn buttons(drawn: &Tile<'_>, element_key: &str, name: &str, ink: &TileInk) -> El {
-    let key = drawn.key;
-    let (mark, words) = if drawn.spotlit {
-        (&GRID, strings::call_show_everyone().to_owned())
-    } else {
-        (&SPOTLIGHT, strings::call_spotlight(name))
-    };
-    let spotlight = tile_button(format!("{element_key}-spotlight"), mark, &words, ink)
-        .on_press(move |shell: &mut Shell| shell.call_tile_pressed(key));
-    let more = (!drawn.person.you).then(|| {
-        let more_key = format!("{element_key}-more");
-        let anchor = more_key.clone();
-        tile_button(more_key, &MORE, &strings::call_person_menu(name), ink).on_press_tx(
-            move |shell: &mut Shell, tx| shell.call_tile_person_pressed(key, anchor.clone(), tx),
-        )
-    });
-    row()
-        .pin(
-            None,
-            Some(TILE_CHIP_INSET_PT),
-            Some(TILE_CHIP_INSET_PT),
-            None,
-        )
-        .gap(TILE_BUTTON_GAP_PT)
-        .group_opacity(0.0, 1.0)
-        .child(spotlight)
-        .children(more)
-}
-
-/// A 28 pt dark glass button with `mark`, named `words`.
-fn tile_button(key: String, mark: &'static rune::Icon, words: &str, ink: &TileInk) -> El {
-    glass(
-        el().key(key)
-            .size(TILE_BUTTON_PT, TILE_BUTTON_PT)
-            .radius(TILE_BUTTON_PT / 4.0)
-            .center()
-            .role("button")
-            .label(words)
-            .focusable(true)
-            .press_on_return()
-            .child(
-                icon(mark, TILE_BUTTON_ICON_PT)
-                    .color(ink.chip_ink)
-                    .a11y_hidden(),
-            ),
-    )
 }
 
 /// `child` at the tile's centre.

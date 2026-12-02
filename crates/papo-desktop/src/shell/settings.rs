@@ -314,6 +314,7 @@ fn applied(
         | Change::MediaSize(..)
         | Change::KeepPlaying(_)
         | Change::CallControls(_)
+        | Change::LeavingCall(_)
         | Change::Presence(_) => {}
         Change::Colours(colour) => {
             let (background, now) = super::settings_colours::colours_applied(

@@ -7,7 +7,7 @@
 //! When the header gets tight the pill sheds, in order: the name, who is talking, then the
 //! controls, leaving the call icon. It sheds by the room the header leaves it, measured from
 //! the parts' own widths, never from its own laid-out width, so it never goes back and forth.
-//! Video, Show the call here and the camera come with slice B; they are left out, not greyed.
+//! Go to the call and the layout picker (`parts::views`) shed after the talkers.
 //!
 //! Owns the pill's look, its parts (which the card's first row shares, `call_card`) and the
 //! shedding rule; what it shows is `call::pill`'s, what its presses do the shell's
@@ -52,6 +52,8 @@ pub(crate) enum Shed {
     Name,
     /// Who is talking went too: the call icon stands for the body.
     Talkers,
+    /// Go to the call and the layout picker went too.
+    Views,
     /// Only the call icon is left.
     Everything,
 }
@@ -62,6 +64,7 @@ impl Shed {
         Parts {
             talkers: self < Shed::Talkers,
             name: self < Shed::Name,
+            views: self < Shed::Views,
             controls: self < Shed::Everything,
         }
     }
@@ -106,7 +109,7 @@ pub(crate) fn shed(
     let slot = slot_key(&name_slot(call, channel), look);
     // A text not laid out yet counts as fitting: it is measured the frame it shows.
     let slot_pt = slots.get(slot.as_str()).copied().unwrap_or(0.0);
-    [Shed::Nothing, Shed::Name, Shed::Talkers]
+    [Shed::Nothing, Shed::Name, Shed::Talkers, Shed::Views]
         .into_iter()
         .find(|shed| width_pt(call, shed.parts(), slot_pt, look) <= available)
         .unwrap_or(Shed::Everything)
@@ -132,7 +135,14 @@ pub(crate) fn width_pt(call: &PillCall, parts: Parts, slot_pt: f32, look: &Look)
     } else {
         0.0
     };
-    2.0 * pad + parts::body_pt(call, parts, slot_pt) + controls
+    let views = if parts.views {
+        // Go to the call and the layout picker.
+        let buttons = 2.0;
+        buttons * (PILL_BUTTON_PT + PILL_CALL_GAP_PT)
+    } else {
+        0.0
+    };
+    2.0 * pad + parts::body_pt(call, parts, slot_pt) + views + controls
 }
 
 /// The padding around the pill's 28 pt buttons, so they sit in its height.

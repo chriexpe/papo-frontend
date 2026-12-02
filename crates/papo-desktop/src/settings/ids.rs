@@ -136,6 +136,8 @@ pub(crate) enum RowId {
     Camera,
     /// Voice and video › Call controls.
     CallControls,
+    /// Voice and video › Leaving the call's channel (with the floating pill only).
+    LeavingCall,
     /// Voice and video › Join with the microphone off.
     JoinMicOff,
     Connected,
@@ -186,6 +188,7 @@ pub(crate) enum Change {
     KeepPlaying(crate::keep_playing::KeepPlaying),
     /// Call controls' menu.
     CallControls(crate::voice_settings::CallControls),
+    LeavingCall(crate::voice_settings::LeavingShows),
 }
 
 impl Change {
@@ -202,6 +205,7 @@ impl Change {
             Change::Presence(_) => RowId::Presence,
             Change::KeepPlaying(_) => RowId::KeepPlaying,
             Change::CallControls(_) => RowId::CallControls,
+            Change::LeavingCall(_) => RowId::LeavingCall,
             Change::Colours(_) => RowId::Field,
         }
     }
