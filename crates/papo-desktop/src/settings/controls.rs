@@ -174,6 +174,7 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::Person(_)
         | Kind::EmojiForm(_)
         | Kind::EmojiGrid(_)
+        | Kind::Copyable(_)
         | Kind::Search(_) => line,
     }
 }

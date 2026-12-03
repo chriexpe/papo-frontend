@@ -147,6 +147,9 @@ impl Shell {
             PageId::ServerEmoji => {
                 self.want_emoji();
             }
+            PageId::ServerWebhooks | PageId::ServerNewWebhook | PageId::ServerWebhook(_) => {
+                self.webhooks_page_opened(page);
+            }
             _ => {}
         }
     }

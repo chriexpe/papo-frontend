@@ -31,6 +31,7 @@ pub(super) fn row_of(use_: Use) -> RowId {
         Use::Banner => RowId::Banner,
         Use::ServerImage => RowId::ServerImage,
         Use::Emoji => RowId::CreateEmoji,
+        Use::WebhookImage => RowId::WebhookImage,
         Use::Avatar | Use::Attachment => RowId::Photo,
     }
 }
@@ -73,6 +74,7 @@ impl Shell {
             Use::Banner => strings::editor_banner(),
             Use::ServerImage => strings::editor_server_image(),
             Use::Emoji => strings::editor_emoji(),
+            Use::WebhookImage => strings::editor_webhook_image(),
             Use::Avatar | Use::Attachment => strings::editor_avatar(),
         };
         let options = FileDialogOptions {
@@ -122,7 +124,7 @@ impl Shell {
             .settings
             .as_ref()
             .is_some_and(|panel| panel.scope().server_account().is_some());
-        let for_server = matches!(use_, Use::ServerImage | Use::Emoji);
+        let for_server = matches!(use_, Use::ServerImage | Use::Emoji | Use::WebhookImage);
         self.subject_account() == Some(account) && server_scope == for_server
     }
 
@@ -171,6 +173,10 @@ impl Shell {
             );
             return;
         }
+        if picture.use_ == Use::WebhookImage {
+            self.webhook_picture_ready(picture);
+            return;
+        }
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
@@ -192,7 +198,7 @@ impl Shell {
                             .await?;
                     }
                     // Sent by server settings above, never as the account's photo.
-                    Use::ServerImage | Use::Emoji => {}
+                    Use::ServerImage | Use::Emoji | Use::WebhookImage => {}
                 }
                 if let Some(read) = read {
                     read.run(&session).await;

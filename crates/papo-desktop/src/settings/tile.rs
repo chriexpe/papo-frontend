@@ -69,6 +69,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
             look,
         ),
         Kind::EmojiGrid(cells) => super::emoji_form::grid(setting.id, &setting.title, cells, look),
+        Kind::Copyable(_) => super::actions::copyable(setting, look),
         Kind::RoleColour {
             role,
             ref colour,

@@ -34,6 +34,7 @@ pub(crate) mod server_emoji;
 pub(crate) use server_emoji::{EmojiCell, EmojiForm, FormNote};
 pub(crate) mod server_people;
 pub(crate) mod server_roles;
+pub(crate) mod server_webhooks;
 mod voice;
 
 pub(crate) use appearance::{
@@ -163,6 +164,8 @@ pub(crate) enum Kind {
     EmojiGrid(Vec<EmojiCell>),
     /// The people search: its placeholder.
     Search(String),
+    /// A value to copy (a webhook's address or token), shown whole, with Copy.
+    Copyable(server_webhooks::CopyValue),
 }
 
 /// A person row's button: its label and what a screen reader hears; a ban asks inside the row
@@ -305,7 +308,10 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         | PageId::ServerRolePeople(_)
         | PageId::ServerRoleColour(_)
         | PageId::ServerPeople
-        | PageId::ServerEmoji => server::of(page, cx),
+        | PageId::ServerEmoji
+        | PageId::ServerWebhooks
+        | PageId::ServerNewWebhook
+        | PageId::ServerWebhook(_) => server::of(page, cx),
     }
 }
 
@@ -338,6 +344,9 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::ServerRoleColour(_) => strings::server_colour_custom(),
         PageId::ServerPeople => strings::server_people_page(),
         PageId::ServerEmoji => strings::server_emoji(),
+        PageId::ServerWebhooks => strings::server_webhooks(),
+        PageId::ServerNewWebhook => strings::server_new_webhook(),
+        PageId::ServerWebhook(_) => strings::server_webhook(),
     }
 }
 
@@ -378,6 +387,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::RoleColourDisc { .. }
         | Kind::Person(_)
         | Kind::EmojiForm(_)
+        | Kind::Copyable(_)
         | Kind::Search(_) => {}
         // The grid is found by the emoji's names.
         Kind::EmojiGrid(cells) => words.extend(cells.iter().map(|cell| cell.name.clone())),

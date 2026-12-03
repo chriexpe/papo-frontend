@@ -36,7 +36,8 @@ pub(super) fn view(
 ) -> El {
     let id = setting.id;
     let picture = pictures.and_then(|pictures| match use_ {
-        Use::Banner => pictures.banner.as_ref(),
+        // Server settings hold the open webhook's image in the banner's place.
+        Use::Banner | Use::WebhookImage => pictures.banner.as_ref(),
         // Server settings' pictures hold the server's image in the photo's place.
         Use::Avatar | Use::Attachment | Use::ServerImage | Use::Emoji => pictures.avatar.as_ref(),
     });
@@ -46,7 +47,9 @@ pub(super) fn view(
             BANNER_HEIGHT_PT,
             look.radius(RADIUS_CONTROL),
         ),
-        Use::Avatar | Use::Attachment | Use::Emoji => (PHOTO_PT, PHOTO_PT, PHOTO_PT / 2.0),
+        Use::Avatar | Use::Attachment | Use::Emoji | Use::WebhookImage => {
+            (PHOTO_PT, PHOTO_PT, PHOTO_PT / 2.0)
+        }
         // The rail tile's rounded square, at the row's size.
         Use::ServerImage => (
             PHOTO_PT,

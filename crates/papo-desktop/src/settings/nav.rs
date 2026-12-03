@@ -129,6 +129,7 @@ fn server_nav(
                     PageId::ServerRoles => strings::server_roles_summary(),
                     PageId::ServerPeople => strings::server_people_summary(),
                     PageId::ServerEmoji => strings::server_emoji_summary(),
+                    PageId::ServerWebhooks => strings::server_webhooks_summary(),
                     _ => strings::server_channels_summary(),
                 },
                 current == Some(page),
@@ -195,6 +196,9 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
         | PageId::ServerRoleColour(_) => &crate::icons::MEMBERS,
         PageId::ServerPeople => &crate::icons::BAN,
         PageId::ServerEmoji => &crate::icons::SMILE,
+        PageId::ServerWebhooks | PageId::ServerNewWebhook | PageId::ServerWebhook(_) => {
+            &crate::icons::LINK
+        }
     }
 }
 

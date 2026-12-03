@@ -53,6 +53,14 @@ pub(crate) struct ServerFacts {
     /// Add emoji's name as typed (trimmed), and whether its picture is chosen.
     pub(crate) emoji_name: String,
     pub(crate) emoji_picked: bool,
+    /// The server's webhooks, read when a Webhooks page shows.
+    pub(crate) webhooks: WebhookList,
+    /// A webhook just made and its token, shown once on its page.
+    pub(crate) made_webhook: Option<crate::settings::scope::MadeWebhook>,
+    /// New webhook's choices so far: its name and channel.
+    pub(crate) new_webhook: (String, Option<Uuid>),
+    /// The server's address as saved, scheme included: a webhook posts to it.
+    pub(crate) server_url: String,
     /// A role's colour being dragged on its disc, before it is saved.
     pub(crate) colour_draft: Option<(Uuid, crate::design::BackgroundColour)>,
     /// New channel's choices so far.
@@ -105,6 +113,36 @@ pub(crate) struct RoleFacts {
     pub(crate) count: usize,
 }
 
+/// The server's webhooks as last read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum WebhookList {
+    /// Not read yet, or being read.
+    #[default]
+    Loading,
+    /// The read failed: Try again reads them again.
+    Failed,
+    Ready(std::sync::Arc<[WebhookFacts]>),
+}
+
+/// One webhook, not revoked.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WebhookFacts {
+    pub(crate) id: Uuid,
+    /// Its name, fixed once made.
+    pub(crate) name: String,
+    /// The name its messages show, when set.
+    pub(crate) display_name: Option<String>,
+    /// The channel it posts into.
+    pub(crate) channel: Option<Uuid>,
+}
+
+impl WebhookFacts {
+    /// The name its messages show: the display name, else its name.
+    pub(crate) fn shown_name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.name)
+    }
+}
+
 /// One custom emoji.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EmojiFacts {
@@ -151,6 +189,7 @@ impl ServerFacts {
             PageId::ServerChannels => can.manage_channels,
             PageId::ServerRoles => can.manage_roles,
             PageId::ServerPeople => can.ban_nonowner,
+            PageId::ServerWebhooks => can.manage_webhooks,
             _ => false,
         }
     }
@@ -163,6 +202,7 @@ impl ServerFacts {
             PageId::ServerRoles,
             PageId::ServerPeople,
             PageId::ServerEmoji,
+            PageId::ServerWebhooks,
         ]
         .into_iter()
         .filter(|page| self.allows(*page))
@@ -171,6 +211,28 @@ impl ServerFacts {
 
     pub(crate) fn channel(&self, id: Uuid) -> Option<&ChannelFacts> {
         self.channels.iter().find(|channel| channel.id == id)
+    }
+
+    /// Webhook `id` as last read, or as its creation answered while the list lacks it.
+    pub(crate) fn webhook(&self, id: Uuid) -> Option<&WebhookFacts> {
+        let listed = match &self.webhooks {
+            WebhookList::Ready(list) => list.iter().find(|webhook| webhook.id == id),
+            WebhookList::Loading | WebhookList::Failed => None,
+        };
+        listed.or_else(|| {
+            self.made_webhook
+                .as_ref()
+                .map(|made| &made.webhook)
+                .filter(|webhook| webhook.id == id)
+        })
+    }
+
+    /// A channel's name with its mark (`#general`), or "No channel".
+    pub(crate) fn channel_label(&self, id: Option<Uuid>) -> String {
+        id.and_then(|id| self.channel(id)).map_or_else(
+            || strings::server_no_channel().to_owned(),
+            |channel| format!("#{}", channel.name),
+        )
     }
 
     pub(crate) fn role(&self, id: Uuid) -> Option<&RoleFacts> {
@@ -209,6 +271,7 @@ pub(super) fn of(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         PageId::ServerRoles => super::server_roles::of(page, facts),
         PageId::ServerPeople => super::server_people::of(facts),
         PageId::ServerEmoji => super::server_emoji::of(facts),
+        PageId::ServerWebhooks => super::server_webhooks::of(page, facts),
         _ => super::server_channels::of(page, facts),
     }
 }

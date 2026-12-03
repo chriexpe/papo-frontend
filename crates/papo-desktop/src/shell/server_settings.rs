@@ -24,7 +24,7 @@ use tokio::sync::oneshot;
 use super::Shell;
 use super::server_settings_facts as facts;
 use crate::sdk_bridge::Updates;
-use crate::settings::rows::server::{NewChannelFacts, PersonFacts, ServerFacts};
+use crate::settings::rows::server::{NewChannelFacts, PersonFacts, ServerFacts, WebhookList};
 use crate::settings::{PageId, SEARCH_KEY, Scope, SettingsPanel};
 
 /// The account's resources, watched while server settings show.
@@ -40,6 +40,8 @@ pub(crate) struct AdminWatch {
     /// The Emoji page's list as last built, and the search its images were asked for.
     pub(super) emoji: std::cell::RefCell<Option<super::server_settings_emoji::EmojiCache>>,
     pub(super) emoji_query: Option<String>,
+    /// The server's webhooks as read, and the open webhook's image.
+    pub(super) webhooks: super::server_settings_webhook_reads::WebhookReads,
 }
 
 /// The account's capabilities in `resources`, when its permissions are known there.
@@ -128,6 +130,7 @@ impl Shell {
             people: OnceCell::new(),
             emoji: std::cell::RefCell::new(None),
             emoji_query: None,
+            webhooks: super::server_settings_webhook_reads::WebhookReads::default(),
         });
         self.fit_server_page();
         if let Some(sdk) = &self.sdk {
@@ -207,7 +210,7 @@ impl Shell {
 
     /// The panel shows a page the account may use: the first one when the shown one went, or
     /// it closes when none is left.
-    fn fit_server_page(&mut self) {
+    pub(super) fn fit_server_page(&mut self) {
         let (Some(facts), Some(page)) = (
             self.server_facts(),
             self.settings.as_ref().map(SettingsPanel::page),
@@ -228,12 +231,17 @@ impl Shell {
                 PageId::ServerRole(id) | PageId::ServerRolePeople(id) | PageId::ServerRoleColour(id)
                     if facts.role(id).is_none()
             );
+        // A webhook revoked elsewhere: its page goes back to Webhooks once the list says so.
+        let webhook_gone = matches!(facts.webhooks, WebhookList::Ready(_))
+            && matches!(page, PageId::ServerWebhook(id) if facts.webhook(id).is_none());
         let next = if !facts.allows(page) {
             facts.pages().first().copied()
         } else if deleted {
             Some(PageId::ServerChannels)
         } else if role_gone {
             Some(PageId::ServerRoles)
+        } else if webhook_gone {
+            Some(PageId::ServerWebhooks)
         } else {
             return;
         };
@@ -289,6 +297,13 @@ impl Shell {
             emoji_known: self.catalog(account).is_some(),
             emoji_name: panel.emoji_draft.name.text.trim().to_owned(),
             emoji_picked: panel.emoji_draft.picture.is_some(),
+            webhooks: watch.webhooks.list.clone(),
+            made_webhook: panel.made_webhook.clone(),
+            new_webhook: (
+                panel.new_webhook.name.text.trim().to_owned(),
+                panel.new_webhook.channel,
+            ),
+            server_url: super::server_settings_webhooks::server_url(self, account),
             emoji_count: self
                 .catalog(account)
                 .map_or(0, |catalog| catalog.emojis.len()),
@@ -304,12 +319,14 @@ impl Shell {
         })
     }
 
-    /// The server's image as server settings show it, in the photo's place.
+    /// The server's image and the open webhook's, as server settings show them.
     pub(crate) fn server_settings_pictures(&self) -> Option<super::Pictures> {
         let account = self.settings.as_ref()?.scope().server_account()?;
+        // The server's image in the photo's place (the nav's tile, Overview's row); the open
+        // webhook's image in the banner's, which server settings don't otherwise use.
         Some(super::Pictures {
             avatar: self.icons.get(&account.server()).cloned(),
-            banner: None,
+            banner: self.webhook_picture(),
         })
     }
 }

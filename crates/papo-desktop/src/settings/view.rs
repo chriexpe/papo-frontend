@@ -240,11 +240,15 @@ fn search_blocks(query: &str, context: &Context<'_>, cx: &Ctx<'_>) -> Vec<El> {
         .collect()
 }
 
-/// What a page is called: a channel's or a role's page by its name, others by their title.
+/// What a page is called: a channel's, role's or webhook's page by its name, others by their
+/// title.
 fn page_name(page: PageId, server: Option<&rows::server::ServerFacts>) -> String {
     let named = server.and_then(|server| match page {
         PageId::ServerChannel(id) => server.channel(id).map(|channel| channel.name.clone()),
         PageId::ServerRole(id) => server.role(id).map(|role| role.name.clone()),
+        PageId::ServerWebhook(id) => server
+            .webhook(id)
+            .map(|webhook| webhook.shown_name().to_owned()),
         _ => None,
     });
     named.unwrap_or_else(|| page_title(page).to_owned())

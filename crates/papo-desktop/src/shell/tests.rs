@@ -53,6 +53,7 @@ mod server_card;
 mod server_emoji;
 mod server_roles;
 mod server_settings;
+mod server_webhooks;
 mod settings;
 mod settings_account;
 mod settings_colours;
