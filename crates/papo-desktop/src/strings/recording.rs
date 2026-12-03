@@ -58,6 +58,11 @@ pub(crate) fn record_in_call() -> &'static str {
     text!("record.in_call")
 }
 
+/// Files offered while the conversation records: the notice, and the drop card.
+pub(crate) fn record_finish_first() -> &'static str {
+    text!("record.finish_first")
+}
+
 /// 🎙 pressed while the last recording still writes its end.
 pub(crate) fn record_still_finishing() -> &'static str {
     text!("record.still_finishing")

@@ -21,7 +21,6 @@ use rune::{Key, KeyEvent, Tx};
 use super::Shell;
 use super::recording_results::{Landed, failure_words, refusal_words};
 use crate::attaching::Refused;
-use crate::composer::attached::Closed;
 use crate::composer::recorder_view::{RecorderLook, RecorderShown};
 use crate::composer::squircles::RECORD_KEY;
 use crate::composer::tray::TileSource;
@@ -78,8 +77,7 @@ impl Shell {
         }
         let key = match self.attach_target() {
             Ok(key) => key,
-            Err(Closed::Editing) => return self.refuse(Refusal::FinishEdit, tx),
-            Err(Closed::NoDraft) => return,
+            Err(closed) => return self.refuse_closed(closed, tx),
         };
         let Some(sdk) = self.sdk.clone() else {
             return;
@@ -150,20 +148,13 @@ impl Shell {
         }
     }
 
-    /// Whether `key`'s conversation is recording: its edits wait, and its tray keeps room for
-    /// the recording.
+    /// Whether `key`'s conversation is recording or finishing a recording: its edits and new
+    /// files wait, so its tray keeps room for the result.
     pub(super) fn records_in(&self, key: TimelineKey) -> bool {
         self.recorder
             .current
             .as_ref()
             .is_some_and(|current| current.key == key)
-    }
-
-    /// What `key`'s tray holds, counting a recording under way there as one more file, so files
-    /// attached meanwhile never leave it without room.
-    pub(super) fn tray_load_with_recording(&self, key: TimelineKey) -> (usize, u64) {
-        let (held, held_bytes) = self.composer.tray_load(key);
-        (held + usize::from(self.records_in(key)), held_bytes)
     }
 
     /// What the composer draws of recording for the shown conversation.

@@ -1253,5 +1253,6 @@
   "record.call_took": "Gravação parada. A chamada está usando o microfone.",
   "record.limit": "Gravação parada no limite de {{size}}.",
   "record.kept_in": "Sua gravação ficou em {{place}}.",
-  "record.still_finishing": "A última gravação ainda está terminando. Tente de novo em instantes."
+  "record.still_finishing": "A última gravação ainda está terminando. Tente de novo em instantes.",
+  "record.finish_first": "Termine a gravação para anexar arquivos."
 }

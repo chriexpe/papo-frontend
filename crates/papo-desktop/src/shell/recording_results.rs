@@ -62,7 +62,7 @@ impl Shell {
         };
         match self.composer.attach(key, vec![tile]) {
             Ok(effects) => self.run_composer(effects, Some(tx)),
-            Err(Closed::Editing | Closed::NoDraft) => {
+            Err(Closed::Editing | Closed::NoDraft | Closed::Recording) => {
                 return self.refuse(Refusal::Recording(strings::record_lost().into()), tx);
             }
         }

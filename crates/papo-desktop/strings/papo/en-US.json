@@ -1253,5 +1253,6 @@
   "record.call_took": "Recording stopped. The call is using the microphone.",
   "record.limit": "Recording stopped at the {{size}} limit.",
   "record.kept_in": "Your recording was kept in {{place}}.",
-  "record.still_finishing": "The last recording is still finishing. Try again in a moment."
+  "record.still_finishing": "The last recording is still finishing. Try again in a moment.",
+  "record.finish_first": "Finish the recording to attach files."
 }

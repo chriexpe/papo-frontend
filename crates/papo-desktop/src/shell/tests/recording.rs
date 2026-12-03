@@ -218,9 +218,26 @@ fn a_full_tray_refuses_the_recording_it_cannot_hold() {
 }
 
 #[test]
-fn a_recording_keeps_its_place_in_the_tray_while_files_are_attached() {
-    let rt = recording("");
+fn no_file_joins_a_conversation_while_it_records() {
+    let mut rt = recording("");
     let key = shown(&rt.state);
-    assert_eq!(rt.state.tray_load_with_recording(key), (1, 0));
-    assert!(rt.state.records_in(key));
+    let words = Some("Finish the recording to attach files.");
+    rt.update(Shell::attach_pressed);
+    rt.frame(FRAME_S);
+    assert_eq!(notice(&rt).as_deref(), words, "the paperclip and Ctrl+O");
+    rt.state.notice = None;
+    rt.update(|shell, _tx| shell.drop_hovered(true));
+    assert!(rt.state.takes_drags(), "the drop card says why");
+    assert!(matches!(
+        rt.state.drop_target(),
+        Some(crate::drop_card::DropTarget::Recording)
+    ));
+    rt.update(|shell, _tx| shell.files_dropped(&["/tmp/a.png".into()]));
+    // Files a chooser or paste read before the recording began are dropped as they join.
+    rt.update(move |shell, tx| {
+        shell.copies_started_for_test(key, tx);
+    });
+    rt.frame(FRAME_S);
+    assert_eq!(notice(&rt).as_deref(), words);
+    assert_eq!(names(&rt), Vec::<String>::new());
 }
