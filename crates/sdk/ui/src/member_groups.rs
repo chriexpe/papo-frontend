@@ -291,8 +291,8 @@ fn entry(image: &ResourceSnapshot, id: Uuid) -> Option<Entry> {
     let name = display_name(member.nickname.as_deref(), member.username.as_deref());
     let order = OrderKey {
         unnamed: name.is_none(),
-        name: name.map(fold).unwrap_or_default(),
-        username: member.username.as_deref().map(fold).unwrap_or_default(),
+        name: name.map_or_else(String::new, fold),
+        username: member.username.as_deref().map_or_else(String::new, fold),
         id,
     };
     Some(Entry {
