@@ -160,6 +160,36 @@ Validation is part of the SDK, not deferred native UI work:
   delete. The test-support credential host is in memory; no real secrets or
   message content are logged. Tests establish process-crash behavior, not power loss.
 
+## Voice recordings
+
+`OutgoingService::record_voice(channel, request)` records a voice message for
+that channel's draft and returns a `VoiceRecording` at once; the microphone
+opens only on this call. Capture and encoding belong to the platform's
+`VoiceRecorder` (`ClientConfig::voice_recorder`; `papo-call` on the desktop),
+which delivers Ogg Opus through a `RecordingSink`. The SDK streams it straight
+into the account's staging on the same path as `stage_attachment`, without a
+copy slot, so a recording has no file of its own: staging's temporary file,
+ceiling, removal on failure and restart collection cover it.
+
+- One recording per client. None starts while a call is under way or its media
+  still holds the devices (`InCall`); a call that starts ends the recording,
+  kept (`RecordingEnd::MicrophoneTaken`).
+- `request.max_bytes` is what the draft's message has left; the recording
+  stops, kept, while a margin for the recorder's last bytes remains
+  (`LimitReached`). Too little room refuses it (`NoRoom`).
+- States: `Starting`, `Recording` (length from the encoded media, the latest
+  600 levels), `Finishing`, then one of `Completed`, `Discarded` (cancelled,
+  every handle dropped, empty, or its account or client closed) and `Failed`.
+  The recorder's lease is dropped, closing the microphone, and the client's
+  slot is free before the ending is published.
+- Every state belongs to the recording's `RecordingId`, account and channel.
+  `Completed` carries a `StagedAttachment` like any staged file: pinned while a
+  handle lives, kept by putting it in the draft (`from_staged`), collected
+  otherwise. Its name is `audio_{date}_{time}.ogg` in the client's local time,
+  as the web client names its recordings, so every client draws it as audio
+  although the backend labels Ogg `application/ogg`. The backend has no
+  voice-message marker or stored peaks, so it is sent as an ordinary audio file.
+
 Desktop composer widgets remain separate until the framework choice; Android
 bindings/client wiring follow their planned milestones. Those deferrals do not
 relax any outgoing SDK gate above.

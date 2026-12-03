@@ -14,6 +14,10 @@ mod lifecycle;
 mod preparing;
 #[path = "outgoing_cases/reactions.rs"]
 mod reactions;
+#[path = "outgoing_cases/recording.rs"]
+mod recording;
+#[path = "outgoing_cases/recording_calls.rs"]
+mod recording_calls;
 #[path = "outgoing_cases/staging.rs"]
 mod staging;
 #[path = "outgoing_cases/streaming.rs"]
