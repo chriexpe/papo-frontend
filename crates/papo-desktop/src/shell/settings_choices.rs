@@ -193,6 +193,7 @@ impl Shell {
     pub(super) fn open_voice_settings(&mut self, tx: &mut Tx) {
         if self.settings.is_none() {
             self.settings = Some(SettingsPanel::new());
+            self.recording_follows_view();
         }
         self.settings_page(PageId::Voice, tx);
         tx.focus(SEARCH_KEY, true);

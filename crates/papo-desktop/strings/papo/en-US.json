@@ -1237,5 +1237,21 @@
   "audit.webhook_revoked": "{{actor}} revoked the webhook {{name}}",
   "audit.unknown": "{{actor}} did {{name}}",
   "server.audit_someone_else": "someone",
-  "server.audit_something": "something"
+  "server.audit_something": "something",
+  "record.button": "Record a voice message",
+  "record.stop": "Stop recording",
+  "record.cancel": "Discard recording",
+  "record.label": "Recording, {{time}}",
+  "record.finishing": "Finishing the recording",
+  "record.no_microphone": "Couldn't record: no microphone found.",
+  "record.microphone_busy": "Couldn't record: the microphone is in use.",
+  "record.device_failed": "The microphone stopped. The recording was discarded.",
+  "record.unsupported": "This system can't record audio.",
+  "record.lost": "Couldn't keep the recording.",
+  "record.empty": "Nothing was recorded.",
+  "record.in_call": "You can't record during a call.",
+  "record.call_took": "Recording stopped. The call is using the microphone.",
+  "record.limit": "Recording stopped at the {{size}} limit.",
+  "record.kept_in": "Your recording was kept in {{place}}.",
+  "record.still_finishing": "The last recording is still finishing. Try again in a moment."
 }

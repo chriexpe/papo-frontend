@@ -76,7 +76,7 @@ impl Shell {
         refused: Option<Refused>,
         tx: &mut Tx,
     ) -> bool {
-        let (held, held_bytes) = self.composer.tray_load(key);
+        let (held, held_bytes) = self.tray_load_with_recording(key);
         let offered: Vec<Offered> = started
             .iter()
             .map(|file| Offered::File {

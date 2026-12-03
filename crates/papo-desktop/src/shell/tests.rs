@@ -47,6 +47,7 @@ mod pins;
 pub(super) mod players;
 mod profile_card;
 mod quit_ask;
+mod recording;
 mod replying;
 mod search;
 mod server_audit;

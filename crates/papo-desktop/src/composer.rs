@@ -24,9 +24,11 @@ pub(crate) mod mentions;
 pub(crate) mod mode;
 mod pairs;
 pub(crate) mod picker;
+pub(crate) mod recorder_view;
 mod replying;
 mod saving;
 mod sending;
+pub(crate) mod squircles;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tray;

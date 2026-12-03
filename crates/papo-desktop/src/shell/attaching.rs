@@ -138,7 +138,7 @@ impl Shell {
         let Some(sdk) = self.sdk.clone() else {
             return;
         };
-        let (held, held_bytes) = self.composer.tray_load(key);
+        let (held, held_bytes) = self.tray_load_with_recording(key);
         let updates = sdk.updates();
         sdk.run(move |client| async move {
             let read = tokio::task::spawn_blocking(move || open_all(&paths)).await;
@@ -186,7 +186,7 @@ impl Shell {
             return;
         };
         let size_bytes = u64::try_from(png.len()).unwrap_or(u64::MAX);
-        let (held, held_bytes) = self.composer.tray_load(key);
+        let (held, held_bytes) = self.tray_load_with_recording(key);
         let offered = [Offered::File {
             name: strings::attach_pasted_name().to_owned(),
             size_bytes,

@@ -14,6 +14,9 @@ pub(crate) const AUDIO_BAR_PT: f32 = 2.0;
 pub(crate) const AUDIO_BAR_GAP_PT: f32 = 2.0;
 pub(crate) const AUDIO_BAR_MIN_PT: f32 = 4.0;
 pub(crate) const AUDIO_BAR_MAX_PT: f32 = 28.0;
+/// The recorder's red dot, and ■ Stop in 🎙's place (`docs/design.md` §14.11), in points.
+pub(crate) const RECORDER_DOT_PT: f32 = 8.0;
+pub(crate) const RECORDER_STOP_PT: f32 = 12.0;
 /// The hairline over the waveform under the pointer, and the gap from the capsule's foot to
 /// the time under it, in points.
 pub(crate) const AUDIO_HAIRLINE_PT: f32 = 1.0;
