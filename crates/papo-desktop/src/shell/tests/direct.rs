@@ -100,6 +100,7 @@ fn a_row_says_the_persons_presence_and_typing_while_they_type() {
     let activity = AccountActivity {
         generation: Generation::for_test(1),
         live: true,
+        presence_known: true,
         presence,
         typing,
     };

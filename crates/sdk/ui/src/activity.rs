@@ -43,6 +43,9 @@ pub struct AccountActivity {
     /// Whether this reads a current online connection. While false nobody's presence is known
     /// and nobody types.
     pub live: bool,
+    /// Whether `presence` is complete: live, and this connection's presence sync arrived. Until
+    /// then someone missing from it is unknown, never offline.
+    pub presence_known: bool,
     /// Live backend presence of everyone connected, by person.
     pub presence: BTreeMap<Uuid, Presence>,
     /// Other people typing, by channel, each in a stable order. Entries expire ten seconds
@@ -51,10 +54,10 @@ pub struct AccountActivity {
 }
 
 impl AccountActivity {
-    /// Person `user`'s mark; none while not live.
+    /// Person `user`'s mark; none while presence is not known.
     #[must_use]
     pub fn presence_mark(&self, user: Uuid) -> Option<PresenceMark> {
-        if !self.live {
+        if !self.presence_known {
             return None;
         }
         let mark = match self.presence.get(&user).map(|presence| presence.status) {
@@ -164,6 +167,7 @@ fn project(
     let mut view = AccountActivity {
         generation: status.generation,
         live: false,
+        presence_known: false,
         presence: BTreeMap::new(),
         typing: BTreeMap::new(),
     };
@@ -175,6 +179,7 @@ fn project(
         return view;
     }
     view.live = true;
+    view.presence_known = activity.presence_synced;
     view.presence.clone_from(&activity.presence);
     let matching_resources = resources.generation == activity.generation;
     let now = tokio::time::Instant::now();

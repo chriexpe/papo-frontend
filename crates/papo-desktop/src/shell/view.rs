@@ -41,6 +41,12 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         .key(ROOT_KEY)
         .w_full()
         .h_full()
+        // Whether the members pane docks follows the window's width (§3).
+        .on_layout_tx(|shell: &mut Shell, rect, tx| {
+            if !shell.window_measured(rect[2]) {
+                tx.live_only();
+            }
+        })
         .child(body(shell, &look, cx))
         .children(grain)
 }
@@ -361,8 +367,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         cx.system_reduced_motion(),
     );
     let header = super::header::header(shell, &title, look, cx);
-    let panel = super::pins_panel::panel(shell, &style, cx)
-        .or_else(|| super::search_panel::panel(shell, &title, &style, cx));
+    let panel = header_panel(shell, &title, &style, cx);
     // The rows fill the conversation and scroll under the header pills and
     // the composer, which float over them (`docs/design.md` §5, Glass).
     let foot = col()
@@ -444,12 +449,34 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         .child(side_pane(shell, look))
         .child(edge())
         .child(conversation)
-        // A DM's profile pane, past the same hairline as the channel pane.
         .children(
-            super::profile_pane::pane(shell, look)
+            end_pane(shell, look)
                 .into_iter()
                 .flat_map(|pane| [edge(), pane]),
         )
+}
+
+/// The pane after the conversation, past the same hairline as the channel pane: a DM's
+/// profile pane, or a channel's members pane.
+fn end_pane(shell: &Shell, look: &Look) -> Option<El> {
+    super::profile_pane::pane(shell, look)
+        .or_else(|| crate::members_pane::view::docked(shell, look))
+}
+
+/// What grows from the actions pill over the conversation: the pins panel, the search, or
+/// the members sheet on a narrower window.
+fn header_panel(
+    shell: &Shell,
+    title: &super::title::Title<'_>,
+    style: &timeline::Style,
+    cx: &Cx<Shell>,
+) -> Option<El> {
+    super::pins_panel::panel(shell, style, cx)
+        .or_else(|| super::search_panel::panel(shell, title, style, cx))
+        .or_else(|| {
+            let height_pt = cx.layout_size("conversation").map_or(0.0, |size| size[1]);
+            crate::members_pane::view::sheet(shell, height_pt, &style.look)
+        })
 }
 
 /// The pane beside the rail: Direct's list, or the selected server's channels.

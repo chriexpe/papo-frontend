@@ -131,6 +131,8 @@ pub(crate) struct Shell {
     awaited_dm: Option<papo_sdk_ui::DirectMessageId>,
     /// Whether a DM shows its profile pane, remembered across launches.
     layout: crate::layout_prefs::LayoutPrefs,
+    /// The members pane: shown or not for this window, its sheet, its watch and folds.
+    members: crate::members_pane::MembersPane,
     /// The people this run has seen a conversation with, by account: an
     /// unblock reopens it (`set_blocked`).
     dm_peers: std::collections::BTreeSet<(AccountId, papo_sdk::Uuid)>,
@@ -375,6 +377,7 @@ impl Default for Shell {
             gif: gif_picker::GifSide::new(crate::has_giphy_key()),
             openings: 0,
             pins_panel: None,
+            members: crate::members_pane::MembersPane::default(),
             shortcuts_open: false,
             jump: None,
             jump_asks: 0,
@@ -480,6 +483,7 @@ impl Shell {
         let prefs = crate::device_settings::SettingsFile::read();
         self.content.trusted = crate::trusted_domains::Trusted::read(&prefs);
         self.layout = crate::layout_prefs::LayoutPrefs::read(&prefs);
+        self.members.folds = crate::member_folds::MemberFolds::read(&prefs);
         self.window_size = crate::window_size::WindowSize::read(&prefs);
         self.recent_jumps = crate::recent_jumps::RecentJumps::read(&prefs);
         self.conversations = crate::conversation_settings::ConversationStore::read(&prefs);
@@ -576,7 +580,7 @@ mod emoji_picker;
 mod gif_favorites;
 mod gif_picker;
 mod gif_tiles;
-mod header;
+pub(crate) mod header;
 mod hover_bar;
 mod jump;
 mod jump_view;
@@ -587,6 +591,7 @@ mod media_jobs;
 mod media_menu;
 mod media_presses;
 mod media_reads;
+mod members_pane;
 mod message_keys;
 mod message_menu;
 mod message_open;

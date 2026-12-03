@@ -97,11 +97,31 @@ handoff; the shared in-memory profile snapshots also exclude them. Global DMs us
 backend timestamps. Removing/replacing an account removes its rows; actions must
 use the originating session and validate its generation again.
 
+## Member groups
+
+`PeopleService::member_groups` lists the roster the SDK already holds (every
+`GET /users` page at each reconcile) in the members pane's two groups: Online
+(Available, Away, Busy) and Offline, each A–Z by display name with Latin
+accents and case folded, then username, then identity. Banned members are left
+out; nothing is fetched. The groups, and their lengths as counts, are given only
+while presence is known for that roster's generation: the connection is online
+(reached only after its complete reconcile committed) and its `presence_sync`
+arrived. Before that the listing is `Unsorted` (everyone, no marks), and with
+no roster on the device it is `Loading`; a saved Away or Busy never stands in
+for presence. The stream reads the newest roster image before grouping, sorts
+only when the roster's people, names, roles or statuses change, and re-splits
+per presence change reusing unchanged rows' Arcs; typing regroups nothing. A
+10,000-member unit fixture proves a single presence change keeps every other
+row. Role groups, role order and hierarchy wait for the backend's permission
+overhaul.
+
 ## Ephemeral activity
 
 Presence and typing use memory-only, generation-scoped `ActivitySnapshot` as
 their single source. `ResourceSnapshot` has no duplicate presence vector, and
-presence events do not advance resource versions or write the account cache. Offline users
+presence events do not advance resource versions or write the account cache. `presence_synced` marks that this generation's
+`presence_sync` arrived (the reconcile loop can go online before reading it),
+and `AccountActivity::presence_known` and `presence_mark` wait for it. Offline users
 are retired, connection loss clears activity immediately, old generation events
 cannot restore it, and removal closes subscriptions. There is no SQLite table,
 restart restoration, or background send retry for activity.

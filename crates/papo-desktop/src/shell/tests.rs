@@ -37,6 +37,7 @@ mod gif_picker;
 mod last_place;
 mod links;
 mod media;
+mod members_pane;
 mod message_menu;
 mod navigation;
 mod new_message;

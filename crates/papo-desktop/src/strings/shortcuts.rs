@@ -58,9 +58,9 @@ pub(crate) fn shortcuts_panels() -> &'static str {
     text!("shortcuts.panels")
 }
 
-/// Ctrl+U's row.
-pub(crate) fn shortcuts_dm_profile() -> &'static str {
-    text!("shortcuts.dm_profile")
+/// Ctrl+U's row: members, or in a DM the person's profile.
+pub(crate) fn shortcuts_members() -> &'static str {
+    text!("shortcuts.members")
 }
 
 /// Escape's row in Panels.
