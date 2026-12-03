@@ -57,7 +57,8 @@ trait GlobalShortcuts {
         options: HashMap<&str, Variant<'_>>,
     ) -> zbus::Result<()>;
 
-    #[zbus(property)]
+    // Portals spell it in lower case, unlike zbus's default name.
+    #[zbus(property, name = "version")]
     fn version(&self) -> zbus::Result<u32>;
 }
 
@@ -110,6 +111,11 @@ impl Shortcut {
 pub(crate) struct Triggers(HashMap<Shortcut, String>);
 
 impl Triggers {
+    /// Whether the desktop has no key for any shortcut.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The key set for `shortcut`, as the desktop describes it.
     pub(crate) fn of(&self, shortcut: Shortcut) -> Option<&str> {
         self.0.get(&shortcut).map(String::as_str)

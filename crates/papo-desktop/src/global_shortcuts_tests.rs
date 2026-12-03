@@ -146,7 +146,8 @@ impl FakePortal {
         lock(&self.seen).configured = true;
     }
 
-    #[zbus(property)]
+    // Portals spell it in lower case, unlike zbus's default name.
+    #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         self.version
     }
@@ -343,4 +344,47 @@ async fn no_portal_is_said_as_such() {
         "{:?}",
         refused.err()
     );
+}
+
+/// On this machine's real desktop, at hand: registers Papo's shortcuts under its app id, opens
+/// the desktop's dialog, and prints what the desktop says for two minutes, with the time each
+/// came. Writes the three shortcuts (no keys) into the desktop's shortcut settings. Run with
+/// `--ignored --nocapture live_desktop_shortcuts`.
+#[tokio::test]
+#[ignore = "registers with the desktop's real portal and needs a person pressing keys"]
+#[expect(
+    clippy::print_stdout,
+    reason = "a run at hand reports what the desktop said as it says it"
+)]
+async fn live_desktop_shortcuts() {
+    let connection = zbus::Connection::session().await.unwrap();
+    println!("portal version: {:?}", available(&connection).await);
+    let start = std::time::Instant::now();
+    let mut registration = register(&connection, crate::window::APP_ID, describe)
+        .await
+        .unwrap();
+    println!(
+        "{:>8.3} s registered; keys: {:?}",
+        start.elapsed().as_secs_f64(),
+        registration.triggers()
+    );
+    // `PAPO_LIVE_DIALOG=0` registers only: whether binding again asks the person.
+    if std::env::var("PAPO_LIVE_DIALOG").as_deref() != Ok("0") {
+        registration.configure(&connection, describe).await;
+        println!("the desktop's dialog was asked for");
+    }
+    let end = tokio::time::sleep(Duration::from_secs(120));
+    tokio::pin!(end);
+    loop {
+        tokio::select! {
+            signal = registration.next() => {
+                println!("{:>8.3} s {signal:?}", start.elapsed().as_secs_f64());
+                if signal == Signal::Closed {
+                    return;
+                }
+            }
+            () = &mut end => break,
+        }
+    }
+    registration.close().await;
 }

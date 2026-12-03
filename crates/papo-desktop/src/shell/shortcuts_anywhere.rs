@@ -124,8 +124,11 @@ impl Shell {
                 return;
             };
             let triggers = running.triggers().clone();
+            // A desktop that asks for the keys as it binds (KDE does the first time, measured
+            // 2026-12-02) has asked already: its dialog opens only where it didn't.
+            let desktop_asked = !triggers.is_empty();
             updates.send(move |shell| shell.shortcuts_anywhere_ready(registration, triggers));
-            if configure {
+            if configure && !desktop_asked {
                 configure_shortcuts(&mut running, &connection, registration, &updates).await;
             }
             loop {
