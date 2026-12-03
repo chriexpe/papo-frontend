@@ -25,6 +25,7 @@ use crate::design::{
 use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the dialog.
@@ -70,6 +71,7 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .role("dialog")
         .label(title)
         .modal(false, Shell::editor_cancel)
+        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)

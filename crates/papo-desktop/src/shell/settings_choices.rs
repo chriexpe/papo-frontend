@@ -38,6 +38,8 @@ pub(crate) enum SettingChoice {
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
+    /// Input mode's value.
+    InputMode(papo_sdk::InputMode),
     /// The stage's devices menu: Voice and video settings.
     VoiceSettings,
 }
@@ -134,6 +136,9 @@ impl Shell {
             RowId::LeavingCall => {
                 super::settings_voice::leaving_items(self.voice_settings().leaving)
             }
+            RowId::InputMode => {
+                super::settings_voice::input_mode_items(self.voice_settings().input.input.mode)
+            }
             _ => return,
         };
         self.nav.menu = Some(OpenMenu::new(
@@ -157,6 +162,7 @@ impl Shell {
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
+            SettingChoice::InputMode(mode) => Change::InputMode(mode),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
             SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),

@@ -17,7 +17,7 @@ use papo_sdk::{
 };
 use tokio::sync::mpsc;
 
-use super::Control;
+use super::{Control, PushToTalkInput};
 use crate::call_videos::VideoCommand;
 use crate::sdk_bridge::Updates;
 
@@ -217,6 +217,12 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
             .set_echo_cancellation(processing.echo_cancellation)
             .and_then(|()| handle.set_noise_suppression(processing.noise_suppression)),
         Control::DevicesChanged => handle.devices_changed(),
+        Control::Input(input) => handle.set_input(input),
+        Control::PushToTalk(PushToTalkInput::Pressed(source)) => handle.press_push_to_talk(source),
+        Control::PushToTalk(PushToTalkInput::Released(source)) => {
+            handle.release_push_to_talk(source)
+        }
+        Control::PushToTalk(PushToTalkInput::Lost(source)) => handle.cancel_push_to_talk(source),
     };
     if let Err(error) = done {
         log::debug!("a call control did nothing: {error}");

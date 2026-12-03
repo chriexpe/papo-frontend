@@ -18,9 +18,13 @@ use rune::Tx;
 
 use super::{SettingChoice, Shell};
 use crate::menu::{MenuAction, MenuItem};
-use crate::settings::rows::{call_controls_name, leaving_name, volume_percent};
+use crate::settings::rows::{
+    call_controls_name, input_mode_name, leaving_name, release_delay_ms, sensitivity_dbov,
+    volume_percent,
+};
 use crate::settings::{Change, PageId, RowId};
 use crate::voice_settings::{CallControls, LeavingShows, VoiceSettings};
+use papo_sdk::InputMode;
 
 /// Test microphone, running.
 pub(crate) struct MicTest {
@@ -193,6 +197,13 @@ impl Shell {
         };
         let restart = next.noise_suppression != current.noise_suppression;
         let moved = next.controls != current.controls;
+        if next.input.input.mode != current.input.input.mode {
+            // A key held for the other mode never pushes to talk in this one.
+            self.call_keys_rebound();
+            self.shortcuts_anywhere_lost();
+            // The key row goes with its mode.
+            self.push_to_talk_key_row_left();
+        }
         if let Some(panel) = self.settings.as_mut() {
             panel.held(crate::settings::HeldEvent::Ended);
         }
@@ -225,6 +236,22 @@ pub(super) fn leaving_items(current: LeavingShows) -> Vec<MenuItem> {
                 false,
             )
             .with_radio(leaving == current)
+        })
+        .collect()
+}
+
+/// Input mode's menu: both modes, `current` ticked.
+pub(super) fn input_mode_items(current: InputMode) -> Vec<MenuItem> {
+    [InputMode::VoiceActivity, InputMode::PushToTalk]
+        .into_iter()
+        .map(|mode| {
+            MenuItem::plain(
+                &format!("settings-input-mode-{mode:?}"),
+                input_mode_name(mode),
+                MenuAction::Setting(SettingChoice::InputMode(mode)),
+                false,
+            )
+            .with_radio(mode == current)
         })
         .collect()
 }
@@ -264,6 +291,18 @@ fn applied(current: &VoiceSettings, change: &Change) -> Option<VoiceSettings> {
         } => next.output_percent = volume_percent(value),
         Change::CallControls(controls) => next.controls = controls,
         Change::LeavingCall(leaving) => next.leaving = leaving,
+        Change::InputMode(mode) => next.input.input.mode = mode,
+        Change::Switch(RowId::AutoSensitivity, on) => next.input.input.automatic_sensitivity = on,
+        Change::Slider {
+            row: RowId::Sensitivity,
+            value,
+            ..
+        } => next.input.input.sensitivity_dbov = sensitivity_dbov(value),
+        Change::Slider {
+            row: RowId::ReleaseDelay,
+            value,
+            ..
+        } => next.input.input.release_delay_ms = release_delay_ms(value),
         _ => return None,
     }
     Some(next)

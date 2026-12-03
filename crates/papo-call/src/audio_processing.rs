@@ -10,9 +10,12 @@
 //! echo in the first half second after an unmute and 35 dB after that; after a speaker switch,
 //! 33–41 dB from the start, where one kept through it let most of the echo through for 3 s. One
 //! kept across a mute was measured only outside a call, where it let nearly all the echo through
-//! for about 200 ms after unmute. Gain control, voice detection and the high-pass filter stay
-//! off: measured so far, gain control raised quiet speech and the noise between words alike, and
-//! nothing needs voice detection yet.
+//! for about 200 ms after unmute. Gain control and the high-pass filter stay off: measured so
+//! far, gain control raised quiet speech and the noise between words alike.
+//!
+//! Every processor also detects speech, for voice activity's automatic sensitivity
+//! (`transmission_gate.rs` reads it); detection only listens. While that sensitivity is wanted a
+//! capture gets a processor even with both switches off, for its detector alone.
 
 use crate::{
     diagnostics,
@@ -21,6 +24,7 @@ use crate::{
 use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::AudioProcessing;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether this GStreamer can run echo cancellation and noise suppression; a client leaves the
@@ -30,6 +34,27 @@ pub fn audio_processing_available() -> bool {
     ["webrtcdsp", "webrtcechoprobe"]
         .iter()
         .all(|name| gst::ElementFactory::find(name).is_some())
+}
+
+/// Whether this `webrtcdsp` has a speech detector. One built against webrtc-audio-processing 2
+/// (GStreamer prefers it when both are installed) keeps the `voice-detection` switch but turns
+/// it into a no-op that reads back off, and would never say it hears speech.
+#[must_use]
+pub(crate) fn speech_detection_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Ok(processor) = gst::ElementFactory::make("webrtcdsp").build() else {
+            return false;
+        };
+        processor.set_property("voice-detection", true);
+        detects_speech(&processor)
+    })
+}
+
+/// Whether `processor`'s speech detector is on and works.
+pub(crate) fn detects_speech(processor: &gst::Element) -> bool {
+    processor.find_property("voice-detection").is_some()
+        && processor.property::<bool>("voice-detection")
 }
 
 /// The call's echo reference. Processors find it by name across the whole process, so each call
@@ -135,6 +160,8 @@ pub(crate) struct Processing {
     /// Whether `webrtcdsp` runs here and hasn't failed.
     available: bool,
     settings: AudioProcessing,
+    /// Voice activity's automatic sensitivity wants a speech detector.
+    detects_speech: bool,
 }
 
 impl Processing {
@@ -143,6 +170,7 @@ impl Processing {
             available: reference.is_some(),
             reference: reference.map(EchoReference::name),
             settings,
+            detects_speech: false,
         }
     }
 
@@ -153,6 +181,7 @@ impl Processing {
             reference: None,
             available: audio_processing_available(),
             settings,
+            detects_speech: false,
         }
     }
 
@@ -161,6 +190,18 @@ impl Processing {
     pub fn change(&mut self, settings: AudioProcessing) -> bool {
         let changed = self.settings != settings && self.available;
         self.settings = settings;
+        changed
+    }
+
+    /// Records whether a speech detector is wanted; `true` if captures are now built differently:
+    /// only with both switches off does a capture's processor come or go with it.
+    pub fn detect_speech(&mut self, wanted: bool) -> bool {
+        let changed = self.detects_speech != wanted
+            && self.available
+            && speech_detection_available()
+            && !self.cancels_echo()
+            && !self.settings.noise_suppression;
+        self.detects_speech = wanted;
         changed
     }
 
@@ -174,15 +215,17 @@ impl Processing {
         self.available = false;
     }
 
-    /// The processor for a new capture, or `None` when nothing is switched on or processing
-    /// can't run: the capture then passes the microphone through as it is.
+    /// The processor for a new capture, or `None` when nothing is switched on, no speech
+    /// detector is wanted, or processing can't run: the capture then passes the microphone
+    /// through as it is.
     pub fn processor(&self) -> MediaResult<Option<gst::Element>> {
         if !self.available {
             return Ok(None);
         }
         let echo_cancellation = self.cancels_echo();
         let noise_suppression = self.settings.noise_suppression;
-        if !echo_cancellation && !noise_suppression {
+        let detects_speech = self.detects_speech && speech_detection_available();
+        if !echo_cancellation && !noise_suppression && !detects_speech {
             return Ok(None);
         }
         let processor = element("webrtcdsp")?;
@@ -197,182 +240,12 @@ impl Processing {
         // On by default in `webrtcdsp`; nothing has shown they help yet.
         processor.set_property("gain-control", false);
         processor.set_property("high-pass-filter", false);
+        // Only listens; it posts `voice-activity` as speech starts and stops.
+        processor.set_property("voice-detection", true);
         Ok(Some(processor))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Arc, Mutex, PoisonError};
-
-    /// Whether `webrtcdsp` is here to test. It is optional, and Ubuntu 24.04's plugins-bad lacks
-    /// it: a test that needs it then says it was not run.
-    fn webrtcdsp_here() -> bool {
-        gst::init().unwrap();
-        let here = audio_processing_available();
-        if !here {
-            eprintln!("not run: webrtcdsp is not installed");
-        }
-        here
-    }
-
-    fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        mutex.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn processing(echo_cancellation: bool, noise_suppression: bool) -> Processing {
-        let reference = EchoReference::new().expect("webrtcdsp is installed");
-        Processing::new(
-            Some(&reference),
-            AudioProcessing {
-                echo_cancellation,
-                noise_suppression,
-            },
-        )
-    }
-
-    #[test]
-    fn each_call_has_its_own_reference() {
-        if !webrtcdsp_here() {
-            return;
-        }
-        let first = EchoReference::new().unwrap();
-        let second = EchoReference::new().unwrap();
-        assert_ne!(first.name(), second.name());
-    }
-
-    #[test]
-    fn only_the_references_own_query_hears_no_upstream_latency() {
-        if !webrtcdsp_here() {
-            return;
-        }
-        let reference = EchoReference::new().unwrap();
-        let source = gst::ElementFactory::make("audiotestsrc")
-            .property("is-live", true)
-            .build()
-            .unwrap();
-        // Synchronised, as the call's speaker is: the graph asks only such sinks.
-        let sink = gst::ElementFactory::make("fakesink")
-            .property("sync", true)
-            .build()
-            .unwrap();
-        let graph = gst::Pipeline::new();
-        graph.add_many([&source, &reference.probe, &sink]).unwrap();
-        gst::Element::link_many([&source, &reference.probe, &sink]).unwrap();
-        graph.set_state(gst::State::Playing).unwrap();
-        let _ = graph.state(gst::ClockTime::from_seconds(5));
-        let probe_out = reference.probe.static_pad("src").unwrap();
-        // As the graph asks: from the element after the reference.
-        let after = sink.static_pad("sink").unwrap();
-        let source_latency = || {
-            let mut query = gst::query::Latency::new();
-            assert!(after.peer_query(&mut query));
-            query.result().1
-        };
-        let before = source_latency();
-        assert!(before > gst::ClockTime::ZERO);
-        // What the reference's own query hears, seen after the rewrite.
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let seen = Arc::clone(&heard);
-        reference.probe.static_pad("sink").unwrap().add_probe(
-            gst::PadProbeType::QUERY_UPSTREAM | gst::PadProbeType::PULL,
-            move |_, info| {
-                if let Some(gst::PadProbeData::Query(query)) = &mut info.data
-                    && let gst::QueryViewMut::Latency(latency) = query.view_mut()
-                {
-                    lock(&seen).push(latency.result().1);
-                }
-                gst::PadProbeReturn::Ok
-            },
-        );
-        assert!(probe_out.send_event(gst::event::Latency::new(before)));
-        assert_eq!(
-            *lock(&heard),
-            [gst::ClockTime::ZERO],
-            "the reference hears none"
-        );
-        // The graph's own queries, on the same thread, are left alone.
-        lock(&heard).clear();
-        assert_eq!(source_latency(), before);
-        assert_eq!(*lock(&heard), [before]);
-        // And as the graph itself asks, through every sink.
-        let mut whole = gst::query::Latency::new();
-        assert!(graph.query(&mut whole));
-        assert!(whole.result().1 >= before);
-        assert!(lock(&heard).iter().all(|seen| *seen == before));
-        graph.set_state(gst::State::Null).unwrap();
-    }
-
-    #[test]
-    fn a_processor_runs_only_the_switches_that_are_on() {
-        if !webrtcdsp_here() {
-            return;
-        }
-        let reference = EchoReference::new().unwrap();
-        let processing = Processing::new(
-            Some(&reference),
-            AudioProcessing {
-                echo_cancellation: true,
-                noise_suppression: false,
-            },
-        );
-        let processor = processing.processor().unwrap().unwrap();
-        assert_eq!(processor.property::<String>("probe"), reference.name());
-        assert!(processor.property::<bool>("echo-cancel"));
-        assert!(!processor.property::<bool>("noise-suppression"));
-        assert!(!processor.property::<bool>("gain-control"));
-        assert!(!processor.property::<bool>("high-pass-filter"));
-        assert!(!processor.property::<bool>("voice-detection"));
-    }
-
-    #[test]
-    fn nothing_switched_on_or_nothing_to_run_leaves_the_microphone_as_it_is() {
-        gst::init().unwrap();
-        let unavailable = Processing::new(None, AudioProcessing::default());
-        assert!(unavailable.processor().unwrap().is_none());
-        if webrtcdsp_here() {
-            assert!(processing(false, false).processor().unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn without_a_call_only_noise_is_suppressed() {
-        if !webrtcdsp_here() {
-            return;
-        }
-        let both = AudioProcessing {
-            echo_cancellation: true,
-            noise_suppression: true,
-        };
-        let processor = Processing::without_call(both).processor().unwrap().unwrap();
-        assert!(!processor.property::<bool>("echo-cancel"));
-        assert!(processor.property::<bool>("noise-suppression"));
-        let echo_only = AudioProcessing {
-            echo_cancellation: true,
-            noise_suppression: false,
-        };
-        assert!(
-            Processing::without_call(echo_only)
-                .processor()
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn only_a_different_setting_is_a_change() {
-        gst::init().unwrap();
-        let mut unavailable = Processing::new(None, AudioProcessing::default());
-        assert!(
-            !unavailable.change(AudioProcessing::OFF),
-            "nothing to rebuild"
-        );
-        if webrtcdsp_here() {
-            let mut processing = processing(true, true);
-            assert!(!processing.change(AudioProcessing::default()));
-            assert!(processing.change(AudioProcessing::OFF));
-            assert!(processing.processor().unwrap().is_none());
-        }
-    }
-}
+#[path = "audio_processing_tests.rs"]
+mod tests;

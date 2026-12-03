@@ -5,8 +5,8 @@
 //! Owns these shapes only; what each does is `call`'s and its parts'.
 
 use papo_sdk::{
-    AccountId, AudioProcessing, AudioTarget, CallAttemptId, CallError, CallSettings,
-    PlaybackSettings, Uuid,
+    AccountId, AudioProcessing, AudioTarget, CallAttemptId, CallError, CallSettings, InputSettings,
+    PlaybackSettings, PushToTalkSource, Uuid,
 };
 use papo_sdk_ui::{CallView, ClientCall};
 
@@ -38,6 +38,8 @@ pub(crate) enum Event {
     MicPressed,
     /// The call's sound control.
     SoundPressed,
+    /// A push-to-talk key or shortcut went down, came up, or was lost (`call_keys`).
+    PushToTalk(PushToTalkInput),
     /// Leave, on `channel`'s stage seen from `account`: the Join on its way there, or the call
     /// there.
     LeavePressed { account: AccountId, channel: Uuid },
@@ -120,4 +122,19 @@ pub(crate) enum Control {
     Processing(AudioProcessing),
     /// The device choice or the devices present changed: the call reopens what should change.
     DevicesChanged,
+    /// Input mode and its settings.
+    Input(InputSettings),
+    /// A push-to-talk key or shortcut.
+    PushToTalk(PushToTalkInput),
+}
+
+/// What an input that holds push to talk did (`call_keys`); the SDK holds it per source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PushToTalkInput {
+    /// Went down, or repeats while held.
+    Pressed(PushToTalkSource),
+    /// Came up: sending stops after the release delay.
+    Released(PushToTalkSource),
+    /// Can't say when it comes up anymore (focus lost, key changed): stops now.
+    Lost(PushToTalkSource),
 }

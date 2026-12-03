@@ -28,6 +28,7 @@ mod diagnostics;
 mod general;
 mod notifications;
 mod voice;
+mod voice_input;
 
 pub(crate) use appearance::{
     accent_name, appearance_summary, density_name, direction_name, slider_value, theme_name,
@@ -38,9 +39,10 @@ pub(crate) use conversations::{
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
 pub(crate) use voice::{
-    CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name, leaving_name,
-    voice_summary, volume_percent,
+    AnywhereFacts, CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name,
+    leaving_name, voice_summary, volume_percent,
 };
+pub(crate) use voice_input::{input_mode_name, release_delay_ms, sensitivity_dbov};
 
 /// A group of rows: one block of tiles, with an optional title.
 pub(crate) struct Group {
@@ -102,8 +104,12 @@ pub(crate) enum Kind {
     Value(String),
     /// Runs at once.
     Action,
-    /// Level (Voice and video): the meter, with Test microphone or Stop the test.
-    Meter(Meter),
+    /// Level (Voice and video): the meter, with Test microphone or Stop the test, and the
+    /// sensitivity's mark on it while one is set by hand (dBov).
+    Meter(Meter, Option<i8>),
+    /// A key (Push to talk key): the key, or what to do while none is set, with ›; while it
+    /// listens, the prompt.
+    Key { value: String, listening: bool },
     /// Voice and video's preview of what others see, with Test camera or Stop the test.
     CameraPreview(CameraPreview),
     /// Opens something outside the panel (Channel notifications: the
@@ -267,7 +273,10 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
     let mut words = vec![row.title.clone()];
     words.extend(row.sub.clone());
     match &row.kind {
-        Kind::Choice(value) | Kind::SubPage(_, value) | Kind::Value(value) => {
+        Kind::Choice(value)
+        | Kind::SubPage(_, value)
+        | Kind::Value(value)
+        | Kind::Key { value, .. } => {
             words.push(value.clone());
         }
         Kind::Text { value, .. } => words.extend(value.clone()),
@@ -286,7 +295,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Unblock(_)
         | Kind::PasswordForm
         | Kind::Info
-        | Kind::Meter(_)
+        | Kind::Meter(..)
         | Kind::CameraPreview(_)
         | Kind::Action
         | Kind::Opens

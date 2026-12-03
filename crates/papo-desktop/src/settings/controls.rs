@@ -89,7 +89,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     let refused = matches!(setting.kind, Kind::DomainField) && cx.domain_refused;
     let body = match setting.kind {
         Kind::Slider(slider) => super::slider::view(&setting, slider, cx),
-        Kind::Meter(meter) => super::meter::view(&setting, meter, look),
+        Kind::Meter(meter, mark) => super::meter::view(&setting, meter, mark, look),
         Kind::CameraPreview(ref preview) => super::camera_preview::view(&setting, preview, look),
         Kind::ColourField => colour_field::view(cx.appearance, cx.colour, look),
         Kind::Directions(current) => directions(&setting, current, look),
@@ -259,8 +259,9 @@ fn plain_row(setting: Row, look: &Look) -> El {
                     .font(look.font(TYPE_BODY_MEDIUM))
                     .color(look.palette.link),
             ),
+        Kind::Key { value, listening } => key_row(id, line, &spoken, &value, listening, look),
         Kind::Slider(_)
-        | Kind::Meter(_)
+        | Kind::Meter(..)
         | Kind::CameraPreview(_)
         | Kind::ColourField
         | Kind::Directions(_)
@@ -270,6 +271,26 @@ fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::Picture(_)
         | Kind::Text { .. } => line,
     }
+}
+
+/// A key row (Push to talk key, a shortcut anywhere): the key (or what to do), with ›; while it
+/// listens, its prompt in the link colour. A press listens for a key, or opens the desktop's
+/// own dialog.
+fn key_row(id: RowId, line: El, spoken: &str, value: &str, listening: bool, look: &Look) -> El {
+    let shown = if listening {
+        text(value.to_owned())
+            .font(look.font(TYPE_BODY_MEDIUM))
+            .color(look.palette.link)
+            .max_lines(1)
+    } else {
+        value_text(value, look)
+    };
+    pressable(line, look)
+        .role("button")
+        .label(format!("{spoken}, {value}"))
+        .on_press_tx(move |shell: &mut Shell, _tx| shell.settings_key_row_pressed(id))
+        .child(shown)
+        .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
 }
 
 /// A row that is one control: it takes the keyboard and the pointer, and
