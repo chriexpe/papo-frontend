@@ -10,17 +10,17 @@
 
 use rune::{El, col, el, icon, row, text};
 
-use super::rows::{AtLoginNote, Group, Kind, Row, direction_name};
-use super::{Change, RowId, colour_field};
+use super::rows::{AtLoginNote, Kind, Row, direction_name};
+use super::{Change, RowId};
 use crate::appearance::Appearance;
 use crate::appearance::presets::Direction;
 use crate::design::settings::{
-    CHIP_HEIGHT, GROUP_TITLE_GAP, KNOB, ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING, SWITCH_KNOB_PT,
-    SWITCH_PT, TILE_INNER_RADIUS, TILE_OUTER_RADIUS,
+    CHIP_HEIGHT, KNOB, ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING, SWITCH_KNOB_PT, SWITCH_PT,
+    TILE_OUTER_RADIUS,
 };
 use crate::design::{
-    FIELD_OUTLINE_PT, FOCUS_RING_PT, Look, ROW_ICON_PT, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
-    TYPE_BODY, TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_SMALL_MEDIUM,
+    FIELD_OUTLINE_PT, FOCUS_RING_PT, Look, ROW_ICON_PT, SPACE_LG, SPACE_MD, SPACE_SM, TYPE_BODY,
+    TYPE_BODY_MEDIUM, TYPE_CAPTION, TYPE_SMALL_MEDIUM,
 };
 use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::shell::Shell;
@@ -49,117 +49,8 @@ pub(super) struct Ctx<'a> {
     pub(super) at_login_note: Option<AtLoginNote>,
     /// The panel shows server settings.
     pub(super) server: bool,
-}
-
-/// A group: its optional title, then its rows as one block of tiles.
-pub(super) fn group(group: Group, cx: &Ctx<'_>) -> El {
-    let look = cx.look;
-    let count = group.rows.len();
-    let tiles = col().w_full().gap(look.space(SPACE_XS)).children(
-        group
-            .rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| tile(row, index == 0, index + 1 == count, cx)),
-    );
-    let mut block = col().w_full().gap(look.space(GROUP_TITLE_GAP));
-    if let Some(title) = group.title {
-        block = block.child(
-            el().px(look.space(SPACE_SM)).child(
-                text(title)
-                    .font(look.font(TYPE_SMALL_MEDIUM))
-                    .color(look.palette.text_secondary)
-                    .role("heading")
-                    .level(3),
-            ),
-        );
-    }
-    block.child(tiles)
-}
-
-/// One row on its tile, and its danger line when its save failed.
-pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
-    let look = cx.look;
-    let (outer, inner) = (
-        look.radius(TILE_OUTER_RADIUS),
-        look.radius(TILE_INNER_RADIUS),
-    );
-    let top = if first { outer } else { inner };
-    let bottom = if last { outer } else { inner };
-    let setting_id = setting.id;
-    let failed = cx.failed == Some(setting.id);
-    let refused = matches!(setting.kind, Kind::DomainField) && cx.domain_refused;
-    let body = match setting.kind {
-        Kind::Slider(slider) => super::slider::view(&setting, slider, cx),
-        Kind::Meter(meter) => super::meter::view(&setting, meter, look),
-        Kind::CameraPreview(ref preview) => super::camera_preview::view(&setting, preview, look),
-        Kind::ColourField => colour_field::view(cx.appearance, cx.colour, look),
-        Kind::Directions(current) => directions(&setting, current, look),
-        Kind::DomainField => super::domain_field::view(cx.domain, look),
-        Kind::Destructive { .. } => super::actions::destructive(setting, look),
-        Kind::Picture(use_) => {
-            super::picture_row::view(&setting, use_, cx.pictures, cx.waiting, look)
-        }
-        Kind::PasswordForm => super::password_form::view(
-            cx.password,
-            setting.sub.clone(),
-            cx.waiting == Some(setting.id),
-            !cx.server,
-            look,
-        ),
-        Kind::Text {
-            value,
-            placeholder,
-            most,
-            editable,
-        } => super::text_row::view(
-            super::text_row::TextRow {
-                id: setting.id,
-                editing: cx
-                    .editing
-                    .filter(|(row, _)| *row == setting.id)
-                    .map(|(_, edit)| edit),
-                waiting: cx.waiting == Some(setting.id),
-                title: setting.title,
-                sub: setting.sub,
-                value,
-                placeholder,
-                most,
-                // One account call at a time: no row edits while one waits.
-                editable: editable && cx.waiting.is_none(),
-            },
-            look,
-        ),
-        _ => plain_row(setting, look),
-    };
-    let corners = [top, top, bottom, bottom];
-    // The row takes its tile's corners too, so its focus highlight and
-    // ring follow them rather than squaring them off.
-    // Keyed by its row, so a row that changes place (a channel moved) slides there with its
-    // tile instead of the tiles staying put while their contents swap.
-    let tile = el()
-        .key(format!("{}-tile", setting_id.key()))
-        .w_full()
-        .corners(corners)
-        .fill(look.palette.surface_tile)
-        .child(body.corners(corners));
-    let line = if refused {
-        Some(super::lines::refused_line(look))
-    } else if failed {
-        Some(super::lines::failed_line(setting_id, look))
-    } else {
-        cx.at_login_note
-            .filter(|_| setting_id == RowId::StartAtLogin)
-            .map(|note| super::lines::at_login_line(note, look))
-    };
-    match line {
-        Some(line) => col()
-            .w_full()
-            .gap(look.space(SPACE_XS))
-            .child(tile)
-            .child(line),
-        None => tile,
-    }
+    /// Server settings' people search.
+    pub(super) people_search: &'a rune::TextEdit,
 }
 
 /// A row's title, and its line under it when it has one.
@@ -184,7 +75,7 @@ fn row_words(title: &str, sub: Option<&str>, look: &Look) -> El {
 
 /// A row of title, summary and its control at the end: a switch, a
 /// choice, a sub-page or the accent swatches.
-fn plain_row(setting: Row, look: &Look) -> El {
+pub(super) fn plain_row(setting: Row, look: &Look) -> El {
     let Row {
         id,
         title,
@@ -224,12 +115,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
             })
             .child(value_text(&value, look))
             .child(icon(&CHEVRON_DOWN, ROW_ICON_PT).color(look.palette.text_muted)),
-        Kind::SubPage(page, value) => pressable(line, look)
-            .role("link")
-            .label(format!("{spoken}, {value}"))
-            .on_press_tx(move |shell: &mut Shell, tx| shell.settings_page(page, tx))
-            .child(value_text(&value, look))
-            .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted)),
+        Kind::SubPage(page, value) => sub_page(line, &spoken, page, &value, look),
         Kind::Accents(current) => line
             .label(spoken)
             .child(super::swatches::accents(current, look)),
@@ -258,6 +144,11 @@ fn plain_row(setting: Row, look: &Look) -> El {
             up,
             down,
         } => super::ordered_row::view(line, id, &title, &spoken, (page, &value), [up, down], look),
+        Kind::RoleItem {
+            page,
+            colour,
+            count,
+        } => super::role_colour::role_item(line, &spoken, page, (colour.as_deref(), &count), look),
         Kind::Action | Kind::Opens => pressable(line, look)
             .role("button")
             .label(spoken)
@@ -265,15 +156,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
             .children(
                 opens.then(|| icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted)),
             ),
-        Kind::Folder => pressable(line, look)
-            .role("button")
-            .label(format!("{spoken}, {}", strings::settings_change()))
-            .on_press_tx(move |shell: &mut Shell, tx| shell.settings_action(id, tx))
-            .child(
-                text(strings::settings_change())
-                    .font(look.font(TYPE_BODY_MEDIUM))
-                    .color(look.palette.link),
-            ),
+        Kind::Folder => folder(line, &spoken, id, look),
         Kind::Slider(_)
         | Kind::Meter(_)
         | Kind::CameraPreview(_)
@@ -283,7 +166,11 @@ fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::Destructive { .. }
         | Kind::PasswordForm
         | Kind::Picture(_)
-        | Kind::Text { .. } => line,
+        | Kind::Text { .. }
+        | Kind::RoleColour { .. }
+        | Kind::RoleColourDisc { .. }
+        | Kind::Person(_)
+        | Kind::Search(_) => line,
     }
 }
 
@@ -293,6 +180,29 @@ pub(super) fn pressable(line: El, look: &Look) -> El {
     line.focusable(true)
         .focus_highlight(look.palette.surface_hover)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+}
+
+/// A row that opens `page`, its current `value` before ›.
+fn sub_page(line: El, spoken: &str, page: super::PageId, value: &str, look: &Look) -> El {
+    pressable(line, look)
+        .role("link")
+        .label(format!("{spoken}, {value}"))
+        .on_press_tx(move |shell: &mut Shell, tx| shell.settings_page(page, tx))
+        .child(value_text(value, look))
+        .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
+}
+
+/// A folder row: Change opens the system's folder chooser.
+fn folder(line: El, spoken: &str, id: RowId, look: &Look) -> El {
+    pressable(line, look)
+        .role("button")
+        .label(format!("{spoken}, {}", strings::settings_change()))
+        .on_press_tx(move |shell: &mut Shell, tx| shell.settings_action(id, tx))
+        .child(
+            text(strings::settings_change())
+                .font(look.font(TYPE_BODY_MEDIUM))
+                .color(look.palette.link),
+        )
 }
 
 /// A choice's or sub-page's current value, before its chevron.
@@ -337,7 +247,7 @@ pub(crate) fn switch(on: bool, look: &Look) -> El {
 
 /// Shape and type's starting points as three chips, the one the values
 /// match pressed.
-fn directions(setting: &Row, current: Option<Direction>, look: &Look) -> El {
+pub(super) fn directions(setting: &Row, current: Option<Direction>, look: &Look) -> El {
     el().w_full().padding(look.space(SPACE_MD)).child(
         row()
             .key(setting.id.key())

@@ -25,6 +25,9 @@ pub(crate) fn field_key(id: RowId) -> String {
 }
 
 /// What a text row is drawn from.
+/// What a field takes: whether `text` can be saved, and the line that says why not.
+pub(super) type FieldCheck = (fn(&str) -> bool, &'static str);
+
 pub(super) struct TextRow<'a> {
     pub(super) id: RowId,
     pub(super) title: String,
@@ -37,6 +40,9 @@ pub(super) struct TextRow<'a> {
     pub(super) editing: Option<&'a TextEdit>,
     /// Its save is in flight.
     pub(super) waiting: bool,
+    /// What the field takes, when not any text: whether `text` can be saved, and the line
+    /// that says why not (a colour code).
+    pub(super) check: Option<FieldCheck>,
 }
 
 pub(super) fn view(row_of: TextRow<'_>, look: &Look) -> El {
@@ -112,6 +118,10 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let id = row_of.id;
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
+    let refused = row_of
+        .check
+        .filter(|(accepts, _)| !accepts(&edit.text))
+        .map(|(_, why)| why);
     let field = text_input(edit, look.font(TYPE_BODY)).key(field_key(id));
     // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
     // either way.
@@ -127,7 +137,7 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
         .placeholder(row_of.placeholder.clone(), look.palette.text_muted)
         .caret(look.palette.accent, look.palette.text_selection)
         .label(row_of.title.clone())
-        .invalid(too_long)
+        .invalid(too_long || refused.is_some())
         .autofocus()
         .on_edit(Shell::settings_text_mut)
         .on_input_key(|shell: &mut Shell, key: &KeyEvent, tx| match key.key {
@@ -141,11 +151,16 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
             }
             _ => false,
         });
-    let count_ink = if too_long {
+    let count_ink = if too_long || refused.is_some() {
         look.palette.danger
     } else {
         look.palette.text_muted
     };
+    // A refused entry says why where the count is; the count otherwise.
+    let note = refused.map_or_else(
+        || strings::settings_char_count(count, row_of.most),
+        str::to_owned,
+    );
     col()
         .key(id.key())
         .w_full()
@@ -164,10 +179,12 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
                 .gap(look.space(SPACE_MD))
                 .center_y()
                 .child(
-                    text(strings::settings_char_count(count, row_of.most))
+                    text(note)
                         .grow(1.0)
                         .font(look.font(TYPE_CAPTION))
-                        .color(count_ink),
+                        .color(count_ink)
+                        .role(if refused.is_some() { "alert" } else { "note" })
+                        .wrap_anywhere(),
                 )
                 .child(chip(
                     format!("{}-cancel", id.key()),

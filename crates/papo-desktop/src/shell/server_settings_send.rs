@@ -16,10 +16,17 @@ use papo_sdk::operations::channels::{
     ChangeChannelPositionRequest, CreateChannelRequest, UpdateChannelPermissionsRequest,
     UpdateChannelRequest,
 };
+use papo_sdk::operations::roles::{CreateRoleRequest, RoleGrants, RoleUpdate};
 
 use super::Shell;
 use super::settings_account::AccountCallError;
-use crate::settings::scope::{CategoryMove, NewChannelForm, NewChannelKind};
+use papo_sdk::Uuid;
+use papo_sdk::operations::OperationError;
+
+use crate::settings::role_colour::stored_colour;
+use crate::settings::scope::{
+    CategoryMove, NewChannelForm, NewChannelKind, RolesTarget, WholeRole, grants_of,
+};
 use crate::settings::{PageId, RowId, ServerTarget, Target};
 
 impl Shell {
@@ -90,6 +97,11 @@ impl Shell {
         };
         panel.waiting = None;
         panel.saved(row, Target::Server(target.clone()), ok);
+        // A colour changed on the disc while this call ran goes now.
+        self.role_colour_answered(&target);
+        let Some(panel) = self.settings.as_mut() else {
+            return true;
+        };
         if !ok {
             return true;
         }
@@ -99,6 +111,7 @@ impl Shell {
                 panel.go(PageId::ServerChannels);
             }
             ServerTarget::DeleteChannel(_) => panel.go(PageId::ServerChannels),
+            ServerTarget::Roles(RolesTarget::Delete(_)) => panel.go(PageId::ServerRoles),
             _ => {}
         }
         true
@@ -227,7 +240,66 @@ async fn send(
         ServerTarget::DeleteChannel(channel) => {
             operations.delete_channel(channel).await?;
         }
+        ServerTarget::Roles(target) => send_roles(&session, target).await?,
     }
     let published = Arc::clone(&session.subscribe_resources().borrow());
     Ok(published)
+}
+
+/// Sends a role's or a person's change (`send`'s rest). A role's change is made to the role
+/// as the account's resources hold it now: the backend replaces a role whole.
+async fn send_roles(
+    session: &papo_sdk::Session,
+    target: RolesTarget,
+) -> Result<(), AccountCallError> {
+    let operations = session.operations();
+    match target {
+        RolesTarget::Create(name) => {
+            let request = CreateRoleRequest {
+                name,
+                color: None,
+                permissions: Some(RoleGrants::default().into()),
+                users: None,
+            };
+            operations.create_role(request).await?;
+        }
+        RolesTarget::Update { role, change } => {
+            let whole = change.applied(role_now(session, role)?);
+            let update = RoleUpdate {
+                name: whole.name,
+                color: whole.colour,
+                permissions: whole.grants,
+            };
+            operations.update_role(role, update).await?;
+        }
+        RolesTarget::Delete(role) => {
+            operations.delete_role(role).await?;
+        }
+        RolesTarget::Assign { role, user, on } => {
+            if on {
+                operations.assign_role(user, role).await?;
+            } else {
+                operations.remove_role(user, role).await?;
+            }
+        }
+        RolesTarget::Ban { user, banned } => {
+            operations.set_banned(user, banned).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Role `role` as the account's resources hold it now; an error when it is gone or its
+/// permissions aren't all known.
+fn role_now(session: &papo_sdk::Session, role: Uuid) -> Result<WholeRole, AccountCallError> {
+    let resources = Arc::clone(&session.subscribe_resources().borrow());
+    let record = resources
+        .roles
+        .get(role)
+        .ok_or(OperationError::InvalidData)?;
+    Ok(WholeRole {
+        name: record.name.clone().unwrap_or_default(),
+        colour: record.color.as_deref().and_then(stored_colour),
+        grants: grants_of(&record.permissions).ok_or(OperationError::InvalidData)?,
+    })
 }

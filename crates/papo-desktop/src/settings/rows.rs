@@ -27,8 +27,11 @@ mod conversations;
 mod diagnostics;
 mod general;
 mod notifications;
+mod people_list;
 pub(crate) mod server;
 pub(crate) mod server_channels;
+pub(crate) mod server_people;
+pub(crate) mod server_roles;
 mod voice;
 
 pub(crate) use appearance::{
@@ -132,6 +135,42 @@ pub(crate) enum Kind {
         asking: bool,
         busy: bool,
     },
+    /// A role in the Roles list: its colour's dot and its count before ›, which opens it.
+    RoleItem {
+        page: PageId,
+        colour: Option<String>,
+        count: String,
+    },
+    /// A role's colour: the swatches.
+    RoleColour {
+        role: papo_sdk::Uuid,
+        colour: Option<String>,
+        /// The swatches can be pressed: the role can change and no call runs.
+        usable: bool,
+    },
+    /// A role's colour on its disc.
+    RoleColourDisc {
+        role: papo_sdk::Uuid,
+        colour: crate::design::BackgroundColour,
+    },
+    /// A person, by name and @username, with a button.
+    Person(PersonButton),
+    /// The people search: its placeholder.
+    Search(String),
+}
+
+/// A person row's button: its label and what a screen reader hears; a ban asks inside the row
+/// first (`asking`), then waits while it runs (`busy`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PersonButton {
+    pub(crate) label: String,
+    pub(crate) spoken: String,
+    /// The question the row asks first, for an action that signs someone out.
+    pub(crate) question: Option<String>,
+    pub(crate) asking: bool,
+    pub(crate) busy: bool,
+    /// It can be pressed: no other call runs.
+    pub(crate) usable: bool,
 }
 
 /// A player site's row (Embedded players): whose, and which of its buttons show.
@@ -254,7 +293,12 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         | PageId::ServerPassword
         | PageId::ServerChannels
         | PageId::ServerNewChannel
-        | PageId::ServerChannel(_) => server::of(page, cx),
+        | PageId::ServerChannel(_)
+        | PageId::ServerRoles
+        | PageId::ServerRole(_)
+        | PageId::ServerRolePeople(_)
+        | PageId::ServerRoleColour(_)
+        | PageId::ServerPeople => server::of(page, cx),
     }
 }
 
@@ -281,6 +325,11 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::ServerChannels => strings::server_channels(),
         PageId::ServerNewChannel => strings::server_new_channel(),
         PageId::ServerChannel(_) => strings::server_channel(),
+        PageId::ServerRoles => strings::server_roles(),
+        PageId::ServerRole(_) => strings::server_role(),
+        PageId::ServerRolePeople(_) => strings::server_role_people(),
+        PageId::ServerRoleColour(_) => strings::server_colour_custom(),
+        PageId::ServerPeople => strings::server_people_page(),
     }
 }
 
@@ -317,7 +366,14 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Opens
         | Kind::Folder
         | Kind::Picture(_)
-        | Kind::Destructive { .. } => {}
+        | Kind::Destructive { .. }
+        | Kind::RoleColourDisc { .. }
+        | Kind::Person(_)
+        | Kind::Search(_) => {}
+        Kind::RoleItem { count, .. } => words.push(count.clone()),
+        Kind::RoleColour { colour, .. } => {
+            words.push(super::role_colour::colour_name(colour.as_deref()));
+        }
     }
     words
 }

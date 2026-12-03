@@ -11,6 +11,7 @@
 //! Owns opening, the watch and the facts; the rows are `settings::rows::server*`', what a row
 //! does `server_settings_rows`', `server_settings_choices`' and `server_settings_send`'.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -21,9 +22,9 @@ use rune::Tx;
 use tokio::sync::oneshot;
 
 use super::Shell;
+use super::server_settings_facts as facts;
 use crate::sdk_bridge::Updates;
-use crate::settings::rows::server::{ChannelFacts, NewChannelFacts, RoleFacts, ServerFacts};
-use crate::settings::scope::Access;
+use crate::settings::rows::server::{NewChannelFacts, PersonFacts, ServerFacts};
 use crate::settings::{PageId, SEARCH_KEY, Scope, SettingsPanel};
 
 /// The account's resources, watched while server settings show.
@@ -34,6 +35,8 @@ pub(crate) struct AdminWatch {
     resources: Option<Arc<ResourceSnapshot>>,
     /// The last capabilities that were known.
     capabilities: Option<ServerCapabilities>,
+    /// The people `resources` lists, built when a page first needs them.
+    people: OnceCell<Arc<[PersonFacts]>>,
 }
 
 /// The account's capabilities in `resources`, when its permissions are known there.
@@ -119,6 +122,7 @@ impl Shell {
             _stop: stop,
             resources,
             capabilities,
+            people: OnceCell::new(),
         });
         self.fit_server_page();
         if let Some(sdk) = &self.sdk {
@@ -189,6 +193,7 @@ impl Shell {
             watch.capabilities = Some(known);
         }
         watch.resources = Some(resources);
+        watch.people = OnceCell::new();
         if changed {
             self.fit_server_page();
         }
@@ -211,10 +216,19 @@ impl Shell {
         // deleted: its page stays.
         let deleted = facts.census_complete
             && matches!(page, PageId::ServerChannel(id) if facts.channel(id).is_none());
+        // A role's pages for a role that is gone (deleted elsewhere) go back to Roles.
+        let role_gone = facts.census_complete
+            && matches!(
+                page,
+                PageId::ServerRole(id) | PageId::ServerRolePeople(id) | PageId::ServerRoleColour(id)
+                    if facts.role(id).is_none()
+            );
         let next = if !facts.allows(page) {
             facts.pages().first().copied()
         } else if deleted {
             Some(PageId::ServerChannels)
+        } else if role_gone {
+            Some(PageId::ServerRoles)
         } else {
             return;
         };
@@ -248,8 +262,21 @@ impl Shell {
             name,
             public: server.and_then(|server| server.public),
             capabilities: watch.capabilities,
-            channels: resources.map(channels).unwrap_or_default(),
-            roles: resources.map(roles).unwrap_or_default(),
+            channels: resources.map(facts::channels).unwrap_or_default(),
+            roles: resources.map(facts::roles).unwrap_or_default(),
+            // Only the pages that list people read them, built once per snapshot.
+            people: match (watch.resources.as_deref(), panel.page()) {
+                (Some(resources), PageId::ServerPeople | PageId::ServerRolePeople(_)) => {
+                    Arc::clone(
+                        watch
+                            .people
+                            .get_or_init(|| facts::people(resources, account)),
+                    )
+                }
+                _ => Arc::from([]),
+            },
+            search: crate::settings::search::fold(panel.people_search.text.trim()),
+            colour_draft: panel.role_colour.draft,
             asking: panel.asking,
             waiting: panel.waiting,
             census_complete: resources.is_some_and(|resources| resources.channel_census_complete),
@@ -280,49 +307,6 @@ fn shows_differently(old: &ResourceSnapshot, new: &ResourceSnapshot) -> bool {
         || new.roles.diff_keys(&old.roles).next().is_some()
         || new.users.diff_keys(&old.users).next().is_some()
         || !new.members.same_order(&old.members)
-}
-
-fn channels(resources: &ResourceSnapshot) -> Vec<ChannelFacts> {
-    resources
-        .channels
-        .iter()
-        .map(|channel| ChannelFacts {
-            id: channel.id,
-            name: channel.name.clone().unwrap_or_default(),
-            kind: channel.kind,
-            topic: channel.topic.clone(),
-            parent: channel.parent_id,
-            position: channel.position,
-            access: channel
-                .permissions
-                .iter()
-                .map(|overwrite| {
-                    let role = match &overwrite.key {
-                        papo_sdk::OverwriteKey::Canonical(id)
-                        | papo_sdk::OverwriteKey::Noncanonical { id, .. } => *id,
-                    };
-                    let access = Access {
-                        read: overwrite.read_channel,
-                        send: overwrite.send_messages.unwrap_or(false),
-                        delete: overwrite.delete_messages.unwrap_or(false),
-                        voice: overwrite.connect_voice.unwrap_or(false),
-                    };
-                    (role, access)
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-fn roles(resources: &ResourceSnapshot) -> Vec<RoleFacts> {
-    resources
-        .roles
-        .iter()
-        .map(|role| RoleFacts {
-            id: role.id,
-            name: role.name.clone().unwrap_or_default(),
-        })
-        .collect()
 }
 
 /// Posts `account`'s resources to server settings as watch `ticket` until `stopped` fires.

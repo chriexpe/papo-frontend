@@ -39,12 +39,16 @@ mod lines;
 mod meter;
 mod nav;
 mod ordered_row;
+mod page_id;
 pub(crate) mod password_form;
+mod people_search;
 mod picture_row;
+pub(crate) mod role_colour;
 pub(crate) mod rows;
 pub(crate) mod scope;
-mod search;
+pub(crate) mod search;
 mod sizes;
+mod tile;
 pub(crate) use sizes::{SizeChoice, SizeSetting, SizedMedia};
 mod slider;
 mod swatches;
@@ -54,6 +58,7 @@ pub(crate) mod view;
 pub(crate) use account_forms::{PasswordForm, PasswordProblem, Presence};
 pub(crate) use held::{Held, HeldEvent};
 pub(crate) use ids::{Change, RowId};
+pub(crate) use page_id::PageId;
 pub(crate) use scope::{Scope, ServerTarget};
 pub(crate) use view::view;
 
@@ -64,115 +69,6 @@ pub(crate) const SEARCH_KEY: &str = "settings-search";
 /// The account pill's ⚙, which opens the panel and gets the keyboard back
 /// when it closes.
 pub(crate) const SETTINGS_BUTTON_KEY: &str = "account-settings";
-
-/// A page of the panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PageId {
-    /// The account's profile: the nav's subject tile.
-    Profile,
-    Privacy,
-    /// Privacy and security › Blocked people.
-    Blocked,
-    /// Privacy and security › Change password.
-    Password,
-    Appearance,
-    /// Appearance › Background colour.
-    Background,
-    /// Appearance › Shape and type.
-    Shape,
-    Conversations,
-    /// Conversations › Message highlights.
-    Highlights,
-    /// The account's notification switches; channel modes are on the
-    /// server card.
-    Notifications,
-    /// Voice and video (§17.9): the devices, volumes and calls.
-    Voice,
-    General,
-    /// General › Trusted domains.
-    Trusted,
-    /// General › Embedded players.
-    Players,
-    Diagnostics,
-    /// Server settings' Overview: the nav's subject tile.
-    ServerOverview,
-    /// Overview › Server password.
-    ServerPassword,
-    /// Server settings › Channels.
-    ServerChannels,
-    /// Channels › New channel.
-    ServerNewChannel,
-    /// Channels › one channel or category.
-    ServerChannel(papo_sdk::Uuid),
-}
-
-impl PageId {
-    /// Every page, nav pages first and in the nav's order: what the search
-    /// looks through.
-    pub(crate) const ALL: [PageId; 15] = [
-        PageId::Profile,
-        PageId::Privacy,
-        PageId::Appearance,
-        PageId::Conversations,
-        PageId::Notifications,
-        PageId::Voice,
-        PageId::General,
-        PageId::Diagnostics,
-        PageId::Blocked,
-        PageId::Password,
-        PageId::Background,
-        PageId::Shape,
-        PageId::Highlights,
-        PageId::Trusted,
-        PageId::Players,
-    ];
-
-    /// The account's pages, in the nav's order (Profile is its tile).
-    pub(crate) const ACCOUNT: [PageId; 2] = [PageId::Profile, PageId::Privacy];
-
-    /// The App pages in the nav, in order.
-    pub(crate) const NAV: [PageId; 6] = [
-        PageId::Appearance,
-        PageId::Conversations,
-        PageId::Notifications,
-        PageId::Voice,
-        PageId::General,
-        PageId::Diagnostics,
-    ];
-
-    /// The page a sub-page's ← goes back to.
-    pub(crate) fn parent(self) -> Option<PageId> {
-        match self {
-            PageId::Profile
-            | PageId::Privacy
-            | PageId::Appearance
-            | PageId::Conversations
-            | PageId::Notifications
-            | PageId::Voice
-            | PageId::General
-            | PageId::Diagnostics
-            | PageId::ServerOverview
-            | PageId::ServerChannels => None,
-            PageId::Background | PageId::Shape => Some(PageId::Appearance),
-            PageId::Highlights => Some(PageId::Conversations),
-            PageId::Trusted | PageId::Players => Some(PageId::General),
-            PageId::Blocked | PageId::Password => Some(PageId::Privacy),
-            PageId::ServerPassword => Some(PageId::ServerOverview),
-            PageId::ServerNewChannel | PageId::ServerChannel(_) => Some(PageId::ServerChannels),
-        }
-    }
-
-    /// The nav page it belongs to.
-    pub(crate) fn nav(self) -> PageId {
-        self.parent().unwrap_or(self)
-    }
-
-    /// Whether it is one of the account's pages, which need a signed-in
-    /// account.
-    pub(crate) fn of_account(self) -> bool {
-        PageId::ACCOUNT.contains(&self.nav())
-    }
-}
 
 /// The colour field's own state: which colour the arrows move, which page
 /// of presets shows, and the harmony arrangement the next press applies.
@@ -258,6 +154,10 @@ pub(crate) struct SettingsPanel {
     scope: Scope,
     /// Server settings' New channel form before it is sent.
     pub(crate) new_channel: scope::NewChannelForm,
+    /// Server settings' people search (a role's people, People and moderation).
+    pub(crate) people_search: TextEdit,
+    /// A role's colour while it changes on its disc.
+    pub(crate) role_colour: scope::RoleColourEdit,
     page: PageId,
     pub(crate) search: TextEdit,
     /// The save that failed, if the last one under its row did.
@@ -291,6 +191,8 @@ impl SettingsPanel {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scope: Scope::App,
             new_channel: scope::NewChannelForm::default(),
+            people_search: TextEdit::new(""),
+            role_colour: scope::RoleColourEdit::default(),
             page: PageId::Appearance,
             search: TextEdit::new(""),
             failed: None,
@@ -338,6 +240,8 @@ impl SettingsPanel {
         self.editing = None;
         self.password = PasswordForm::default();
         self.search = TextEdit::new("");
+        self.people_search = TextEdit::new("");
+        self.role_colour = scope::RoleColourEdit::default();
     }
 
     /// The search as typed, trimmed; empty when there is none.
