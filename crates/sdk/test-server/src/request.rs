@@ -330,6 +330,7 @@ fn route(
         .resources
         .handle(config, method, path, query, user_id, body)
     {
+        crate::emojis::announce_created(&state.presence, method, path, &reply);
         reply
     } else {
         auth_reply(state, config, method, path, cookie, body)
