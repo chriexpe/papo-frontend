@@ -257,6 +257,8 @@ pub(crate) struct Shell {
     calls: calls::CallSide,
     /// Voice and video, and the devices calls use (`shell/voice.rs`).
     voice: voice::VoiceSide,
+    /// The push-to-talk key while Papo has the focus, and its row listening (`call_keys`).
+    call_keys: crate::call_keys::CallKeys,
     /// The devices menu open, if one is (`shell/device_menu.rs`).
     voice_menu: Option<device_menu::DeviceMenu>,
     /// The instant the call state reads its rings at: the real clock in the app.
@@ -405,6 +407,7 @@ impl Default for Shell {
             call: crate::call::CallState::new(true, calls::now()),
             calls: calls::CallSide::default(),
             voice: voice::VoiceSide::default(),
+            call_keys: crate::call_keys::CallKeys::default(),
             voice_menu: None,
             instants: calls::now,
         }
@@ -547,6 +550,7 @@ mod avatar_reads;
 pub(crate) mod call_camera;
 mod call_drawn;
 mod call_go;
+pub(crate) mod call_keys;
 pub(crate) mod call_layout_menu;
 mod call_notice;
 mod call_person;

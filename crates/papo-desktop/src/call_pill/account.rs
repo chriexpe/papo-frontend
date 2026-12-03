@@ -110,7 +110,7 @@ fn controls(call: &PillCall, prefix: &str, look: &Look) -> Vec<El> {
     let mut controls = views(call, prefix, ACCOUNT_CALL_BUTTON_PT, look);
     controls.extend([
         hairline(look),
-        mic(call.audio, prefix, ACCOUNT_CALL_BUTTON_PT, look),
+        mic(call.mic, prefix, ACCOUNT_CALL_BUTTON_PT, look),
         camera(call.camera_on, prefix, ACCOUNT_CALL_BUTTON_PT, look),
         leave(call, prefix, ACCOUNT_CALL_BUTTON_PT, look),
     ]);

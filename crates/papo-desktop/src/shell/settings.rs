@@ -42,6 +42,7 @@ impl Shell {
             self.stop_microphone_test();
             self.stop_camera_test();
             self.voice_drag_cancelled();
+            self.push_to_talk_key_row_left();
         }
     }
 
@@ -113,9 +114,11 @@ impl Shell {
         let left = panel.page();
         panel.go(page);
         if left == PageId::Voice && page != PageId::Voice {
-            // The microphone and the camera close when their page goes.
+            // The microphone and the camera close when their page goes, and the key row stops
+            // listening.
             self.stop_microphone_test();
             self.stop_camera_test();
+            self.push_to_talk_key_row_left();
         }
         match page {
             PageId::Voice => self.want_devices(),
@@ -315,6 +318,7 @@ fn applied(
         | Change::KeepPlaying(_)
         | Change::CallControls(_)
         | Change::LeavingCall(_)
+        | Change::InputMode(_)
         | Change::Presence(_) => {}
         Change::Colours(colour) => {
             let (background, now) = super::settings_colours::colours_applied(

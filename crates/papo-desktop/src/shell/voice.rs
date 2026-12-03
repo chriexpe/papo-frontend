@@ -106,6 +106,7 @@ impl Shell {
                     })
                     .unwrap_or_default(),
             ),
+            listening: self.push_to_talk_listening(),
         }
     }
 
@@ -114,6 +115,7 @@ impl Shell {
         VoicePrefs {
             volumes: settings.volumes(),
             processing: settings.processing(),
+            input: settings.input.input,
             join_mic_off: settings.join_mic_off,
         }
     }

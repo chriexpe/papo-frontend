@@ -22,6 +22,7 @@ fn prefs() -> VoicePrefs {
             noise_suppression: true,
         },
         join_mic_off: true,
+        input: papo_sdk::InputSettings::default(),
     }
 }
 

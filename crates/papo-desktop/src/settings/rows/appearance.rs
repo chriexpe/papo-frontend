@@ -212,6 +212,12 @@ pub(crate) fn slider_value(id: RowId, value: f32) -> String {
         | RowId::VideoMaxWidth
         | RowId::VideoMaxHeight => strings::settings_value_px(&strings::decimal(value, 0)),
         RowId::Slider(_) => strings::settings_value_times(&strings::decimal(value, 2)),
+        RowId::Sensitivity => {
+            strings::settings_sensitivity_value(super::voice::sensitivity_dbov(value))
+        }
+        RowId::ReleaseDelay => {
+            strings::settings_release_delay_value(super::voice::release_delay_ms(value))
+        }
         _ => strings::settings_value_percent(&strings::decimal(value * 100.0, 0)),
     }
 }

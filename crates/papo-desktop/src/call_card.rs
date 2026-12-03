@@ -33,6 +33,7 @@ use crate::icons::{
 };
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the card.
@@ -92,7 +93,8 @@ pub(crate) fn view(shown: ShownCard<'_>, look: &Look) -> Option<El> {
         .pill_surface(look)
         .role("dialog")
         .label(strings::call_details())
-        .modal(true, Shell::close_call_card);
+        .modal(true, Shell::close_call_card)
+        .hearing_call_keys();
     let body = [people(&shown, look), divider(look), actions(&shown, look)];
     match shown.place {
         CardPlace::Header { shed, ref room } => {
@@ -301,7 +303,7 @@ fn actions(shown: &ShownCard<'_>, look: &Look) -> El {
         .on_press(|shell: &mut Shell| shell.call_share_pressed())
         .child(icon(&SCREEN_SHARE, ROW_ICON_PT).color(mark_colour))
         .child(action_words(words, look));
-    let sound_on = !shown.call.audio.sound_off();
+    let sound_on = !shown.call.mic.audio.sound_off();
     // The icon says the sound as it is, the words what a press does.
     let (mark, words) = if sound_on {
         (&HEADPHONES, strings::call_sound(true))

@@ -33,18 +33,21 @@ pub(crate) fn grid(shown: &Shown<'_>, room: Room, look: &Look) -> Option<El> {
 /// Leave, or only the microphone once they faded (`faded`), as its state never fades. The
 /// keyboard in them holds them (`viewer_controls_focused`).
 pub(crate) fn controls(shown: &Shown<'_>, faded: bool, look: &Look) -> Option<El> {
-    let Stage::Inside { audio, camera, .. } = shown.stage else {
+    let Stage::Inside { mic, camera, .. } = shown.stage else {
         return None;
     };
     let ink = StageInk::of(look);
-    let mic = mic_button(*audio, VIEWER_MIC_KEY, &ink, look);
-    let controls = row().gap(CONTROL_GAP_PT).center_y().child(mic);
+    let controls =
+        row()
+            .gap(CONTROL_GAP_PT)
+            .center_y()
+            .child(mic_button(*mic, VIEWER_MIC_KEY, &ink, look));
     let controls = if faded {
         controls
     } else {
         controls
             .child(camera_toggle(*camera, VIEWER_CAMERA_KEY, &ink, look))
-            .child(sound_button(*audio, VIEWER_SOUND_KEY, &ink, look))
+            .child(sound_button(mic.audio, VIEWER_SOUND_KEY, &ink, look))
             .child(divider(&ink))
             .child(leave(&ink, look).key(VIEWER_LEAVE_KEY))
     };

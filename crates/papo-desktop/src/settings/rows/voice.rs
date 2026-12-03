@@ -1,19 +1,20 @@
 //! The Voice and video page (`docs/design.md` §17.9): the preview of what others see with Test
-//! camera at its top; Microphone (the device, Input volume, Level with Test microphone, then
-//! Noise suppression and Echo cancellation where `papo-call` runs them); Speaker (the device,
-//! Output volume, Play a test sound); Camera (the device); Calls (Call controls, Join with the
-//! microphone off).
+//! camera at its top; Microphone (the device, Input volume, Level with Test microphone and the
+//! sensitivity's mark, Input mode with voice activity's Automatic sensitivity and Sensitivity or
+//! push to talk's key and Release delay, then Noise suppression and Echo cancellation where
+//! `papo-call` runs them); Speaker (the device, Output volume, Play a test sound); Camera (the
+//! device); Calls (Call controls, Join with the microphone off).
 //!
-//! Left out until their slices, never greyed: Input mode, the sensitivity and push to talk, and
-//! Shortcuts anywhere (D); Join and leave sounds, whose sound is undecided (§17 Open).
+//! Left out, never greyed: Join and leave sounds, whose sound is undecided (§17 Open).
 //!
 //! Where the devices can't be listed, Microphone and Speaker show the system default calls use
 //! and say why. Owns these rows; the settings are `voice_settings`', the devices
 //! `call_devices`'.
 
-use papo_sdk::AudioDeviceKind;
+use papo_sdk::{AudioDeviceKind, InputMode, MAX_RELEASE_DELAY_MS};
 
 use super::{Context, Group, Kind, Row, Slider, Track};
+use crate::call_keys::Listening;
 use crate::settings::RowId;
 use crate::strings;
 use crate::voice_settings::{CallControls, ChosenDevice, LeavingShows, VoiceSettings};
@@ -33,6 +34,8 @@ pub(crate) struct VoiceFacts<'a> {
     pub(crate) meter: Meter,
     /// Test camera, as the preview shows it.
     pub(crate) camera: CameraPreview,
+    /// Whether the Push to talk key row waits for a key.
+    pub(crate) listening: Listening,
 }
 
 /// The preview of what others see (§17.9): your camera only while Test camera runs.
@@ -61,6 +64,10 @@ pub(crate) enum Meter {
 const VOLUME_MAX: f32 = 2.0;
 /// A volume slider's step: 5 %.
 const VOLUME_STEP: f32 = 0.05;
+/// Sensitivity's range on its slider, in dBov: the Level meter's, so the mark sits on it.
+const SENSITIVITY_FLOOR_DBOV: f32 = -60.0;
+/// Release delay's step on its slider, in milliseconds.
+const RELEASE_DELAY_STEP_MS: f32 = 10.0;
 
 pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
     let voice = &cx.voice;
@@ -78,14 +85,18 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             settings.input_percent,
         ),
     ];
+    let input = settings.input.input;
+    let mark = (input.mode == InputMode::VoiceActivity && !input.automatic_sensitivity)
+        .then_some(input.sensitivity_dbov);
     if voice.tests_ready {
         microphone.push(Row {
             id: RowId::MicLevel,
             title: strings::settings_level().to_owned(),
             sub: Some(strings::settings_level_sub().to_owned()),
-            kind: Kind::Meter(voice.meter),
+            kind: Kind::Meter(voice.meter, mark),
         });
     }
+    microphone.extend(input_rows(voice));
     if voice.processing_available {
         microphone.push(switch_row(
             RowId::NoiseSuppression,
@@ -157,6 +168,110 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             .collect(),
         },
     ]
+}
+
+/// Input mode, then voice activity's sensitivity or push to talk's key and delay.
+fn input_rows(voice: &VoiceFacts<'_>) -> Vec<Row> {
+    let prefs = &voice.settings.input;
+    let input = prefs.input;
+    let mut rows = vec![Row {
+        id: RowId::InputMode,
+        title: strings::settings_input_mode().to_owned(),
+        sub: None,
+        kind: Kind::Choice(input_mode_name(input.mode).to_owned()),
+    }];
+    if input.mode == InputMode::PushToTalk {
+        let (value, sub) = match voice.listening {
+            Listening::Off => (
+                prefs.key.as_ref().map_or_else(
+                    || strings::settings_ptt_key_unset().to_owned(),
+                    crate::push_to_talk_key::PushToTalkKey::label,
+                ),
+                strings::settings_ptt_key_focus_sub(),
+            ),
+            Listening::Waiting => (
+                strings::settings_ptt_key_listening().to_owned(),
+                strings::settings_ptt_key_listening_sub(),
+            ),
+            Listening::Refused => (
+                strings::settings_ptt_key_listening().to_owned(),
+                strings::settings_ptt_key_types(),
+            ),
+        };
+        rows.push(Row {
+            id: RowId::PushToTalkKey,
+            title: strings::settings_ptt_key().to_owned(),
+            sub: Some(sub.to_owned()),
+            kind: Kind::Key {
+                value,
+                listening: voice.listening != Listening::Off,
+            },
+        });
+        rows.push(Row {
+            id: RowId::ReleaseDelay,
+            title: strings::settings_release_delay().to_owned(),
+            sub: Some(strings::settings_release_delay_sub().to_owned()),
+            kind: Kind::Slider(Slider {
+                value: f32::from(input.release_delay_ms),
+                min: 0.0,
+                max: f32::from(MAX_RELEASE_DELAY_MS),
+                step: RELEASE_DELAY_STEP_MS,
+                track: Track::Plain,
+                says_sub: true,
+            }),
+        });
+        return rows;
+    }
+    rows.push(switch_row(
+        RowId::AutoSensitivity,
+        strings::settings_auto_sensitivity(),
+        Some(strings::settings_auto_sensitivity_sub()),
+        input.automatic_sensitivity,
+    ));
+    if !input.automatic_sensitivity {
+        rows.push(Row {
+            id: RowId::Sensitivity,
+            title: strings::settings_sensitivity().to_owned(),
+            sub: Some(strings::settings_sensitivity_sub().to_owned()),
+            kind: Kind::Slider(Slider {
+                value: f32::from(input.sensitivity_dbov),
+                min: SENSITIVITY_FLOOR_DBOV,
+                max: 0.0,
+                step: 1.0,
+                track: Track::Plain,
+                says_sub: true,
+            }),
+        });
+    }
+    rows
+}
+
+/// Input mode's choices as its row and menu name them.
+pub(crate) fn input_mode_name(mode: InputMode) -> &'static str {
+    match mode {
+        InputMode::PushToTalk => strings::settings_input_push_to_talk(),
+        _ => strings::settings_input_voice_activity(),
+    }
+}
+
+/// Sensitivity's slider value as a level, in whole dBov within its range.
+pub(crate) fn sensitivity_dbov(value: f32) -> i8 {
+    let level = value.clamp(SENSITIVITY_FLOOR_DBOV, 0.0).round();
+    #[expect(clippy::cast_possible_truncation, reason = "clamped to -60..=0 above")]
+    let level = level as i8;
+    level
+}
+
+/// Release delay's slider value in milliseconds, on its 10 ms steps.
+pub(crate) fn release_delay_ms(value: f32) -> u16 {
+    let steps = (value.clamp(0.0, f32::from(MAX_RELEASE_DELAY_MS)) / RELEASE_DELAY_STEP_MS).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..=100 steps above"
+    )]
+    let steps = steps as u16;
+    steps * 10
 }
 
 /// The page's top: the preview of what others see, with Test camera.
@@ -292,7 +407,17 @@ fn switch_row(id: RowId, title: &str, sub: Option<&str>, on: bool) -> Row {
 
 #[cfg(test)]
 mod tests {
-    use super::{volume_percent, volume_value};
+    use super::{release_delay_ms, sensitivity_dbov, volume_percent, volume_value};
+
+    #[test]
+    fn the_sensitivity_and_the_delay_read_back_in_their_steps_and_ranges() {
+        assert_eq!(sensitivity_dbov(-52.4), -52);
+        assert_eq!(sensitivity_dbov(-90.0), -60);
+        assert_eq!(sensitivity_dbov(3.0), 0);
+        assert_eq!(release_delay_ms(203.0), 200);
+        assert_eq!(release_delay_ms(5000.0), 1000);
+        assert_eq!(release_delay_ms(-1.0), 0);
+    }
 
     #[test]
     fn a_volume_reads_back_in_5_percent_steps_within_200() {

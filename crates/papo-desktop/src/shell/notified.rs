@@ -162,6 +162,10 @@ impl Shell {
     pub(crate) fn window_focus(&mut self, focused: bool, _tx: &mut Tx) {
         log::debug!("the window has the keyboard: {focused}");
         self.window.focused = focused;
+        if !focused {
+            // Keys pressed in Papo come up elsewhere, unheard.
+            self.call_keys_lost();
+        }
         self.sync_seen_channel();
     }
 }

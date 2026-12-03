@@ -41,7 +41,7 @@ mod volumes;
 pub(crate) mod watch;
 
 pub(crate) use ending::{Ending, Retry, Setback};
-pub(crate) use events::{Control, Effect, Event};
+pub(crate) use events::{Control, Effect, Event, PushToTalkInput};
 pub(crate) use voice::{CallNotice, VoicePrefs};
 
 /// What the shell keeps of the client's call and of the rooms it can see.
@@ -164,6 +164,7 @@ impl CallState {
             Event::CameraPressed => self.camera_control(),
             Event::MicPressed => self.control(|audio| Control::Mute(!audio.mic_muted())),
             Event::SoundPressed => self.control(|audio| Control::SoundOff(!audio.sound_off())),
+            Event::PushToTalk(input) => self.control(|_| Control::PushToTalk(input)),
             Event::LeavePressed { account, channel } => self.leave_pressed(account, channel),
             Event::RetryPressed { account, attempt } => self.retry_pressed(account, attempt),
             Event::EndingDismissed { account, attempt } => {
