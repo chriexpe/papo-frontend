@@ -82,6 +82,9 @@ impl MicrophoneTest {
 enum Source {
     /// Nothing: the test's own microphone couldn't open.
     Nothing,
+    /// A voice recording holds the microphone, or is still letting it go: the test opens its
+    /// own as soon as it is free, tried again at each reading.
+    Waiting,
     /// The call's line, by its registration.
     Call {
         id: u64,
@@ -94,7 +97,7 @@ enum Source {
 impl Source {
     fn dbov(&mut self) -> Option<i8> {
         match self {
-            Self::Nothing => None,
+            Self::Nothing | Self::Waiting => None,
             Self::Call { level, .. } => level.dbov(),
             Self::Own(capture) => capture.level.dbov(),
         }
@@ -148,8 +151,12 @@ fn follow(
         // A capture that failed lets the device go and isn't tried again.
         (None, Some(Source::Own(capture))) if capture.failed() => Source::Nothing,
         (None, Some(own @ (Source::Own(_) | Source::Nothing))) => own,
-        (None, _) => OwnCapture::open(session, settings)
-            .map_or(Source::Nothing, |capture| Source::Own(Box::new(capture))),
+        // Claimed as a recording claims it, so the two never hold the device at once.
+        (None, _) => match session.calls.claim_microphone() {
+            Some(held) => OwnCapture::open(session, settings, held)
+                .map_or(Source::Nothing, |capture| Source::Own(Box::new(capture))),
+            None => Source::Waiting,
+        },
     }
 }
 
@@ -166,7 +173,11 @@ struct OwnCapture {
 }
 
 impl OwnCapture {
-    fn open(session: &DeviceTests, settings: &MicrophoneTestSettings) -> Option<Self> {
+    fn open(
+        session: &DeviceTests,
+        settings: &MicrophoneTestSettings,
+        held: OwnCaptureHeld,
+    ) -> Option<Self> {
         let graph = gst::Pipeline::new();
         let mixer = element("audiomixer").ok()?;
         mixer.set_property("ignore-inactive-pads", true);
@@ -190,7 +201,6 @@ impl OwnCapture {
             None,
         )
         .ok()?;
-        let held = session.calls.own_capture();
         let processing = Processing::without_call(settings.processing);
         let mut processor_failed = false;
         let capture = DeviceRoute::new(AudioDeviceKind::Microphone)

@@ -57,6 +57,9 @@ pub struct FakeRecording {
     pub settings: RecorderSettings,
     sink: Mutex<Option<RecordingSink>>,
     stop_asked: AtomicBool,
+    /// The lease's release waits for this gate, as a device slow to close does.
+    release_gate: Mutex<Option<StartGate>>,
+    releasing: AtomicBool,
     dropped: Arc<AtomicBool>,
 }
 
@@ -109,6 +112,8 @@ impl VoiceRecorder for FakeVoiceRecorder {
             settings,
             sink: Mutex::new(Some(sink)),
             stop_asked: AtomicBool::new(false),
+            release_gate: Mutex::new(None),
+            releasing: AtomicBool::new(false),
             dropped: Arc::new(AtomicBool::new(false)),
         });
         inner.started.push(Arc::clone(&recording));
@@ -151,6 +156,23 @@ impl FakeRecording {
         self.stop_asked.load(Ordering::Acquire)
     }
 
+    /// The release of this recording's lease waits until the returned gate opens.
+    #[must_use]
+    pub fn hold_release(&self) -> StartGate {
+        let gate = StartGate::default();
+        *self
+            .release_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
+        gate
+    }
+
+    /// Whether the SDK started releasing its lease.
+    #[must_use]
+    pub fn releasing(&self) -> bool {
+        self.releasing.load(Ordering::Acquire)
+    }
+
     /// Whether the SDK dropped its lease (the microphone would be closed).
     #[must_use]
     pub fn dropped(&self) -> bool {
@@ -172,6 +194,16 @@ impl RecorderLease for FakeLease {
 
 impl Drop for FakeLease {
     fn drop(&mut self) {
+        self.0.releasing.store(true, Ordering::Release);
+        let gate = self
+            .0
+            .release_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = gate {
+            gate.wait();
+        }
         self.0.dropped.store(true, Ordering::Release);
     }
 }

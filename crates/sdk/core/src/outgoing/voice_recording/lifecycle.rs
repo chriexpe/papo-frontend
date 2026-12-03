@@ -48,6 +48,7 @@ pub(super) fn spawn(recording: Recording) {
     session.client.inner.runtime.spawn(async move {
         let _token = token;
         let ending = recording.record().await;
+        let ending = recording.unless_abandoned(ending);
         let Recording { state, held, .. } = recording;
         drop(held);
         state.send_replace(ending);
@@ -155,6 +156,21 @@ impl Recording {
             }
             (_, ending) => self.not_kept(ending, overdue),
         }
+    }
+
+    /// `ending`, unless the recording was cancelled or its session closed while it finished
+    /// (as its lease was released, say): then nothing is kept, and the staged file, held by
+    /// nothing, is collected. Checked last, just before the ending is published; a cancel after
+    /// that does nothing, as for any recording that is over.
+    fn unless_abandoned(&self, ending: RecordingState) -> RecordingState {
+        let completed = matches!(ending, RecordingState::Completed(_));
+        if completed && self.service.session.is_closed() {
+            return RecordingState::Discarded(DiscardReason::Closed);
+        }
+        if completed && self.abandoned.is_cancelled() {
+            return RecordingState::Discarded(DiscardReason::Cancelled);
+        }
+        ending
     }
 
     /// Asks the recorder to stop, keeping what it has.

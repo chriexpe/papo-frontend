@@ -155,8 +155,9 @@ impl CallLines {
         }
     }
 
-    /// Counts a recording's own capture of the microphone until the guard is dropped, unless a
-    /// call's microphone is open or a test already holds the device: the first owner keeps it.
+    /// Counts a recording's or a test's own capture of the microphone until the guard is
+    /// dropped, unless a call's microphone is open or another own capture holds the device (a
+    /// recording still letting it go included): the first owner keeps it.
     pub fn claim_microphone(&self) -> Option<OwnCaptureHeld> {
         let held = self.own_capture();
         let others = self.own_captures.load(Ordering::SeqCst) > 1;
