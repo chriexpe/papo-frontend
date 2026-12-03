@@ -85,6 +85,16 @@ pub use outgoing::{
     StagedAttachment, StagingFailure, UploadProgress,
 };
 pub use outgoing::{
+    CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
+    RecorderLease, RecorderRefusal, RecorderSettings, RecordingAbandoned, RecordingEnd,
+    RecordingError, RecordingFailure, RecordingId, RecordingSink, RecordingState, VoiceRecorder,
+    VoiceRecording, VoiceRecordingRequest,
+};
+#[cfg(feature = "test-support")]
+pub use outgoing::{
+    FakeRecording, FakeVoiceRecorder, SinkEnding, SinkProbe, StartGate, recording_sink,
+};
+pub use outgoing::{
     MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EMOJI_PER_MESSAGE,
     MAX_MESSAGE_ATTACHMENT_BYTES,
 };

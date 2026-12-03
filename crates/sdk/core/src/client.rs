@@ -43,6 +43,9 @@ pub struct ClientConfig {
     /// Optional platform-supplied call media engine factory (injected by desktop/Android bootstrap).
     /// Accounts without one can still watch voice rooms; joining returns `CallError::MediaUnavailable`.
     pub media_engine: Option<Arc<dyn crate::MediaEngineFactory>>,
+    /// Optional platform-supplied voice recorder (injected by the desktop or Android bootstrap).
+    /// Without one, `record_voice` returns `RecordingError::Unavailable`.
+    pub voice_recorder: Option<Arc<dyn crate::VoiceRecorder>>,
     /// Permit Secure cookies over literal HTTP loopback only, for integration proofs.
     pub insecure_loopback: bool,
     /// Test-only deterministic interruption points; production builds have no dispatch hook.
@@ -63,6 +66,7 @@ impl Default for ClientConfig {
             jitter: Arc::new(RuntimeJitter::default()),
             call: crate::CallConfig::default(),
             media_engine: None,
+            voice_recorder: None,
             insecure_loopback: false,
             #[cfg(feature = "test-support")]
             outgoing_probe: None,
@@ -94,6 +98,8 @@ pub(crate) struct ClientInner {
     pub disk_serial: tokio::sync::Mutex<()>,
     pub disk_status: tokio::sync::watch::Sender<crate::DiskStatus>,
     pub call_lease: Arc<crate::calls::ClientCallLease>,
+    /// The one voice recording the client runs at a time.
+    pub voice_recording: crate::outgoing::RecordingSlot,
 }
 
 /// External-thread owner of one Tokio runtime and session 4's storage owner.
@@ -171,6 +177,7 @@ impl Client {
                 outgoing_staging: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_collection: Arc::new(tokio::sync::Semaphore::new(1)),
                 call_lease: Arc::new(crate::calls::ClientCallLease::default()),
+                voice_recording: crate::outgoing::RecordingSlot::default(),
             }),
         };
         let mut client = Self {

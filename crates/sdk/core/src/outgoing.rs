@@ -19,6 +19,7 @@ mod service;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod voice_recording;
 
 use crate::{AccountId, ClientError, Message, StorageError, Uuid};
 pub use content::{
@@ -34,6 +35,17 @@ pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;
 use std::sync::{Arc, atomic::AtomicBool};
 use tokio::sync::{Mutex, Notify};
+pub(crate) use voice_recording::RecordingSlot;
+pub use voice_recording::{
+    CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
+    RecorderLease, RecorderRefusal, RecorderSettings, RecordingAbandoned, RecordingEnd,
+    RecordingError, RecordingFailure, RecordingId, RecordingSink, RecordingState, VoiceRecorder,
+    VoiceRecording, VoiceRecordingRequest,
+};
+#[cfg(feature = "test-support")]
+pub use voice_recording::{
+    FakeRecording, FakeVoiceRecorder, SinkEnding, SinkProbe, StartGate, recording_sink,
+};
 
 /// Persisted dispatch phase. Only Queued is eligible for automatic dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -115,9 +115,31 @@ impl Registry {
         reader: R,
         identity: Uuid,
     ) -> Result<StagedAttachment, OutgoingError> {
-        let guard = self
-            .copy_guard(session, Some(session.client.inner.outgoing_staging.clone()))
-            .await?;
+        let pool = session.client.inner.outgoing_staging.clone();
+        self.stage_reader_in(session, reader, identity, Some(pool))
+            .await
+    }
+
+    /// [`Self::stage_reader`] for a voice recording as it is made: it takes no copy slot, since
+    /// it lasts as long as the person speaks and must never wait behind other copies (the client
+    /// records one at a time). Its reader returns as soon as the session closes.
+    pub(super) async fn stage_recording<R: Read + Send + 'static>(
+        &self,
+        session: &Session,
+        reader: R,
+    ) -> Result<StagedAttachment, OutgoingError> {
+        self.stage_reader_in(session, reader, Uuid::nil(), None)
+            .await
+    }
+
+    async fn stage_reader_in<R: Read + Send + 'static>(
+        &self,
+        session: &Session,
+        reader: R,
+        identity: Uuid,
+        pool: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    ) -> Result<StagedAttachment, OutgoingError> {
+        let guard = self.copy_guard(session, pool).await?;
         let token = session.inner.tasks.token();
         if session.is_closed() {
             return Err(ClientError::Closed.into());

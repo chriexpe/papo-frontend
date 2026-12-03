@@ -39,6 +39,40 @@ impl Capture {
         processing: &Processing,
         processor_failed: &mut bool,
     ) -> MediaResult<Self> {
+        Self::open_into(
+            graph,
+            Target::Mixer(mixer),
+            source,
+            processing,
+            processor_failed,
+        )
+    }
+
+    /// Opens `source` directly into an existing static sink pad (for a single-input graph like
+    /// Test microphone, with no mixer in front of it).
+    pub fn open_into_pad(
+        graph: &gst::Pipeline,
+        sink: &gst::Pad,
+        source: gst::Element,
+        processing: &Processing,
+        processor_failed: &mut bool,
+    ) -> MediaResult<Self> {
+        Self::open_into(
+            graph,
+            Target::Pad(sink),
+            source,
+            processing,
+            processor_failed,
+        )
+    }
+
+    fn open_into(
+        graph: &gst::Pipeline,
+        target: Target<'_>,
+        source: gst::Element,
+        processing: &Processing,
+        processor_failed: &mut bool,
+    ) -> MediaResult<Self> {
         if source.has_property("preset") {
             source.set_property_from_str("preset", "voice-communication");
         }
@@ -56,7 +90,7 @@ impl Capture {
             None,
             None,
         )?;
-        let tail = Tail::attach(graph, &head.output()?, mixer, processing, processor_failed)?;
+        let tail = Tail::attach(graph, &head.output()?, target, processing, processor_failed)?;
         head.start()?;
         Ok(Self {
             tail: Some(tail),
@@ -84,7 +118,7 @@ impl Capture {
         self.tail = Some(Tail::attach(
             graph,
             &output,
-            mixer,
+            Target::Mixer(mixer),
             processing,
             processor_failed,
         )?);
@@ -110,13 +144,18 @@ impl Capture {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Mixer(&'a gst::Element),
+    Pad(&'a gst::Pad),
+}
+
 impl Tail {
-    /// The tail from `output` into a new input of `mixer`. A processor that fails to start is
-    /// left out.
+    /// The tail from `output` into `target`. A processor that fails to start is left out.
     fn attach(
         graph: &gst::Pipeline,
         output: &gst::Pad,
-        mixer: &gst::Element,
+        target: Target<'_>,
         processing: &Processing,
         processor_failed: &mut bool,
     ) -> MediaResult<Self> {
@@ -125,29 +164,32 @@ impl Tail {
             None
         });
         if let Some(processor) = processor {
-            match Self::with(graph, output, mixer, Some(processor)) {
+            match Self::with(graph, output, target, Some(processor)) {
                 Ok(tail) => return Ok(tail),
                 Err(_) => *processor_failed = true,
             }
         }
-        Self::with(graph, output, mixer, None)
+        Self::with(graph, output, target, None)
     }
 
     fn with(
         graph: &gst::Pipeline,
         output: &gst::Pad,
-        mixer: &gst::Element,
+        target: Target<'_>,
         processor: Option<gst::Element>,
     ) -> MediaResult<Self> {
         // The processor runs at the echo reference's format, which is this one.
         let mut elements = vec![filter(&pcm_caps())?];
         elements.extend(processor.clone());
-        let branch = Branch::attach(
-            graph,
-            elements,
-            Some(output),
-            Some(RequestedPad::new(mixer, "sink_%u")?),
-        )?;
+        let branch = match target {
+            Target::Mixer(mixer) => Branch::attach(
+                graph,
+                elements,
+                Some(output),
+                Some(RequestedPad::new(mixer, "sink_%u")?),
+            )?,
+            Target::Pad(sink) => Branch::attach_to_pad(graph, elements, Some(output), sink)?,
+        };
         Ok(Self { branch, processor })
     }
 }
