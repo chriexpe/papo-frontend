@@ -255,3 +255,60 @@ fn the_key_row_listens_refuses_a_key_that_types_and_binds_one_that_does_not() {
         "a key bound anew holds as a new source"
     );
 }
+
+/// Right Alt goes down or comes up.
+fn right_alt(rt: &mut Runtime<Shell>, pressed: bool) {
+    rt.physical_key_input(
+        PhysicalInput::Key {
+            key: PhysicalKeyCode::AltRight,
+            mods: Mods {
+                alt: pressed,
+                ..Mods::default()
+            },
+            pressed,
+            repeat: false,
+            text: None,
+            consumed_mods: Mods::default(),
+        },
+        KeyEvent {
+            key: Key::Modifier {
+                modifier: Modifier::AltRight,
+                pressed,
+            },
+            mods: Mods::default(),
+        },
+        None,
+    );
+    rt.frame(FRAME_S);
+}
+
+#[test]
+fn the_row_binds_a_modifier_alone_as_it_comes_up_and_stops_listening_with_its_mode() {
+    let (mut rt, mut inbox) = in_call(InputMode::PushToTalk, None);
+    rt.update(Shell::open_voice_settings);
+    rt.frame(FRAME_S);
+    click(&mut rt, &RowId::PushToTalkKey.key());
+    right_alt(&mut rt, true);
+    rt.update(|shell, _tx| assert_eq!(shell.voice_settings().input.key, None, "not yet"));
+    right_alt(&mut rt, false);
+    rt.update(|shell, _tx| {
+        assert_eq!(
+            shell.voice_settings().input.key,
+            Some(PushToTalkKey::Modifier(Modifier::AltRight))
+        );
+    });
+    assert_eq!(pushes(&mut inbox), []);
+
+    click(&mut rt, &RowId::PushToTalkKey.key());
+    rt.update(|shell, tx| {
+        shell.settings_change(
+            crate::settings::Change::InputMode(InputMode::VoiceActivity),
+            tx,
+        );
+        assert_eq!(
+            shell.push_to_talk_listening(),
+            Listening::Off,
+            "its row went"
+        );
+    });
+}

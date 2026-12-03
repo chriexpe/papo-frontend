@@ -57,6 +57,7 @@ mod settings_conversations;
 mod settings_diagnostics;
 mod settings_general;
 mod settings_notifications;
+mod shortcuts_anywhere;
 mod system_tray;
 mod timeline;
 mod tracks;

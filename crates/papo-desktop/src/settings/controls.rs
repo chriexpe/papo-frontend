@@ -259,7 +259,7 @@ fn plain_row(setting: Row, look: &Look) -> El {
                     .font(look.font(TYPE_BODY_MEDIUM))
                     .color(look.palette.link),
             ),
-        Kind::Key { value, listening } => key_row(line, &spoken, &value, listening, look),
+        Kind::Key { value, listening } => key_row(id, line, &spoken, &value, listening, look),
         Kind::Slider(_)
         | Kind::Meter(..)
         | Kind::CameraPreview(_)
@@ -273,9 +273,10 @@ fn plain_row(setting: Row, look: &Look) -> El {
     }
 }
 
-/// The Push to talk key row: the key (or what to do), with ›; while it listens, its prompt in
-/// the link colour.
-fn key_row(line: El, spoken: &str, value: &str, listening: bool, look: &Look) -> El {
+/// A key row (Push to talk key, a shortcut anywhere): the key (or what to do), with ›; while it
+/// listens, its prompt in the link colour. A press listens for a key, or opens the desktop's
+/// own dialog.
+fn key_row(id: RowId, line: El, spoken: &str, value: &str, listening: bool, look: &Look) -> El {
     let shown = if listening {
         text(value.to_owned())
             .font(look.font(TYPE_BODY_MEDIUM))
@@ -287,7 +288,7 @@ fn key_row(line: El, spoken: &str, value: &str, listening: bool, look: &Look) ->
     pressable(line, look)
         .role("button")
         .label(format!("{spoken}, {value}"))
-        .on_press_tx(move |shell: &mut Shell, _tx| shell.push_to_talk_key_row_pressed())
+        .on_press_tx(move |shell: &mut Shell, tx| shell.settings_key_row_pressed(id, tx))
         .child(shown)
         .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
 }

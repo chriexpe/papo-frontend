@@ -3,10 +3,12 @@
 //! keyboard, and whether a press or release is it.
 //!
 //! A key that types is refused: a letter, digit, space or punctuation alone would be taken from
-//! every text field while it pushes to talk. So it is a function key, Print Screen, a modifier
-//! key alone (Right Ctrl, say), or a key with Ctrl, Alt or Super held (Rune's rule for keys
-//! taken from typing, `Shortcut::require_modifier`). Shift is ignored while it is held, and any
-//! other modifier held with a key alone too: talking while holding Shift for a capital works.
+//! every text field while it pushes to talk (Rune's rule for keys taken from typing,
+//! `Shortcut::require_modifier`). So is one of Papo's own or the editor's: a chord with Ctrl alone
+//! held (copy, undo, Ctrl+⇧M), F1, F6, F11, Alt with an arrow. What is left is a function key,
+//! Print Screen, a modifier key alone (Right Ctrl, say), or a key with Alt or Super held. Shift
+//! is ignored while it is held, and any other modifier held with a key alone too: talking while
+//! holding Shift for a capital works.
 //!
 //! Owns the key and its saved form (Rune's layout-independent name, `modifier:` and a side for
 //! a modifier alone); holding it is `call_keys`'s.
@@ -43,6 +45,8 @@ pub(crate) enum PushToTalkKey {
 pub(crate) enum Refused {
     /// It types: it would be taken from every text field.
     Types,
+    /// It is one of Papo's own keys, or the editor's.
+    Papos,
     /// Rune has no stable name for it, so it couldn't be kept.
     Unnamed,
 }
@@ -61,6 +65,9 @@ impl PushToTalkKey {
         let shortcut =
             Shortcut::from_physical_key(physical, key.mods).map_err(|_| Refused::Unnamed)?;
         shortcut.require_modifier().map_err(|_| Refused::Types)?;
+        if papos(&shortcut) {
+            return Err(Refused::Papos);
+        }
         Ok(PushToTalkKey::Key(shortcut))
     }
 
@@ -113,7 +120,7 @@ impl PushToTalkKey {
         }
         let shortcut: Shortcut = saved.parse().ok()?;
         shortcut.require_modifier().ok()?;
-        Some(PushToTalkKey::Key(shortcut))
+        (!papos(&shortcut)).then_some(PushToTalkKey::Key(shortcut))
     }
 
     /// The keycaps it shows as, joined with `+`: F9, Ctrl and the backquote key, Right Ctrl.
@@ -123,6 +130,21 @@ impl PushToTalkKey {
             PushToTalkKey::Modifier(modifier) => crate::strings::modifier_key(*modifier).to_owned(),
         }
     }
+}
+
+/// Whether `shortcut` is one of Papo's own keys or the editor's: a chord with Ctrl alone held
+/// (Shift aside), F1 (the shortcuts sheet), F6 (the stage), F11 (full screen), Alt and an arrow
+/// (channels, history).
+fn papos(shortcut: &Shortcut) -> bool {
+    use PhysicalKeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, F1, F6, F11};
+    let mods = shortcut.modifiers();
+    let key = shortcut.physical_key();
+    let ctrl_alone = mods.ctrl && !mods.alt && !mods.logo;
+    let bare = !mods.ctrl && !mods.alt && !mods.logo && !mods.shift;
+    let alt_alone = mods.alt && !mods.ctrl && !mods.logo;
+    ctrl_alone
+        || (bare && matches!(key, F1 | F6 | F11))
+        || (alt_alone && matches!(key, ArrowDown | ArrowLeft | ArrowRight | ArrowUp))
 }
 
 /// Whether `held` includes the chord's own Ctrl, Alt and Super, as they are; Shift is never
@@ -137,6 +159,13 @@ mod tests {
 
     fn press(key: Key, mods: Mods) -> KeyEvent {
         KeyEvent { key, mods }
+    }
+
+    fn alt() -> Mods {
+        Mods {
+            alt: true,
+            ..Mods::default()
+        }
     }
 
     fn ctrl() -> Mods {
@@ -162,7 +191,24 @@ mod tests {
         let f9 = press(Key::Function(9), Mods::default());
         assert!(PushToTalkKey::offered(&f9, Some(PhysicalKeyCode::F9)).is_ok());
         let chord = press(Key::Command('`'), ctrl());
-        assert!(PushToTalkKey::offered(&chord, Some(PhysicalKeyCode::Backquote)).is_ok());
+        assert_eq!(
+            PushToTalkKey::offered(&chord, Some(PhysicalKeyCode::Backquote)),
+            Err(Refused::Papos),
+            "Ctrl chords are Papo's and the editor's"
+        );
+        let super_chord = press(
+            Key::Text("`".into()),
+            Mods {
+                logo: true,
+                ..Mods::default()
+            },
+        );
+        assert!(PushToTalkKey::offered(&super_chord, Some(PhysicalKeyCode::Backquote)).is_ok());
+        let f1 = press(Key::Function(1), Mods::default());
+        assert_eq!(
+            PushToTalkKey::offered(&f1, Some(PhysicalKeyCode::F1)),
+            Err(Refused::Papos)
+        );
         let right_ctrl = press(
             Key::Modifier {
                 modifier: Modifier::ControlRight,
@@ -200,7 +246,7 @@ mod tests {
         ));
         // A chord ends when its key comes up, its modifiers held or not.
         let chord = PushToTalkKey::offered(
-            &press(Key::Command('`'), ctrl()),
+            &press(Key::Text("`".into()), alt()),
             Some(PhysicalKeyCode::Backquote),
         )
         .unwrap();
@@ -229,7 +275,7 @@ mod tests {
             )
             .unwrap(),
             PushToTalkKey::offered(
-                &press(Key::Command('`'), ctrl()),
+                &press(Key::Text("`".into()), alt()),
                 Some(PhysicalKeyCode::Backquote),
             )
             .unwrap(),
@@ -237,6 +283,7 @@ mod tests {
             assert_eq!(PushToTalkKey::of_saved(&key.saved()), Some(key));
         }
         assert_eq!(PushToTalkKey::of_saved("a"), None);
+        assert_eq!(PushToTalkKey::of_saved("ctrl+c"), None, "one of Papo's own");
         assert_eq!(PushToTalkKey::of_saved("modifier:nonsense"), None);
         assert_eq!(PushToTalkKey::of_saved(""), None);
     }

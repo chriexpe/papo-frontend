@@ -100,3 +100,34 @@ pub(crate) fn modifier_key(modifier: Modifier) -> &'static str {
         _ => text!("key.fn"),
     }
 }
+
+/// Shortcuts anywhere: the group, its two rows (also how the desktop's dialog lists them), the
+/// rows' line, a row's value while the desktop has no key, the line under the group, and the
+/// line in its place on a desktop without the portal.
+pub(crate) fn settings_shortcuts_anywhere() -> &'static str {
+    text!("settings.shortcuts_anywhere")
+}
+
+pub(crate) fn settings_shortcut_mic() -> &'static str {
+    text!("settings.shortcut_mic")
+}
+
+pub(crate) fn settings_shortcut_sound() -> &'static str {
+    text!("settings.shortcut_sound")
+}
+
+pub(crate) fn settings_shortcut_anywhere_sub() -> &'static str {
+    text!("settings.shortcut_anywhere_sub")
+}
+
+pub(crate) fn settings_shortcut_unset() -> &'static str {
+    text!("settings.shortcut_unset")
+}
+
+pub(crate) fn settings_shortcuts_dialog() -> &'static str {
+    text!("settings.shortcuts_dialog")
+}
+
+pub(crate) fn settings_shortcuts_unavailable() -> &'static str {
+    text!("settings.shortcuts_unavailable")
+}

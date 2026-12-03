@@ -10,7 +10,7 @@ use rune::{El, Key, KeyEvent, Tx};
 
 use super::Shell;
 use crate::call::Event;
-use crate::call_keys::{Down, Listening};
+use crate::call_keys::{Down, Listening, Up};
 use crate::push_to_talk_key::PushToTalkKey;
 use crate::settings::RowId;
 
@@ -37,10 +37,13 @@ impl HearsCallKeys for El {
 }
 
 impl Shell {
-    /// Whether a press of the push-to-talk key pushes to talk now: in a call, in push to talk.
+    /// Whether a press of Papo's own push-to-talk key pushes to talk now: in a call, in push to
+    /// talk, and the desktop binding no push to talk of its own.
     fn push_to_talk_armed(&self) -> bool {
         self.call.active().is_some()
             && self.voice_settings().input.input.mode == InputMode::PushToTalk
+            // Where the desktop binds push to talk, its shortcut is the one path.
+            && !self.push_to_talk_anywhere()
     }
 
     /// A key went down; returns whether the call's keys took it.
@@ -65,15 +68,20 @@ impl Shell {
         }
     }
 
-    /// A key came up; returns whether it let push to talk go.
+    /// A key came up; returns whether the call's keys took it.
     pub(crate) fn call_key_up(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         let bound = self.voice_settings().input.key.clone();
         match self.call_keys.up(key, tx.physical_key(), bound.as_ref()) {
-            Some(input) => {
+            Up::Passed => false,
+            Up::Taken => true,
+            Up::Released(input) => {
                 self.call_press(Event::PushToTalk(input));
                 true
             }
-            None => false,
+            Up::Bound(bound) => {
+                self.bind_push_to_talk_key(Some(bound), tx);
+                true
+            }
         }
     }
 
@@ -81,16 +89,15 @@ impl Shell {
     pub(super) fn call_modifier_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         match key.key {
             Key::Modifier { pressed: true, .. } => self.call_key_down(key, tx),
-            Key::Modifier { pressed: false, .. } => {
-                // A release while the row listens is the row's, as its press was.
-                self.call_key_up(key, tx) || self.call_keys.listening() != Listening::Off
-            }
+            Key::Modifier { pressed: false, .. } => self.call_key_up(key, tx),
             _ => false,
         }
     }
 
-    /// The window lost the keyboard: a held key's release won't come here.
+    /// The window lost the keyboard: a held key's release won't come here, and the row stops
+    /// listening.
     pub(crate) fn call_keys_lost(&mut self) {
+        self.call_keys.stop_listening();
         if let Some(input) = self.call_keys.lost() {
             self.call_press(Event::PushToTalk(input));
         }
@@ -140,12 +147,12 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    /// Each modal in the crate's sources (`.modal(`, `.modal_tx(`, `.modal_trap(`) is followed
-    /// closely by `.hearing_call_keys()`, so no dialog, menu or viewer keeps a push-to-talk
-    /// key's release from the call.
     /// How far after a modal's call its `.hearing_call_keys()` may come.
     const NEAR_BYTES: usize = 240;
 
+    /// Each modal in the crate's sources (`.modal(`, `.modal_tx(`, `.modal_trap(`) is followed
+    /// closely by `.hearing_call_keys()`, so no dialog, menu or viewer keeps a push-to-talk
+    /// key's release from the call.
     #[test]
     fn every_modal_hears_the_call_s_keys() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -171,7 +178,7 @@ mod tests {
                     // Within the modal's own call and the lines after it (a dismiss closure
                     // may hold statements of its own).
                     let rest = &source[at..];
-                    let near = &rest[..rest.len().min(NEAR_BYTES)];
+                    let near = &rest[..rest.floor_char_boundary(NEAR_BYTES)];
                     if !near.contains(".hearing_call_keys()") {
                         missing.push(format!("{}:{at}", path.display()));
                     }

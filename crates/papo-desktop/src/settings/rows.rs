@@ -28,6 +28,7 @@ mod diagnostics;
 mod general;
 mod notifications;
 mod voice;
+mod voice_input;
 
 pub(crate) use appearance::{
     accent_name, appearance_summary, density_name, direction_name, slider_value, theme_name,
@@ -38,10 +39,10 @@ pub(crate) use conversations::{
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
 pub(crate) use voice::{
-    CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name,
-    input_mode_name, leaving_name, release_delay_ms, sensitivity_dbov, voice_summary,
-    volume_percent,
+    AnywhereFacts, CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name,
+    leaving_name, voice_summary, volume_percent,
 };
+pub(crate) use voice_input::{input_mode_name, release_delay_ms, sensitivity_dbov};
 
 /// A group of rows: one block of tiles, with an optional title.
 pub(crate) struct Group {

@@ -200,6 +200,9 @@ impl Shell {
         if next.input.input.mode != current.input.input.mode {
             // A key held for the other mode never pushes to talk in this one.
             self.call_keys_rebound();
+            self.shortcuts_anywhere_lost();
+            // The key row goes with its mode.
+            self.push_to_talk_key_row_left();
         }
         if let Some(panel) = self.settings.as_mut() {
             panel.held(crate::settings::HeldEvent::Ended);

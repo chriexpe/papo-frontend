@@ -983,7 +983,7 @@
   "settings.ptt_key_unset": "Press to set",
   "settings.ptt_key_listening": "Press the key",
   "settings.ptt_key_listening_sub": "Esc cancels. Backspace removes the key.",
-  "settings.ptt_key_types": "Choose a key that doesn't type: an F key, Ctrl, Alt or Super alone, or a key with one of them.",
+  "settings.ptt_key_types": "Choose another key: one that doesn't type and isn't one of Papo's own. An F key, Ctrl, Alt or Super alone, or a key with Alt or Super.",
   "settings.release_delay": "Release delay",
   "settings.release_delay_sub": "Keeps the mic open after you let go.",
   "settings.release_delay_value": "{{ms}} ms",
@@ -995,5 +995,12 @@
   "key.alt_right": "Right Alt",
   "key.super_left": "Left Super",
   "key.super_right": "Right Super",
-  "key.fn": "Fn"
+  "key.fn": "Fn",
+  "settings.shortcuts_anywhere": "Shortcuts anywhere",
+  "settings.shortcut_mic": "Turn the microphone on or off",
+  "settings.shortcut_sound": "Turn the sound on or off",
+  "settings.shortcut_anywhere_sub": "Works while another app has the focus.",
+  "settings.shortcut_unset": "Not set",
+  "settings.shortcuts_dialog": "Set in your desktop's own shortcut dialog, which opens from the row.",
+  "settings.shortcuts_unavailable": "This desktop doesn't offer shortcuts for other apps. In Papo, Ctrl+Shift+M turns the microphone on or off and Ctrl+Shift+H the sound; push to talk works while Papo has the focus."
 }

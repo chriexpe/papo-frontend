@@ -107,6 +107,7 @@ impl Shell {
                     .unwrap_or_default(),
             ),
             listening: self.push_to_talk_listening(),
+            anywhere: self.shortcuts_anywhere_facts(),
         }
     }
 

@@ -50,6 +50,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
             meter: super::rows::Meter::Off,
             camera: super::rows::CameraPreview::default(),
             listening: crate::call_keys::Listening::Off,
+            anywhere: super::rows::AnywhereFacts::default(),
         },
     }
 }

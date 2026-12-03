@@ -7,15 +7,20 @@
 //! time the key is bound or the mode changes, so a key bound anew never inherits a hold, and
 //! a release the SDK gets for an older one holds nothing. A press counts only while the call is
 //! in push to talk; a repeat while held sends nothing more. A held key is let go when it comes
-//! up, and lost (no release delay) when the window loses the keyboard, a modal takes it, the key
-//! or mode changes, or the row starts listening: a release can't be counted on to come.
+//! up, and lost (no release delay) when the window loses the keyboard, the key or mode changes,
+//! or the row starts listening: a release can't be counted on to come. (Each modal hears the
+//! keys too, `shell/call_keys.rs`.) Not covered: an input method composing in a text field
+//! takes every key release while it composes (Rune routes them to it), so a key held through a
+//! composition is let go only when one of the above happens.
 //!
 //! While the row listens, every key goes to it: nothing it takes ever pushes to talk or works a
-//! call. Escape stops listening, Backspace leaves no key, a key that types is refused
-//! (`push_to_talk_key`), any other is bound. Pure: the shell feeds it (`shell/call_keys.rs`).
+//! call. Escape stops listening, Backspace leaves no key, a key that types or is one of Papo's
+//! own is refused (`push_to_talk_key`), any other is bound. A modifier going down waits: it is
+//! bound alone when it comes up with no key pressed meanwhile, else it is part of the chord the
+//! next key makes. Pure: the shell feeds it (`shell/call_keys.rs`).
 
 use papo_sdk::PushToTalkSource;
-use rune::{Key, KeyEvent, PhysicalKeyCode};
+use rune::{Key, KeyEvent, Modifier, PhysicalKeyCode};
 
 use crate::call::PushToTalkInput;
 use crate::push_to_talk_key::PushToTalkKey;
@@ -43,6 +48,19 @@ pub(crate) enum Down {
     Bound(Option<PushToTalkKey>),
 }
 
+/// What a key coming up came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Up {
+    /// Not a call key's.
+    Passed,
+    /// The held key let go.
+    Released(PushToTalkInput),
+    /// The listening row heard a modifier come up with no key pressed meanwhile: it is the key.
+    Bound(PushToTalkKey),
+    /// The listening row's, binding nothing.
+    Taken,
+}
+
 /// The focused push-to-talk key's state.
 #[derive(Debug, Default)]
 pub(crate) struct CallKeys {
@@ -51,6 +69,8 @@ pub(crate) struct CallKeys {
     /// The key is down and its press was sent.
     held: bool,
     listening: Listening,
+    /// While listening, a modifier went down and no key yet.
+    waiting_modifier: Option<Modifier>,
 }
 
 impl CallKeys {
@@ -81,21 +101,37 @@ impl CallKeys {
         Down::Taken(Some(PushToTalkInput::Pressed(self.source())))
     }
 
-    /// `key` came up: the held key, if it is it.
+    /// `key` came up: the held key, if it is it; while listening, a lone modifier's release.
     pub(crate) fn up(
         &mut self,
         key: &KeyEvent,
         physical: Option<PhysicalKeyCode>,
         bound: Option<&PushToTalkKey>,
-    ) -> Option<PushToTalkInput> {
+    ) -> Up {
+        if self.listening != Listening::Off {
+            return match (self.waiting_modifier, &key.key) {
+                (
+                    Some(waiting),
+                    Key::Modifier {
+                        modifier,
+                        pressed: false,
+                    },
+                ) if waiting == *modifier => {
+                    self.waiting_modifier = None;
+                    self.listening = Listening::Off;
+                    Up::Bound(PushToTalkKey::Modifier(waiting))
+                }
+                _ => Up::Taken,
+            };
+        }
         if !self.held || !bound.is_some_and(|bound| bound.released_by(key, physical)) {
-            return None;
+            return Up::Passed;
         }
         self.held = false;
-        Some(PushToTalkInput::Released(self.source()))
+        Up::Released(PushToTalkInput::Released(self.source()))
     }
 
-    /// The window lost the keyboard, or a modal took it: a held key's release may never come.
+    /// The window lost the keyboard: a held key's release may never come here.
     pub(crate) fn lost(&mut self) -> Option<PushToTalkInput> {
         std::mem::take(&mut self.held).then(|| PushToTalkInput::Lost(self.source()))
     }
@@ -113,9 +149,10 @@ impl CallKeys {
         self.lost()
     }
 
-    /// The row stops listening (it closed, or another page opened).
+    /// The row stops listening (it went, its page or the window lost the keyboard).
     pub(crate) fn stop_listening(&mut self) {
         self.listening = Listening::Off;
+        self.waiting_modifier = None;
     }
 
     fn source(&self) -> PushToTalkSource {
@@ -124,18 +161,26 @@ impl CallKeys {
 
     fn offered(&mut self, key: &KeyEvent, physical: Option<PhysicalKeyCode>) -> Down {
         match key.key {
-            // A modifier's release, or Shift on its way to a chord, binds nothing yet.
+            // It may be the key alone (bound as it comes up) or the start of a chord.
+            Key::Modifier {
+                modifier,
+                pressed: true,
+            } => {
+                self.waiting_modifier = Some(modifier);
+                return Down::Taken(None);
+            }
             Key::Modifier { pressed: false, .. } => return Down::Taken(None),
             Key::Escape => {
-                self.listening = Listening::Off;
+                self.stop_listening();
                 return Down::Taken(None);
             }
             Key::Backspace => {
-                self.listening = Listening::Off;
+                self.stop_listening();
                 return Down::Bound(None);
             }
             _ => {}
         }
+        self.waiting_modifier = None;
         if let Ok(bound) = PushToTalkKey::offered(key, physical) {
             self.listening = Listening::Off;
             Down::Bound(Some(bound))
@@ -149,7 +194,7 @@ impl CallKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Modifier, Mods};
+    use rune::Mods;
 
     fn f9() -> (KeyEvent, Option<PhysicalKeyCode>) {
         (
@@ -184,9 +229,13 @@ mod tests {
         );
         assert_eq!(
             keys.up(&key, physical, Some(&bound)),
-            Some(PushToTalkInput::Released(PushToTalkSource::from_raw(0)))
+            Up::Released(PushToTalkInput::Released(PushToTalkSource::from_raw(0)))
         );
-        assert_eq!(keys.up(&key, physical, Some(&bound)), None, "a duplicate");
+        assert_eq!(
+            keys.up(&key, physical, Some(&bound)),
+            Up::Passed,
+            "a duplicate"
+        );
     }
 
     #[test]
@@ -198,7 +247,7 @@ mod tests {
             Down::Passed
         );
         assert_eq!(keys.down(&key, physical, None, true), Down::Passed);
-        assert_eq!(keys.up(&key, physical, Some(&bound())), None);
+        assert_eq!(keys.up(&key, physical, Some(&bound())), Up::Passed);
     }
 
     #[test]
@@ -214,7 +263,7 @@ mod tests {
         assert_eq!(keys.lost(), None);
         assert_eq!(
             keys.up(&key, physical, Some(&bound)),
-            None,
+            Up::Passed,
             "its release is gone"
         );
         keys.down(&key, physical, Some(&bound), true);
@@ -251,18 +300,42 @@ mod tests {
         );
         assert_eq!(keys.listening(), Listening::Off);
 
+        // A modifier alone is bound as it comes up with nothing pressed meanwhile.
         keys.listen();
-        let right_alt = KeyEvent {
+        let right_alt = |pressed| KeyEvent {
             key: Key::Modifier {
                 modifier: Modifier::AltRight,
-                pressed: true,
+                pressed,
             },
             mods: Mods::default(),
         };
         assert_eq!(
-            keys.down(&right_alt, None, Some(&bound), true),
-            Down::Bound(Some(PushToTalkKey::Modifier(Modifier::AltRight)))
+            keys.down(&right_alt(true), None, Some(&bound), true),
+            Down::Taken(None)
         );
+        assert_eq!(
+            keys.up(&right_alt(false), None, Some(&bound)),
+            Up::Bound(PushToTalkKey::Modifier(Modifier::AltRight))
+        );
+        assert_eq!(keys.listening(), Listening::Off);
+
+        // With a key pressed while it is down, the chord is the key.
+        keys.listen();
+        keys.down(&right_alt(true), None, Some(&bound), true);
+        let alt = Mods {
+            alt: true,
+            ..Mods::default()
+        };
+        let chord = KeyEvent {
+            key: Key::Function(5),
+            mods: alt,
+        };
+        let Down::Bound(Some(bound)) = keys.down(&chord, Some(PhysicalKeyCode::F5), None, true)
+        else {
+            panic!("the chord binds");
+        };
+        assert_eq!(bound.label(), "Alt+F5");
+        assert_eq!(keys.up(&right_alt(false), None, None), Up::Passed);
     }
 
     #[test]

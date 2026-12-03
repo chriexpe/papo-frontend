@@ -132,6 +132,13 @@ pub(crate) enum RowId {
     PushToTalkKey,
     /// Voice and video › Release delay (with push to talk).
     ReleaseDelay,
+    /// Voice and video › Shortcuts anywhere › Turn the microphone on or off.
+    ShortcutMicrophone,
+    /// Voice and video › Shortcuts anywhere › Turn the sound on or off.
+    ShortcutSound,
+    /// Voice and video › Shortcuts anywhere's line: where the keys are set, or why there are
+    /// none.
+    ShortcutsNote,
     /// Voice and video › Noise suppression.
     NoiseSuppression,
     /// Voice and video › Echo cancellation.
