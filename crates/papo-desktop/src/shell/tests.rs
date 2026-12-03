@@ -50,6 +50,7 @@ mod quit_ask;
 mod replying;
 mod search;
 mod server_card;
+mod server_emoji;
 mod server_roles;
 mod server_settings;
 mod settings;

@@ -131,7 +131,7 @@ impl Shell {
 
     /// The people search's text, as its field edits it; a spare when the panel closed under
     /// the edit (as the panel's own search does).
-    pub(crate) fn server_people_search_mut(&mut self) -> &mut TextEdit {
+    pub(crate) fn server_list_search_mut(&mut self) -> &mut TextEdit {
         let Shell {
             settings,
             search_spare,
@@ -142,7 +142,7 @@ impl Shell {
                 *search_spare = TextEdit::new("");
                 search_spare
             },
-            |panel| &mut panel.people_search,
+            |panel| &mut panel.list_search,
         )
     }
 

@@ -84,7 +84,7 @@ impl Shell {
                     },
                 );
             }
-            _ => return self.role_action(row),
+            _ => return self.role_action(row) || self.emoji_action(row),
         }
         true
     }

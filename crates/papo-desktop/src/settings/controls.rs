@@ -49,8 +49,10 @@ pub(super) struct Ctx<'a> {
     pub(super) at_login_note: Option<AtLoginNote>,
     /// The panel shows server settings.
     pub(super) server: bool,
-    /// Server settings' people search.
-    pub(super) people_search: &'a rune::TextEdit,
+    /// Server settings' list search (people, emoji).
+    pub(super) list_search: &'a rune::TextEdit,
+    /// Add emoji's form: its name and picture.
+    pub(super) emoji_draft: &'a super::scope::EmojiDraft,
 }
 
 /// A row's title, and its line under it when it has one.
@@ -170,6 +172,8 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::RoleColour { .. }
         | Kind::RoleColourDisc { .. }
         | Kind::Person(_)
+        | Kind::EmojiForm(_)
+        | Kind::EmojiGrid(_)
         | Kind::Search(_) => line,
     }
 }

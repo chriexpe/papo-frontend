@@ -188,6 +188,42 @@ pub(crate) enum ServerTarget {
     DeleteChannel(Uuid),
     /// A role's or a person's change (Roles, People and moderation).
     Roles(RolesTarget),
+    /// A custom emoji added from a picture (with its editor's turn and crop), or deleted.
+    Emoji(EmojiTarget),
+}
+
+/// A custom emoji's change.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum EmojiTarget {
+    Create {
+        name: String,
+        picture: super::ProfilePicture,
+    },
+    Delete(Uuid),
+}
+
+/// Add emoji's form before it is sent: the name as typed, and the picture once chosen.
+pub(crate) struct EmojiDraft {
+    pub(crate) name: rune::TextEdit,
+    pub(crate) picture: Option<DraftPicture>,
+}
+
+impl Default for EmojiDraft {
+    fn default() -> Self {
+        EmojiDraft {
+            name: rune::TextEdit::new(""),
+            picture: None,
+        }
+    }
+}
+
+/// Add emoji's chosen picture: what is sent (the staged file and the editor's cut), and how
+/// its slot shows it (the picture decoded, with its size as displayed, cut the same way).
+#[derive(Clone)]
+pub(crate) struct DraftPicture {
+    pub(crate) picture: super::ProfilePicture,
+    pub(crate) preview: Option<rune::Image>,
+    pub(crate) size_px: (u32, u32),
 }
 
 /// A role's or a person's change.

@@ -130,6 +130,10 @@ pub enum FixedImage {
     Banner,
     /// Server image: 512 × 512, at most two MiB (the backend's limits for a server icon).
     ServerIcon,
+    /// Custom emoji: 320 × 320 PNG, at most 256 KiB (the backend's emoji cap). A GIF the
+    /// backend takes as it is (no turn or crop, at most 512 px and 256 KiB once cleaned) goes
+    /// unchanged, its animation kept.
+    Emoji,
 }
 
 impl FixedImage {
@@ -139,14 +143,21 @@ impl FixedImage {
         match self {
             Self::Avatar | Self::ServerIcon => (512, 512),
             Self::Banner => (1500, 500),
+            Self::Emoji => (320, 320),
         }
     }
 
     /// The backend's cap on the encoded bytes.
     #[must_use]
     pub const fn max_bytes(self) -> usize {
-        2 * 1024 * 1024
+        match self {
+            Self::Emoji => 256 * 1024,
+            Self::Avatar | Self::Banner | Self::ServerIcon => 2 * 1024 * 1024,
+        }
     }
+
+    /// The largest side a picture sent unchanged may have (an emoji's GIF), in pixels.
+    pub(crate) const UNCHANGED_SIDE_MOST: u32 = 512;
 }
 
 /// Raster formats the image path reads and writes.

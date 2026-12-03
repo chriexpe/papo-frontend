@@ -25,7 +25,7 @@ use papo_sdk::operations::OperationError;
 
 use crate::settings::role_colour::stored_colour;
 use crate::settings::scope::{
-    CategoryMove, NewChannelForm, NewChannelKind, RolesTarget, WholeRole, grants_of,
+    CategoryMove, EmojiTarget, NewChannelForm, NewChannelKind, RolesTarget, WholeRole, grants_of,
 };
 use crate::settings::{PageId, RowId, ServerTarget, Target};
 
@@ -112,6 +112,9 @@ impl Shell {
             }
             ServerTarget::DeleteChannel(_) => panel.go(PageId::ServerChannels),
             ServerTarget::Roles(RolesTarget::Delete(_)) => panel.go(PageId::ServerRoles),
+            ServerTarget::Emoji(EmojiTarget::Create { .. }) => {
+                panel.emoji_draft = crate::settings::scope::EmojiDraft::default();
+            }
             _ => {}
         }
         true
@@ -241,6 +244,9 @@ async fn send(
             operations.delete_channel(channel).await?;
         }
         ServerTarget::Roles(target) => send_roles(&session, target).await?,
+        ServerTarget::Emoji(target) => {
+            super::server_settings_emoji::send_emoji(&session, target).await?;
+        }
     }
     let published = Arc::clone(&session.subscribe_resources().borrow());
     Ok(published)

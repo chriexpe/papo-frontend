@@ -60,6 +60,15 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         Kind::DomainField => super::domain_field::view(cx.domain, look),
         Kind::Destructive { .. } => super::actions::destructive(setting, look),
         Kind::Person(_) => super::actions::person(setting, look),
+        Kind::EmojiForm(ref form) => super::emoji_form::form(
+            setting.id,
+            &setting.title,
+            form,
+            &cx.emoji_draft.name,
+            cx.emoji_draft.picture.as_ref(),
+            look,
+        ),
+        Kind::EmojiGrid(cells) => super::emoji_form::grid(setting.id, &setting.title, cells, look),
         Kind::RoleColour {
             role,
             ref colour,
@@ -67,7 +76,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         } => super::role_colour::swatches(role, colour.as_deref(), usable, look),
         Kind::RoleColourDisc { role, colour } => colour_field::role_disc(role, colour, look),
         Kind::Search(ref placeholder) => {
-            super::people_search::view(setting.id, cx.people_search, placeholder, look)
+            super::list_search::view(setting.id, cx.list_search, placeholder, look)
         }
         Kind::Picture(use_) => {
             super::picture_row::view(&setting, use_, cx.pictures, cx.waiting, look)
@@ -99,10 +108,10 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
                 most,
                 // One account call at a time: no row edits while one waits.
                 editable: editable && cx.waiting.is_none(),
-                check: matches!(setting.id, RowId::RoleColourHex(_)).then_some((
-                    super::role_colour::accepts_typed as fn(&str) -> bool,
-                    strings::server_colour_refused(),
-                )),
+                refused: cx
+                    .editing
+                    .filter(|(row, _)| *row == setting.id)
+                    .and_then(|(_, edit)| field_refusal(setting.id, &edit.text)),
             },
             look,
         ),
@@ -135,5 +144,16 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
             .child(tile)
             .child(line),
         None => tile,
+    }
+}
+
+/// Why server settings field `id` can't save `text`: a colour code that isn't one.
+fn field_refusal(id: RowId, text: &str) -> Option<&'static str> {
+    let text = text.trim();
+    match id {
+        RowId::RoleColourHex(_) if !super::role_colour::accepts_typed(text) => {
+            Some(strings::server_colour_refused())
+        }
+        _ => None,
     }
 }

@@ -106,6 +106,11 @@ pub(crate) struct EmojiLooks(Arc<HashMap<EmojiKey, EmojiLook>>);
 
 impl EmojiLooks {
     /// What emoji `key` draws as; loading until asked and landed.
+    /// Whether these are the very looks `other` holds (nothing landed between them).
+    pub(crate) fn same(&self, other: &EmojiLooks) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn look(&self, key: EmojiKey) -> EmojiLook {
         self.0.get(&key).cloned().unwrap_or(EmojiLook::Loading)
     }

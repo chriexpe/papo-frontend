@@ -38,7 +38,7 @@ pub(super) fn view(
     let picture = pictures.and_then(|pictures| match use_ {
         Use::Banner => pictures.banner.as_ref(),
         // Server settings' pictures hold the server's image in the photo's place.
-        Use::Avatar | Use::Attachment | Use::ServerImage => pictures.avatar.as_ref(),
+        Use::Avatar | Use::Attachment | Use::ServerImage | Use::Emoji => pictures.avatar.as_ref(),
     });
     let (width, height, radius) = match use_ {
         Use::Banner => (
@@ -46,7 +46,7 @@ pub(super) fn view(
             BANNER_HEIGHT_PT,
             look.radius(RADIUS_CONTROL),
         ),
-        Use::Avatar | Use::Attachment => (PHOTO_PT, PHOTO_PT, PHOTO_PT / 2.0),
+        Use::Avatar | Use::Attachment | Use::Emoji => (PHOTO_PT, PHOTO_PT, PHOTO_PT / 2.0),
         // The rail tile's rounded square, at the row's size.
         Use::ServerImage => (
             PHOTO_PT,

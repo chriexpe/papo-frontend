@@ -147,6 +147,10 @@ pub(crate) fn fixed<R: BufRead + Seek>(
     crop: Option<CropRect>,
 ) -> Result<FixedUpload, ImageError> {
     let container = container_of(src)?;
+    let unedited = quarter_turns.is_multiple_of(4) && crop.is_none();
+    if target == FixedImage::Emoji && container == Container::Gif && unedited {
+        return emoji_gif(src, target);
+    }
     if container::clean(container, src, &mut std::io::sink())?.animated {
         return Err(ImageError::Animated);
     }
@@ -154,7 +158,59 @@ pub(crate) fn fixed<R: BufRead + Seek>(
     let mut picture = pixels::open(&mut *src, container.format())?;
     picture.pixels = pixels::edit(picture.pixels, quarter_turns, crop)?;
     let (width, height) = target.size();
-    let (bytes, format) = pixels::encode_fixed(&picture, width, height, target.max_bytes())?;
+    let png_first = target == FixedImage::Emoji;
+    let (bytes, format) =
+        pixels::encode_fixed_with(png_first, &picture, width, height, target.max_bytes())?;
+    Ok(FixedUpload { bytes, format })
+}
+
+/// An emoji's GIF as the backend takes it: cleaned (only the bytes that draw it, animation
+/// kept) and sent unchanged when it fits; a still one that doesn't is re-encoded like any
+/// picture, an animated one is [`ImageError::TooLarge`].
+fn emoji_gif<R: BufRead + Seek>(
+    src: &mut R,
+    target: FixedImage,
+) -> Result<FixedUpload, ImageError> {
+    // Cleaning only takes bytes away: a source this far past the cap can't fit, and isn't read
+    // into memory whole to find out.
+    let source_len = src
+        .seek(SeekFrom::End(0))
+        .map_err(|error| ImageError::Source(error.kind()))?;
+    rewind(src)?;
+    if source_len > (target.max_bytes() * 2) as u64 {
+        if container::clean(Container::Gif, src, &mut std::io::sink())?.animated {
+            return Err(ImageError::TooLarge);
+        }
+        rewind(src)?;
+        return still_gif(src, target);
+    }
+    let mut cleaned = Vec::new();
+    let facts = container::clean(Container::Gif, src, &mut cleaned)?;
+    rewind(src)?;
+    let (width, height, _) = pixels::headers(&mut *src, ImageFormat::Gif)?;
+    let side = FixedImage::UNCHANGED_SIDE_MOST;
+    if width <= side && height <= side && cleaned.len() <= target.max_bytes() {
+        return Ok(FixedUpload {
+            bytes: cleaned,
+            format: ImageFormat::Gif,
+        });
+    }
+    if facts.animated {
+        return Err(ImageError::TooLarge);
+    }
+    rewind(src)?;
+    still_gif(src, target)
+}
+
+/// A still GIF re-encoded at `target`'s size, PNG first.
+fn still_gif<R: BufRead + Seek>(
+    src: &mut R,
+    target: FixedImage,
+) -> Result<FixedUpload, ImageError> {
+    let picture = pixels::open(&mut *src, ImageFormat::Gif)?;
+    let (width, height) = target.size();
+    let (bytes, format) =
+        pixels::encode_fixed_with(true, &picture, width, height, target.max_bytes())?;
     Ok(FixedUpload { bytes, format })
 }
 

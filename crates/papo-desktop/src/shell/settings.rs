@@ -15,6 +15,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use super::Shell;
 use crate::appearance::Appearance;
 use crate::design::Background;
+use crate::image_editor::state::Use;
 use crate::settings::colour_field::ColourChange;
 use crate::settings::{
     Change, HeldEvent, PageId, RowId, SEARCH_KEY, SETTINGS_BUTTON_KEY, SettingsPanel, Target,
@@ -142,6 +143,10 @@ impl Shell {
             PageId::Diagnostics => self.measure_media_cache(),
             PageId::Profile => self.read_own_profile(),
             PageId::Players => self.players_page_opened(),
+            // The page's emoji images are asked for as it opens.
+            PageId::ServerEmoji => {
+                self.want_emoji();
+            }
             _ => {}
         }
     }
@@ -243,6 +248,7 @@ impl Shell {
             Target::ClearCache => self.clear_media_cache(tx),
             Target::ProfilePicture(picture) => self.save_profile_picture(picture),
             Target::RemoveBanner => self.remove_banner(),
+            Target::PickPicture(Use::Emoji) => self.pick_emoji_picture(tx),
             Target::PickPicture(use_) => self.pick_profile_picture(use_, tx),
             Target::Notification(switch) => self.save_notification_switch(row, switch),
             Target::StartAtLogin(on) => self.set_start_at_login(on),

@@ -638,6 +638,7 @@ mod search_run;
 mod server_card;
 mod server_settings;
 mod server_settings_choices;
+mod server_settings_emoji;
 mod server_settings_facts;
 mod server_settings_roles;
 mod server_settings_rows;

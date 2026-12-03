@@ -42,6 +42,7 @@ pub(super) fn results(query: &str, cx: &Context<'_>) -> Vec<(PageId, Vec<Row>)> 
             PageId::ServerChannels,
             PageId::ServerNewChannel,
             PageId::ServerRoles,
+            PageId::ServerEmoji,
         ]
         .into_iter()
         .chain(

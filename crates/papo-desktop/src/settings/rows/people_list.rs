@@ -14,17 +14,25 @@ use crate::strings;
 /// The most people a list shows; the search finds the rest.
 pub(crate) const LISTED_MOST: usize = 50;
 
-/// The people search's row.
-pub(crate) fn search_group() -> Group {
+/// A list's search row (people, emoji), named `title`, `placeholder` in its empty field.
+pub(crate) fn search_group(title: &str, placeholder: &str) -> Group {
     Group {
         title: None,
         rows: vec![Row {
-            id: RowId::PeopleSearch,
-            title: strings::server_search_people().to_owned(),
+            id: RowId::ListSearch,
+            title: title.to_owned(),
             sub: None,
-            kind: Kind::Search(strings::server_search_people_placeholder().to_owned()),
+            kind: Kind::Search(placeholder.to_owned()),
         }],
     }
+}
+
+/// The people search's row.
+pub(crate) fn people_search() -> Group {
+    search_group(
+        strings::server_search_people(),
+        strings::server_search_people_placeholder(),
+    )
 }
 
 /// List `list`'s rows for `people`: at most [`LISTED_MOST`] and a line for the rest, or a line

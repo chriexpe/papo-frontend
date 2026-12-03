@@ -25,9 +25,6 @@ pub(crate) fn field_key(id: RowId) -> String {
 }
 
 /// What a text row is drawn from.
-/// What a field takes: whether `text` can be saved, and the line that says why not.
-pub(super) type FieldCheck = (fn(&str) -> bool, &'static str);
-
 pub(super) struct TextRow<'a> {
     pub(super) id: RowId,
     pub(super) title: String,
@@ -40,9 +37,9 @@ pub(super) struct TextRow<'a> {
     pub(super) editing: Option<&'a TextEdit>,
     /// Its save is in flight.
     pub(super) waiting: bool,
-    /// What the field takes, when not any text: whether `text` can be saved, and the line
-    /// that says why not (a colour code).
-    pub(super) check: Option<FieldCheck>,
+    /// Why the field's text can't be saved as it is (a colour code that isn't one, an emoji
+    /// name with a space or one already taken); none when it can.
+    pub(super) refused: Option<&'static str>,
 }
 
 pub(super) fn view(row_of: TextRow<'_>, look: &Look) -> El {
@@ -118,10 +115,7 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let id = row_of.id;
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
-    let refused = row_of
-        .check
-        .filter(|(accepts, _)| !accepts(&edit.text))
-        .map(|(_, why)| why);
+    let refused = row_of.refused;
     let field = text_input(edit, look.font(TYPE_BODY)).key(field_key(id));
     // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
     // either way.

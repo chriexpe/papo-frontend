@@ -56,7 +56,7 @@ pub(crate) fn stage(editor: &Editor, picture: Option<&Image>, look: &Look) -> Op
         Use::ServerImage => {
             frame.w * look.radius(crate::design::RADIUS_ICON) / crate::design::RAIL_TILE_PT
         }
-        Use::Attachment | Use::Banner => look.radius(RADIUS_CARD),
+        Use::Attachment | Use::Banner | Use::Emoji => look.radius(RADIUS_CARD),
     };
     let mut frame_el = el()
         .absolute(frame.x, frame.y)
