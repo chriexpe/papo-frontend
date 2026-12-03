@@ -29,6 +29,7 @@ const PICKABLE: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 pub(super) fn row_of(use_: Use) -> RowId {
     match use_ {
         Use::Banner => RowId::Banner,
+        Use::ServerImage => RowId::ServerImage,
         Use::Avatar | Use::Attachment => RowId::Photo,
     }
 }
@@ -69,6 +70,7 @@ impl Shell {
         };
         let title = match use_ {
             Use::Banner => strings::editor_banner(),
+            Use::ServerImage => strings::editor_server_image(),
             Use::Avatar | Use::Attachment => strings::editor_avatar(),
         };
         let options = FileDialogOptions {
@@ -111,10 +113,20 @@ impl Shell {
         });
     }
 
+    /// Whether a pick for `account`'s `use_` still belongs to the open panel: the same account,
+    /// and server settings for the server's image, the app's settings for a photo or banner.
+    fn pick_lands(&self, account: AccountId, use_: Use) -> bool {
+        let server_scope = self
+            .settings
+            .as_ref()
+            .is_some_and(|panel| panel.scope().server_account().is_some());
+        self.subject_account() == Some(account) && server_scope == (use_ == Use::ServerImage)
+    }
+
     /// The picture was staged: the editor opens on it, unless the panel
     /// closed or moved to another account meanwhile.
     fn picked(&mut self, account: AccountId, use_: Use, staged: StagedAttachment) {
-        if self.subject_account() != Some(account) {
+        if !self.pick_lands(account, use_) {
             return;
         }
         self.edit_profile_picture(account, use_, staged);
@@ -123,7 +135,7 @@ impl Shell {
     /// A pick can't be used: the row says so, and Try again opens the
     /// chooser again.
     pub(super) fn picture_unusable(&mut self, account: AccountId, use_: Use) {
-        if self.subject_account() != Some(account) {
+        if !self.pick_lands(account, use_) {
             return;
         }
         if let Some(panel) = self.settings.as_mut() {
@@ -149,6 +161,13 @@ impl Shell {
             return;
         }
         self.editor = None;
+        if picture.use_ == Use::ServerImage {
+            self.server_send(
+                RowId::ServerImage,
+                crate::settings::ServerTarget::Image(picture),
+            );
+            return;
+        }
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
@@ -164,7 +183,7 @@ impl Shell {
                             .update_banner_from_image(&work.staged, turns, crop)
                             .await?;
                     }
-                    Use::Avatar | Use::Attachment => {
+                    Use::Avatar | Use::Attachment | Use::ServerImage => {
                         profile
                             .update_avatar_from_image(&work.staged, turns, crop)
                             .await?;

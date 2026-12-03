@@ -9,7 +9,7 @@ use papo_sdk::ServerId;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
 
 use super::Shell;
-use crate::channel_pane::{SERVER_CARD_KEY, SERVER_OPTIONS_KEY, channel_key};
+use crate::channel_pane::{SERVER_OPTIONS_KEY, channel_key};
 use crate::composer::COMPOSER_KEY;
 use crate::menu::{MenuAction, MenuItem, MessageAction, OpenMenu, PersonAction, Placement};
 use crate::rail::tile_key;
@@ -298,17 +298,6 @@ impl Shell {
                 true
             }
             None => false,
-        }
-    }
-
-    /// The server card's ⚙: the menu grows from the card. ⚙ takes the
-    /// keyboard: pressed on the grown pill, the accounts closing would
-    /// otherwise hand it to ⇄, and the menu would give it back there.
-    pub(crate) fn open_server_menu(&mut self, tx: &mut Tx) {
-        if let Some(server) = self.nav.selected().map(|server| server.id) {
-            let trigger = SERVER_OPTIONS_KEY.to_owned();
-            self.open_menu(Placement::GrowFrom(SERVER_CARD_KEY), trigger, server);
-            tx.focus(SERVER_OPTIONS_KEY, false);
         }
     }
 

@@ -27,6 +27,8 @@ mod conversations;
 mod diagnostics;
 mod general;
 mod notifications;
+pub(crate) mod server;
+pub(crate) mod server_channels;
 mod voice;
 
 pub(crate) use appearance::{
@@ -98,6 +100,14 @@ pub(crate) enum Kind {
     PasswordForm,
     /// Facts with no control: the title and summary say it all.
     Info,
+    /// A list item that opens `page` (a channel), its value before ›, and ↑ ↓ among its
+    /// siblings where it can move.
+    Ordered {
+        page: PageId,
+        value: String,
+        up: bool,
+        down: bool,
+    },
     /// A value shown at the row's end, with no control.
     Value(String),
     /// Runs at once.
@@ -184,6 +194,8 @@ pub(crate) struct Context<'a> {
     pub(crate) system: SystemFacts,
     /// Voice and video's settings and facts.
     pub(crate) voice: VoiceFacts<'a>,
+    /// Server settings' server, while the panel shows server settings.
+    pub(crate) server: Option<&'a server::ServerFacts>,
 }
 
 /// What General › System shows that the settings files don't hold.
@@ -238,6 +250,11 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         PageId::Trusted => general::trusted(cx),
         PageId::Players => general::players(cx),
         PageId::Diagnostics => diagnostics::diagnostics(cx),
+        PageId::ServerOverview
+        | PageId::ServerPassword
+        | PageId::ServerChannels
+        | PageId::ServerNewChannel
+        | PageId::ServerChannel(_) => server::of(page, cx),
     }
 }
 
@@ -259,6 +276,11 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::Trusted => strings::settings_trusted(),
         PageId::Players => strings::settings_players(),
         PageId::Diagnostics => strings::settings_diagnostics(),
+        PageId::ServerOverview => strings::server_overview(),
+        PageId::ServerPassword => strings::server_settings_password(),
+        PageId::ServerChannels => strings::server_channels(),
+        PageId::ServerNewChannel => strings::server_new_channel(),
+        PageId::ServerChannel(_) => strings::server_channel(),
     }
 }
 
@@ -267,7 +289,10 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
     let mut words = vec![row.title.clone()];
     words.extend(row.sub.clone());
     match &row.kind {
-        Kind::Choice(value) | Kind::SubPage(_, value) | Kind::Value(value) => {
+        Kind::Choice(value)
+        | Kind::SubPage(_, value)
+        | Kind::Value(value)
+        | Kind::Ordered { value, .. } => {
             words.push(value.clone());
         }
         Kind::Text { value, .. } => words.extend(value.clone()),

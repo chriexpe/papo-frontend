@@ -52,6 +52,10 @@ pub(crate) fn stage(editor: &Editor, picture: Option<&Image>, look: &Look) -> Op
     }
     let radius = match editor.use_ {
         Use::Avatar => frame.w / 2.0,
+        // The rail tile's rounded square, at the frame's size.
+        Use::ServerImage => {
+            frame.w * look.radius(crate::design::RADIUS_ICON) / crate::design::RAIL_TILE_PT
+        }
         Use::Attachment | Use::Banner => look.radius(RADIUS_CARD),
     };
     let mut frame_el = el()

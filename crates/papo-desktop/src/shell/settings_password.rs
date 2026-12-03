@@ -88,10 +88,15 @@ impl Shell {
             tx.focus(NEW_PASSWORD_KEY, true);
             return;
         }
+        if panel.scope().server_account().is_some() {
+            self.server_password_save(password);
+            return;
+        }
         let (Some(account), Some(sdk)) = (account, sdk) else {
             return;
         };
         panel.waiting = Some(RowId::PasswordForm);
+        let serial = panel.serial();
         let updates = sdk.updates();
         sdk.run(move |client| async move {
             let changed = change_password(&client, account, password, stay).await;
@@ -99,14 +104,19 @@ impl Shell {
                 log::warn!("the password was not changed: {error}");
             }
             updates.send_tx(move |shell, tx| {
-                shell.password_answered(changed.is_ok(), tx);
+                shell.password_answered(serial, changed.is_ok(), tx);
                 true
             });
         });
     }
 
-    fn password_answered(&mut self, changed: bool, tx: &mut Tx) {
-        let Some(panel) = self.settings.as_mut() else {
+    /// The answer lands only on the panel it was sent from.
+    fn password_answered(&mut self, serial: u64, changed: bool, tx: &mut Tx) {
+        let Some(panel) = self
+            .settings
+            .as_mut()
+            .filter(|panel| panel.serial() == serial)
+        else {
             return;
         };
         panel.waiting = None;

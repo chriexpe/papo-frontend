@@ -1,4 +1,4 @@
-//! A profile picture's row (`docs/design.md` §8): Photo or Banner, the
+//! A picture's row (`docs/design.md` §8): Photo, Banner or the server's image, the
 //! picture at the row's end (a circle for the photo, a 3 : 1 band for the
 //! banner, `surface.hover` while none is set or fetched), and ⌄, whose menu
 //! holds Change and, for a banner that is set, Remove. While its save runs,
@@ -37,7 +37,8 @@ pub(super) fn view(
     let id = setting.id;
     let picture = pictures.and_then(|pictures| match use_ {
         Use::Banner => pictures.banner.as_ref(),
-        Use::Avatar | Use::Attachment => pictures.avatar.as_ref(),
+        // Server settings' pictures hold the server's image in the photo's place.
+        Use::Avatar | Use::Attachment | Use::ServerImage => pictures.avatar.as_ref(),
     });
     let (width, height, radius) = match use_ {
         Use::Banner => (
@@ -46,6 +47,12 @@ pub(super) fn view(
             look.radius(RADIUS_CONTROL),
         ),
         Use::Avatar | Use::Attachment => (PHOTO_PT, PHOTO_PT, PHOTO_PT / 2.0),
+        // The rail tile's rounded square, at the row's size.
+        Use::ServerImage => (
+            PHOTO_PT,
+            PHOTO_PT,
+            PHOTO_PT * look.radius(crate::design::RADIUS_ICON) / crate::design::RAIL_TILE_PT,
+        ),
     };
     let mut shown = el()
         .size(width, height)
