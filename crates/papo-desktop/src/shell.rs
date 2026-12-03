@@ -637,6 +637,8 @@ mod search_panel;
 mod search_run;
 mod server_card;
 mod server_settings;
+mod server_settings_audit;
+mod server_settings_audit_view;
 mod server_settings_choices;
 mod server_settings_emoji;
 mod server_settings_facts;

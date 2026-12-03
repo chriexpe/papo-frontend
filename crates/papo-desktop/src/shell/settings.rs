@@ -150,6 +150,7 @@ impl Shell {
             PageId::ServerWebhooks | PageId::ServerNewWebhook | PageId::ServerWebhook(_) => {
                 self.webhooks_page_opened(page);
             }
+            PageId::ServerAudit => self.audit_page_opened(),
             _ => {}
         }
     }

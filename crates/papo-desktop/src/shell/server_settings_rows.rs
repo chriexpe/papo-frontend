@@ -88,7 +88,8 @@ impl Shell {
             _ => {
                 return self.role_action(row)
                     || self.emoji_action(row)
-                    || self.webhook_action(row, tx);
+                    || self.webhook_action(row, tx)
+                    || self.audit_action(row);
             }
         }
         true

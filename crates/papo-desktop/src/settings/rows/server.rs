@@ -53,6 +53,8 @@ pub(crate) struct ServerFacts {
     /// Add emoji's name as typed (trimmed), and whether its picture is chosen.
     pub(crate) emoji_name: String,
     pub(crate) emoji_picked: bool,
+    /// The Audit log as drawn, on its page.
+    pub(crate) audit: std::sync::Arc<super::server_audit::AuditView>,
     /// The server's webhooks, read when a Webhooks page shows.
     pub(crate) webhooks: WebhookList,
     /// A webhook just made and its token, shown once on its page.
@@ -185,7 +187,8 @@ impl ServerFacts {
             return false;
         };
         match page.nav() {
-            PageId::ServerOverview | PageId::ServerEmoji => can.manage_server,
+            // The backend reads the audit log to those who manage the server.
+            PageId::ServerOverview | PageId::ServerEmoji | PageId::ServerAudit => can.manage_server,
             PageId::ServerChannels => can.manage_channels,
             PageId::ServerRoles => can.manage_roles,
             PageId::ServerPeople => can.ban_nonowner,
@@ -203,6 +206,7 @@ impl ServerFacts {
             PageId::ServerPeople,
             PageId::ServerEmoji,
             PageId::ServerWebhooks,
+            PageId::ServerAudit,
         ]
         .into_iter()
         .filter(|page| self.allows(*page))
@@ -272,6 +276,7 @@ pub(super) fn of(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         PageId::ServerPeople => super::server_people::of(facts),
         PageId::ServerEmoji => super::server_emoji::of(facts),
         PageId::ServerWebhooks => super::server_webhooks::of(page, facts),
+        PageId::ServerAudit => super::server_audit::of(facts),
         _ => super::server_channels::of(page, facts),
     }
 }

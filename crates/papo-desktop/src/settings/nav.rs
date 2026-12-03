@@ -130,6 +130,7 @@ fn server_nav(
                     PageId::ServerPeople => strings::server_people_summary(),
                     PageId::ServerEmoji => strings::server_emoji_summary(),
                     PageId::ServerWebhooks => strings::server_webhooks_summary(),
+                    PageId::ServerAudit => strings::server_audit_summary(),
                     _ => strings::server_channels_summary(),
                 },
                 current == Some(page),
@@ -199,6 +200,7 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
         PageId::ServerWebhooks | PageId::ServerNewWebhook | PageId::ServerWebhook(_) => {
             &crate::icons::LINK
         }
+        PageId::ServerAudit => &crate::icons::CLOCK,
     }
 }
 

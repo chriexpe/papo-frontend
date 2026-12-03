@@ -47,6 +47,27 @@ impl LocalTime {
         self.day_of((self.now_us)())
     }
 
+    /// The current Unix time in microseconds.
+    pub(crate) fn now_us(&self) -> i64 {
+        (self.now_us)()
+    }
+
+    /// When the current local day began, in Unix microseconds: midnight at the offset that
+    /// held then (on a day the clocks change, not the offset of now).
+    pub(crate) fn today_start_us(&self) -> i64 {
+        let now_us = (self.now_us)();
+        let midnight_s = self.local_seconds(now_us).div_euclid(SECONDS_PER_DAY) * SECONDS_PER_DAY;
+        // A first guess at the offset of now, then the offset at that guess.
+        let guess_s = midnight_s - self.offset_s(now_us);
+        let start_s = midnight_s - self.offset_s(guess_s * MICROS_PER_SECOND);
+        start_s * MICROS_PER_SECOND
+    }
+
+    /// The offset east of UTC at `at_us`, in seconds.
+    fn offset_s(&self, at_us: i64) -> i64 {
+        i64::from(self.offsets.offset_at(at_us).seconds_east())
+    }
+
     /// Seconds until the current local day ends.
     pub(crate) fn seconds_left_today(&self) -> f64 {
         let passed_s = self
@@ -274,5 +295,13 @@ mod tests {
         assert_eq!(day_label(today - 1, today), "Yesterday");
         assert_eq!(day_label(today - 2, today), "Wednesday, 18 November");
         assert_eq!(day_label(today - 365, today), "Thursday, 20 November 2025");
+    }
+
+    #[test]
+    fn today_starts_at_local_midnight_east_and_west() {
+        // São Paulo (-03:00): noon UTC is 09:00 there, the day began at 03:00 UTC.
+        assert_eq!(at(-3 * 3600).today_start_us(), NOON_US - 9 * 3_600_000_000);
+        // Tokyo (+09:00): noon UTC is 21:00 there, the day began at 15:00 UTC the day before.
+        assert_eq!(at(9 * 3600).today_start_us(), NOON_US - 21 * 3_600_000_000);
     }
 }
