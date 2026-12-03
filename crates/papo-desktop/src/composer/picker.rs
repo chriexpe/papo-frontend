@@ -320,7 +320,9 @@ fn emoji_row(
             };
             let code = format!(":{}:", emoji.name);
             let (side_pt, _) = emoji_box(font, false);
-            let glyph = emoji_square(&rows.images.look(key), side_pt, &code, side_pt, look);
+            // The chosen row plays its emoji when the others' are still.
+            let images = rows.images.moving(rows.images.is_moving() || selected);
+            let glyph = emoji_square(&images.look(key), side_pt, &code, side_pt, look);
             // ":gato:, Lumen", as the emoji picker speaks a cell.
             let spoken = format!("{code}, {}", rows.server);
             (glyph, code, rows.server.to_owned(), spoken)

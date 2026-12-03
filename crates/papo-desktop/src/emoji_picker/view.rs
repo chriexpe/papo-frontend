@@ -191,8 +191,9 @@ fn preview_bar(picker: &EmojiPicker, given: &PickerLook<'_>) -> El {
                         id: emoji.id,
                     };
                     (
+                        // The emoji named plays, whatever Animate GIFs and emoji says.
                         emoji_square(
-                            &given.emoji.look(key),
+                            &given.emoji.moving(true).look(key),
                             EMOJI_PREVIEW_EMOJI_PT,
                             &choice.code(),
                             EMOJI_PREVIEW_EMOJI_PT * 3.0,

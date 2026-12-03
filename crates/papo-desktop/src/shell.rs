@@ -33,6 +33,9 @@ pub(crate) struct Shell {
     pub(crate) composer: Composer,
     /// Custom emoji images, decoded as content draws them.
     pub(crate) emoji_images: crate::emoji_images::EmojiImages,
+    /// Whether the system asks for reduced motion, as the last view read it: Rune tells only
+    /// the view (a change re-runs it), and Animate GIFs and emoji follows it unless set.
+    pub(crate) system_reduced_motion: std::cell::Cell<bool>,
     /// Each channel's lane of draft writes, shared with the bridge's jobs.
     draft_writes: draft_writes::DraftWrites,
     /// A new message's local identity: random in the app, fixed in tests.
@@ -304,6 +307,7 @@ impl Default for Shell {
         Shell {
             composer: Composer::default(),
             emoji_images: crate::emoji_images::EmojiImages::default(),
+            system_reduced_motion: std::cell::Cell::new(false),
             draft_writes: draft_writes::DraftWrites::default(),
             local_ids: papo_sdk::Uuid::new_v4,
             conversations: crate::conversation_settings::ConversationStore::default(),
@@ -581,6 +585,7 @@ pub(crate) mod device_menu;
 pub(crate) mod direct;
 mod draft_writes;
 mod editing;
+mod emoji_decode;
 mod emoji_images;
 mod emoji_picker;
 mod gif_favorites;

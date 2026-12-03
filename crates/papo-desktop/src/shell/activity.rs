@@ -206,7 +206,7 @@ impl Shell {
         crate::reaction_emoji::ReactionEmojiLook {
             account,
             names: self.custom_emojis(account),
-            images: self.emoji_images.looks(),
+            images: self.emoji_looks(),
         }
     }
 

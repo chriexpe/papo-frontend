@@ -23,8 +23,10 @@ use crate::{
 pub(super) const ROOT_KEY: &str = "shell-root";
 
 /// Draws the shell. Pure: it reads state and the system's light or dark
-/// preference, and changes nothing.
+/// preference, and changes nothing but the system's reduced-motion
+/// preference the shell remembers (`Shell::system_reduced_motion`).
 pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
+    shell.system_reduced_motion.set(cx.system_reduced_motion());
     let look = shell.look(cx.system_dark());
     let grain = shell.grain.as_ref().and_then(|tiles| {
         crate::grain::overlay(
@@ -142,7 +144,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                         && menu.description.is_none()
                         && menu.call_person.is_none();
                     if body.is_some() || bodiless {
-                        let images = shell.emoji_images.looks();
+                        let images = shell.emoji_looks();
                         app = app.child(menu::view(menu, body, &images, &look, cx));
                     }
                 }
@@ -321,7 +323,8 @@ fn timeline_style(
             .pill()
             .filter(|_| shell.viewer.is_none())
             .map(|pill| pill.name.clone()),
-        emoji: shell.emoji_images.looks(),
+        emoji: shell.emoji_looks(),
+        pointed: shell.pointed_messages(),
         avatars: shell.avatar_photos(),
     }
 }

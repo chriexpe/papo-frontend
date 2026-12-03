@@ -28,6 +28,20 @@ pub(crate) struct Content {
     /// The message under the pointer, in its timeline: Ctrl+A selects it
     /// when no text is selected.
     hovered: Option<(TimelineKey, Uuid)>,
+    /// The message the keyboard is on, in its timeline.
+    focused: Option<(TimelineKey, Uuid)>,
+}
+
+impl Content {
+    /// The messages of timeline `key` pointed at: the one under the pointer and the one the
+    /// keyboard is on. With Animate GIFs and emoji off, their emoji play (§9, Emoji).
+    pub(crate) fn pointed(&self, key: TimelineKey) -> impl Iterator<Item = Uuid> {
+        [self.hovered, self.focused]
+            .into_iter()
+            .flatten()
+            .filter(move |(at, _)| *at == key)
+            .map(|(_, message)| message)
+    }
 }
 
 impl Shell {
@@ -147,11 +161,26 @@ impl Shell {
         if !self.tabs.is_shown(key) {
             return;
         }
-        if hovered {
-            self.content.hovered = Some((key, message));
-        } else if self.content.hovered == Some((key, message)) {
-            self.content.hovered = None;
+        point(&mut self.content.hovered, (key, message), hovered);
+    }
+
+    /// The shown timeline's messages pointed at, for its rows: their animated emoji play.
+    pub(crate) fn pointed_messages(&self) -> [Option<Uuid>; 2] {
+        let mut pointed = [None; 2];
+        if let Some(open) = self.tabs.shown() {
+            for (at, message) in pointed.iter_mut().zip(self.content.pointed(open.key)) {
+                *at = Some(message);
+            }
         }
+        pointed
+    }
+
+    /// The keyboard came to or left `message`.
+    pub(crate) fn message_focused_in(&mut self, key: TimelineKey, message: Uuid, focused: bool) {
+        if !self.tabs.is_shown(key) {
+            return;
+        }
+        point(&mut self.content.focused, (key, message), focused);
     }
 
     /// Ctrl+A in the timeline selects one message: the one holding the
@@ -219,5 +248,14 @@ impl Shell {
 fn open(url: &str, tx: &mut Tx) {
     if let Err(error) = tx.open_url(url) {
         log::warn!("a link did not open: {error}");
+    }
+}
+
+/// `at` takes `message` when `on`; it lets go of it when not, and keeps another.
+fn point(at: &mut Option<(TimelineKey, Uuid)>, message: (TimelineKey, Uuid), on: bool) {
+    if on {
+        *at = Some(message);
+    } else if *at == Some(message) {
+        *at = None;
     }
 }
