@@ -268,3 +268,73 @@ fn an_emoji_this_session_creates_or_deletes_is_in_the_catalog_when_the_call_retu
     })??;
     f.finish()
 }
+
+#[test]
+fn another_clients_emoji_is_listed_on_its_event_and_this_sessions_own_is_not_listed_again() -> Result
+{
+    use base64::Engine;
+    use papo_api::gateway::{EmojiCreatedEvent, EmojiSummary, KnownEvent};
+    use papo_sdk::operations::emojis::CreateEmojiRequest;
+
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        f.server().set_emojis(roster(2)).await;
+        let session = signed_in(&f).await?;
+        let mut updates = session.emoji_catalog().subscribe().await?;
+        catalog_where(&mut updates, |catalog| catalog.emojis.len() == 2).await?;
+        session.emoji_catalog().refresh().await?;
+        let pages = f.server().emoji_pages_served().await;
+        // This session's own: the server announces it too, and the answer already patched it.
+        let request = CreateEmojiRequest {
+            name: "party".into(),
+            image_blob: base64::engine::general_purpose::STANDARD.encode(image(9)),
+            format: "png".into(),
+        };
+        let party = session.operations().create_emoji(request).await?.value;
+        // Another client's, whose event comes after this session's own.
+        let mut on_server = roster(3);
+        let theirs = on_server[2].clone();
+        on_server.insert(
+            2,
+            ServerEmoji {
+                id: party.id.clone().unwrap_or_default(),
+                name: "party".into(),
+                format: "png".into(),
+                created_at: party.created_at.clone().unwrap_or_default(),
+                image: image(9),
+            },
+        );
+        f.server().set_emojis(on_server).await;
+        let event = EmojiCreatedEvent {
+            emoji: EmojiSummary {
+                id: theirs.id.clone(),
+                name: theirs.name.clone(),
+                format: theirs.format.clone(),
+                created_by: None,
+                created_at: theirs.created_at.clone(),
+            },
+        };
+        f.server()
+            .emit_event(KnownEvent::EmojiCreated(Box::new(event)))
+            .await?;
+        let id: Uuid = theirs.id.parse()?;
+        let catalog = catalog_where(&mut updates, |catalog| catalog.get(id).is_some()).await?;
+        assert_eq!(catalog.emojis.len(), 4);
+        let cached = session
+            .media()
+            .cached(catalog.get(id).unwrap().source())
+            .await?;
+        assert_eq!(
+            &*cached.value.bytes,
+            image(2).as_slice(),
+            "its image came with the list"
+        );
+        assert_eq!(
+            f.server().emoji_pages_served().await,
+            pages + 1,
+            "one listing, for the other client's: none for this session's own"
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
