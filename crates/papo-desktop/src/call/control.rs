@@ -222,3 +222,7 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
         log::debug!("a call control did nothing: {error}");
     }
 }
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod tests;
