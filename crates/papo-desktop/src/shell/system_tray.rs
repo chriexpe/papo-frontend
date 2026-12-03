@@ -244,7 +244,7 @@ impl Shell {
     /// The window is back after closing (`on_ready` of the window Wayland
     /// made anew, or shown again elsewhere): the shown timeline returns to
     /// its place.
-    pub(crate) fn window_back(&mut self) -> bool {
+    pub(crate) fn window_back(&mut self, tx: &mut Tx) -> bool {
         if self.window.presence != Presence::Closed {
             return false;
         }
@@ -252,6 +252,7 @@ impl Shell {
         if let Some(open) = self.tabs.shown_mut() {
             open.shown_again();
         }
+        self.call_step(crate::call::Event::Tick, tx);
         self.follow_call_videos();
         self.sync_tray_menu();
         true
