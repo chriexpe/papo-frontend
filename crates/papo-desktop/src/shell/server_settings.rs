@@ -81,6 +81,9 @@ impl Shell {
 
     /// The server pill's ⚙: server settings open for the selected server's account, or close.
     pub(crate) fn toggle_server_settings(&mut self, tx: &mut Tx) {
+        if self.settings_held() {
+            return;
+        }
         if self
             .settings
             .as_ref()
