@@ -228,3 +228,30 @@ fn a_microphone_test_keeps_the_device_from_a_recording() {
     );
     drop(test);
 }
+
+#[test]
+fn a_microphone_test_waits_for_a_recording_to_let_the_device_go() {
+    let host = Arc::new(Host::default());
+    let factory = factory(&host);
+    let (lease, mut probe) = start(&factory);
+    assert!(eventually(|| host.open_microphones().len() == 1));
+    let settings = MicrophoneTestSettings {
+        input_volume_percent: 100,
+        processing: AudioProcessing::OFF,
+    };
+    let heard = Arc::new(std::sync::Mutex::new(None));
+    let kept = Arc::clone(&heard);
+    let test = factory
+        .device_tests()
+        .test_microphone(settings, move |level| *kept.lock().unwrap() = level);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(host.open_microphones().len(), 1, "only the recording's");
+    assert_eq!(*heard.lock().unwrap(), None, "the meter waits");
+
+    probe.abandon();
+    drop(lease);
+    // Free now: the test opens its own.
+    assert!(eventually(|| heard.lock().unwrap().is_some()));
+    assert_eq!(host.open_microphones().len(), 1);
+    drop(test);
+}
