@@ -272,7 +272,15 @@ impl Mic {
     fn report(&mut self, muted: bool, reports: &mut Vec<MediaReportKind>) {
         // Every change of capture ends here: the gate hears only the processor open now.
         self.gate
-            .detect_with(self.capture.as_ref().and_then(Capture::processor));
+            .detect_with(
+                self.capture
+                    .as_ref()
+                    .and_then(Capture::processor)
+                    .filter(|processor| {
+                        // A detector that is off, or a no-op on this build, never says it hears speech.
+                        crate::audio_processing::detects_speech(processor)
+                    }),
+            );
         let state = if muted {
             CaptureState::Inactive
         } else if self.capture.is_some() {

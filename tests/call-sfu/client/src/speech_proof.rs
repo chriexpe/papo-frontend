@@ -2,7 +2,8 @@
 //! part (`ptt_proof.rs`): the capture's own processor detects speech (`webrtcdsp`) and the
 //! valve follows it. Steady noise alone must send nothing; a speech recording, played into the
 //! call in real time, must be sent while it speaks and hold back its long pauses. Runs only
-//! with `PAPO_CALL_PROOF_SPEECH` naming a 48 kHz stereo 16-bit WAV of speech with pauses.
+//! with `PAPO_CALL_PROOF_SPEECH` naming a 48 kHz stereo 16-bit WAV of speech with pauses. Runs
+//! as a call does by default: echo cancellation and noise suppression on, the call's sound on.
 
 use super::{
     Result,
@@ -11,7 +12,7 @@ use super::{
     ptt_proof::idle,
     upstream_log::{Packet, carrying_between, now_ns, upstream},
 };
-use papo_sdk::{MediaCommand, MicGate, Sends};
+use papo_sdk::{AudioProcessing, MediaCommand, MicGate, Sends};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
 
 const SPEECH: MicGate = MicGate {
@@ -41,6 +42,11 @@ pub(super) async fn run(
     };
     let samples = wav_samples(&path).ok_or("the speech recording couldn't be read")?;
 
+    // As calls run by default: echo cancellation and noise suppression on, the call's sound on.
+    client.lease.send(MediaCommand::SetAudioProcessing {
+        processing: AudioProcessing::default(),
+    })?;
+    client.lease.send(MediaCommand::SetSoundOff { off: false })?;
     // Steady noise alone, at about −45 dBov.
     mic.wave("pink-noise");
     mic.loudness(0.03);
