@@ -5,6 +5,7 @@ use crate::Uuid;
 use std::{any::Any, fmt, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::mpsc;
 
+use super::input::MicGate;
 pub use super::media_messages::{MediaCommand, MediaReport, MediaReportKind};
 pub use super::media_status::{
     CameraFailure, CaptureState, MediaFatalError, MediaTransportState, MediaWarning,
@@ -64,6 +65,8 @@ pub struct InitialMediaSettings {
     pub volumes: LocalVolumes,
     /// Initial echo cancellation and noise suppression.
     pub processing: AudioProcessing,
+    /// What of the microphone is sent at first: closed when the call starts in push to talk.
+    pub mic_gate: MicGate,
 }
 
 impl Default for InitialMediaSettings {
@@ -75,6 +78,7 @@ impl Default for InitialMediaSettings {
             camera_facing: CameraFacing::Front,
             volumes: LocalVolumes::default(),
             processing: AudioProcessing::default(),
+            mic_gate: MicGate::OPEN,
         }
     }
 }

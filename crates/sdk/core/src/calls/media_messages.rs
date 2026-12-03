@@ -6,6 +6,7 @@ use std::{fmt, sync::Arc};
 
 use super::{
     connection_quality::ConnectionMetrics,
+    input::MicGate,
     media_port::{AudioRoute, VideoDestination, VideoSlotBinding},
     media_status::{
         CameraFailure, CaptureState, MediaFatalError, MediaTransportState, MediaWarning,
@@ -75,6 +76,10 @@ pub enum MediaCommand {
         /// Both switches.
         processing: AudioProcessing,
     },
+    /// What of the open microphone is sent (push to talk, a manual sensitivity). The device is
+    /// `SetMuted`'s and stays as it is. Apply it at once, ahead of any command still waiting:
+    /// a gate that closes late sends what the person meant to keep.
+    SetMicGate(MicGate),
     /// Update desired camera publication state.
     SetCamera {
         /// Whether local camera should publish.
@@ -183,6 +188,7 @@ impl fmt::Debug for MediaCommand {
                 .debug_struct("SetAudioProcessing")
                 .field("processing", processing)
                 .finish(),
+            Self::SetMicGate(gate) => f.debug_tuple("SetMicGate").field(gate).finish(),
             Self::SetCamera { on, request } => f
                 .debug_struct("SetCamera")
                 .field("on", on)

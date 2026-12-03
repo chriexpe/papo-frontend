@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     connection_quality::{ConnectionMetrics, ConnectionQuality},
+    input::MicTransmission,
     media_port::{CaptureState, MediaTransportState, VideoDestinationId},
     model::{
         AudioSource, CallAttemptId, CallEndReason, CallPhase, CallSettings, CallWarning,
@@ -260,6 +261,9 @@ pub struct CallSnapshot {
     pub screen_share: Option<ScreenTransmission>,
     /// Non-fatal call warnings.
     pub warnings: Vec<CallWarning>,
+    /// Whether the microphone is sent now: off, waiting for push to talk, or sending. The
+    /// device is `mic_capture`'s.
+    pub mic_transmission: MicTransmission,
     /// Local playback overrides per audio track identity.
     pub playback: BTreeMap<AudioTarget, PlaybackSettings>,
     /// Active call participants (including self), sorted by user UUID.
