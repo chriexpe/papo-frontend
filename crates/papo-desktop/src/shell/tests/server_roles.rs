@@ -124,7 +124,7 @@ fn lumen(key: TimelineKey) -> ResourceSnapshot {
 }
 
 /// Server settings open on `page` for the account's own Lumen.
-fn on(page: PageId) -> Runtime<Shell> {
+pub(super) fn on(page: PageId) -> Runtime<Shell> {
     let mut rt = conversation("");
     rt.update(|shell, _tx| {
         let open = shell.tabs.shown_mut().unwrap();
@@ -194,10 +194,10 @@ fn people_lists_members_and_the_banned_and_a_ban_asks_first() {
 }
 
 #[test]
-fn the_people_search_narrows_every_list() {
+fn the_list_search_narrows_every_list() {
     let mut rt = on(PageId::ServerPeople);
     rt.update(|shell, _tx| {
-        *shell.server_people_search_mut() = rune::TextEdit::new("bi");
+        *shell.server_list_search_mut() = rune::TextEdit::new("bi");
     });
     rt.frame(FRAME_S);
     assert!(shown(&rt, &format!("{}-button", RowId::Ban(bia()).key())));
@@ -282,7 +282,7 @@ fn a_lone_at_sign_or_a_short_piece_of_an_id_finds_nobody() {
     for query in ["@", "0000"] {
         let mut rt = on(PageId::ServerPeople);
         rt.update(move |shell, _tx| {
-            *shell.server_people_search_mut() = rune::TextEdit::new(query);
+            *shell.server_list_search_mut() = rune::TextEdit::new(query);
         });
         rt.frame(FRAME_S);
         assert!(

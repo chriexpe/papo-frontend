@@ -8,7 +8,7 @@
 //!
 //! Owns the rows; changes are the shell's (`shell/server_settings_roles.rs`).
 
-use super::people_list::{listed, person_row, plain_button, search_group};
+use super::people_list::{listed, people_search, person_row, plain_button};
 use super::server::{PersonFacts, ServerFacts};
 use super::{Group, PersonButton};
 use crate::settings::RowId;
@@ -33,7 +33,7 @@ pub(super) fn of(facts: &ServerFacts) -> Vec<Group> {
     let members_total = facts.people.iter().filter(|person| !person.banned).count();
     let banned_total = facts.people.len() - members_total;
     vec![
-        search_group(),
+        people_search(),
         Group {
             title: Some(strings::server_members_count(members_total)),
             rows: listed(PeopleList::Members, &members, |person| {

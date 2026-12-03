@@ -128,6 +128,7 @@ fn server_nav(
                 match page {
                     PageId::ServerRoles => strings::server_roles_summary(),
                     PageId::ServerPeople => strings::server_people_summary(),
+                    PageId::ServerEmoji => strings::server_emoji_summary(),
                     _ => strings::server_channels_summary(),
                 },
                 current == Some(page),
@@ -193,6 +194,7 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
         | PageId::ServerRolePeople(_)
         | PageId::ServerRoleColour(_) => &crate::icons::MEMBERS,
         PageId::ServerPeople => &crate::icons::BAN,
+        PageId::ServerEmoji => &crate::icons::SMILE,
     }
 }
 

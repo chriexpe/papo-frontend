@@ -2,7 +2,7 @@
 //! people"): a field on its tile that narrows the lists under it as it is typed, by name,
 //! @username or the start of an id.
 //!
-//! Owns the field's look; the text is the panel's (`SettingsPanel::people_search`).
+//! Owns the field's look; the text is the panel's (`SettingsPanel::list_search`).
 
 use rune::{El, TextEdit, icon, row, text_input};
 
@@ -33,6 +33,6 @@ pub(super) fn view(id: RowId, edit: &TextEdit, placeholder: &str, look: &Look) -
                 .placeholder(placeholder.to_owned(), look.palette.text_muted)
                 .caret(look.palette.accent, look.palette.text_selection)
                 .label(placeholder.to_owned())
-                .on_edit(Shell::server_people_search_mut),
+                .on_edit(Shell::server_list_search_mut),
         )
 }

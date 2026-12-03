@@ -188,6 +188,18 @@ pub(crate) enum ServerTarget {
     DeleteChannel(Uuid),
     /// A role's or a person's change (Roles, People and moderation).
     Roles(RolesTarget),
+    /// A custom emoji added from a picture (with its editor's turn and crop), or deleted.
+    Emoji(EmojiTarget),
+}
+
+/// A custom emoji's change.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum EmojiTarget {
+    Create {
+        name: String,
+        picture: super::ProfilePicture,
+    },
+    Delete(Uuid),
 }
 
 /// A role's or a person's change.

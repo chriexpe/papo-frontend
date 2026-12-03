@@ -29,7 +29,7 @@ use crate::settings::{PageId, SEARCH_KEY, Scope, SettingsPanel};
 
 /// The account's resources, watched while server settings show.
 pub(crate) struct AdminWatch {
-    account: AccountId,
+    pub(super) account: AccountId,
     ticket: u64,
     _stop: oneshot::Sender<()>,
     resources: Option<Arc<ResourceSnapshot>>,
@@ -37,6 +37,9 @@ pub(crate) struct AdminWatch {
     capabilities: Option<ServerCapabilities>,
     /// The people `resources` lists, built when a page first needs them.
     people: OnceCell<Arc<[PersonFacts]>>,
+    /// The Emoji page's list as last built, and the search its images were asked for.
+    pub(super) emoji: std::cell::RefCell<Option<super::server_settings_emoji::EmojiCache>>,
+    pub(super) emoji_query: Option<String>,
 }
 
 /// The account's capabilities in `resources`, when its permissions are known there.
@@ -123,6 +126,8 @@ impl Shell {
             resources,
             capabilities,
             people: OnceCell::new(),
+            emoji: std::cell::RefCell::new(None),
+            emoji_query: None,
         });
         self.fit_server_page();
         if let Some(sdk) = &self.sdk {
@@ -275,7 +280,16 @@ impl Shell {
                 }
                 _ => Arc::from([]),
             },
-            search: crate::settings::search::fold(panel.people_search.text.trim()),
+            search: crate::settings::search::fold(panel.list_search.text.trim()),
+            emoji: if panel.page() == PageId::ServerEmoji {
+                self.server_emoji(account)
+            } else {
+                Arc::from([])
+            },
+            emoji_known: self.catalog(account).is_some(),
+            emoji_count: self
+                .catalog(account)
+                .map_or(0, |catalog| catalog.emojis.len()),
             colour_draft: panel.role_colour.draft,
             asking: panel.asking,
             waiting: panel.waiting,

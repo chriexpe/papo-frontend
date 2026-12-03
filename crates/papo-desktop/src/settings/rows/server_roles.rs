@@ -9,7 +9,7 @@
 //!
 //! Owns the rows; changes are the shell's (`shell/server_settings_roles.rs`).
 
-use super::people_list::{listed, person_row, plain_button, search_group};
+use super::people_list::{listed, people_search, person_row, plain_button};
 use super::server::{PersonFacts, RoleFacts, ServerFacts};
 use super::{Group, Kind, Row};
 use crate::design::BackgroundColour;
@@ -216,7 +216,7 @@ fn colour(role: &RoleFacts, facts: &ServerFacts) -> Vec<Group> {
 fn people(role: &RoleFacts, facts: &ServerFacts) -> Vec<Group> {
     let id = role.id;
     let usable = facts.waiting.is_none();
-    let mut groups = vec![search_group()];
+    let mut groups = vec![people_search()];
     if !facts.search.is_empty() {
         let found: Vec<&PersonFacts> = facts
             .found()

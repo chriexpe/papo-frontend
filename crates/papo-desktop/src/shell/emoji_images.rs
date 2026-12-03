@@ -80,10 +80,26 @@ impl Shell {
         if self.sdk.is_none() {
             return false;
         }
-        let Some(account) = self.tabs.shown().map(|open| open.key.account) else {
-            return false;
-        };
-        let ids = self.shown_emoji(account);
+        let shown = self.tabs.shown().map(|open| open.key.account);
+        let mut changed = false;
+        if let Some(account) = shown {
+            let ids = self.shown_emoji(account);
+            changed |= self.want_emoji_of(account, ids);
+        }
+        // Server settings' Emoji page for another account than the conversation's.
+        if let Some(account) = self
+            .server_emoji_account()
+            .filter(|account| Some(*account) != shown)
+        {
+            let ids = self.server_emoji_shown(account);
+            changed |= self.want_emoji_of(account, ids);
+        }
+        changed
+    }
+
+    /// Asks for the images of `account`'s emoji `ids`; returns whether a view draws something
+    /// else now.
+    fn want_emoji_of(&mut self, account: AccountId, ids: BTreeSet<Uuid>) -> bool {
         let Some(catalog) = self.catalog(account).cloned() else {
             return false;
         };
@@ -177,6 +193,8 @@ impl Shell {
         );
         ids.extend(self.composer.emoji_ids());
         ids.extend(self.composer_reply_emoji());
+        // Server settings' Emoji page.
+        ids.extend(self.server_emoji_shown(account));
         ids
     }
 

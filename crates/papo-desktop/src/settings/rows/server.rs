@@ -44,6 +44,12 @@ pub(crate) struct ServerFacts {
     pub(crate) people: std::sync::Arc<[PersonFacts]>,
     /// The people search's text, folded; empty when nothing is searched.
     pub(crate) search: String,
+    /// The server's custom emoji by name, with how each draws; filled only on Emoji.
+    pub(crate) emoji: std::sync::Arc<[EmojiFacts]>,
+    /// The account's emoji catalog has come (until then the page says it is loading).
+    pub(crate) emoji_known: bool,
+    /// How many custom emoji the server has.
+    pub(crate) emoji_count: usize,
     /// A role's colour being dragged on its disc, before it is saved.
     pub(crate) colour_draft: Option<(Uuid, crate::design::BackgroundColour)>,
     /// New channel's choices so far.
@@ -96,6 +102,15 @@ pub(crate) struct RoleFacts {
     pub(crate) count: usize,
 }
 
+/// One custom emoji.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmojiFacts {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    /// Its image as content draws it: loading, ready, or failed.
+    pub(crate) look: crate::emoji_images::EmojiLook,
+}
+
 /// One person on the server.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PersonFacts {
@@ -129,7 +144,7 @@ impl ServerFacts {
             return false;
         };
         match page.nav() {
-            PageId::ServerOverview => can.manage_server,
+            PageId::ServerOverview | PageId::ServerEmoji => can.manage_server,
             PageId::ServerChannels => can.manage_channels,
             PageId::ServerRoles => can.manage_roles,
             PageId::ServerPeople => can.ban_nonowner,
@@ -144,6 +159,7 @@ impl ServerFacts {
             PageId::ServerChannels,
             PageId::ServerRoles,
             PageId::ServerPeople,
+            PageId::ServerEmoji,
         ]
         .into_iter()
         .filter(|page| self.allows(*page))
@@ -189,6 +205,7 @@ pub(super) fn of(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         },
         PageId::ServerRoles => super::server_roles::of(page, facts),
         PageId::ServerPeople => super::server_people::of(facts),
+        PageId::ServerEmoji => super::server_emoji::of(facts),
         _ => super::server_channels::of(page, facts),
     }
 }

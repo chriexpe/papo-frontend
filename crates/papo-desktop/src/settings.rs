@@ -36,12 +36,12 @@ pub(crate) mod domain_field;
 mod held;
 mod ids;
 mod lines;
+mod list_search;
 mod meter;
 mod nav;
 mod ordered_row;
 mod page_id;
 pub(crate) mod password_form;
-mod people_search;
 mod picture_row;
 pub(crate) mod role_colour;
 pub(crate) mod rows;
@@ -152,10 +152,12 @@ pub(crate) struct SettingsPanel {
     serial: u64,
     /// Whose settings: the app's and the account's, or one server's.
     scope: Scope,
+    /// Add emoji's name while the editor (or Try again) holds its picture.
+    pub(crate) new_emoji: Option<String>,
     /// Server settings' New channel form before it is sent.
     pub(crate) new_channel: scope::NewChannelForm,
     /// Server settings' people search (a role's people, People and moderation).
-    pub(crate) people_search: TextEdit,
+    pub(crate) list_search: TextEdit,
     /// A role's colour while it changes on its disc.
     pub(crate) role_colour: scope::RoleColourEdit,
     page: PageId,
@@ -191,7 +193,8 @@ impl SettingsPanel {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scope: Scope::App,
             new_channel: scope::NewChannelForm::default(),
-            people_search: TextEdit::new(""),
+            new_emoji: None,
+            list_search: TextEdit::new(""),
             role_colour: scope::RoleColourEdit::default(),
             page: PageId::Appearance,
             search: TextEdit::new(""),
@@ -240,7 +243,8 @@ impl SettingsPanel {
         self.editing = None;
         self.password = PasswordForm::default();
         self.search = TextEdit::new("");
-        self.people_search = TextEdit::new("");
+        self.list_search = TextEdit::new("");
+        self.new_emoji = None;
         self.role_colour = scope::RoleColourEdit::default();
     }
 

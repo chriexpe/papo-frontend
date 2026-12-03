@@ -59,7 +59,7 @@ pub(crate) enum RowId {
     RoleAdd(Uuid, Uuid),
     RoleRemove(Uuid, Uuid),
     /// The people search, and the lines a list of people ends with.
-    PeopleSearch,
+    ListSearch,
     PeopleNone(super::scope::PeopleList),
     PeopleMore(super::scope::PeopleList),
     /// A person with no button here: the owner, or the account itself.
@@ -69,6 +69,12 @@ pub(crate) enum RowId {
     /// A member who can be banned; a banned person who can be let back.
     Ban(Uuid),
     Unban(Uuid),
+    /// Emoji's rows: Add emoji's name field, then each emoji with Delete.
+    CreateEmoji,
+    ServerEmojiItem(Uuid),
+    /// The lines the emoji list ends with: none match, or how many more.
+    EmojiNone,
+    EmojiMore,
     /// The profile photo.
     Photo,
     /// The profile banner.

@@ -35,6 +35,8 @@ pub(crate) enum Use {
     Banner,
     /// The server's image: the rail tile's rounded square, 1 : 1.
     ServerImage,
+    /// A custom emoji: a square, 1 : 1, saved at 320 × 320.
+    Emoji,
 }
 
 impl Use {
@@ -42,7 +44,7 @@ impl Use {
     pub(crate) fn fixed_shape(self) -> Option<f32> {
         match self {
             Use::Attachment => None,
-            Use::Avatar | Use::ServerImage => Some(1.0),
+            Use::Avatar | Use::ServerImage | Use::Emoji => Some(1.0),
             Use::Banner => Some(3.0),
         }
     }

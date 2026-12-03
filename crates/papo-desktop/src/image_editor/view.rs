@@ -55,6 +55,7 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         Use::Avatar => strings::editor_avatar(),
         Use::Banner => strings::editor_banner(),
         Use::ServerImage => strings::editor_server_image(),
+        Use::Emoji => strings::editor_emoji(),
     };
     let (drop, blur) = POPUP_SHADOW_PT;
     let body = match stage(editor, shown.picture, look) {
@@ -363,6 +364,7 @@ fn note(shown: &Shown<'_>) -> String {
     };
     match editor.use_ {
         Use::Avatar | Use::ServerImage => strings::editor_note_fixed(512, 512),
+        Use::Emoji => strings::editor_note_fixed(320, 320),
         Use::Banner => strings::editor_note_fixed(1500, 500),
         Use::Attachment => {
             let size = strings::size(facts.size_bytes);

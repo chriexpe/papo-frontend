@@ -12,7 +12,7 @@ use rune::{El, col, el, row, text};
 use super::RowId;
 use super::chip::{Tone, chip, idle_chip};
 use super::controls::pressable;
-use super::rows::{Kind, Row};
+use super::rows::{Kind, PersonButton, Row};
 use crate::design::settings::{ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING};
 use crate::design::{Look, SPACE_LG, TYPE_BODY_MEDIUM, TYPE_CAPTION};
 use crate::shell::Shell;
@@ -99,8 +99,9 @@ pub(super) fn destructive(setting: Row, look: &Look) -> El {
         .child(words)
 }
 
-/// A person's row: name and @username, and their button; a button that asks first (Ban)
-/// turns the row into its question with Cancel and the action in red, then waits.
+/// A person's row (name and @username) or a custom emoji's (its image, then `:name:`), and its
+/// button; a button that asks first (Ban, Delete) turns the row into its question with Cancel
+/// and the action in red, then waits.
 pub(super) fn person(setting: Row, look: &Look) -> El {
     let Row {
         id,
@@ -108,8 +109,22 @@ pub(super) fn person(setting: Row, look: &Look) -> El {
         sub,
         kind,
     } = setting;
-    let Kind::Person(button) = kind else {
-        return el();
+    let (button, image) = match kind {
+        Kind::Person(button) => (button, None),
+        Kind::EmojiItem {
+            look: emoji,
+            button,
+        } => (
+            button,
+            Some(crate::emoji_images::emoji_square(
+                &emoji,
+                EMOJI_ROW_PT,
+                &title,
+                EMOJI_ROW_PT,
+                look,
+            )),
+        ),
+        _ => return el(),
     };
     let line = row()
         .key(id.key())
@@ -124,34 +139,7 @@ pub(super) fn person(setting: Row, look: &Look) -> El {
         .clone()
         .filter(|_| button.asking || button.busy)
     {
-        return line
-            .role("group")
-            .label(question.clone())
-            .busy(button.busy)
-            .child(
-                text(question)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .font(look.font(TYPE_BODY_MEDIUM))
-                    .color(look.palette.text_primary)
-                    .wrap_anywhere(),
-            )
-            .child(chip(
-                format!("{}-cancel", id.key()),
-                strings::button_cancel(),
-                strings::button_cancel(),
-                Tone::Plain,
-                move |shell: &mut Shell, _tx| shell.settings_cancel_ask(),
-                look,
-            ))
-            .child(chip(
-                format!("{}-confirm", id.key()),
-                &button.label,
-                &button.spoken,
-                Tone::Danger,
-                move |shell: &mut Shell, tx| shell.settings_action(id, tx),
-                look,
-            ));
+        return asking(line, id, question, &button, look);
     }
     let mut words = col().grow(1.0).min_w(0.0).child(
         text(title.clone())
@@ -189,8 +177,47 @@ pub(super) fn person(setting: Row, look: &Look) -> El {
     } else {
         idle_chip(key, &button.label, &button.spoken, tone, look)
     };
-    line.role("group").label(title).child(words).child(press)
+    line.role("group")
+        .label(title)
+        .children(image)
+        .child(words)
+        .child(press)
 }
+
+/// A row asking its `question`, with Cancel and `button`'s action in red; it waits while that
+/// runs.
+fn asking(line: El, id: RowId, question: String, button: &PersonButton, look: &Look) -> El {
+    line.role("group")
+        .label(question.clone())
+        .busy(button.busy)
+        .child(
+            text(question)
+                .grow(1.0)
+                .min_w(0.0)
+                .font(look.font(TYPE_BODY_MEDIUM))
+                .color(look.palette.text_primary)
+                .wrap_anywhere(),
+        )
+        .child(chip(
+            format!("{}-cancel", id.key()),
+            strings::button_cancel(),
+            strings::button_cancel(),
+            Tone::Plain,
+            move |shell: &mut Shell, _tx| shell.settings_cancel_ask(),
+            look,
+        ))
+        .child(chip(
+            format!("{}-confirm", id.key()),
+            &button.label,
+            &button.spoken,
+            Tone::Danger,
+            move |shell: &mut Shell, tx| shell.settings_action(id, tx),
+            look,
+        ))
+}
+
+/// A custom emoji's image in its row, in points.
+const EMOJI_ROW_PT: f32 = 28.0;
 
 /// A trusted domain's Remove.
 pub(super) fn remove_button(id: RowId, host: &str, look: &Look) -> El {

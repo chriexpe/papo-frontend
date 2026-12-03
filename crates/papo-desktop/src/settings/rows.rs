@@ -30,6 +30,7 @@ mod notifications;
 mod people_list;
 pub(crate) mod server;
 pub(crate) mod server_channels;
+pub(crate) mod server_emoji;
 pub(crate) mod server_people;
 pub(crate) mod server_roles;
 mod voice;
@@ -155,6 +156,11 @@ pub(crate) enum Kind {
     },
     /// A person, by name and @username, with a button.
     Person(PersonButton),
+    /// A custom emoji: its image, then its `:name:` and Delete.
+    EmojiItem {
+        look: crate::emoji_images::EmojiLook,
+        button: PersonButton,
+    },
     /// The people search: its placeholder.
     Search(String),
 }
@@ -298,7 +304,8 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         | PageId::ServerRole(_)
         | PageId::ServerRolePeople(_)
         | PageId::ServerRoleColour(_)
-        | PageId::ServerPeople => server::of(page, cx),
+        | PageId::ServerPeople
+        | PageId::ServerEmoji => server::of(page, cx),
     }
 }
 
@@ -330,6 +337,7 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::ServerRolePeople(_) => strings::server_role_people(),
         PageId::ServerRoleColour(_) => strings::server_colour_custom(),
         PageId::ServerPeople => strings::server_people_page(),
+        PageId::ServerEmoji => strings::server_emoji(),
     }
 }
 
@@ -369,6 +377,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Destructive { .. }
         | Kind::RoleColourDisc { .. }
         | Kind::Person(_)
+        | Kind::EmojiItem { .. }
         | Kind::Search(_) => {}
         Kind::RoleItem { count, .. } => words.push(count.clone()),
         Kind::RoleColour { colour, .. } => {

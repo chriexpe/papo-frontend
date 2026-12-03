@@ -53,6 +53,8 @@ pub(crate) enum PageId {
     ServerRoleColour(papo_sdk::Uuid),
     /// Server settings › People and moderation.
     ServerPeople,
+    /// Server settings › Emoji.
+    ServerEmoji,
 }
 
 impl PageId {
@@ -103,7 +105,8 @@ impl PageId {
             | PageId::ServerOverview
             | PageId::ServerChannels
             | PageId::ServerRoles
-            | PageId::ServerPeople => None,
+            | PageId::ServerPeople
+            | PageId::ServerEmoji => None,
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
             PageId::Highlights => Some(PageId::Conversations),
             PageId::Trusted | PageId::Players => Some(PageId::General),

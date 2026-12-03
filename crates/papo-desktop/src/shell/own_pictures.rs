@@ -30,6 +30,7 @@ pub(super) fn row_of(use_: Use) -> RowId {
     match use_ {
         Use::Banner => RowId::Banner,
         Use::ServerImage => RowId::ServerImage,
+        Use::Emoji => RowId::CreateEmoji,
         Use::Avatar | Use::Attachment => RowId::Photo,
     }
 }
@@ -71,6 +72,7 @@ impl Shell {
         let title = match use_ {
             Use::Banner => strings::editor_banner(),
             Use::ServerImage => strings::editor_server_image(),
+            Use::Emoji => strings::editor_emoji(),
             Use::Avatar | Use::Attachment => strings::editor_avatar(),
         };
         let options = FileDialogOptions {
@@ -120,12 +122,13 @@ impl Shell {
             .settings
             .as_ref()
             .is_some_and(|panel| panel.scope().server_account().is_some());
-        self.subject_account() == Some(account) && server_scope == (use_ == Use::ServerImage)
+        let for_server = matches!(use_, Use::ServerImage | Use::Emoji);
+        self.subject_account() == Some(account) && server_scope == for_server
     }
 
     /// The picture was staged: the editor opens on it, unless the panel
     /// closed or moved to another account meanwhile.
-    fn picked(&mut self, account: AccountId, use_: Use, staged: StagedAttachment) {
+    pub(super) fn picked(&mut self, account: AccountId, use_: Use, staged: StagedAttachment) {
         if !self.pick_lands(account, use_) {
             return;
         }
@@ -168,6 +171,10 @@ impl Shell {
             );
             return;
         }
+        if picture.use_ == Use::Emoji {
+            self.emoji_picture_ready(picture);
+            return;
+        }
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
@@ -183,11 +190,13 @@ impl Shell {
                             .update_banner_from_image(&work.staged, turns, crop)
                             .await?;
                     }
-                    Use::Avatar | Use::Attachment | Use::ServerImage => {
+                    Use::Avatar | Use::Attachment => {
                         profile
                             .update_avatar_from_image(&work.staged, turns, crop)
                             .await?;
                     }
+                    // Sent by server settings above, never as the account's photo.
+                    Use::ServerImage | Use::Emoji => {}
                 }
                 if let Some(read) = read {
                     read.run(&session).await;
@@ -224,7 +233,7 @@ impl Shell {
 
 /// Opens `path` on a blocking worker and stages it; none when it can't be
 /// read or staged.
-async fn stage(session: &papo_sdk::Session, path: PathBuf) -> Option<StagedAttachment> {
+pub(super) async fn stage(session: &papo_sdk::Session, path: PathBuf) -> Option<StagedAttachment> {
     let opened = tokio::task::spawn_blocking(move || std::fs::File::open(path)).await;
     let Ok(Ok(file)) = opened else {
         log::warn!("a picture for the profile could not be read");
