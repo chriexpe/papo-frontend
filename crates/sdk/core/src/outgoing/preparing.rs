@@ -2,7 +2,7 @@
 //!
 //! Owns committing such a message at once, showing it as Preparing, and resolving it into an
 //! ordinary Queued operation when every file is ready. Leaves the copy itself to `pending`,
-//! edits to `image_edit`, staging checks to `file_io` and dispatch to `dispatch`.
+//! edits to `attachment_edit`, staging checks to `file_io` and dispatch to `dispatch`.
 //!
 //! The row never says Preparing (the schema's state check has no such value). It is written as
 //! what the message becomes if the process ends before its files are ready: Failed with
@@ -234,7 +234,12 @@ impl OutgoingService {
             .outgoing_apply_edits(&self.session, &mut message, local)
             .await
             .map_err(|error| match error {
-                OutgoingError::Image(_) | OutgoingError::InvalidInput => {
+                // Reading or writing failed: that says nothing of the file.
+                OutgoingError::Image(crate::ImageError::Source(_))
+                | OutgoingError::Media(crate::AvError::Source(_)) => {
+                    OperationFailure::AttachmentLost
+                }
+                OutgoingError::Image(_) | OutgoingError::Media(_) | OutgoingError::InvalidInput => {
                     OperationFailure::AttachmentRefused
                 }
                 _ => OperationFailure::AttachmentLost,

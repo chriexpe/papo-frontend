@@ -76,7 +76,7 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)
-        .children(options(editor, look))
+        .children(options(editor, &shown.kind, look))
         .child(foot(shown, look));
     // Keep the centering wrapper out of the default opacity transition so the
     // glass dialog samples the real backdrop on frame 1; the scrim fades as
@@ -227,7 +227,7 @@ fn preview(shown: &Shown<'_>, look: &Look) -> El {
 }
 
 /// Anonymize, where the SDK cleans the file.
-fn options(editor: &Editor, look: &Look) -> Option<El> {
+fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
     if editor.use_ != Use::Attachment {
         return None;
     }
@@ -245,7 +245,11 @@ fn options(editor: &Editor, look: &Look) -> Option<El> {
         key: "editor-anonymize",
         shape: &ANONYMOUS,
         title: strings::editor_anonymize(),
-        sub: strings::editor_anonymize_sub(),
+        sub: if matches!(kind, TileKind::Audio) {
+            strings::editor_anonymize_sub_audio()
+        } else {
+            strings::editor_anonymize_sub()
+        },
         on: editor.anonymized(),
         disabled: false,
         pressed: Shell::editor_toggle_anonymize,

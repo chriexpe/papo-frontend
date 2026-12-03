@@ -54,9 +54,11 @@ impl Shell {
             source: landed.source,
             thumbnail: None,
             video: None,
-            inspection: Inspection::NotAnImage,
-            // Sent as it was recorded: it holds no metadata, and its `audio_` name is what
-            // makes the other clients draw it as audio (B-029).
+            // The recorder's own Ogg Opus, which the SDK cleans: Anonymize is offered in the
+            // editor (its comment header names the encoder).
+            inspection: Inspection::CleanableMedia,
+            // Sent as it was recorded unless edited: its `audio_` name is what makes the other
+            // clients draw it as audio (B-029).
             edit: AttachmentEdit::default(),
             typed_name: None,
         };

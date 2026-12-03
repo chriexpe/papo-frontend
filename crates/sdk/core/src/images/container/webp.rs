@@ -6,6 +6,7 @@
 
 use super::{Facts, copy_exact, read_exact, write_all};
 use crate::images::error::ImageError;
+use crate::riff::{self, Chunk, RiffError};
 use std::io::{BufRead, Seek, SeekFrom, Write};
 
 const MAX_CHUNKS: usize = 1 << 20;
@@ -20,20 +21,6 @@ const TOP_LEVEL: [&[u8; 4]; 7] = [
     b"VP8X", b"ICCP", b"ANIM", b"ANMF", b"ALPH", b"VP8 ", b"VP8L",
 ];
 const FRAME_PARTS: [&[u8; 4]; 3] = [b"ALPH", b"VP8 ", b"VP8L"];
-
-/// One chunk's place in the source: its payload start and length, not its padding.
-#[derive(Clone, Copy)]
-struct Chunk {
-    kind: [u8; 4],
-    at: u64,
-    length: u64,
-}
-
-impl Chunk {
-    fn padded(self) -> u64 {
-        self.length + (self.length & 1)
-    }
-}
 
 /// What will be written for one top-level chunk.
 struct Kept {
@@ -108,28 +95,10 @@ fn peek_flags<R: BufRead + Seek>(src: &mut R, at: u64) -> Result<u8, ImageError>
 
 /// Lists the chunks between `from` and `end`, validating that each fits inside its parent.
 fn list<R: BufRead + Seek>(src: &mut R, from: u64, end: u64) -> Result<Vec<Chunk>, ImageError> {
-    let mut chunks = Vec::new();
-    let mut at = from;
-    while at < end {
-        if chunks.len() >= MAX_CHUNKS || end - at < 8 {
-            return Err(ImageError::Malformed);
-        }
-        seek(src, at)?;
-        let mut head = [0_u8; 8];
-        read_exact(src, &mut head)?;
-        let chunk = Chunk {
-            kind: [head[0], head[1], head[2], head[3]],
-            at: at + 8,
-            length: u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]])),
-        };
-        let next = chunk.at + chunk.padded();
-        if next > end {
-            return Err(ImageError::Malformed);
-        }
-        chunks.push(chunk);
-        at = next;
-    }
-    Ok(chunks)
+    riff::list(src, from, end, MAX_CHUNKS).map_err(|error| match error {
+        RiffError::Malformed => ImageError::Malformed,
+        RiffError::Source(kind) => ImageError::Source(kind),
+    })
 }
 
 /// Chooses the chunks to write and validates the minimum structure of a picture.

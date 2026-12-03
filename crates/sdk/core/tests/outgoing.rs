@@ -3,6 +3,8 @@
 #![cfg(feature = "test-support")]
 #[path = "outgoing_cases/anonymize.rs"]
 mod anonymize;
+#[path = "outgoing_cases/anonymize_audio.rs"]
+mod anonymize_audio;
 #[path = "outgoing_cases/cancel.rs"]
 mod cancel;
 #[path = "outgoing_cases/expressions.rs"]
