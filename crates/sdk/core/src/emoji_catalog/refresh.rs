@@ -133,6 +133,61 @@ pub(super) async fn refresh(session: &Session) -> Result<(), EmojiCatalogError> 
     refresh_for(session, None).await
 }
 
+/// Lists in a listing that starts now, after a change this session made whose outcome isn't
+/// known (a delete that may or may not have happened): a listing that was already running may
+/// have read the list before the change, so its answer isn't taken.
+pub(crate) async fn relist(session: &Session) -> Result<(), EmojiCatalogError> {
+    let mut listings = session.inner.emoji_catalog.listing.lock().await;
+    list_and_publish(session, &mut listings).await
+}
+
+/// Adds `emoji`, which this session just created (its image already in the media store), to
+/// the kept catalog and publishes it, without listing the server again.
+pub(crate) async fn add(session: &Session, emoji: CustomEmoji) -> Result<(), EmojiCatalogError> {
+    patch(session, move |emojis| {
+        if !emojis.iter().any(|kept| kept.id == emoji.id) {
+            emojis.push(emoji);
+        }
+    })
+    .await
+}
+
+/// Takes emoji `ids`, which this session deleted (or found gone), out of the kept catalog and
+/// publishes it, without listing the server again.
+pub(crate) async fn remove(
+    session: &Session,
+    ids: &[crate::Uuid],
+) -> Result<(), EmojiCatalogError> {
+    patch(session, |emojis| {
+        emojis.retain(|kept| !ids.contains(&kept.id));
+    })
+    .await
+}
+
+/// Changes the published catalog by `change`, keeps and publishes it, under the listing lock:
+/// a listing running now finishes first, and one after reads the server, which has the change.
+/// Before anything was kept or listed there is nothing to change: the first listing has it.
+async fn patch(
+    session: &Session,
+    change: impl FnOnce(&mut Vec<CustomEmoji>),
+) -> Result<(), EmojiCatalogError> {
+    let shared = &session.inner.emoji_catalog;
+    let _listings = shared.listing.lock().await;
+    let mut emojis = match &*shared.updates.borrow() {
+        EmojiCatalogUpdate::Ready(catalog) if catalog.revision != 0 => catalog.emojis.clone(),
+        _ => return Ok(()),
+    };
+    change(&mut emojis);
+    super::persistence::replace(session.clone(), emojis.clone()).await?;
+    publish_if(session, |_| {
+        Some(EmojiCatalogUpdate::Ready(Arc::new(EmojiCatalog {
+            revision: next_revision(),
+            emojis,
+        })))
+    });
+    Ok(())
+}
+
 /// Lists, unless a listing already succeeded: on connection generation `generation` or later,
 /// or (with none) one that finished while this waited.
 async fn refresh_for(

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use papo_api::wire::{Emoji, EmojiListResponse};
+use papo_api::wire::{CreateEmojiRequest, Emoji, EmojiListResponse};
 use serde_json::json;
 
 use base64::Engine;
@@ -56,6 +56,45 @@ impl TestServer {
 }
 
 impl Resources {
+    /// `POST /emojis`: adds the emoji after every other one in the list's order, with an id and
+    /// a time that follow from how many were added (no clock, no randomness).
+    pub(crate) fn create_emoji(&mut self, body: &[u8], user_id: &str) -> Reply {
+        let Ok(request) = serde_json::from_slice::<CreateEmojiRequest>(body) else {
+            return problem(400, "invalid-param", "/emojis");
+        };
+        if self
+            .emojis
+            .iter()
+            .any(|emoji| emoji.name.as_deref() == Some(request.name.as_str()))
+        {
+            return problem(409, "conflict", "/emojis");
+        }
+        self.emojis_created = self.emojis_created.saturating_add(1);
+        let emoji = Emoji {
+            id: Some(
+                papo_api::Uuid::from_u128(0xE_C000 + u128::from(self.emojis_created)).to_string(),
+            ),
+            name: Some(request.name),
+            format: Some(request.format),
+            image_blob: Some(request.image_blob),
+            created_by: Some(user_id.to_owned()),
+            created_at: Some(format!("2099-01-01T00:00:{:02}Z", self.emojis_created % 60)),
+        };
+        self.emojis.push(emoji.clone());
+        Reply::json(201, json!(emoji))
+    }
+
+    /// `DELETE /emojis/{id}`: removes it, or 404.
+    pub(crate) fn delete_emoji(&mut self, path: &str) -> Reply {
+        let id = path.strip_prefix("/emojis/").unwrap_or_default();
+        let before = self.emojis.len();
+        self.emojis.retain(|emoji| emoji.id.as_deref() != Some(id));
+        if self.emojis.len() == before {
+            return problem(404, "not-found", path);
+        }
+        Reply::empty()
+    }
+
     /// One page of the roster in `(created_at, id)` order after the `since` / `last_id` cursor,
     /// as the backend pages it.
     pub(crate) fn emoji_page(&mut self, query: &str) -> Reply {

@@ -21,6 +21,8 @@ pub(crate) struct Resources {
     pub(crate) channels: BTreeMap<String, Channel>,
     pub(crate) roles: Vec<Role>,
     pub(crate) emojis: Vec<papo_api::wire::Emoji>,
+    /// How many emoji `POST /emojis` added: their ids and times follow from it.
+    pub(crate) emojis_created: u64,
     pub(crate) emoji_pages_served: u64,
     pub(crate) profiles: BTreeMap<String, UserProfile>,
     pub(crate) dms: BTreeMap<String, Vec<DirectConversation>>,
@@ -72,6 +74,7 @@ impl Resources {
                 | "/users/profile_batch"
                 | "/users/user_summary_batch"
         ) || path.starts_with("/channels/")
+            || path.starts_with("/emojis/")
             || path.ends_with("/profile");
         if !known {
             return None;
@@ -88,6 +91,8 @@ impl Resources {
             ),
             ("GET", "/users") => self.members(query),
             ("GET", "/emojis") => self.emoji_page(query),
+            ("POST", "/emojis") => self.create_emoji(body, user_id),
+            ("DELETE", _) if path.starts_with("/emojis/") => self.delete_emoji(path),
             ("POST", "/users/profile_batch") => self.profile_batch(body, path),
             ("POST", "/users/user_summary_batch") => self.summary_batch(body, path),
             ("GET", "/dms") => Reply::json(
