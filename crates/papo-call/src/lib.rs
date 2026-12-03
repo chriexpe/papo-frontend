@@ -33,6 +33,7 @@ pub mod platform;
 mod publication;
 mod receive_audio;
 mod receive_video;
+mod recording_graph;
 mod round_trip;
 mod screen;
 mod screen_capture;
@@ -53,6 +54,7 @@ mod video_colour;
 mod video_encoder;
 mod video_pixels;
 mod video_route;
+mod voice_recorder;
 
 pub use audio_processing::audio_processing_available;
 pub use camera_test::{CameraTest, CameraTestEnd};

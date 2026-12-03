@@ -137,7 +137,7 @@ impl CallLines {
     pub fn open_line(&self) -> Option<OpenLine> {
         let line = self.lock().clone()?;
         line.capture_open
-            .load(Ordering::Acquire)
+            .load(Ordering::SeqCst)
             .then_some(OpenLine {
                 id: line.id,
                 level_out: line.level_out,
@@ -146,10 +146,21 @@ impl CallLines {
 
     /// Counts a test's own capture of the microphone until the guard is dropped.
     pub fn own_capture(&self) -> OwnCaptureHeld {
-        self.own_captures.fetch_add(1, Ordering::AcqRel);
+        // SeqCst with the call's `capture` and `test_holds_microphone`: a capture that counts
+        // itself and then looks for the call's line, against a call that says it opens and then
+        // looks for captures, never both miss each other (as for the camera).
+        self.own_captures.fetch_add(1, Ordering::SeqCst);
         OwnCaptureHeld {
             own_captures: Arc::clone(&self.own_captures),
         }
+    }
+
+    /// Counts a recording's own capture of the microphone until the guard is dropped, unless a
+    /// call's microphone is open or a test already holds the device: the first owner keeps it.
+    pub fn claim_microphone(&self) -> Option<OwnCaptureHeld> {
+        let held = self.own_capture();
+        let others = self.own_captures.load(Ordering::SeqCst) > 1;
+        (self.open_line().is_none() && !others).then_some(held)
     }
 
     /// Counts a test's own capture of the camera until the guard is dropped.
@@ -183,12 +194,12 @@ pub(crate) struct CallLineRegistration {
 impl CallLineRegistration {
     /// Whether the call's microphone is open now (or about to open).
     pub fn capture(&self, open: bool) {
-        self.capture_open.store(open, Ordering::Release);
+        self.capture_open.store(open, Ordering::SeqCst);
     }
 
     /// Whether a test still holds a microphone itself.
     pub fn test_holds_microphone(&self) -> bool {
-        self.lines.own_captures.load(Ordering::Acquire) > 0
+        self.lines.own_captures.load(Ordering::SeqCst) > 0
     }
 
     /// Whether this call wants its camera (about to open it, or has it open).
