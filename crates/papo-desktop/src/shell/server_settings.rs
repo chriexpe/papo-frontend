@@ -250,7 +250,10 @@ impl Shell {
             return;
         };
         match (next, self.settings.as_mut()) {
-            (Some(next), Some(panel)) => panel.go(next),
+            (Some(next), Some(panel)) => {
+                panel.go(next);
+                self.page_opened(next);
+            }
             _ => self.close_settings(),
         }
     }
