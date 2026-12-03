@@ -283,6 +283,20 @@ impl EmojiPicker {
             .or_else(|| self.hovered.and_then(|at| self.cells.get(at)))
     }
 
+    /// The custom emoji the preview bar names, if it is one: with Animate GIFs and emoji off,
+    /// it plays, in its cell and in the bar.
+    pub(crate) fn previewed_custom(&self) -> Option<Uuid> {
+        match self.previewed()? {
+            EmojiChoice::Custom(emoji) => Some(emoji.id),
+            EmojiChoice::Unicode(_) => None,
+        }
+    }
+
+    /// The cell the preview bar names: the keyboard's, else the pointer's.
+    pub(crate) fn previewed_at(&self) -> Option<usize> {
+        self.cursor.or(self.hovered)
+    }
+
     /// Lists again for the search as it stands and `catalog`; the keyboard goes back to the
     /// search. What is on screen stays as the lists last said, as they say again only when
     /// their rows change.

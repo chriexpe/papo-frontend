@@ -123,7 +123,7 @@ impl Shell {
                 .shown()
                 .map_or(Uuid::nil(), |(key, _)| key.account.user()),
             tray_ui: &self.tray_ui,
-            emoji: self.emoji_images.looks(),
+            emoji: self.emoji_looks(),
             emoji_open: self.emoji_open_for_field(),
             gif_open: self.gif_open(),
         }

@@ -26,8 +26,10 @@ impl Shell {
         if let Some(next) = self.conversations.change(settings) {
             self.write_conversations(next, row, tx);
         }
-        // Animate GIFs takes effect on the GIFs showing now, not at their next move.
+        // Animate GIFs and emoji takes effect on the GIFs and emoji showing now, not at their
+        // next move.
         self.show_gifs();
+        self.want_emoji();
         super::appearance::keep_place(reading, tx);
     }
 

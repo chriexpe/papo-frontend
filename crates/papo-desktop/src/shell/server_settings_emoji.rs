@@ -267,7 +267,7 @@ impl Shell {
         let Some(catalog) = self.catalog(account) else {
             return Arc::from([]);
         };
-        let looks: EmojiLooks = self.emoji_images.looks();
+        let looks: EmojiLooks = self.emoji_looks();
         let watch = self
             .server_admin
             .as_ref()

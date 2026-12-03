@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use papo_sdk::AccountId;
+use papo_sdk::{AccountId, Uuid};
 use papo_sdk_ui::EmojiLanguage;
 use rune::{El, GrowthSpec, ScrollSpec, TextStyle, col, el, memo, row, text};
 
@@ -14,7 +14,7 @@ use crate::design::{
     EMOJI_CELL_CUSTOM_PT, EMOJI_CELL_UNICODE_PT, EMOJI_HEADING_PT, EMOJI_SECTION_GAP_PT,
     FOCUS_RING_PT, Look, TYPE_BODY, TYPE_CAPTION, WEIGHT_SEMIBOLD,
 };
-use crate::emoji_images::{EmojiKey, EmojiLooks, emoji_square};
+use crate::emoji_images::{EmojiKey, EmojiLook, EmojiLooks, emoji_square};
 use crate::emoji_picker::{
     Block, CELL_GAP_PT, EmojiChoice, EmojiPicker, Row, Section, block_key, block_rows_key,
     cell_row_key,
@@ -31,6 +31,7 @@ pub(super) fn grid(picker: &EmojiPicker, given: &PickerLook<'_>, cell_pt: f32, p
         server: given.server.to_owned(),
         language: given.language,
         side_pt: cell_pt,
+        previewed: picker.previewed_at(),
     };
     // Most sections run to a few dozen rows: an estimate near theirs keeps the bar steady.
     let estimate_pt = EMOJI_HEADING_PT + 8.0 * (cell_pt + CELL_GAP_PT) + EMOJI_SECTION_GAP_PT;
@@ -149,6 +150,19 @@ struct CellLook {
     server: String,
     language: EmojiLanguage,
     side_pt: f32,
+    /// The cell under the pointer or the keyboard: its emoji plays when the others' are still.
+    previewed: Option<usize>,
+}
+
+impl CellLook {
+    /// What custom emoji `id` in cell `at` draws as.
+    fn emoji_at(&self, at: usize, id: Uuid) -> EmojiLook {
+        let moving = self.emoji.is_moving() || self.previewed == Some(at);
+        self.emoji.moving(moving).look(EmojiKey {
+            account: self.account,
+            id,
+        })
+    }
 }
 
 /// Row `row` of `section`'s cells. Memoized: the pointer crossing cells commits the view (the
@@ -168,11 +182,8 @@ fn cells_row(
     let keyboard = picker.cursor.filter(|at| cells.contains(at));
     let images: Vec<_> = choices
         .iter()
-        .filter_map(|(_, choice)| match choice {
-            EmojiChoice::Custom(emoji) => Some(draw.emoji.look(EmojiKey {
-                account: draw.account,
-                id: emoji.id,
-            })),
+        .filter_map(|(at, choice)| match choice {
+            EmojiChoice::Custom(emoji) => Some(draw.emoji_at(*at, emoji.id)),
             EmojiChoice::Unicode(_) => None,
         })
         .collect();
@@ -208,13 +219,9 @@ fn cell(at: usize, section: Section, choice: &EmojiChoice, keyboard: bool, draw:
             .font(sized(look.font(TYPE_BODY), EMOJI_CELL_UNICODE_PT))
             .a11y_hidden(),
         EmojiChoice::Custom(emoji) => {
-            let key = EmojiKey {
-                account: draw.account,
-                id: emoji.id,
-            };
             let side_pt = EMOJI_CELL_CUSTOM_PT.min(draw.side_pt - 4.0);
             emoji_square(
-                &draw.emoji.look(key),
+                &draw.emoji_at(at, emoji.id),
                 side_pt,
                 &choice.code(),
                 draw.side_pt - 4.0,
