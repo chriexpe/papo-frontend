@@ -13,6 +13,9 @@ pub enum UnsupportedMedia {
     Multiplexed,
     /// RF64 or BW64, the 64-bit WAV variants.
     Rf64,
+    /// A fragmented MP4 (`moof`, `sidx`, `mvex`): its samples are spread over movie fragments
+    /// the cleaner does not walk.
+    Fragmented,
 }
 
 /// Why an audio or video file could not be recognised, cleaned or verified.

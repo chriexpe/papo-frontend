@@ -16,6 +16,10 @@ pub(super) fn sniff<R: Read + Seek>(src: &mut R) -> Result<Option<MediaContainer
     let read = stream::read_up_to(src, &mut head)?;
     let head = &head[..read];
     if id3v2_length(head).is_none() {
+        // Picture brands (HEIC, AVIF) are the image path's, which looks first.
+        if super::iso_bmff::recognised(src)? {
+            return Ok(Some(MediaContainer::Mp4));
+        }
         let found = recognised(head)?;
         if found == Some(MediaContainer::Mp3) && !confirmed_mpeg(src, 0)? {
             // A plausible header alone (UTF-16 text starts like one) is not MPEG audio.
@@ -81,6 +85,9 @@ fn recognised(head: &[u8]) -> Result<Option<MediaContainer>, AvError> {
     }
     if head.starts_with(b"fLaC") {
         return Ok(Some(MediaContainer::Flac));
+    }
+    if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Ok(Some(MediaContainer::Matroska));
     }
     if is_mpeg_audio(head) {
         return Ok(Some(MediaContainer::Mp3));
@@ -205,11 +212,24 @@ mod tests {
     }
 
     #[test]
-    fn documents_text_and_not_yet_cleaned_video_are_not_recognised() {
+    fn iso_media_is_recognised_by_its_first_box() {
+        let mp4 = Ok(Some(MediaContainer::Mp4));
+        assert_eq!(sniffed(b"\0\0\0\x10ftypisom\0\0\0\0"), mp4);
+        assert_eq!(sniffed(b"\0\0\0\x08wide\0\0\0\x08mdat"), mp4);
+        assert_eq!(sniffed(b"\0\0\0\x02ftypisom"), Ok(None));
+        // Text whose fifth to eighth bytes spell a box type is not a movie.
+        assert_eq!(sniffed(b"The free software foundation"), Ok(None));
+        assert_eq!(sniffed(b"\0\0\0\x0cfree\0\0\0\0 and then text"), Ok(None));
+        assert_eq!(
+            sniffed(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F]),
+            Ok(Some(MediaContainer::Matroska))
+        );
+    }
+
+    #[test]
+    fn documents_and_text_are_not_recognised() {
         assert_eq!(sniffed(b"%PDF-1.7"), Ok(None));
         assert_eq!(sniffed(b""), Ok(None));
-        assert_eq!(sniffed(b"\0\0\0\x18ftypisom\0\0\0\0"), Ok(None));
-        assert_eq!(sniffed(&[0x1A, 0x45, 0xDF, 0xA3]), Ok(None));
         // An image is the image path's.
         assert_eq!(sniffed(&[0xFF, 0xD8, 0xFF, 0xE0]), Ok(None));
     }
