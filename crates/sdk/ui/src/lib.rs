@@ -5,6 +5,8 @@ mod attachment_kind;
 pub use attachment_kind::{AttachmentKind, MAX_PICTURE_BYTES};
 mod moderation;
 pub use moderation::Moderation;
+mod audit_events;
+pub use audit_events::{AccountPart, AuditDeed, AuditEvent, AuditFamily, Change};
 mod waveform;
 pub use waveform::{
     AUDIO_FILE_BARS, DEFAULT_CACHE_ENTRIES, MAX_AHEAD_DURATION_MS, WINDOWS, Waveform,
