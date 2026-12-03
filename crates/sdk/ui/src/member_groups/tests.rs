@@ -318,3 +318,38 @@ fn typing_alone_moves_no_one() {
     assert!(!same_presence(&quiet, &away));
     assert!(!same_presence(&quiet, &people(1, false, Vec::new())));
 }
+
+#[test]
+fn a_ban_alone_lists_the_roster_again_without_waiting_for_presence() {
+    use futures_util::FutureExt;
+
+    let everyone = vec![
+        person(0, "me", ""),
+        person(1, "lia", ""),
+        person(2, "spam", ""),
+    ];
+    let image = roster(1, everyone.clone());
+    let (publish, mut resources) = watch::channel(Arc::clone(&image));
+    resources.borrow_and_update();
+    let mut grouper = Grouper::default();
+    grouper.roster(&image);
+    let activity = people(1, true, Vec::new());
+    let first = Arc::new(grouper.groups(&image, &activity));
+    assert_eq!(names(grouped(&first).1), ["lia", "me", "spam"]);
+    let mut listings = Box::pin(changes(
+        (stream::pending::<AccountActivity>(), resources),
+        grouper,
+        (image, activity),
+        first,
+    ));
+    // The roster alone changes: spam is banned, and no presence event follows.
+    let mut banned = everyone;
+    banned[2].banned = Some(true);
+    publish.send(roster(1, banned)).unwrap();
+    let next = listings
+        .next()
+        .now_or_never()
+        .flatten()
+        .expect("the ban lists the roster again at once");
+    assert_eq!(names(grouped(&next).1), ["lia", "me"]);
+}
