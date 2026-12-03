@@ -30,9 +30,9 @@ use crate::settings::{PageId, SEARCH_KEY, Scope, SettingsPanel};
 /// The account's resources, watched while server settings show.
 pub(crate) struct AdminWatch {
     pub(super) account: AccountId,
-    ticket: u64,
+    pub(super) ticket: u64,
     _stop: oneshot::Sender<()>,
-    resources: Option<Arc<ResourceSnapshot>>,
+    pub(super) resources: Option<Arc<ResourceSnapshot>>,
     /// The last capabilities that were known.
     capabilities: Option<ServerCapabilities>,
     /// The people `resources` lists, built when a page first needs them.
@@ -42,6 +42,8 @@ pub(crate) struct AdminWatch {
     pub(super) emoji_query: Option<String>,
     /// The server's webhooks as read, and the open webhook's image.
     pub(super) webhooks: super::server_settings_webhook_reads::WebhookReads,
+    /// The Audit log as read.
+    pub(super) audit: super::server_settings_audit::AuditReads,
 }
 
 /// The account's capabilities in `resources`, when its permissions are known there.
@@ -76,7 +78,8 @@ impl Shell {
         };
         watched
             .or_else(shown)
-            .is_some_and(|can| can.manage_server || can.manage_channels)
+            // Any page it may use: a role that only bans, manages roles or webhooks has one too.
+            .is_some_and(|can| !crate::settings::rows::server::server_pages(can).is_empty())
     }
 
     /// The server pill's ⚙: server settings open for the selected server's account, or close.
@@ -134,6 +137,7 @@ impl Shell {
             emoji: std::cell::RefCell::new(None),
             emoji_query: None,
             webhooks: super::server_settings_webhook_reads::WebhookReads::default(),
+            audit: super::server_settings_audit::AuditReads::default(),
         });
         self.fit_server_page();
         if let Some(sdk) = &self.sdk {
@@ -249,7 +253,10 @@ impl Shell {
             return;
         };
         match (next, self.settings.as_mut()) {
-            (Some(next), Some(panel)) => panel.go(next),
+            (Some(next), Some(panel)) => {
+                panel.go(next);
+                self.page_opened(next);
+            }
             _ => self.close_settings(),
         }
     }
@@ -274,7 +281,7 @@ impl Shell {
             })
             .unwrap_or_default();
         let form = &panel.new_channel;
-        Some(ServerFacts {
+        let mut facts = ServerFacts {
             name,
             public: server.and_then(|server| server.public),
             capabilities: watch.capabilities,
@@ -282,13 +289,14 @@ impl Shell {
             roles: resources.map(facts::roles).unwrap_or_default(),
             // Only the pages that list people read them, built once per snapshot.
             people: match (watch.resources.as_deref(), panel.page()) {
-                (Some(resources), PageId::ServerPeople | PageId::ServerRolePeople(_)) => {
-                    Arc::clone(
-                        watch
-                            .people
-                            .get_or_init(|| facts::people(resources, account)),
-                    )
-                }
+                (
+                    Some(resources),
+                    PageId::ServerPeople | PageId::ServerRolePeople(_) | PageId::ServerAudit,
+                ) => Arc::clone(
+                    watch
+                        .people
+                        .get_or_init(|| facts::people(resources, account)),
+                ),
                 _ => Arc::from([]),
             },
             search: crate::settings::search::fold(panel.list_search.text.trim()),
@@ -319,7 +327,12 @@ impl Shell {
                 voice: form.kind == crate::settings::scope::NewChannelKind::Voice,
                 parent: form.parent,
             },
-        })
+            audit: Arc::default(),
+        };
+        if panel.page() == PageId::ServerAudit {
+            facts.audit = self.audit_view(&facts);
+        }
+        Some(facts)
     }
 
     /// The server's image and the open webhook's, as server settings show them.

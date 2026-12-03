@@ -154,6 +154,12 @@ impl Shell {
             self.stop_microphone_test();
             self.stop_camera_test();
         }
+        self.page_opened(page);
+    }
+
+    /// What a page starts as it opens (its reads, its devices), however it was reached: the
+    /// nav, a row, or the panel moving to the first page an account may use.
+    pub(super) fn page_opened(&mut self, page: PageId) {
         match page {
             PageId::Voice => self.want_devices(),
             PageId::Diagnostics => self.measure_media_cache(),
@@ -166,6 +172,7 @@ impl Shell {
             PageId::ServerWebhooks | PageId::ServerNewWebhook | PageId::ServerWebhook(_) => {
                 self.webhooks_page_opened(page);
             }
+            PageId::ServerAudit => self.audit_page_opened(),
             _ => {}
         }
     }

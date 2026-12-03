@@ -73,6 +73,12 @@ pub(crate) enum RowId {
     CreateEmoji,
     /// The grid of the server's emoji.
     EmojiGrid,
+    /// Audit log: the chips row, one chip, an entry, the line instead of entries, Load more.
+    AuditChips,
+    AuditChip(super::audit_filter::AuditChip),
+    AuditEntry(Uuid),
+    AuditState,
+    AuditMore,
     ServerEmojiItem(Uuid),
     /// The lines the emoji list ends with: none match, or how many more.
     EmojiNone,

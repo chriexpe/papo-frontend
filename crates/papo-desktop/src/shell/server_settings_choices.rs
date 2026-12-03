@@ -37,13 +37,21 @@ pub(crate) enum ServerChoice {
     WebhookChannel(Uuid),
     /// The open webhook's image taken away.
     RemoveWebhookImage,
+    /// The Audit log's Type, Channel, Date and Order menus.
+    AuditType(Option<papo_sdk_ui::AuditFamily>),
+    AuditChannel(Option<Uuid>),
+    AuditDate(crate::settings::audit_filter::AuditPeriod),
+    AuditOrder(bool),
 }
 
 impl Shell {
     /// A server settings choice row's menu, its current value ticked.
     pub(super) fn server_choice_items(&self, row: RowId) -> Option<Vec<MenuItem>> {
         let facts = self.server_facts()?;
-        if let Some(items) = self.webhook_choice_items(row, &facts) {
+        if let Some(items) = self
+            .webhook_choice_items(row, &facts)
+            .or_else(|| self.audit_choice_items(row, &facts))
+        {
             return Some(items);
         }
         let item = |key: String, label: String, choice: ServerChoice, ticked: bool| {
@@ -149,6 +157,10 @@ impl Shell {
             ServerChoice::WebhookChannel(_) | ServerChoice::RemoveWebhookImage => {
                 self.webhook_chosen(choice);
             }
+            ServerChoice::AuditType(_)
+            | ServerChoice::AuditChannel(_)
+            | ServerChoice::AuditDate(_)
+            | ServerChoice::AuditOrder(_) => self.audit_chosen(choice),
             ServerChoice::Access { public } if facts.public == Some(public) => {}
             ServerChoice::Access { public: false } => {
                 self.settings_page(PageId::ServerPassword, tx);

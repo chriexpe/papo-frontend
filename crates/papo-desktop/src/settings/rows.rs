@@ -14,7 +14,6 @@ use crate::appearance::Appearance;
 use crate::appearance::presets::Direction;
 use crate::conversation_settings::ConversationSettings;
 use crate::design::Accent;
-use crate::diagnostics::Link;
 use crate::general_settings::GeneralSettings;
 use crate::strings;
 use account::AccountFacts;
@@ -26,12 +25,16 @@ mod appearance;
 mod conversations;
 mod diagnostics;
 mod general;
+mod machine_facts;
+pub(crate) use machine_facts::{AtLoginNote, DiagnosticsFacts, SystemFacts};
 mod notifications;
 mod people_list;
 pub(crate) mod server;
 pub(crate) mod server_channels;
 pub(crate) mod server_emoji;
 pub(crate) use server_emoji::{EmojiCell, EmojiForm, FormNote};
+pub(crate) mod server_audit;
+pub(crate) mod server_pages;
 pub(crate) mod server_people;
 pub(crate) mod server_roles;
 pub(crate) mod server_webhooks;
@@ -160,6 +163,10 @@ pub(crate) enum Kind {
     Person(PersonButton),
     /// Add emoji's form: the picture slot, the name field (the panel's) and Add.
     EmojiForm(EmojiForm),
+    /// The Audit log's filter chips, and whether a person is searched for.
+    AuditChips(server_audit::AuditChips),
+    /// One Audit log entry: its family's icon, its sentence and its time.
+    AuditLine(server_audit::AuditLine),
     /// The server's custom emoji as tiles, each with its image and name, and a × that asks.
     EmojiGrid(Vec<EmojiCell>),
     /// The people search: its placeholder.
@@ -246,41 +253,6 @@ pub(crate) struct Context<'a> {
     pub(crate) server: Option<&'a server::ServerFacts>,
 }
 
-/// What General › System shows that the settings files don't hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SystemFacts {
-    /// A system tray shows the app's icon now (Close to tray needs one).
-    pub(crate) tray_shown: bool,
-    /// Whether Papo starts at login, or the value a change on its way asked
-    /// for; none where it can't be set.
-    pub(crate) start_at_login: Option<bool>,
-    /// The line under Start at login while the system asks, or after the
-    /// person said no.
-    pub(crate) at_login_note: Option<AtLoginNote>,
-}
-
-/// What the line under Start at login says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AtLoginNote {
-    /// The system is asking the person to allow it.
-    Waiting,
-    /// The person did not allow it.
-    Declined,
-}
-
-/// What Diagnostics shows: the panel's account's server and connection,
-/// and the media cache.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DiagnosticsFacts {
-    /// The server's name; none when no account is signed in.
-    pub(crate) server: Option<String>,
-    /// Its account's connection, once the SDK said.
-    pub(crate) link: Option<Link>,
-    pub(crate) cache_bytes: Option<u64>,
-    pub(crate) clearing: bool,
-    pub(crate) asking: Option<RowId>,
-}
-
 /// The groups of `page`.
 pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
     match page {
@@ -311,7 +283,8 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         | PageId::ServerEmoji
         | PageId::ServerWebhooks
         | PageId::ServerNewWebhook
-        | PageId::ServerWebhook(_) => server::of(page, cx),
+        | PageId::ServerWebhook(_)
+        | PageId::ServerAudit => server::of(page, cx),
     }
 }
 
@@ -347,6 +320,7 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::ServerWebhooks => strings::server_webhooks(),
         PageId::ServerNewWebhook => strings::server_new_webhook(),
         PageId::ServerWebhook(_) => strings::server_webhook(),
+        PageId::ServerAudit => strings::server_audit(),
     }
 }
 
@@ -388,6 +362,8 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Person(_)
         | Kind::EmojiForm(_)
         | Kind::Copyable(_)
+        | Kind::AuditChips(_)
+        | Kind::AuditLine(_)
         | Kind::Search(_) => {}
         // The grid is found by the emoji's names.
         Kind::EmojiGrid(cells) => words.extend(cells.iter().map(|cell| cell.name.clone())),

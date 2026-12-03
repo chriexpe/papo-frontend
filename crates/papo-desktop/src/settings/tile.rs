@@ -60,16 +60,11 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         Kind::DomainField => super::domain_field::view(cx.domain, look),
         Kind::Destructive { .. } => super::actions::destructive(setting, look),
         Kind::Person(_) => super::actions::person(setting, look),
-        Kind::EmojiForm(ref form) => super::emoji_form::form(
-            setting.id,
-            &setting.title,
-            form,
-            &cx.emoji_draft.name,
-            cx.emoji_draft.picture.as_ref(),
-            look,
-        ),
-        Kind::EmojiGrid(cells) => super::emoji_form::grid(setting.id, &setting.title, cells, look),
-        Kind::Copyable(_) => super::actions::copyable(setting, look),
+        Kind::EmojiForm(_)
+        | Kind::EmojiGrid(_)
+        | Kind::Copyable(_)
+        | Kind::AuditChips(_)
+        | Kind::AuditLine(_) => server_control(setting, cx),
         Kind::RoleColour {
             role,
             ref colour,
@@ -156,5 +151,26 @@ fn field_refusal(id: RowId, text: &str) -> Option<&'static str> {
             Some(strings::server_colour_refused())
         }
         _ => None,
+    }
+}
+
+/// A server settings row that is its own control: Add emoji's form, the emoji grid, a value to
+/// copy, the Audit log's chips and its entries.
+fn server_control(setting: Row, cx: &Ctx<'_>) -> El {
+    let look = cx.look;
+    match setting.kind {
+        Kind::EmojiForm(ref form) => super::emoji_form::form(
+            setting.id,
+            &setting.title,
+            form,
+            &cx.emoji_draft.name,
+            cx.emoji_draft.picture.as_ref(),
+            look,
+        ),
+        Kind::EmojiGrid(cells) => super::emoji_form::grid(setting.id, &setting.title, cells, look),
+        Kind::Copyable(_) => super::actions::copyable(setting, look),
+        Kind::AuditChips(ref chips) => super::audit_view::chips(setting.id, chips, look),
+        Kind::AuditLine(ref line) => super::audit_view::line(setting.id, line, look),
+        _ => el(),
     }
 }

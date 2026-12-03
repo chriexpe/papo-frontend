@@ -26,6 +26,9 @@ use papo_sdk::operations::profile::ProfileChange;
 
 mod account_forms;
 mod actions;
+pub(crate) mod audit_filter;
+mod audit_view;
+pub(crate) mod audit_words;
 mod camera_preview;
 mod chip;
 pub(crate) mod colour_field;
@@ -154,6 +157,8 @@ pub(crate) struct SettingsPanel {
     serial: u64,
     /// Whose settings: the app's and the account's, or one server's.
     scope: Scope,
+    /// The Audit log's filter chips, kept while the panel is open.
+    pub(crate) audit_filter: audit_filter::AuditFilter,
     /// Add emoji's form: its picture and name, kept while the Emoji page shows.
     pub(crate) emoji_draft: scope::EmojiDraft,
     /// New webhook's form before it is sent.
@@ -200,6 +205,7 @@ impl SettingsPanel {
             scope: Scope::App,
             new_channel: scope::NewChannelForm::default(),
             emoji_draft: scope::EmojiDraft::default(),
+            audit_filter: audit_filter::AuditFilter::default(),
             new_webhook: scope::NewWebhookForm::default(),
             made_webhook: None,
             list_search: TextEdit::new(""),

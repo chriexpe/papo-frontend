@@ -57,6 +57,8 @@ pub(crate) enum PageId {
     ServerEmoji,
     /// Server settings › Webhooks.
     ServerWebhooks,
+    /// Server settings › Audit log.
+    ServerAudit,
     /// Webhooks › New webhook.
     ServerNewWebhook,
     /// Webhooks › one webhook.
@@ -113,7 +115,8 @@ impl PageId {
             | PageId::ServerRoles
             | PageId::ServerPeople
             | PageId::ServerEmoji
-            | PageId::ServerWebhooks => None,
+            | PageId::ServerWebhooks
+            | PageId::ServerAudit => None,
             PageId::ServerNewWebhook | PageId::ServerWebhook(_) => Some(PageId::ServerWebhooks),
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
             PageId::Highlights => Some(PageId::Conversations),

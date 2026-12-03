@@ -49,6 +49,7 @@ mod profile_card;
 mod quit_ask;
 mod replying;
 mod search;
+mod server_audit;
 mod server_card;
 mod server_emoji;
 mod server_roles;

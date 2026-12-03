@@ -77,6 +77,10 @@ fn row_words(title: &str, sub: Option<&str>, look: &Look) -> El {
 
 /// A row of title, summary and its control at the end: a switch, a
 /// choice, a sub-page or the accent swatches.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per row kind; the full list keeps a new kind from drawing nothing"
+)]
 pub(super) fn plain_row(setting: Row, look: &Look) -> El {
     let Row {
         id,
@@ -159,6 +163,7 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
                 opens.then(|| icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted)),
             ),
         Kind::Folder => folder(line, &spoken, id, look),
+        // A row that is its own control: the tile draws it (`tile.rs`).
         Kind::Slider(_)
         | Kind::Meter(_)
         | Kind::CameraPreview(_)
@@ -175,6 +180,8 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::EmojiForm(_)
         | Kind::EmojiGrid(_)
         | Kind::Copyable(_)
+        | Kind::AuditChips(_)
+        | Kind::AuditLine(_)
         | Kind::Search(_) => line,
     }
 }
