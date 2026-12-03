@@ -4,9 +4,8 @@
 //! sequence numbers. Where it sits in the line, and the line's other parts, is `mic.rs`'s.
 //!
 //! The first `level`'s meta is taken off before the second measures, so each packet's audio
-//! level is the level of what it carries: silence while the valve is closed. (`level` updates a
-//! meta it finds from GStreamer 1.26; 1.24, Ubuntu 24.04's, keeps it, and would send the
-//! microphone's level behind a closed valve.) A
+//! level is the level of what it carries. Behind a closed valve it is set to silence outright:
+//! GStreamer 1.24's `level` (Ubuntu 24.04) did not measure the valve's silence as silence. A
 //! closed valve hands Opus silence marked as a gap; Opus still encodes every 20 ms, so packets,
 //! sequence numbers and timestamps go on without a break (tested below).
 
@@ -42,6 +41,7 @@ impl SendChain {
         gate.attach(&valve, &measured);
         let sent = level_writer()?;
         forget_level(&pad(&sent, "sink")?);
+        silent_while_closed(&pad(&sent, "src")?, &valve);
         let encoder = element("opusenc")?;
         encoder.set_property("bitrate", 48_000i32);
         encoder.set_property("inband-fec", true);
@@ -74,6 +74,29 @@ fn forget_level(pad: &gst::Pad) {
                     break;
                 }
             }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
+/// Marks every buffer leaving `pad` while `valve` is closed (muted, or the buffer a gap) as
+/// silence, the level of what it carries.
+fn silent_while_closed(pad: &gst::Pad, valve: &gst::Element) {
+    let valve = valve.downgrade();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        let muted = valve
+            .upgrade()
+            .is_some_and(|valve| valve.property::<bool>("mute"));
+        if let Some(buffer) = info.buffer_mut()
+            && (muted || buffer.flags().contains(gst::BufferFlags::GAP))
+        {
+            let buffer = buffer.make_mut();
+            while let Some(meta) = buffer.meta_mut::<AudioLevelMeta>() {
+                if meta.remove().is_err() {
+                    break;
+                }
+            }
+            AudioLevelMeta::add(buffer, 127, false);
         }
         gst::PadProbeReturn::Ok
     });
