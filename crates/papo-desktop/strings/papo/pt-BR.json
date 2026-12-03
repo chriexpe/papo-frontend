@@ -1107,9 +1107,9 @@
   "server.emoji": "Emojis",
   "server.emoji_summary": "Emojis personalizados",
   "server.add_emoji": "Adicionar emoji",
-  "server.add_emoji_sub": "{{count}} de {{most}} · PNG, JPEG, WebP ou GIF; um GIF que cabe vai como está",
+  "server.add_emoji_sub": "{{count}} de {{most}} · PNG, JPEG, WebP ou GIF",
   "server.emoji_full": "O servidor já tem seus {{most}} emojis: exclua um para adicionar outro",
-  "server.emoji_name_placeholder": "Um nome, escrito :assim:",
+  "server.emoji_name_placeholder": "nome_assim",
   "server.emoji_name_refused": "Sem espaços nem dois-pontos: ele é escrito entre dois-pontos",
   "server.search_emoji": "Buscar emojis",
   "server.search_emoji_placeholder": "Um nome",
@@ -1118,8 +1118,12 @@
   "server.more_emoji.one": "E mais {{count}}: busque para encontrar",
   "server.more_emoji.other": "E mais {{count}}: busque para encontrar",
   "server.delete_emoji_spoken": "Excluir {{emoji}}",
-  "server.delete_emoji_question": "Excluir {{emoji}}? As mensagens que o usam mostram o nome no lugar.",
   "editor.emoji": "Emoji",
   "server.emoji_loading": "Carregando os emojis do servidor…",
-  "server.emoji_taken": "Um emoji já tem esse nome"
+  "server.emoji_taken": "Um emoji já tem esse nome",
+  "server.emoji_name": "Nome do emoji",
+  "server.emoji_choose_picture": "Escolher a imagem do emoji",
+  "server.emoji_change_picture": "Trocar a imagem do emoji",
+  "server.emoji_delete_short": "Excluir?",
+  "server.emoji_name_long": "Até 32 caracteres"
 }

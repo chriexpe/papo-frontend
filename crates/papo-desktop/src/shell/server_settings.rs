@@ -287,6 +287,8 @@ impl Shell {
                 Arc::from([])
             },
             emoji_known: self.catalog(account).is_some(),
+            emoji_name: panel.emoji_draft.name.text.trim().to_owned(),
+            emoji_picked: panel.emoji_draft.picture.is_some(),
             emoji_count: self
                 .catalog(account)
                 .map_or(0, |catalog| catalog.emojis.len()),

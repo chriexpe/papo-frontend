@@ -51,8 +51,8 @@ pub(super) struct Ctx<'a> {
     pub(super) server: bool,
     /// Server settings' list search (people, emoji).
     pub(super) list_search: &'a rune::TextEdit,
-    /// The server's custom emoji, on the Emoji page (names Add emoji can't take).
-    pub(super) emoji: &'a [super::rows::server::EmojiFacts],
+    /// Add emoji's form: its name and picture.
+    pub(super) emoji_draft: &'a super::scope::EmojiDraft,
 }
 
 /// A row's title, and its line under it when it has one.
@@ -172,7 +172,8 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::RoleColour { .. }
         | Kind::RoleColourDisc { .. }
         | Kind::Person(_)
-        | Kind::EmojiItem { .. }
+        | Kind::EmojiForm(_)
+        | Kind::EmojiGrid(_)
         | Kind::Search(_) => line,
     }
 }

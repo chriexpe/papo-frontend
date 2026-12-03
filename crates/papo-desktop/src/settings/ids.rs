@@ -71,6 +71,8 @@ pub(crate) enum RowId {
     Unban(Uuid),
     /// Emoji's rows: Add emoji's name field, then each emoji with Delete.
     CreateEmoji,
+    /// The grid of the server's emoji.
+    EmojiGrid,
     ServerEmojiItem(Uuid),
     /// The lines the emoji list ends with: none match, or how many more.
     EmojiNone,

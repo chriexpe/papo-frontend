@@ -19,7 +19,7 @@ pub(crate) fn server_add_emoji() -> &'static str {
     text!("server.add_emoji")
 }
 
-/// "{{count}} of {{most}} · PNG, JPEG, WebP or GIF; a GIF that fits goes as it is"
+/// "{{count}} of {{most}} · PNG, JPEG, WebP or GIF"
 pub(crate) fn server_add_emoji_sub(count: usize, most: usize) -> String {
     template!("server.add_emoji_sub", "count" => count, "most" => most)
 }
@@ -29,7 +29,7 @@ pub(crate) fn server_emoji_full(most: usize) -> String {
     template!("server.emoji_full", "most" => most)
 }
 
-/// "A name, written `:like_this:`"
+/// "`name_like_this`"
 pub(crate) fn server_emoji_name_placeholder() -> &'static str {
     text!("server.emoji_name_placeholder")
 }
@@ -72,11 +72,6 @@ pub(crate) fn server_delete_emoji_spoken(emoji: &str) -> String {
     template!("server.delete_emoji_spoken", "emoji" => emoji)
 }
 
-/// "Delete {{emoji}}? Messages that use it show its name instead."
-pub(crate) fn server_delete_emoji_question(emoji: &str) -> String {
-    template!("server.delete_emoji_question", "emoji" => emoji)
-}
-
 /// "Emoji"
 pub(crate) fn editor_emoji() -> &'static str {
     text!("editor.emoji")
@@ -90,4 +85,29 @@ pub(crate) fn server_emoji_loading() -> &'static str {
 /// "An emoji already has this name"
 pub(crate) fn server_emoji_taken() -> &'static str {
     text!("server.emoji_taken")
+}
+
+/// "Emoji name"
+pub(crate) fn server_emoji_name() -> &'static str {
+    text!("server.emoji_name")
+}
+
+/// "Choose the emoji's picture"
+pub(crate) fn server_emoji_choose_picture() -> &'static str {
+    text!("server.emoji_choose_picture")
+}
+
+/// "Change the emoji's picture"
+pub(crate) fn server_emoji_change_picture() -> &'static str {
+    text!("server.emoji_change_picture")
+}
+
+/// "Delete?"
+pub(crate) fn server_emoji_delete_short() -> &'static str {
+    text!("server.emoji_delete_short")
+}
+
+/// "Up to 32 characters"
+pub(crate) fn server_emoji_name_long() -> &'static str {
+    text!("server.emoji_name_long")
 }

@@ -31,6 +31,7 @@ mod people_list;
 pub(crate) mod server;
 pub(crate) mod server_channels;
 pub(crate) mod server_emoji;
+pub(crate) use server_emoji::{EmojiCell, EmojiForm, FormNote};
 pub(crate) mod server_people;
 pub(crate) mod server_roles;
 mod voice;
@@ -156,11 +157,10 @@ pub(crate) enum Kind {
     },
     /// A person, by name and @username, with a button.
     Person(PersonButton),
-    /// A custom emoji: its image, then its `:name:` and Delete.
-    EmojiItem {
-        look: crate::emoji_images::EmojiLook,
-        button: PersonButton,
-    },
+    /// Add emoji's form: the picture slot, the name field (the panel's) and Add.
+    EmojiForm(EmojiForm),
+    /// The server's custom emoji as tiles, each with its image and name, and a × that asks.
+    EmojiGrid(Vec<EmojiCell>),
     /// The people search: its placeholder.
     Search(String),
 }
@@ -377,8 +377,10 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Destructive { .. }
         | Kind::RoleColourDisc { .. }
         | Kind::Person(_)
-        | Kind::EmojiItem { .. }
+        | Kind::EmojiForm(_)
         | Kind::Search(_) => {}
+        // The grid is found by the emoji's names.
+        Kind::EmojiGrid(cells) => words.extend(cells.iter().map(|cell| cell.name.clone())),
         Kind::RoleItem { count, .. } => words.push(count.clone()),
         Kind::RoleColour { colour, .. } => {
             words.push(super::role_colour::colour_name(colour.as_deref()));

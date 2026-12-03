@@ -112,7 +112,9 @@ impl Shell {
             }
             ServerTarget::DeleteChannel(_) => panel.go(PageId::ServerChannels),
             ServerTarget::Roles(RolesTarget::Delete(_)) => panel.go(PageId::ServerRoles),
-            ServerTarget::Emoji(EmojiTarget::Create { .. }) => panel.new_emoji = None,
+            ServerTarget::Emoji(EmojiTarget::Create { .. }) => {
+                panel.emoji_draft = crate::settings::scope::EmojiDraft::default();
+            }
             _ => {}
         }
         true

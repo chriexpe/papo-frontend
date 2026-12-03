@@ -1,18 +1,53 @@
-//! Server settings › Emoji (`docs/design.md` §8): Add emoji, then the server's custom emoji by
-//! name, each with its image and Delete. Add emoji takes the name (as it is written, `:name:`);
-//! saving it opens the file chooser. A GIF the backend takes as it is goes unchanged, its
-//! animation kept; any other picture opens the editor, cropped square and saved at 320 × 320
-//! (Christian, 2026-12-03). The search narrows the list; without it the first
-//! [`LISTED_MOST`] show.
+//! Server settings › Emoji (`docs/design.md` §8, Christian 2026-12-03): Add emoji's form at the
+//! top (the picture slot, the name as it is written between colons, Add), then the search and
+//! the server's custom emoji as a grid of tiles by name, each with a × that asks inside the
+//! tile. An animated GIF goes unchanged; any other picture is cut square in the editor and
+//! saved at 320 × 320. The search narrows the grid; without it the first [`LISTED_MOST`] show.
 //!
 //! Owns the rows and which emoji they list; adding and deleting are the shell's
 //! (`shell/server_settings_emoji.rs`).
 
 use super::people_list::{LISTED_MOST, search_group};
 use super::server::{EmojiFacts, ServerFacts};
-use super::{Group, Kind, PersonButton, Row};
+use super::{Group, Kind, Row};
 use crate::settings::RowId;
 use crate::strings;
+
+/// What Add emoji's form shows besides its field and picture.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmojiForm {
+    /// The line under the field.
+    pub(crate) note: FormNote,
+    /// Add can be pressed: a picture, a name it takes, and no other call running.
+    pub(crate) can_add: bool,
+    /// The new emoji is being sent.
+    pub(crate) busy: bool,
+    /// The server holds as many as the backend allows: nothing can be added.
+    pub(crate) full: bool,
+}
+
+/// Add emoji's line under its field.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FormNote {
+    /// How many the server has, or that it is full.
+    Count(String),
+    /// Why the name typed can't be taken.
+    Refused(&'static str),
+}
+
+/// One emoji's tile.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct EmojiCell {
+    pub(crate) id: papo_sdk::Uuid,
+    pub(crate) name: String,
+    pub(crate) look: crate::emoji_images::EmojiLook,
+    /// Its × was pressed: the tile asks before deleting.
+    pub(crate) asking: bool,
+    /// Its deletion is being sent.
+    pub(crate) busy: bool,
+    /// No other call runs, so its × can be pressed.
+    pub(crate) usable: bool,
+}
 
 /// The longest name the backend takes for an emoji.
 pub(crate) const EMOJI_NAME_MOST: usize = 32;
@@ -52,34 +87,22 @@ pub(crate) fn listed<'a>(
 }
 
 pub(super) fn of(facts: &ServerFacts) -> Vec<Group> {
-    let full = facts.emoji_count >= EMOJI_MOST;
     let add = Group {
         title: None,
         rows: vec![Row {
             id: RowId::CreateEmoji,
             title: strings::server_add_emoji().to_owned(),
-            sub: Some(if full {
-                strings::server_emoji_full(EMOJI_MOST)
-            } else {
-                strings::server_add_emoji_sub(facts.emoji_count, EMOJI_MOST)
-            }),
-            kind: Kind::Text {
-                value: None,
-                placeholder: strings::server_emoji_name_placeholder().to_owned(),
-                most: EMOJI_NAME_MOST,
-                editable: !full,
-            },
+            sub: None,
+            kind: Kind::EmojiForm(add_form(facts)),
         }],
     };
     if !facts.emoji_known {
         return vec![Group {
             title: None,
-            rows: vec![Row {
-                id: RowId::EmojiNone,
-                title: strings::server_emoji_loading().to_owned(),
-                sub: None,
-                kind: Kind::Note,
-            }],
+            rows: vec![note(
+                RowId::EmojiNone,
+                strings::server_emoji_loading().to_owned(),
+            )],
         }];
     }
     let shown = listed(facts.emoji.iter(), &facts.search);
@@ -91,24 +114,26 @@ pub(super) fn of(facts: &ServerFacts) -> Vec<Group> {
                 || crate::settings::search::fold(&emoji.name).contains(facts.search.as_str())
         })
         .count();
-    let mut rows: Vec<Row> = shown
-        .into_iter()
-        .map(|emoji| emoji_row(emoji, facts))
-        .collect();
-    if rows.is_empty() {
+    let mut rows = Vec::new();
+    if shown.is_empty() {
+        rows.push(note(
+            RowId::EmojiNone,
+            strings::server_no_emoji().to_owned(),
+        ));
+    } else {
+        let cells = shown.into_iter().map(|emoji| cell(emoji, facts)).collect();
         rows.push(Row {
-            id: RowId::EmojiNone,
-            title: strings::server_no_emoji().to_owned(),
+            id: RowId::EmojiGrid,
+            title: strings::server_emoji_count(facts.emoji_count),
             sub: None,
-            kind: Kind::Note,
+            kind: Kind::EmojiGrid(cells),
         });
-    } else if matching > LISTED_MOST {
-        rows.push(Row {
-            id: RowId::EmojiMore,
-            title: strings::server_more_emoji(matching - LISTED_MOST),
-            sub: None,
-            kind: Kind::Note,
-        });
+        if matching > LISTED_MOST {
+            rows.push(note(
+                RowId::EmojiMore,
+                strings::server_more_emoji(matching - LISTED_MOST),
+            ));
+        }
     }
     vec![
         add,
@@ -123,25 +148,60 @@ pub(super) fn of(facts: &ServerFacts) -> Vec<Group> {
     ]
 }
 
-/// An emoji's row: its image, `:name:`, and Delete, which asks first.
-fn emoji_row(emoji: &EmojiFacts, facts: &ServerFacts) -> Row {
-    let id = RowId::ServerEmojiItem(emoji.id);
-    let written = format!(":{}:", emoji.name);
+/// Add emoji's state: its line, and whether Add can be pressed.
+pub(crate) fn add_form(facts: &ServerFacts) -> EmojiForm {
+    let full = facts.emoji_count >= EMOJI_MOST;
+    let name = facts.emoji_name.as_str();
+    let refusal = if name.is_empty() {
+        None
+    } else if name.chars().count() > EMOJI_NAME_MOST {
+        Some(strings::server_emoji_name_long())
+    } else if !takes_name(name) {
+        Some(strings::server_emoji_name_refused())
+    } else if taken(&facts.emoji, name) {
+        Some(strings::server_emoji_taken())
+    } else {
+        None
+    };
+    let note = match (full, refusal) {
+        (true, _) => FormNote::Count(strings::server_emoji_full(EMOJI_MOST)),
+        (false, Some(why)) => FormNote::Refused(why),
+        (false, None) => {
+            FormNote::Count(strings::server_add_emoji_sub(facts.emoji_count, EMOJI_MOST))
+        }
+    };
+    EmojiForm {
+        note,
+        can_add: !full
+            && facts.emoji_picked
+            && !name.is_empty()
+            && refusal.is_none()
+            && facts.waiting.is_none(),
+        busy: facts.waiting == Some(RowId::CreateEmoji),
+        full,
+    }
+}
+
+/// One emoji's tile: its image, its name, and a × that asks first.
+fn cell(emoji: &EmojiFacts, facts: &ServerFacts) -> EmojiCell {
+    let row = RowId::ServerEmojiItem(emoji.id);
+    EmojiCell {
+        id: emoji.id,
+        name: emoji.name.clone(),
+        look: emoji.look.clone(),
+        asking: facts.asking == Some(row),
+        busy: facts.waiting == Some(row),
+        usable: facts.waiting.is_none(),
+    }
+}
+
+/// A line the list shows instead of emoji (loading, none match, how many more).
+fn note(id: RowId, title: String) -> Row {
     Row {
         id,
-        title: written.clone(),
+        title,
         sub: None,
-        kind: Kind::EmojiItem {
-            look: emoji.look.clone(),
-            button: PersonButton {
-                label: strings::server_delete().to_owned(),
-                spoken: strings::server_delete_emoji_spoken(&written),
-                question: Some(strings::server_delete_emoji_question(&written)),
-                asking: facts.asking == Some(id),
-                busy: facts.waiting == Some(id),
-                usable: facts.waiting.is_none(),
-            },
-        },
+        kind: Kind::Note,
     }
 }
 

@@ -1,8 +1,9 @@
-//! What Server settings › Emoji does (`docs/design.md` §8, D11 administration decisions): Add
-//! emoji takes the name, then opens the file chooser. An animated GIF goes to the SDK as it is
-//! (it keeps it unchanged when the backend takes it); any other picture opens the editor,
-//! cropped square, and Save sends it (the SDK saves it at 320 × 320). Delete asks inside its
-//! row first. The SDK patches the catalog after each, so the list follows.
+//! What Server settings › Emoji does (`docs/design.md` §8, Christian 2026-12-03): Add emoji's
+//! picture slot opens the file chooser; an animated GIF fills the slot as it is (the SDK keeps
+//! it unchanged when the backend takes it), any other picture opens the editor, cut square,
+//! and Save fills the slot (the SDK saves it at 320 × 320). Add sends the picture with the
+//! name. A tile's × asks inside it first. The SDK patches the catalog after each, so the grid
+//! follows.
 //!
 //! Owns these transitions and which emoji images the page wants; the rows are
 //! `settings::rows::server_emoji`', the call `server_settings_send`'s.
@@ -11,6 +12,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::attaching::THUMBNAIL_SOURCE_MAX_BYTES;
 use papo_sdk::{AccountId, AttachmentEdit, ImageFormat, StagedAttachment, Uuid};
 use rune::{FileDialogOptions, Tx};
 
@@ -19,17 +21,20 @@ use crate::emoji_images::{EmojiKey, EmojiLooks};
 use crate::image_editor::state::Use;
 use crate::settings::rows::server::EmojiFacts;
 use crate::settings::rows::server_emoji::listed;
-use crate::settings::scope::EmojiTarget;
+use crate::settings::scope::{DraftPicture, EmojiTarget};
 use crate::settings::{PageId, ProfilePicture, RowId, ServerTarget, Target};
 use crate::strings;
+
+/// An animated GIF's picture for the slot, and its size as displayed; none for a picture the
+/// editor opens on.
+type GifPreview = Option<(Option<rune::Image>, (u32, u32))>;
 
 /// What an emoji may be picked as.
 const PICKABLE: [&str; 5] = ["gif", "jpg", "jpeg", "png", "webp"];
 
 impl Shell {
-    /// Add emoji's name saved: the file chooser opens for its picture. The name goes with the
-    /// pick, so a later name never pairs with this picture.
-    pub(super) fn pick_emoji_picture(&mut self, name: String, tx: &mut Tx) {
+    /// Add emoji's picture slot pressed: the file chooser opens.
+    pub(crate) fn pick_emoji_picture(&mut self, tx: &mut Tx) {
         let Some(account) = self
             .settings
             .as_ref()
@@ -45,40 +50,37 @@ impl Shell {
         tx.open_file(
             options,
             move |shell: &mut Shell, answer, _tx| match answer {
-                Ok(Some(path)) => shell.stage_emoji_picture(account, name, path),
+                Ok(Some(path)) => shell.stage_emoji_picture(account, path),
                 Ok(None) => {}
                 Err(error) => log::warn!("the file chooser did not open: {error}"),
             },
         );
     }
 
-    /// Try again after a picture that couldn't be used: the chooser opens again for the same
-    /// name.
-    pub(super) fn retry_emoji_pick(&mut self, tx: &mut Tx) {
-        if let Some(name) = self
-            .settings
-            .as_mut()
-            .and_then(|panel| panel.new_emoji.take())
-        {
-            self.pick_emoji_picture(name, tx);
-        }
-    }
-
-    /// Stages the picture at `path` off the UI thread and asks the SDK what it is: an animated
-    /// GIF is sent as it is, any other picture opens the editor.
-    fn stage_emoji_picture(&mut self, account: AccountId, name: String, path: PathBuf) {
-        let Some(sdk) = self.sdk.clone() else {
+    /// Stages the picture at `path` off the UI thread and asks the SDK what it is. An animated
+    /// GIF goes in the slot as it is (decoded for the slot); any other picture opens the editor.
+    fn stage_emoji_picture(&mut self, account: AccountId, path: PathBuf) {
+        let (Some(sdk), Some(images)) = (self.sdk.clone(), self.images.clone()) else {
             return;
         };
+        let scale = self.scale;
         let updates = sdk.updates();
         sdk.run(move |client| async move {
             let picked = match client.session(account) {
                 Ok(session) => match super::own_pictures::stage(&session, path).await {
                     Some(staged) => {
-                        let info = session.outgoing().inspect_image(&staged).await;
-                        let animated_gif =
-                            info.is_ok_and(|info| info.format == ImageFormat::Gif && info.animated);
-                        Some((staged, animated_gif))
+                        let info = session.outgoing().inspect_image(&staged).await.ok();
+                        let animated_gif = info
+                            .as_ref()
+                            .filter(|info| info.format == ImageFormat::Gif && info.animated);
+                        let gif = match animated_gif {
+                            Some(info) => {
+                                let preview = slot_preview(&session, &staged, &images, scale).await;
+                                Some((preview, (info.width, info.height)))
+                            }
+                            None => None,
+                        };
+                        Some((staged, gif))
                     }
                     None => None,
                 },
@@ -88,86 +90,113 @@ impl Shell {
                 }
             };
             updates.send(move |shell| {
-                shell.server_emoji_picked(account, name, picked);
+                shell.server_emoji_picked(account, picked);
                 true
             });
         });
     }
 
-    /// The emoji's picture is staged (or couldn't be): sent, edited, or marked for Try again.
+    /// The picture is staged (or couldn't be): an animated GIF fills the slot, any other
+    /// picture opens the editor, and one that can't be used marks the form for Try again.
     fn server_emoji_picked(
         &mut self,
         account: AccountId,
-        name: String,
-        picked: Option<(StagedAttachment, bool)>,
+        picked: Option<(StagedAttachment, GifPreview)>,
     ) {
         if !self.emoji_pick_lands(account) {
             return;
         }
         match picked {
-            Some((staged, true)) => {
+            Some((staged, Some((preview, size_px)))) => {
                 let picture = ProfilePicture {
                     account,
                     use_: Use::Emoji,
                     staged,
                     edit: AttachmentEdit::default(),
                 };
-                self.emoji_send(name, picture);
+                self.emoji_slot_filled(DraftPicture {
+                    picture,
+                    preview,
+                    size_px,
+                });
             }
-            Some((staged, false)) => {
-                // The editor that opens now is this name's: its Save takes it.
+            Some((staged, None)) => self.picked(account, Use::Emoji, staged),
+            None => {
                 if let Some(panel) = self.settings.as_mut() {
-                    panel.new_emoji = Some(name);
+                    panel.saved(RowId::CreateEmoji, Target::PickPicture(Use::Emoji), false);
                 }
-                self.picked(account, Use::Emoji, staged);
             }
-            None => self.emoji_pick_failed(name),
         }
     }
 
-    /// A pick for `name` that couldn't be staged, as the SDK's answer would come: the tests.
+    /// A pick that couldn't be staged, as the SDK's answer would come: the tests.
     #[cfg(test)]
-    pub(crate) fn emoji_unusable_for_test(&mut self, account: AccountId, name: String) {
-        self.server_emoji_picked(account, name, None);
+    pub(crate) fn emoji_unusable_for_test(&mut self, account: AccountId) {
+        self.server_emoji_picked(account, None);
     }
 
-    /// The editor's Save on an emoji's picture: sent under the name its pick carried.
-    pub(super) fn emoji_picture_ready(&mut self, picture: ProfilePicture) {
+    /// The editor's Save on an emoji's picture, with what the editor drew it from: the slot
+    /// shows it cut, ready for Add.
+    pub(super) fn emoji_picture_edited(
+        &mut self,
+        picture: ProfilePicture,
+        preview: Option<rune::Image>,
+        size_px: (u32, u32),
+    ) {
         if !self.emoji_pick_lands(picture.account) {
             return;
         }
-        if let Some(name) = self
-            .settings
-            .as_mut()
-            .and_then(|panel| panel.new_emoji.take())
-        {
-            self.emoji_send(name, picture);
+        self.emoji_slot_filled(DraftPicture {
+            picture,
+            preview,
+            size_px,
+        });
+    }
+
+    /// The slot holds `picture`; a failure line from an earlier pick goes.
+    fn emoji_slot_filled(&mut self, picture: DraftPicture) {
+        if let Some(panel) = self.settings.as_mut() {
+            panel.emoji_draft.picture = Some(picture);
+            panel.saved(RowId::CreateEmoji, Target::PickPicture(Use::Emoji), true);
         }
     }
 
-    /// Sends the new emoji, unless another call runs: then Add emoji says it wasn't added and
-    /// Try again picks again, rather than the picture being dropped unseen.
-    fn emoji_send(&mut self, name: String, picture: ProfilePicture) {
-        if self
-            .settings
-            .as_ref()
-            .is_some_and(|panel| panel.waiting.is_some())
-        {
-            self.emoji_pick_failed(name);
+    /// Add (or Enter in the name): the new emoji is sent when the form can be, else nothing.
+    pub(crate) fn add_emoji(&mut self, _tx: &mut Tx) {
+        let Some(facts) = self.server_facts() else {
             return;
-        }
+        };
+        let can_add = crate::settings::rows::server_emoji::add_form(&facts).can_add;
+        let Some(panel) = self.settings.as_ref() else {
+            return;
+        };
+        let (Some(draft), true) = (panel.emoji_draft.picture.clone(), can_add) else {
+            return;
+        };
+        let name = panel.emoji_draft.name.text.trim().to_owned();
         self.server_send(
             RowId::CreateEmoji,
-            ServerTarget::Emoji(EmojiTarget::Create { name, picture }),
+            ServerTarget::Emoji(EmojiTarget::Create {
+                name,
+                picture: draft.picture,
+            }),
         );
     }
 
-    /// Add emoji shows its failure line; Try again opens the chooser for `name` again.
-    fn emoji_pick_failed(&mut self, name: String) {
-        if let Some(panel) = self.settings.as_mut() {
-            panel.new_emoji = Some(name);
-            panel.saved(RowId::CreateEmoji, Target::PickPicture(Use::Emoji), false);
-        }
+    /// Add emoji's name field, for its edits.
+    pub(crate) fn server_emoji_name_mut(&mut self) -> &mut rune::TextEdit {
+        let Shell {
+            settings,
+            search_spare,
+            ..
+        } = self;
+        settings.as_mut().map_or_else(
+            || {
+                *search_spare = rune::TextEdit::new("");
+                search_spare
+            },
+            |panel| &mut panel.emoji_draft.name,
+        )
     }
 
     /// Whether a pick for `account` still belongs to the open panel: server settings of that
@@ -277,6 +306,21 @@ impl Shell {
         list
     }
 }
+
+/// An animated GIF decoded for Add emoji's slot; none when it can't be read.
+async fn slot_preview(
+    session: &papo_sdk::Session,
+    staged: &StagedAttachment,
+    images: &rune::ImageCache,
+    scale: f32,
+) -> Option<rune::Image> {
+    let bytes =
+        super::staged_files::read_staged(session, staged, THUMBNAIL_SOURCE_MAX_BYTES).await?;
+    Some(super::staged_files::decoded(images.load_scaled(bytes, SLOT_DECODE_PT, scale)).await)
+}
+
+/// The size Add emoji's slot decodes a picture at, in points (the slot's, with room to cut).
+const SLOT_DECODE_PT: f32 = 128.0;
 
 /// The Emoji page's list as last built: for this catalog revision and these looks.
 #[derive(Clone)]

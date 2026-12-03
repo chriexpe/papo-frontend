@@ -31,6 +31,7 @@ mod chip;
 pub(crate) mod colour_field;
 mod colour_tools;
 mod controls;
+mod emoji_form;
 pub(crate) use controls::switch;
 pub(crate) mod domain_field;
 mod held;
@@ -152,8 +153,8 @@ pub(crate) struct SettingsPanel {
     serial: u64,
     /// Whose settings: the app's and the account's, or one server's.
     scope: Scope,
-    /// Add emoji's name while the editor (or Try again) holds its picture.
-    pub(crate) new_emoji: Option<String>,
+    /// Add emoji's form: its picture and name, kept while the Emoji page shows.
+    pub(crate) emoji_draft: scope::EmojiDraft,
     /// Server settings' New channel form before it is sent.
     pub(crate) new_channel: scope::NewChannelForm,
     /// Server settings' people search (a role's people, People and moderation).
@@ -193,7 +194,7 @@ impl SettingsPanel {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scope: Scope::App,
             new_channel: scope::NewChannelForm::default(),
-            new_emoji: None,
+            emoji_draft: scope::EmojiDraft::default(),
             list_search: TextEdit::new(""),
             role_colour: scope::RoleColourEdit::default(),
             page: PageId::Appearance,
@@ -244,7 +245,7 @@ impl SettingsPanel {
         self.password = PasswordForm::default();
         self.search = TextEdit::new("");
         self.list_search = TextEdit::new("");
-        self.new_emoji = None;
+        self.emoji_draft = scope::EmojiDraft::default();
         self.role_colour = scope::RoleColourEdit::default();
     }
 

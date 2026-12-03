@@ -109,22 +109,8 @@ pub(super) fn person(setting: Row, look: &Look) -> El {
         sub,
         kind,
     } = setting;
-    let (button, image) = match kind {
-        Kind::Person(button) => (button, None),
-        Kind::EmojiItem {
-            look: emoji,
-            button,
-        } => (
-            button,
-            Some(crate::emoji_images::emoji_square(
-                &emoji,
-                EMOJI_ROW_PT,
-                &title,
-                EMOJI_ROW_PT,
-                look,
-            )),
-        ),
-        _ => return el(),
+    let Kind::Person(button) = kind else {
+        return el();
     };
     let line = row()
         .key(id.key())
@@ -177,11 +163,7 @@ pub(super) fn person(setting: Row, look: &Look) -> El {
     } else {
         idle_chip(key, &button.label, &button.spoken, tone, look)
     };
-    line.role("group")
-        .label(title)
-        .children(image)
-        .child(words)
-        .child(press)
+    line.role("group").label(title).child(words).child(press)
 }
 
 /// A row asking its `question`, with Cancel and `button`'s action in red; it waits while that
@@ -215,9 +197,6 @@ fn asking(line: El, id: RowId, question: String, button: &PersonButton, look: &L
             look,
         ))
 }
-
-/// A custom emoji's image in its row, in points.
-const EMOJI_ROW_PT: f32 = 28.0;
 
 /// A trusted domain's Remove.
 pub(super) fn remove_button(id: RowId, host: &str, look: &Look) -> El {

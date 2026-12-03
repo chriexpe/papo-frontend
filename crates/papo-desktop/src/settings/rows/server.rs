@@ -50,6 +50,9 @@ pub(crate) struct ServerFacts {
     pub(crate) emoji_known: bool,
     /// How many custom emoji the server has.
     pub(crate) emoji_count: usize,
+    /// Add emoji's name as typed (trimmed), and whether its picture is chosen.
+    pub(crate) emoji_name: String,
+    pub(crate) emoji_picked: bool,
     /// A role's colour being dragged on its disc, before it is saved.
     pub(crate) colour_draft: Option<(Uuid, crate::design::BackgroundColour)>,
     /// New channel's choices so far.

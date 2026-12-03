@@ -1,6 +1,6 @@
-//! Server settings › Emoji, headless: the server's emoji by name with their count, the search
-//! narrowing them, Delete asking first, and Add emoji refusing a name that can't be written
-//! between colons.
+//! Server settings › Emoji, headless: Add emoji's form above the server's emoji as tiles by
+//! name, the search narrowing them, a tile's × asking inside it, and the form refusing a name
+//! that can't be written between colons or is taken.
 
 use std::sync::Arc;
 
@@ -45,10 +45,12 @@ fn item(n: u128) -> String {
 }
 
 #[test]
-fn the_server_s_emoji_show_by_name_with_their_count() {
+fn the_server_s_emoji_show_as_tiles_by_name_under_the_add_form() {
     let rt = emoji_page();
     assert!(shown(&rt, "settings-nav-ServerEmoji"));
-    assert!(shown(&rt, &RowId::CreateEmoji.key()));
+    assert!(shown(&rt, &format!("{}-picture", RowId::CreateEmoji.key())));
+    assert!(shown(&rt, &format!("{}-field", RowId::CreateEmoji.key())));
+    assert!(shown(&rt, &RowId::EmojiGrid.key()));
     for n in 1..=3 {
         assert!(shown(&rt, &item(n)));
     }
@@ -60,7 +62,7 @@ fn the_server_s_emoji_show_by_name_with_their_count() {
 }
 
 #[test]
-fn the_search_narrows_the_emoji_and_delete_asks_first() {
+fn the_search_narrows_the_tiles_and_a_tile_s_x_asks_inside_it() {
     let mut rt = emoji_page();
     rt.update(|shell, _tx| {
         *shell.server_list_search_mut() = rune::TextEdit::new("par");
@@ -68,49 +70,43 @@ fn the_search_narrows_the_emoji_and_delete_asks_first() {
     rt.frame(FRAME_S);
     assert!(shown(&rt, &item(1)));
     assert!(!shown(&rt, &item(2)));
-    navigation::click(&mut rt, &format!("{}-button", item(1)));
+    navigation::click(&mut rt, &format!("{}-remove", item(1)));
     assert!(shown(&rt, &format!("{}-confirm", item(1))));
-    assert!(tree(&rt).contains("Delete :party:?"));
+    assert!(shown(&rt, &format!("{}-cancel", item(1))));
+    assert!(tree(&rt).contains("Delete?"));
+    navigation::click(&mut rt, &format!("{}-cancel", item(1)));
+    assert!(!shown(&rt, &format!("{}-confirm", item(1))));
+}
+
+/// Types `name` in Add emoji's field.
+fn type_name(rt: &mut Runtime<Shell>, name: &'static str) {
+    rt.update(move |shell, _tx| *shell.server_emoji_name_mut() = rune::TextEdit::new(name));
+    rt.frame(FRAME_S);
 }
 
 #[test]
-fn an_emoji_name_with_a_space_or_a_colon_keeps_its_field_open_and_says_why() {
+fn a_name_with_a_space_or_a_colon_says_why_under_the_field() {
     let mut rt = emoji_page();
-    rt.update(|shell, tx| shell.settings_edit(RowId::CreateEmoji, tx));
-    rt.frame(FRAME_S);
-    rt.update(|shell, _tx| {
-        let panel = shell.settings.as_mut().unwrap();
-        let (_, edit) = panel.editing.as_mut().expect("the field is open");
-        *edit = rune::TextEdit::new("two words");
-    });
-    rt.frame(FRAME_S);
+    type_name(&mut rt, "two words");
     assert!(tree(&rt).contains("No spaces or colons"));
-    rt.update(Shell::settings_text_save);
-    rt.frame(FRAME_S);
-    assert!(
-        rt.state.settings().unwrap().editing.is_some(),
-        "still open to be fixed"
-    );
-    assert!(
-        rt.state.settings().unwrap().new_emoji.is_none(),
-        "no chooser opened"
-    );
+    type_name(&mut rt, "a:b");
+    assert!(tree(&rt).contains("No spaces or colons"));
 }
 
 #[test]
-fn a_name_another_emoji_has_is_refused_in_its_field() {
+fn a_name_another_emoji_has_is_refused() {
     let mut rt = emoji_page();
-    rt.update(|shell, tx| shell.settings_edit(RowId::CreateEmoji, tx));
-    rt.update(|shell, _tx| {
-        let panel = shell.settings.as_mut().unwrap();
-        let (_, edit) = panel.editing.as_mut().expect("the field is open");
-        *edit = rune::TextEdit::new("party");
-    });
-    rt.frame(FRAME_S);
+    type_name(&mut rt, "party");
     assert!(tree(&rt).contains("An emoji already has this name"));
-    rt.update(Shell::settings_text_save);
+}
+
+#[test]
+fn add_without_a_picture_sends_nothing() {
+    let mut rt = emoji_page();
+    type_name(&mut rt, "wave");
+    rt.update(Shell::add_emoji);
     rt.frame(FRAME_S);
-    assert!(rt.state.settings().unwrap().editing.is_some());
+    assert!(rt.state.settings().unwrap().waiting.is_none());
 }
 
 #[test]
@@ -123,14 +119,15 @@ fn before_the_catalog_comes_the_page_says_it_is_loading() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_used_says_so_and_keeps_the_name_for_try_again() {
+fn a_picture_that_cannot_be_used_marks_the_form_and_keeps_the_name() {
     let mut rt = emoji_page();
+    type_name(&mut rt, "wave");
     rt.update(|shell, _tx| {
         let account = shell.tabs.shown().unwrap().key.account;
-        shell.emoji_unusable_for_test(account, "wave".to_owned());
+        shell.emoji_unusable_for_test(account);
     });
     rt.frame(FRAME_S);
     let panel = rt.state.settings().unwrap();
     assert_eq!(panel.failed_row(), Some(RowId::CreateEmoji));
-    assert_eq!(panel.new_emoji.as_deref(), Some("wave"));
+    assert_eq!(panel.emoji_draft.name.text, "wave");
 }

@@ -9,7 +9,6 @@ use super::Shell;
 use crate::settings::role_colour::typed_colour;
 use crate::settings::rows::server::SERVER_NAME_MOST;
 use crate::settings::rows::server_channels::{CHANNEL_NAME_MOST, CHANNEL_TOPIC_MOST, siblings};
-use crate::settings::rows::server_emoji::{EMOJI_NAME_MOST, taken, takes_name};
 use crate::settings::rows::server_roles::{COLOUR_CODE_MOST, ROLE_NAME_MOST};
 use crate::settings::scope::{CategoryMove, NewChannelKind};
 use crate::settings::text_row::field_key;
@@ -134,7 +133,7 @@ impl Shell {
         let facts = self.server_facts()?;
         let value = match row {
             RowId::ServerName => facts.name,
-            RowId::CreateCategory | RowId::CreateRole | RowId::CreateEmoji => String::new(),
+            RowId::CreateCategory | RowId::CreateRole => String::new(),
             RowId::NewChannelName => facts.new_channel.name,
             RowId::ChannelName(id) => facts.channel(id)?.name.clone(),
             RowId::ChannelTopic(id) => facts.channel(id)?.topic.clone().unwrap_or_default(),
@@ -157,7 +156,6 @@ impl Shell {
                 CHANNEL_NAME_MOST
             }
             RowId::CreateRole | RowId::RoleName(_) => ROLE_NAME_MOST,
-            RowId::CreateEmoji => EMOJI_NAME_MOST,
             RowId::RoleColourHex(_) => COLOUR_CODE_MOST,
             _ => return false,
         };
@@ -168,9 +166,6 @@ impl Shell {
                 Some(colour) => colour,
                 None => return true,
             },
-            // An emoji name that can't be written between colons keeps its field open, marked.
-            RowId::CreateEmoji if !text.trim().is_empty() && !takes_name(&text) => return true,
-            RowId::CreateEmoji if taken(&facts.emoji, &text) => return true,
             _ => text,
         };
         if text.chars().count() > most {
@@ -184,18 +179,11 @@ impl Shell {
         // A name can't be empty; an unchanged value sends nothing.
         let empty_name =
             text.is_empty() && !matches!(row, RowId::ChannelTopic(_) | RowId::RoleColourHex(_));
-        let creates = matches!(
-            row,
-            RowId::CreateCategory | RowId::CreateRole | RowId::CreateEmoji
-        );
+        let creates = matches!(row, RowId::CreateCategory | RowId::CreateRole);
         if empty_name || (saved == text && !creates) {
             return true;
         }
         let target = match row {
-            RowId::CreateEmoji => {
-                self.pick_emoji_picture(text.trim().to_owned(), tx);
-                return true;
-            }
             RowId::ServerName => ServerTarget::Name(text),
             RowId::CreateCategory => ServerTarget::CreateChannel {
                 name: text,

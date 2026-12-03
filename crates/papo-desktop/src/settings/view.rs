@@ -147,7 +147,7 @@ fn main(
         at_login_note: context.system.at_login_note,
         server: context.server.is_some(),
         list_search: &panel.list_search,
-        emoji: context.server.map_or(&[][..], |server| &server.emoji[..]),
+        emoji_draft: &panel.emoji_draft,
     };
     let query = panel.query();
     let (title, scope, back, blocks) = if query.is_empty() {

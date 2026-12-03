@@ -59,7 +59,16 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
         Kind::Directions(current) => directions(&setting, current, look),
         Kind::DomainField => super::domain_field::view(cx.domain, look),
         Kind::Destructive { .. } => super::actions::destructive(setting, look),
-        Kind::Person(_) | Kind::EmojiItem { .. } => super::actions::person(setting, look),
+        Kind::Person(_) => super::actions::person(setting, look),
+        Kind::EmojiForm(ref form) => super::emoji_form::form(
+            setting.id,
+            &setting.title,
+            form,
+            &cx.emoji_draft.name,
+            cx.emoji_draft.picture.as_ref(),
+            look,
+        ),
+        Kind::EmojiGrid(cells) => super::emoji_form::grid(setting.id, &setting.title, cells, look),
         Kind::RoleColour {
             role,
             ref colour,
@@ -102,7 +111,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
                 refused: cx
                     .editing
                     .filter(|(row, _)| *row == setting.id)
-                    .and_then(|(_, edit)| field_refusal(setting.id, &edit.text, cx)),
+                    .and_then(|(_, edit)| field_refusal(setting.id, &edit.text)),
             },
             look,
         ),
@@ -138,19 +147,12 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     }
 }
 
-/// Why server settings field `id` can't save `text`: a colour code that isn't one, or an emoji
-/// name with a space or a colon, or one already taken.
-fn field_refusal(id: RowId, text: &str, cx: &Ctx<'_>) -> Option<&'static str> {
+/// Why server settings field `id` can't save `text`: a colour code that isn't one.
+fn field_refusal(id: RowId, text: &str) -> Option<&'static str> {
     let text = text.trim();
     match id {
         RowId::RoleColourHex(_) if !super::role_colour::accepts_typed(text) => {
             Some(strings::server_colour_refused())
-        }
-        RowId::CreateEmoji if !text.is_empty() && !super::rows::server_emoji::takes_name(text) => {
-            Some(strings::server_emoji_name_refused())
-        }
-        RowId::CreateEmoji if super::rows::server_emoji::taken(cx.emoji, text) => {
-            Some(strings::server_emoji_taken())
         }
         _ => None,
     }

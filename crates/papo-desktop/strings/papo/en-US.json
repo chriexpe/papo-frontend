@@ -1107,9 +1107,9 @@
   "server.emoji": "Emoji",
   "server.emoji_summary": "Custom emoji",
   "server.add_emoji": "Add emoji",
-  "server.add_emoji_sub": "{{count}} of {{most}} · PNG, JPEG, WebP or GIF; a GIF that fits goes as it is",
+  "server.add_emoji_sub": "{{count}} of {{most}} · PNG, JPEG, WebP or GIF",
   "server.emoji_full": "The server has its {{most}} emoji: delete one to add another",
-  "server.emoji_name_placeholder": "A name, written :like_this:",
+  "server.emoji_name_placeholder": "name_like_this",
   "server.emoji_name_refused": "No spaces or colons: it's written between colons",
   "server.search_emoji": "Search emoji",
   "server.search_emoji_placeholder": "A name",
@@ -1118,8 +1118,12 @@
   "server.more_emoji.one": "And {{count}} more: search to find it",
   "server.more_emoji.other": "And {{count}} more: search to find them",
   "server.delete_emoji_spoken": "Delete {{emoji}}",
-  "server.delete_emoji_question": "Delete {{emoji}}? Messages that use it show its name instead.",
   "editor.emoji": "Emoji",
   "server.emoji_loading": "Loading the server's emoji…",
-  "server.emoji_taken": "An emoji already has this name"
+  "server.emoji_taken": "An emoji already has this name",
+  "server.emoji_name": "Emoji name",
+  "server.emoji_choose_picture": "Choose the emoji's picture",
+  "server.emoji_change_picture": "Change the emoji's picture",
+  "server.emoji_delete_short": "Delete?",
+  "server.emoji_name_long": "Up to 32 characters"
 }

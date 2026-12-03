@@ -248,7 +248,7 @@ impl Shell {
             Target::ClearCache => self.clear_media_cache(tx),
             Target::ProfilePicture(picture) => self.save_profile_picture(picture),
             Target::RemoveBanner => self.remove_banner(),
-            Target::PickPicture(Use::Emoji) => self.retry_emoji_pick(tx),
+            Target::PickPicture(Use::Emoji) => self.pick_emoji_picture(tx),
             Target::PickPicture(use_) => self.pick_profile_picture(use_, tx),
             Target::Notification(switch) => self.save_notification_switch(row, switch),
             Target::StartAtLogin(on) => self.set_start_at_login(on),

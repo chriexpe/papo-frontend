@@ -171,10 +171,6 @@ impl Shell {
             );
             return;
         }
-        if picture.use_ == Use::Emoji {
-            self.emoji_picture_ready(picture);
-            return;
-        }
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
