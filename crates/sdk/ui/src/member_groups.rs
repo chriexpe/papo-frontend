@@ -22,6 +22,7 @@ use std::sync::Arc;
 use futures_util::{Stream, StreamExt, stream};
 use imbl::Vector;
 use papo_sdk::{Generation, ResourceSnapshot, Session, Uuid};
+use tokio::sync::watch;
 
 use crate::activity::{AccountActivity, ActivityService, PresenceMark};
 use crate::display_name;
@@ -82,33 +83,51 @@ pub(crate) fn subscribe(session: &Session) -> MemberGroupsSubscription {
     grouper.roster(&image);
     let people = activity.snapshot;
     let snapshot = Arc::new(grouper.groups(&image, &people));
-    let state = (
-        activity.stream,
-        resources,
-        grouper,
-        image,
-        people,
-        Arc::clone(&snapshot),
-    );
-    let changes = stream::unfold(
+    MemberGroupsSubscription {
+        stream: Box::pin(changes(
+            (activity.stream, resources),
+            grouper,
+            (image, people),
+            Arc::clone(&snapshot),
+        )),
+        snapshot,
+    }
+}
+
+/// The listings after `last` (of roster `image` with presence `people`, the roster already in
+/// `grouper`), as presence (`activity`) and the roster (`resources`) change; each one that
+/// differs from the one before.
+fn changes(
+    (activity, resources): (
+        impl Stream<Item = AccountActivity> + Send + Unpin + 'static,
+        watch::Receiver<Arc<ResourceSnapshot>>,
+    ),
+    grouper: Grouper,
+    (image, people): (Arc<ResourceSnapshot>, AccountActivity),
+    last: Arc<MemberGroups>,
+) -> impl Stream<Item = Arc<MemberGroups>> + Send {
+    let state = (activity, resources, grouper, image, people, last);
+    stream::unfold(
         state,
         |(mut activity, mut resources, mut grouper, mut image, mut people, mut last)| async move {
             loop {
-                let presence_moved = tokio::select! {
+                // `changed()` marks the image it waited for as seen, so `has_changed()` after it
+                // says no: the branch itself says the roster moved.
+                let (presence_moved, published) = tokio::select! {
                     next = activity.next() => {
                         let next = next?;
                         let moved = !same_presence(&people, &next);
                         people = next;
-                        moved
+                        (moved, false)
                     }
                     changed = resources.changed() => {
                         changed.ok()?;
-                        false
+                        (false, true)
                     }
                 };
                 // Always the newest roster: a connection's live view can be read before the
                 // image published ahead of it, and grouping must never pair the two.
-                let roster_moved = if resources.has_changed().ok()? {
+                let roster_moved = if published || resources.has_changed().ok()? {
                     image = Arc::clone(&resources.borrow_and_update());
                     grouper.roster(&image)
                 } else {
@@ -133,11 +152,8 @@ pub(crate) fn subscribe(session: &Session) -> MemberGroupsSubscription {
                 }
             }
         },
-    );
-    MemberGroupsSubscription {
-        snapshot,
-        stream: Box::pin(changes.fuse()),
-    }
+    )
+    .fuse()
 }
 
 /// One roster member in the kept order, with what the order and the status line need.
