@@ -23,6 +23,7 @@ fn typing(rt: &mut Runtime<Shell>, channel: Uuid, typists: &[(Uuid, Option<&str>
     let activity = AccountActivity {
         generation: Generation::for_test(1),
         live: true,
+        presence_known: true,
         presence: BTreeMap::new(),
         typing: BTreeMap::from([(channel, items)]),
     };

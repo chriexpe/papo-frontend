@@ -1,4 +1,5 @@
-//! Member/profile/role/block projections; fetching is on demand in the SDK, avatars and mutations are later services.
+//! Member/profile/role/block projections and the members pane's groups (`member_groups`);
+//! fetching is on demand in the SDK, avatars and mutations are later services.
 
 use crate::{
     PeopleListSubscription,
@@ -96,6 +97,12 @@ impl PeopleService {
     #[must_use]
     pub fn roles(&self) -> PeopleListSubscription<RoleLabel> {
         resource_list::subscribe(self.session.subscribe_resources(), List::Roles, role)
+    }
+    /// The members pane's Online and Offline groups over the complete roster and live presence
+    /// (`member_groups`); never starts a request.
+    #[must_use]
+    pub fn member_groups(&self) -> crate::MemberGroupsSubscription {
+        crate::member_groups::subscribe(&self.session)
     }
     /// Requested profiles only. Individual member events invalidate only the affected entry.
     #[must_use]
