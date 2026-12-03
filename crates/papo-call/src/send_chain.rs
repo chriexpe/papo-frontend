@@ -3,8 +3,10 @@
 //! what is sent, Opus, and the payloader with the RFC 6464 audio level and transport-wide
 //! sequence numbers. Where it sits in the line, and the line's other parts, is `mic.rs`'s.
 //!
-//! The second `level` updates the meta the first one wrote (it never adds a second), so each
-//! packet's audio level is the level of what it carries: silence while the valve is closed. A
+//! The first `level`'s meta is taken off before the second measures, so each packet's audio
+//! level is the level of what it carries: silence while the valve is closed. (`level` updates a
+//! meta it finds from GStreamer 1.26; 1.24, Ubuntu 24.04's, keeps it, and would send the
+//! microphone's level behind a closed valve.) A
 //! closed valve hands Opus silence marked as a gap; Opus still encodes every 20 ms, so packets,
 //! sequence numbers and timestamps go on without a break (tested below).
 
@@ -16,6 +18,7 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
+use gstreamer_audio::AudioLevelMeta;
 use gstreamer_rtp as rtp;
 use papo_sdk::MediaFatalError;
 use rtp::prelude::*;
@@ -38,6 +41,7 @@ impl SendChain {
         let valve = element("volume")?;
         gate.attach(&valve, &measured);
         let sent = level_writer()?;
+        forget_level(&pad(&sent, "sink")?);
         let encoder = element("opusenc")?;
         encoder.set_property("bitrate", 48_000i32);
         encoder.set_property("inband-fec", true);
@@ -58,12 +62,28 @@ impl SendChain {
     }
 }
 
+/// Takes the level meta off every buffer reaching `pad`, so the `level` it feeds writes its own.
+fn forget_level(pad: &gst::Pad) {
+    pad.add_probe(gst::PadProbeType::BUFFER, |_, info| {
+        if let Some(buffer) = info.buffer_mut()
+            && buffer.meta::<AudioLevelMeta>().is_some()
+        {
+            let buffer = buffer.make_mut();
+            while let Some(meta) = buffer.meta_mut::<AudioLevelMeta>() {
+                if meta.remove().is_err() {
+                    break;
+                }
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mic::pcm_caps;
     use gstreamer_app as app;
-    use gstreamer_audio::AudioLevelMeta;
     use papo_sdk::MicGate;
     use std::sync::{Arc, Mutex};
 
