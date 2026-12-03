@@ -125,7 +125,11 @@ fn server_nav(
             }
             _ => nav_row(
                 page,
-                strings::server_channels_summary(),
+                match page {
+                    PageId::ServerRoles => strings::server_roles_summary(),
+                    PageId::ServerPeople => strings::server_people_summary(),
+                    _ => strings::server_channels_summary(),
+                },
                 current == Some(page),
                 look,
             ),
@@ -184,6 +188,11 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
         PageId::ServerChannels | PageId::ServerNewChannel | PageId::ServerChannel(_) => {
             &crate::icons::HASH
         }
+        PageId::ServerRoles
+        | PageId::ServerRole(_)
+        | PageId::ServerRolePeople(_)
+        | PageId::ServerRoleColour(_) => &crate::icons::MEMBERS,
+        PageId::ServerPeople => &crate::icons::BAN,
     }
 }
 

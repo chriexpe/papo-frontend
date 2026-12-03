@@ -1,6 +1,7 @@
 //! Server settings' pages (`docs/design.md` §8, Server settings), from what the account's
 //! resources say of its server: Overview (name, image, access, password) here, Channels in
-//! `server_channels`. Which pages show follows the account's capabilities.
+//! `server_channels`, Roles in `server_roles`, People and moderation in `server_people`. Which
+//! pages show follows the account's capabilities.
 //!
 //! Owns the pages' rows; the server's state is the SDK's, what a change does the shell's
 //! (`shell/server_settings*.rs`).
@@ -13,6 +14,9 @@ use crate::image_editor::state::Use;
 use crate::settings::scope::Access;
 use crate::settings::{PageId, RowId};
 use crate::strings;
+
+/// The shortest query matched against the start of an id: shorter ones match people by chance.
+const ID_QUERY_LEAST: usize = 8;
 
 /// The longest server name the backend takes.
 pub(crate) const SERVER_NAME_MOST: usize = 32;
@@ -35,6 +39,13 @@ pub(crate) struct ServerFacts {
     pub(crate) waiting: Option<RowId>,
     /// The channel list was read whole in this connection: a channel missing from it is gone.
     pub(crate) census_complete: bool,
+    /// Everyone the server lists, by name, banned people too, built once per snapshot; empty
+    /// for the pages that list nobody.
+    pub(crate) people: std::sync::Arc<[PersonFacts]>,
+    /// The people search's text, folded; empty when nothing is searched.
+    pub(crate) search: String,
+    /// A role's colour being dragged on its disc, before it is saved.
+    pub(crate) colour_draft: Option<(Uuid, crate::design::BackgroundColour)>,
     /// New channel's choices so far.
     pub(crate) new_channel: NewChannelFacts,
 }
@@ -54,6 +65,17 @@ pub(crate) struct ChannelFacts {
     pub(crate) access: Vec<(Uuid, Access)>,
 }
 
+impl PersonFacts {
+    /// Whether `query` (folded) finds them: their name, their @username, or the start of
+    /// their id.
+    pub(crate) fn matches(&self, query: &str) -> bool {
+        let handle = query.strip_prefix('@').unwrap_or(query);
+        self.folded_name.contains(query)
+            || (!handle.is_empty() && self.folded_username.contains(handle))
+            || (query.len() >= ID_QUERY_LEAST && self.id.to_string().starts_with(query))
+    }
+}
+
 impl ChannelFacts {
     pub(crate) fn is_category(&self) -> bool {
         self.kind == papo_sdk::ChannelKind::Category
@@ -65,6 +87,31 @@ impl ChannelFacts {
 pub(crate) struct RoleFacts {
     pub(crate) id: Uuid,
     pub(crate) name: String,
+    /// `#RRGGBB` as the backend holds it; none when the role has no colour.
+    pub(crate) colour: Option<String>,
+    /// Its permissions; none when the backend's record left one out, and then the role can't
+    /// be changed from here (an update sends all eight).
+    pub(crate) grants: Option<crate::settings::scope::RoleGrants>,
+    /// How many people who aren't banned have it.
+    pub(crate) count: usize,
+}
+
+/// One person on the server.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PersonFacts {
+    pub(crate) id: Uuid,
+    /// Their nickname, else their username.
+    pub(crate) name: String,
+    pub(crate) username: Option<String>,
+    /// Their name and username folded (`search::fold`), for the search.
+    pub(crate) folded_name: String,
+    pub(crate) folded_username: String,
+    pub(crate) roles: Vec<Uuid>,
+    pub(crate) banned: bool,
+    /// The server's owner, whom no one can ban.
+    pub(crate) owner: bool,
+    /// The account itself.
+    pub(crate) me: bool,
 }
 
 /// New channel's form as drawn.
@@ -84,20 +131,39 @@ impl ServerFacts {
         match page.nav() {
             PageId::ServerOverview => can.manage_server,
             PageId::ServerChannels => can.manage_channels,
+            PageId::ServerRoles => can.manage_roles,
+            PageId::ServerPeople => can.ban_nonowner,
             _ => false,
         }
     }
 
     /// The pages in the nav that show, Overview (the subject tile) first.
     pub(crate) fn pages(&self) -> Vec<PageId> {
-        [PageId::ServerOverview, PageId::ServerChannels]
-            .into_iter()
-            .filter(|page| self.allows(*page))
-            .collect()
+        [
+            PageId::ServerOverview,
+            PageId::ServerChannels,
+            PageId::ServerRoles,
+            PageId::ServerPeople,
+        ]
+        .into_iter()
+        .filter(|page| self.allows(*page))
+        .collect()
     }
 
     pub(crate) fn channel(&self, id: Uuid) -> Option<&ChannelFacts> {
         self.channels.iter().find(|channel| channel.id == id)
+    }
+
+    pub(crate) fn role(&self, id: Uuid) -> Option<&RoleFacts> {
+        self.roles.iter().find(|role| role.id == id)
+    }
+
+    /// The people the search finds, in the list's order; none while nothing is searched.
+    pub(crate) fn found(&self) -> impl Iterator<Item = &PersonFacts> {
+        let query = self.search.as_str();
+        self.people
+            .iter()
+            .filter(move |person| !query.is_empty() && person.matches(query))
     }
 
     pub(crate) fn role_name(&self, id: Uuid) -> String {
@@ -116,9 +182,13 @@ pub(super) fn of(page: PageId, cx: &Context<'_>) -> Vec<Group> {
     if !facts.allows(page) {
         return Vec::new();
     }
-    match page {
-        PageId::ServerOverview => overview(facts),
-        PageId::ServerPassword => password(facts),
+    match page.nav() {
+        PageId::ServerOverview => match page {
+            PageId::ServerPassword => password(facts),
+            _ => overview(facts),
+        },
+        PageId::ServerRoles => super::server_roles::of(page, facts),
+        PageId::ServerPeople => super::server_people::of(facts),
         _ => super::server_channels::of(page, facts),
     }
 }

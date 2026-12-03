@@ -44,6 +44,31 @@ pub(crate) enum RowId {
     /// A listed role taken off a channel.
     ChannelRemoveRole(Uuid, Uuid),
     DeleteChannel(Uuid),
+    /// Roles' rows: Create role's field, then each role in the list.
+    CreateRole,
+    ServerRoleItem(Uuid),
+    RoleName(Uuid),
+    /// The colour's swatches, and on the custom colour's page its field.
+    RoleColour(Uuid),
+    RoleColourDisc(Uuid),
+    RoleColourHex(Uuid),
+    RolePermission(Uuid, super::scope::RolePerm),
+    RolePeople(Uuid),
+    DeleteRole(Uuid),
+    /// Someone the search found, given the role; someone who has it, losing it.
+    RoleAdd(Uuid, Uuid),
+    RoleRemove(Uuid, Uuid),
+    /// The people search, and the lines a list of people ends with.
+    PeopleSearch,
+    PeopleNone(super::scope::PeopleList),
+    PeopleMore(super::scope::PeopleList),
+    /// A person with no button here: the owner, or the account itself.
+    Person(Uuid),
+    /// A role whose permissions the backend's record leaves incomplete: it can't be changed.
+    RoleLocked(Uuid),
+    /// A member who can be banned; a banned person who can be let back.
+    Ban(Uuid),
+    Unban(Uuid),
     /// The profile photo.
     Photo,
     /// The profile banner.

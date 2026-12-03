@@ -148,7 +148,9 @@ impl Shell {
 
     /// A row's change: drawn while a drag runs, else saved.
     pub(crate) fn settings_change(&mut self, change: Change, tx: &mut Tx) {
-        if let Change::Switch(row @ RowId::ChannelAccess(..), on) = change {
+        if let Change::Switch(row @ (RowId::ChannelAccess(..) | RowId::RolePermission(..)), on) =
+            change
+        {
             self.server_switch(row, on);
             return;
         }

@@ -34,7 +34,7 @@ const HUE_STEP_DEGREES: f32 = 5.0;
 const VIVIDNESS_STEP: f32 = 0.05;
 /// The lightness and chroma a colour is shown at on the field.
 pub(super) const SHOWN_LIGHTNESS: f32 = 0.68;
-const SHOWN_CHROMA: f32 = 0.16;
+pub(super) const SHOWN_CHROMA: f32 = 0.16;
 
 /// What the field's input asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,13 +55,34 @@ pub(crate) enum ColourChange {
     Preset(PresetId),
 }
 
+/// Whose colours a disc holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiscFor {
+    /// The background's, up to three (Background colour).
+    Background,
+    /// One role's colour (Server settings › a role › Custom colour).
+    Role(papo_sdk::Uuid),
+}
+
+impl DiscFor {
+    /// Its elements' keys start with this.
+    fn key(self) -> String {
+        match self {
+            DiscFor::Background => "settings-colour".to_owned(),
+            DiscFor::Role(role) => format!("settings-role-colour-{role}"),
+        }
+    }
+}
+
 /// The field, its tools and the presets, as one block.
 pub(crate) fn view(appearance: &Appearance, state: ColourState, look: &Look) -> El {
+    let colours = appearance.background.colours();
+    let selected = state.selected.min(colours.len().saturating_sub(1));
     col()
         .w_full()
         .padding(look.space(SPACE_MD))
         .gap(look.space(SPACE_MD))
-        .child(field(appearance, state, look))
+        .child(field(colours, selected, DiscFor::Background, look))
         .child(super::colour_tools::tools(appearance, look))
         .child(super::colour_tools::presets(appearance, state, look))
 }
@@ -92,15 +113,29 @@ pub(super) fn shown(colour: BackgroundColour) -> Color {
     )
 }
 
-fn field(appearance: &Appearance, state: ColourState, look: &Look) -> El {
-    let colours = appearance.background.colours();
+/// One role's colour on its own disc, at `colour`.
+pub(crate) fn role_disc(role: papo_sdk::Uuid, colour: BackgroundColour, look: &Look) -> El {
+    col().w_full().padding(look.space(SPACE_MD)).child(field(
+        &[colour],
+        0,
+        DiscFor::Role(role),
+        look,
+    ))
+}
+
+/// The disc with `colours` on it, `selected` the one the arrows move.
+fn field(colours: &[BackgroundColour], selected: usize, owner: DiscFor, look: &Look) -> El {
+    let prefix = owner.key();
     let side = FIELD_HEIGHT_PT;
     let centre = side / 2.0;
     let mut disc = el()
-        .key("settings-colour-disc")
+        .key(format!("{prefix}-disc"))
         .size(side, side)
         .role("group")
-        .label(strings::settings_field_spoken());
+        .label(match owner {
+            DiscFor::Background => strings::settings_field_spoken(),
+            DiscFor::Role(_) => strings::server_colour_disc_spoken(),
+        });
     // The hue dots: a grid, each dot its hue at its distance's vividness.
     #[expect(
         clippy::cast_possible_truncation,
@@ -128,61 +163,21 @@ fn field(appearance: &Appearance, state: ColourState, look: &Look) -> El {
         }
     }
     for (index, colour) in colours.iter().copied().enumerate() {
-        let (dx, dy) = place(colour);
-        let selected = index == state.selected.min(colours.len().saturating_sub(1));
-        let ring = if selected {
-            look.palette.text_primary
-        } else {
-            KNOB
-        };
-        disc = disc.child(
-            el().key(format!("settings-colour-{index}"))
-                .absolute(
-                    centre + dx - COLOUR_DOT_PT / 2.0,
-                    centre + dy - COLOUR_DOT_PT / 2.0,
-                )
-                .size(COLOUR_DOT_PT, COLOUR_DOT_PT)
-                .radius(COLOUR_DOT_PT / 2.0)
-                .fill(shown(colour))
-                .border(COLOUR_DOT_RING_PT, ring)
-                .shadow(1.0, 4.0, KNOB_SHADOW)
-                .role("button")
-                .label(strings::settings_colour_spoken(
-                    index + 1,
-                    colour.hue_degrees,
-                    colour.vividness,
-                ))
-                .focusable(true)
-                .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-                // A press on a colour lands on it, not the field: it drags
-                // itself, from where it sits by how far the pointer moved.
-                .on_drag(move |shell: &mut Shell, drag, tx| {
-                    shell.settings_colour_drag(index, colour, drag, tx);
-                })
-                .on_key(move |shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
-                    let Some(moved) = colour_key(key, colour) else {
-                        return false;
-                    };
-                    let change = ColourChange::Move {
-                        index,
-                        colour: moved,
-                        done: true,
-                    };
-                    shell.settings_change(Change::Colours(change), tx);
-                    true
-                }),
-        );
+        disc = disc.child(dot(owner, index, colour, index == selected, centre, look));
     }
     // The whole field takes the pointer, the disc centred in it: a press
     // on empty space grabs the nearest colour or adds one, and past the
     // disc's edge a colour is at full vividness on that side. A press on
     // a colour is that colour's own drag (and its arrow keys).
     let mut frame = el()
-        .key("settings-colour-field")
+        .key(format!("{prefix}-field"))
         .w_full()
         .h(side)
         .center()
-        .on_drag(|shell: &mut Shell, drag, tx| shell.settings_field_drag(drag, tx))
+        .on_drag(move |shell: &mut Shell, drag, tx| match owner {
+            DiscFor::Background => shell.settings_field_drag(drag, tx),
+            DiscFor::Role(role) => shell.role_field_drag(role, drag),
+        })
         // Concentric with the tile, alone in its group so round at every
         // corner, one `space.md` out.
         .radius(Look::nested_radius(
@@ -201,6 +196,68 @@ fn field(appearance: &Appearance, state: ColourState, look: &Look) -> El {
         );
     }
     frame
+}
+
+/// Colour `index`'s dot on the disc: dragged, or moved by the arrow keys.
+fn dot(
+    owner: DiscFor,
+    index: usize,
+    colour: BackgroundColour,
+    selected: bool,
+    centre: f32,
+    look: &Look,
+) -> El {
+    let prefix = owner.key();
+    let (dx, dy) = place(colour);
+    let ring = if selected {
+        look.palette.text_primary
+    } else {
+        KNOB
+    };
+    el().key(format!("{prefix}-{index}"))
+        .absolute(
+            centre + dx - COLOUR_DOT_PT / 2.0,
+            centre + dy - COLOUR_DOT_PT / 2.0,
+        )
+        .size(COLOUR_DOT_PT, COLOUR_DOT_PT)
+        .radius(COLOUR_DOT_PT / 2.0)
+        .fill(shown(colour))
+        .border(COLOUR_DOT_RING_PT, ring)
+        .shadow(1.0, 4.0, KNOB_SHADOW)
+        .role("button")
+        .label(match owner {
+            DiscFor::Background => {
+                strings::settings_colour_spoken(index + 1, colour.hue_degrees, colour.vividness)
+            }
+            DiscFor::Role(_) => {
+                strings::server_colour_dot_spoken(colour.hue_degrees, colour.vividness)
+            }
+        })
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+        // A press on a colour lands on it, not the field: it drags
+        // itself, from where it sits by how far the pointer moved.
+        .on_drag(move |shell: &mut Shell, drag, tx| match owner {
+            DiscFor::Background => shell.settings_colour_drag(index, colour, drag, tx),
+            DiscFor::Role(role) => shell.role_colour_drag(role, colour, drag),
+        })
+        .on_key(move |shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
+            let Some(moved) = colour_key(key, colour) else {
+                return false;
+            };
+            match owner {
+                DiscFor::Background => {
+                    let change = ColourChange::Move {
+                        index,
+                        colour: moved,
+                        done: true,
+                    };
+                    shell.settings_change(Change::Colours(change), tx);
+                }
+                DiscFor::Role(role) => shell.role_colour_set(role, moved),
+            }
+            true
+        })
 }
 
 /// Colour `index`, which sat at `colour` when the press began, dragged by
@@ -288,6 +345,20 @@ pub(crate) fn pressed(
             done: false,
         },
     )
+}
+
+/// The colour at `(x, y)` on a field whose disc is centred at `centre`.
+pub(crate) fn colour_at_point((x, y): (f32, f32), centre: (f32, f32)) -> BackgroundColour {
+    colour_at(x - centre.0, y - centre.1)
+}
+
+/// Where `colour` lands when its dot is dragged by `travel` points from where it sat.
+pub(crate) fn dragged_from(colour: BackgroundColour, travel: (f32, f32)) -> BackgroundColour {
+    if travel == (0.0, 0.0) {
+        return colour;
+    }
+    let (x, y) = place(colour);
+    colour_at(x + travel.0, y + travel.1)
 }
 
 /// The colour a drag at `(x, y)` puts at `index`.

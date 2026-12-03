@@ -6,8 +6,10 @@
 use rune::{TextEdit, Tx};
 
 use super::Shell;
+use crate::settings::role_colour::typed_colour;
 use crate::settings::rows::server::SERVER_NAME_MOST;
 use crate::settings::rows::server_channels::{CHANNEL_NAME_MOST, CHANNEL_TOPIC_MOST, siblings};
+use crate::settings::rows::server_roles::{COLOUR_CODE_MOST, ROLE_NAME_MOST};
 use crate::settings::scope::{CategoryMove, NewChannelKind};
 use crate::settings::text_row::field_key;
 use crate::settings::{RowId, ServerTarget};
@@ -15,6 +17,9 @@ use crate::settings::{RowId, ServerTarget};
 impl Shell {
     /// A channel's access switch flipped: at once (§8), the role's other switches as they are.
     pub(super) fn server_switch(&mut self, row: RowId, on: bool) {
+        if self.role_switch(row, on) {
+            return;
+        }
         let RowId::ChannelAccess(channel, role, bit) = row else {
             return;
         };
@@ -79,7 +84,7 @@ impl Shell {
                     },
                 );
             }
-            _ => return false,
+            _ => return self.role_action(row),
         }
         true
     }
@@ -128,10 +133,12 @@ impl Shell {
         let facts = self.server_facts()?;
         let value = match row {
             RowId::ServerName => facts.name,
-            RowId::CreateCategory => String::new(),
+            RowId::CreateCategory | RowId::CreateRole => String::new(),
             RowId::NewChannelName => facts.new_channel.name,
             RowId::ChannelName(id) => facts.channel(id)?.name.clone(),
             RowId::ChannelTopic(id) => facts.channel(id)?.topic.clone().unwrap_or_default(),
+            RowId::RoleName(id) => facts.role(id)?.name.clone(),
+            RowId::RoleColourHex(id) => facts.role(id)?.colour.clone().unwrap_or_default(),
             _ => return None,
         };
         Some(value)
@@ -148,7 +155,18 @@ impl Shell {
             RowId::CreateCategory | RowId::NewChannelName | RowId::ChannelName(_) => {
                 CHANNEL_NAME_MOST
             }
+            RowId::CreateRole | RowId::RoleName(_) => ROLE_NAME_MOST,
+            RowId::RoleColourHex(_) => COLOUR_CODE_MOST,
             _ => return false,
+        };
+        // A colour code is saved as the backend stores it, so `#0090ff` against a saved
+        // `#0090FF` is no change; one that isn't a colour keeps its field open, marked.
+        let text = match row {
+            RowId::RoleColourHex(_) if !text.is_empty() => match typed_colour(&text) {
+                Some(colour) => colour,
+                None => return true,
+            },
+            _ => text,
         };
         if text.chars().count() > most {
             return true;
@@ -159,8 +177,10 @@ impl Shell {
         }
         tx.focus(row.key(), true);
         // A name can't be empty; an unchanged value sends nothing.
-        let empty_name = text.is_empty() && !matches!(row, RowId::ChannelTopic(_));
-        if empty_name || (saved == text && row != RowId::CreateCategory) {
+        let empty_name =
+            text.is_empty() && !matches!(row, RowId::ChannelTopic(_) | RowId::RoleColourHex(_));
+        let creates = matches!(row, RowId::CreateCategory | RowId::CreateRole);
+        if empty_name || (saved == text && !creates) {
             return true;
         }
         let target = match row {
@@ -189,6 +209,12 @@ impl Shell {
                     .unwrap_or_default(),
                 topic: Some(text),
             },
+            role_row @ (RowId::CreateRole | RowId::RoleName(_) | RowId::RoleColourHex(_)) => {
+                let Some(target) = Shell::role_text_target(role_row, text) else {
+                    return false;
+                };
+                target
+            }
             _ => return false,
         };
         self.server_send(row, target);

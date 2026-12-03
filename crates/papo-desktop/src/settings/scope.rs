@@ -87,6 +87,61 @@ impl Access {
     }
 }
 
+/// One of a role's eight permissions (`RolePermissions`), as the backend names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RolePerm {
+    ManageServer,
+    ManageChannels,
+    ManageRoles,
+    ManageWebhooks,
+    BanMembers,
+    PinMessage,
+    EveryoneMessage,
+    SendAttachment,
+}
+
+impl RolePerm {
+    pub(crate) const ALL: [RolePerm; 8] = [
+        RolePerm::ManageServer,
+        RolePerm::ManageChannels,
+        RolePerm::ManageRoles,
+        RolePerm::ManageWebhooks,
+        RolePerm::BanMembers,
+        RolePerm::PinMessage,
+        RolePerm::EveryoneMessage,
+        RolePerm::SendAttachment,
+    ];
+
+    pub(crate) fn get(self, grants: RoleGrants) -> bool {
+        match self {
+            RolePerm::ManageServer => grants.manage_server,
+            RolePerm::ManageChannels => grants.manage_channels,
+            RolePerm::ManageRoles => grants.manage_roles,
+            RolePerm::ManageWebhooks => grants.manage_webhooks,
+            RolePerm::BanMembers => grants.ban_members,
+            RolePerm::PinMessage => grants.pin_message,
+            RolePerm::EveryoneMessage => grants.everyone_message,
+            RolePerm::SendAttachment => grants.send_attachment,
+        }
+    }
+
+    pub(crate) fn with(self, mut grants: RoleGrants, on: bool) -> RoleGrants {
+        match self {
+            RolePerm::ManageServer => grants.manage_server = on,
+            RolePerm::ManageChannels => grants.manage_channels = on,
+            RolePerm::ManageRoles => grants.manage_roles = on,
+            RolePerm::ManageWebhooks => grants.manage_webhooks = on,
+            RolePerm::BanMembers => grants.ban_members = on,
+            RolePerm::PinMessage => grants.pin_message = on,
+            RolePerm::EveryoneMessage => grants.everyone_message = on,
+            RolePerm::SendAttachment => grants.send_attachment = on,
+        }
+        grants
+    }
+}
+
+pub(crate) use papo_sdk::operations::roles::RoleGrants;
+
 /// A server settings change, as sent.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ServerTarget {
@@ -131,6 +186,77 @@ pub(crate) enum ServerTarget {
     ChannelRoleRemoved { channel: Uuid, role: Uuid },
     /// A channel or category deleted.
     DeleteChannel(Uuid),
+    /// A role's or a person's change (Roles, People and moderation).
+    Roles(RolesTarget),
+}
+
+/// A role's or a person's change.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RolesTarget {
+    /// A new role, with no colour and no permission.
+    Create(String),
+    /// One thing about a role. The backend replaces a role whole, so the rest is read from
+    /// the account's resources when it is sent: a retry never brings back what changed since.
+    Update {
+        role: Uuid,
+        change: RoleChange,
+    },
+    Delete(Uuid),
+    /// A role given to someone, or taken from them.
+    Assign {
+        role: Uuid,
+        user: Uuid,
+        on: bool,
+    },
+    /// Someone banned, or let back.
+    Ban {
+        user: Uuid,
+        banned: bool,
+    },
+}
+
+/// What changes about a role.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RoleChange {
+    Name(String),
+    /// `#RRGGBB`, or none for no colour.
+    Colour(Option<String>),
+    Permission(RolePerm, bool),
+}
+
+/// A role as the backend takes it whole: its name, colour and permissions.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WholeRole {
+    pub(crate) name: String,
+    pub(crate) colour: Option<String>,
+    pub(crate) grants: RoleGrants,
+}
+
+impl RoleChange {
+    /// `role` with this change made.
+    pub(crate) fn applied(&self, mut role: WholeRole) -> WholeRole {
+        match self {
+            RoleChange::Name(name) => role.name.clone_from(name),
+            RoleChange::Colour(colour) => role.colour.clone_from(colour),
+            RoleChange::Permission(perm, on) => role.grants = perm.with(role.grants, *on),
+        }
+        role
+    }
+}
+
+/// A role's eight permissions, when the backend's record has every one: an update replaces
+/// them all, so a role missing one can't be changed from here.
+pub(crate) fn grants_of(flags: &papo_sdk::RoleFlags) -> Option<RoleGrants> {
+    Some(RoleGrants {
+        manage_server: flags.manage_server?,
+        manage_channels: flags.manage_channels?,
+        manage_roles: flags.manage_roles?,
+        manage_webhooks: flags.manage_webhooks?,
+        ban_members: flags.ban_members?,
+        pin_message: flags.pin_message?,
+        everyone_message: flags.everyone_message?,
+        send_attachment: flags.send_attachment?,
+    })
 }
 
 impl ServerTarget {
@@ -151,6 +277,29 @@ impl std::fmt::Debug for ServerPassword {
     }
 }
 
+/// A role's colour while it changes on its disc: drawn from the draft until the backend holds
+/// it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RoleColourEdit {
+    /// The role and its colour as drawn.
+    pub(crate) draft: Option<(Uuid, crate::design::BackgroundColour)>,
+    /// Where the dragged dot started.
+    pub(crate) origin: Option<crate::design::BackgroundColour>,
+    /// The draft changed while a call ran: it is saved when that call answers.
+    pub(crate) queued: bool,
+}
+
+/// Which list of people a line closes (each list's "No one" and "And N more" are its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PeopleList {
+    Members,
+    Banned,
+    /// The search's people without the role.
+    Give,
+    /// The role's people.
+    Holders,
+}
+
 /// What a move does to a channel's category.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CategoryMove {
@@ -169,4 +318,33 @@ pub(crate) struct NewChannelForm {
     pub(crate) kind: NewChannelKind,
     /// Its category, if any.
     pub(crate) parent: Option<Uuid>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RoleChange, RoleGrants, RolePerm, WholeRole};
+
+    fn moderator() -> WholeRole {
+        WholeRole {
+            name: "Mod".to_owned(),
+            colour: Some("#0090FF".to_owned()),
+            grants: RoleGrants {
+                pin_message: true,
+                ..RoleGrants::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_role_change_keeps_everything_else_the_role_has_now() {
+        let renamed = RoleChange::Name("Mods".to_owned()).applied(moderator());
+        assert_eq!(renamed.name, "Mods");
+        assert_eq!(renamed.colour.as_deref(), Some("#0090FF"));
+        assert!(renamed.grants.pin_message);
+        let switched = RoleChange::Permission(RolePerm::ManageRoles, true).applied(moderator());
+        assert!(switched.grants.manage_roles && switched.grants.pin_message);
+        let plain = RoleChange::Colour(None).applied(moderator());
+        assert_eq!(plain.colour, None);
+        assert_eq!(plain.name, "Mod");
+    }
 }

@@ -11,10 +11,11 @@ use std::collections::BTreeSet;
 
 use rune::{El, ScrollSpec, Transition, col, el, icon, row, text};
 
-use super::controls::{self, Ctx};
+use super::controls::Ctx;
 use super::rows::account::AccountFacts;
 use super::rows::{self, Context, DiagnosticsFacts, page_title};
 use super::search::results;
+use super::tile;
 use super::{PageId, SETTINGS_KEY, SettingsPanel};
 use crate::appearance::Appearance;
 use crate::conversation_settings::ConversationSettings;
@@ -145,6 +146,7 @@ fn main(
         pictures: context.pictures,
         at_login_note: context.system.at_login_note,
         server: context.server.is_some(),
+        people_search: &panel.people_search,
     };
     let query = panel.query();
     let (title, scope, back, blocks) = if query.is_empty() {
@@ -155,7 +157,7 @@ fn main(
             .chain(
                 rows::page(page, context)
                     .into_iter()
-                    .map(|group| controls::group(group, &cx)),
+                    .map(|group| tile::group(group, &cx)),
             )
             .collect();
         let scope = match (context.account, context.server) {
@@ -165,14 +167,7 @@ fn main(
             }
             _ => strings::settings_scope_device().to_owned(),
         };
-        // A channel's page is titled with its name.
-        let title = match (page, context.server) {
-            (PageId::ServerChannel(id), Some(server)) => server.channel(id).map_or_else(
-                || page_title(page).to_owned(),
-                |channel| channel.name.clone(),
-            ),
-            _ => page_title(page).to_owned(),
-        };
+        let title = page_name(page, context.server);
         (title, scope, page.parent(), blocks)
     } else {
         (
@@ -226,7 +221,8 @@ fn search_blocks(query: &str, context: &Context<'_>, cx: &Ctx<'_>) -> Vec<El> {
         .into_iter()
         .flat_map(|(page, rows)| {
             rows.into_iter().map(move |row| {
-                let path = strings::settings_result_path(page_title(page), &row.title);
+                let path =
+                    strings::settings_result_path(&page_name(page, context.server), &row.title);
                 col()
                     .w_full()
                     .gap(look.space(SPACE_SM))
@@ -237,10 +233,20 @@ fn search_blocks(query: &str, context: &Context<'_>, cx: &Ctx<'_>) -> Vec<El> {
                                 .color(look.palette.text_secondary),
                         ),
                     )
-                    .child(controls::tile(row, true, true, cx))
+                    .child(tile::tile(row, true, true, cx))
             })
         })
         .collect()
+}
+
+/// What a page is called: a channel's or a role's page by its name, others by their title.
+fn page_name(page: PageId, server: Option<&rows::server::ServerFacts>) -> String {
+    let named = server.and_then(|server| match page {
+        PageId::ServerChannel(id) => server.channel(id).map(|channel| channel.name.clone()),
+        PageId::ServerRole(id) => server.role(id).map(|role| role.name.clone()),
+        _ => None,
+    });
+    named.unwrap_or_else(|| page_title(page).to_owned())
 }
 
 /// A page's head: ← on a sub-page, its title and scope, ✕.
