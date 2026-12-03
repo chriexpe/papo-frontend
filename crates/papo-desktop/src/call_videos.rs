@@ -180,14 +180,21 @@ impl CallVideos {
         let mut commands = Vec::new();
         self.people_in_step(active, &mut commands);
         self.preview_in_step(wanted, &mut commands);
-        // Only what is bound can be received; the order is the views'.
-        let interest: Vec<VideoTarget> = wanted
-            .interest
-            .iter()
-            .copied()
-            .filter(|target| self.people.contains_key(&(target.participant, target.kind)))
-            .collect();
-        if self.interest.as_ref() != Some(&interest) {
+        // Only what is bound can be received; the order is the views', deduplicated. Reordering
+        // the same set changes nothing in the SDK's planner, so it emits no command.
+        let mut interest: Vec<VideoTarget> = Vec::new();
+        for target in wanted.interest.iter().copied() {
+            if self.people.contains_key(&(target.participant, target.kind))
+                && !interest.contains(&target)
+            {
+                interest.push(target);
+            }
+        }
+        let changed = self.interest.as_ref().is_none_or(|current| {
+            current.len() != interest.len()
+                || interest.iter().any(|target| !current.contains(target))
+        });
+        if changed {
             self.interest = Some(interest.clone());
             commands.push(VideoCommand::Interest(interest));
         }

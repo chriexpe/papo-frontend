@@ -228,7 +228,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         // A window made anew after closing to the tray: the timeline returns
         // to its place.
-        post.update_if(|shell: &mut Shell, _tx| shell.window_back());
+        post.update_if(|shell: &mut Shell, tx| shell.window_back(tx));
     });
     let result = app.try_run();
     // The exit fence: the window is gone; shut the SDK down before the
