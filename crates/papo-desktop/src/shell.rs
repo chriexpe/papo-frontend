@@ -160,6 +160,8 @@ pub(crate) struct Shell {
     conversation_rect: [f32; 4],
     /// The watch on each tray tile still copying into staging.
     copy_watches: copies::CopyWatches,
+    /// The voice recording under way, and the conversation it belongs to.
+    recorder: recording::Recorder,
     /// The shown tray's keyboard and drag state.
     pub(crate) tray_ui: crate::composer::tray_ui::TrayUi,
     /// How your unsent messages' attachments are drawn, and what was read
@@ -368,6 +370,7 @@ impl Default for Shell {
             drop_hover: false,
             conversation_rect: [0.0; 4],
             copy_watches: copies::CopyWatches::default(),
+            recorder: recording::Recorder::default(),
             tray_ui: crate::composer::tray_ui::TrayUi::default(),
             unsent: crate::unsent_media::UnsentMedia::default(),
             unsent_reads: unsent::UnsentReads::default(),
@@ -630,6 +633,8 @@ mod reactions_list;
 mod reactors;
 mod reading;
 mod received_media;
+mod recording;
+mod recording_results;
 mod replies;
 mod search;
 mod search_field;

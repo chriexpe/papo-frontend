@@ -42,6 +42,7 @@ mod ids;
 mod lines;
 mod list_search;
 mod meter;
+pub(crate) use meter::share as level_share;
 mod nav;
 mod ordered_row;
 mod page_id;

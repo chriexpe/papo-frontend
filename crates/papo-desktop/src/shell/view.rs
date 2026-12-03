@@ -360,7 +360,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         let reply = draft.mode.reply()?;
         timeline::replies::reply_text(open, reply.id, reply.original.as_ref())
     });
-    let context = shell.pill_context(&placeholder, original.as_ref());
+    let context = shell.pill_context(&placeholder, original.as_ref(), cx);
     let state = shell.picked_dm_access().zip(shell.nav.picked_dm());
     let composer = match (state, &title) {
         (Some((access, picked)), super::title::Title::Direct { name, .. }) => {

@@ -13,15 +13,16 @@ use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text,
 use super::Composer;
 use super::bars::bar;
 use super::picker::Picker;
+use super::recorder_view::{RecorderLook, recorder_row};
+use super::squircles::squircles;
 use super::tray_ui::TrayUi;
 use super::tray_view::tray;
 use crate::design::{
     COMPOSER_HEIGHT, COMPOSER_MAX_LINES, FOCUS_RING_PT, Look, PILL_ICON_PT, PILL_OUTLINE_PT,
-    RADIUS_COMPOSER, RADIUS_PILL, SEND_BUTTON, SPACE_LG, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY,
-    TYPE_SMALL,
+    RADIUS_COMPOSER, SEND_BUTTON, SPACE_LG, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_SMALL,
 };
 use crate::emoji_images::{EmojiKey, EmojiLooks, EmojiPlace, inline_image};
-use crate::icons::{CHECK, GIF, PAPERCLIP, SEND, SMILE};
+use crate::icons::{CHECK, GIF, SEND, SMILE};
 use crate::shell::Shell;
 use crate::strings;
 use crate::timeline::replies::OriginalText;
@@ -31,9 +32,6 @@ pub(crate) const COMPOSER_KEY: &str = "composer";
 
 /// The element key of the text pill, which the @ picker grows out of.
 pub(crate) const COMPOSER_PILL_KEY: &str = "composer-pill";
-
-/// The element key of the paperclip squircle.
-pub(crate) const ATTACH_KEY: &str = "composer-attach";
 
 /// The element key of Save, Send's place while editing.
 pub(crate) const SAVE_KEY: &str = "composer-save";
@@ -59,6 +57,8 @@ pub(crate) struct PillContext<'a> {
     pub(crate) emoji_open: bool,
     /// The picker is open on its GIF tab: the GIF button is lit.
     pub(crate) gif_open: bool,
+    /// 🎙, ■ and the recorder.
+    pub(crate) recorder: RecorderLook<'a>,
 }
 
 /// The pill for the shown channel, with the line over it when there is
@@ -73,6 +73,7 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
         ref emoji,
         emoji_open,
         gif_open,
+        recorder,
     } = *context;
     let Some((key, draft)) = composer.shown() else {
         // Nothing to write in: still the notice pill's anchor, at no height.
@@ -88,32 +89,18 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
         looks: emoji.clone(),
         account: key.account,
     };
-    let field = field(composer, &draft.edit, placeholder, enter_sends, emoji, look);
-    let line_pt = look.font(TYPE_BODY).line_px();
-    // One line sits level with Send; more lines grow the pill upward.
-    let field = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .py(((look.space(SEND_BUTTON) - line_pt) / 2.0).max(0.0))
-        .child(auto_grow(field, 1, COMPOSER_MAX_LINES));
-    let send_inset_pt = (look.space(COMPOSER_HEIGHT) - look.space(SEND_BUTTON)) / 2.0;
-    let editing = draft.mode.editing().is_some();
-    let action = if editing {
-        save_button(!loading, look)
-    } else {
-        send_button(composer.can_send(), look)
+    let writing = match recorder {
+        RecorderLook::Active { shown, bars_pt } => recorder_row(shown, bars_pt, look),
+        RecorderLook::Hidden | RecorderLook::Ready => {
+            let field = field(composer, &draft.edit, placeholder, enter_sends, emoji, look);
+            let action = if draft.mode.editing().is_some() {
+                save_button(!loading, look)
+            } else {
+                send_button(composer.can_send(), look)
+            };
+            writing_row(field, picker_tabs(emoji_open, gif_open, look), action, look)
+        }
     };
-    let writing = row()
-        .w_full()
-        .min_h(look.space(COMPOSER_HEIGHT) - PILL_OUTLINE_PT * 2.0)
-        .pl(look.space(SPACE_LG))
-        .pr(send_inset_pt)
-        .py(send_inset_pt)
-        .gap(look.space(SPACE_SM))
-        .items_end()
-        .child(field)
-        .child(picker_tabs(emoji_open, gif_open, look))
-        .child(action);
     let pill = col()
         .key(COMPOSER_PILL_KEY)
         .w_full()
@@ -138,7 +125,7 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
     } else {
         None
     };
-    let attach = draft.mode.editing().is_none().then(|| paperclip(look));
+    let attach = squircles(draft.mode.editing().is_some(), recorder, look);
     let stack = col()
         .grow(1.0)
         .min_w(0.0)
@@ -168,29 +155,28 @@ pub(crate) fn pill(composer: &Composer, context: &PillContext<'_>, look: &Look) 
         .child(stack)
 }
 
-/// The paperclip squircle beside the text pill (§3, §14.1): the system's
-/// file chooser. Left out while a message is edited, never greyed (§10).
-fn paperclip(look: &Look) -> El {
-    let side = look.space(COMPOSER_HEIGHT);
+/// The field's row: the field, growing upward past one line, the picker's tabs and Send (or
+/// Save).
+fn writing_row(field: El, tabs: El, action: El, look: &Look) -> El {
+    let line_pt = look.font(TYPE_BODY).line_px();
+    // One line sits level with Send; more lines grow the pill upward.
+    let field = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .py(((look.space(SEND_BUTTON) - line_pt) / 2.0).max(0.0))
+        .child(auto_grow(field, 1, COMPOSER_MAX_LINES));
+    let send_inset_pt = (look.space(COMPOSER_HEIGHT) - look.space(SEND_BUTTON)) / 2.0;
     row()
-        .key(ATTACH_KEY)
-        .size(side, side)
-        .center()
-        .radius(look.radius(RADIUS_PILL))
-        .pill_surface(look)
-        .role("button")
-        .label(strings::attach_button())
-        .help(strings::attach_button())
-        .help_keys([strings::shortcut_attach()])
-        .focusable(true)
-        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .on_press_tx(|shell: &mut Shell, tx| shell.attach_pressed(tx))
-        .hover_group()
-        .child(
-            icon(&PAPERCLIP, PILL_ICON_PT)
-                .color(look.palette.text_secondary)
-                .group_color(look.palette.text_primary),
-        )
+        .w_full()
+        .min_h(look.space(COMPOSER_HEIGHT) - PILL_OUTLINE_PT * 2.0)
+        .pl(look.space(SPACE_LG))
+        .pr(send_inset_pt)
+        .py(send_inset_pt)
+        .gap(look.space(SPACE_SM))
+        .items_end()
+        .child(field)
+        .child(tabs)
+        .child(action)
 }
 
 /// The field's custom emoji: what they draw as, for the account it writes as.

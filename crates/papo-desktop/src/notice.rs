@@ -56,6 +56,8 @@ pub(crate) enum Refusal {
     Favorite,
     /// A call's device or processing changed under it (`docs/design.md` §17.6), as said.
     Call(String),
+    /// A voice recording that didn't start, ended early or kept nothing, as said.
+    Recording(String),
 }
 
 impl Refusal {
@@ -74,7 +76,7 @@ impl Refusal {
             Refusal::Gif => strings::composer_send_failed(),
             Refusal::Favorite => strings::fav_failed(),
             Refusal::Attach(refused) => return strings::attach_refused(refused).into(),
-            Refusal::Call(words) => return words.clone().into(),
+            Refusal::Call(words) | Refusal::Recording(words) => return words.clone().into(),
         };
         words.into()
     }

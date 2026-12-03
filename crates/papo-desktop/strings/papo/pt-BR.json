@@ -1237,5 +1237,22 @@
   "audit.webhook_revoked": "{{actor}} revogou o webhook {{name}}",
   "audit.unknown": "{{actor}} fez {{name}}",
   "server.audit_someone_else": "alguém",
-  "server.audit_something": "algo"
+  "server.audit_something": "algo",
+  "record.button": "Gravar uma mensagem de voz",
+  "record.stop": "Parar a gravação",
+  "record.cancel": "Descartar a gravação",
+  "record.label": "Gravando, {{time}}",
+  "record.finishing": "Finalizando a gravação",
+  "record.no_microphone": "Não deu para gravar: nenhum microfone encontrado.",
+  "record.microphone_busy": "Não deu para gravar: o microfone está em uso.",
+  "record.device_failed": "O microfone parou. A gravação foi descartada.",
+  "record.unsupported": "Este sistema não consegue gravar áudio.",
+  "record.lost": "Não deu para guardar a gravação.",
+  "record.empty": "Nada foi gravado.",
+  "record.in_call": "Não dá para gravar durante uma chamada.",
+  "record.call_took": "Gravação parada. A chamada está usando o microfone.",
+  "record.limit": "Gravação parada no limite de {{size}}.",
+  "record.kept_in": "Sua gravação ficou em {{place}}.",
+  "record.still_finishing": "A última gravação ainda está terminando. Tente de novo em instantes.",
+  "record.finish_first": "Termine a gravação para anexar arquivos."
 }

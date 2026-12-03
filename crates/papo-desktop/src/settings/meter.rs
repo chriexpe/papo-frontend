@@ -90,8 +90,9 @@ pub(super) fn view(setting: &Row, meter: Meter, look: &Look) -> El {
         )
 }
 
-/// How much of the track `level_dbov` fills: none at the floor or under it, all of it at 0.
-fn share(level_dbov: i8) -> f32 {
+/// How much of the track `level_dbov` fills: none at the floor or under it, all of it at 0. The
+/// recorder's level bars use the same scale.
+pub(crate) fn share(level_dbov: i8) -> f32 {
     ((f32::from(level_dbov) - FLOOR_DBOV) / -FLOOR_DBOV).clamp(0.0, 1.0)
 }
 

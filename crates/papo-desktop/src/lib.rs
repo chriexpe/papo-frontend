@@ -347,7 +347,7 @@ fn try_start_bridge(
         .ok()
 }
 
-/// The SDK client's limits and its call engine (`CallMedia`). A debug build run with
+/// The SDK client's limits, its call engine (`CallMedia`) and voice recorder. A debug build run with
 /// `PAPO_DEV_LOOPBACK=1` lets a server on plain-HTTP loopback (the SDK's test server) keep its
 /// Secure sign-in cookie. While it is set the SDK connects only to loopback servers, so every
 /// other saved server stays unreachable. Release builds never read the variable.
@@ -355,6 +355,9 @@ fn client_config(media: &Arc<papo_call::GstreamerMediaFactory>) -> ClientConfig 
     let config = ClientConfig {
         giphy: giphy_config(),
         media_engine: Some(Arc::clone(media) as Arc<dyn papo_sdk::MediaEngineFactory>),
+        // The same factory records voice messages, so a recording and a call share one rule for
+        // who has the microphone.
+        voice_recorder: Some(Arc::clone(media) as Arc<dyn papo_sdk::VoiceRecorder>),
         ..ClientConfig::default()
     };
     if cfg!(debug_assertions)
