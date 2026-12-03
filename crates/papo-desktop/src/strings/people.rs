@@ -1,7 +1,7 @@
 //! The strings of people (`docs/design.md` §10): presence and how a person
 //! is spoken with it, direct messages, and who is typing. The catalog
 //! entries are
-//! `presence.*`, `direct.*`, `typing.*` and the APP badge's `members.app`.
+//! `presence.*`, `direct.*`, `typing.*` and the members pane's `members.*`.
 
 use std::ops::Range;
 
@@ -188,4 +188,34 @@ pub(crate) fn direct_find_list() -> &'static str {
 /// The badge after an app's or a bridged author's name.
 pub(crate) fn app_badge() -> &'static str {
     text!("members.app")
+}
+
+/// The members pane, and 👥 that shows it.
+pub(crate) fn members_title() -> &'static str {
+    text!("members.title")
+}
+
+/// The pane's list, for assistive technology: "Members of Lumen".
+pub(crate) fn members_list(server: &str) -> String {
+    template!("members.list", "server" => server)
+}
+
+/// The Online group's header: "Online — 3".
+pub(crate) fn members_online(count: usize) -> String {
+    template!("members.online", "count" => count)
+}
+
+/// The Offline group's header: "Offline — 1204".
+pub(crate) fn members_offline(count: usize) -> String {
+    template!("members.offline", "count" => count)
+}
+
+/// A folded header's hint: "Show Online — 3".
+pub(crate) fn members_expand(group: &str) -> String {
+    template!("members.expand", "group" => group)
+}
+
+/// An open header's hint: "Hide Online — 3".
+pub(crate) fn members_collapse(group: &str) -> String {
+    template!("members.collapse", "group" => group)
 }

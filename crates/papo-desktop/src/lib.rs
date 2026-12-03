@@ -66,6 +66,8 @@ mod link_cards;
 mod links;
 mod live_watch;
 mod media_store;
+mod member_folds;
+mod members_pane;
 mod menu;
 mod message_media;
 mod navigation;

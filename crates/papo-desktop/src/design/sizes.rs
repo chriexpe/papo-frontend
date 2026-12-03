@@ -186,3 +186,8 @@ pub(crate) const TYPING_PULSE_S: f64 = 1.2;
 
 /// The members pane's width, which a DM's profile pane takes, in points.
 pub(crate) const MEMBERS_WIDTH_PT: f32 = 214.0;
+/// A member's row in the members pane, in points tall (`docs/design.md` §10).
+pub(crate) const MEMBER_ROW_PT: f32 = 40.0;
+/// A group's header in the members pane, in points tall: a caption line with the reference's
+/// 6 pt above and 4 pt below, rounded up.
+pub(crate) const MEMBER_HEADER_PT: f32 = 28.0;

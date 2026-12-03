@@ -178,18 +178,22 @@ impl Shell {
         true
     }
 
-    /// Ctrl+U in a DM: its profile pane (in a channel, the members pane's
-    /// key, which comes with the roles session).
+    /// Ctrl+U: in a DM its profile pane, in a server's channel the members
+    /// pane (or its sheet on a narrower window).
     fn profile_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         let mods = key.mods;
         if !key.is_command('u') || mods.shift || mods.alt || self.popup_shown() {
             return false;
         }
-        if self.nav.picked_dm().is_none() {
-            return false;
+        if self.nav.picked_dm().is_some() {
+            self.toggle_dm_profile(tx);
+            return true;
         }
-        self.toggle_dm_profile(tx);
-        true
+        if self.members_server().is_some() {
+            self.toggle_members(tx);
+            return true;
+        }
+        false
     }
 
     /// Alt+↑ or Alt+↓ (Alt alone: Alt+⇧ is the unread channels'; macOS's

@@ -304,6 +304,8 @@ fn bar_opacity(rt: &mut Runtime<Shell>, n: u128) -> Option<f32> {
 #[test]
 fn a_message_under_the_panel_does_not_see_the_pointer_on_the_panel() {
     let mut rt = conversation("");
+    // The whole conversation's width, so a point left of the panel is still over the rows.
+    rt.update(Shell::toggle_members);
     pin(&mut rt, &[3, 1]);
     ctrl_p(&mut rt);
     let panel = rt
