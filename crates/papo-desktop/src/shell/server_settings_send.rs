@@ -24,8 +24,10 @@ use papo_sdk::Uuid;
 use papo_sdk::operations::OperationError;
 
 use crate::settings::role_colour::stored_colour;
+use crate::settings::rows::server::WebhookFacts;
 use crate::settings::scope::{
-    CategoryMove, EmojiTarget, NewChannelForm, NewChannelKind, RolesTarget, WholeRole, grants_of,
+    CategoryMove, EmojiTarget, NewChannelForm, NewChannelKind, RolesTarget, WebhookToken,
+    WholeRole, grants_of,
 };
 use crate::settings::{PageId, RowId, ServerTarget, Target};
 
@@ -52,11 +54,16 @@ impl Shell {
             if let Err(error) = &done {
                 log::warn!("a server setting was not saved: {error}");
             }
+            let (resources, created) = match done {
+                Ok(Sent { resources, created }) => (Some(resources), created),
+                Err(_) => (None, None),
+            };
             let answer = Answer {
                 serial,
                 row,
                 target,
-                resources: done.ok(),
+                resources,
+                created,
             };
             updates.send_tx(move |shell, tx| {
                 // What the change moved (a channel's row, a new row) slides into place.
@@ -75,6 +82,7 @@ impl Shell {
             row,
             target,
             resources,
+            created,
         } = answer;
         let Some(account) = self
             .settings
@@ -99,12 +107,13 @@ impl Shell {
         panel.saved(row, Target::Server(target.clone()), ok);
         // A colour changed on the disc while this call ran goes now.
         self.role_colour_answered(&target);
-        let Some(panel) = self.settings.as_mut() else {
-            return true;
-        };
         if !ok {
             return true;
         }
+        self.webhook_answered(&target, created);
+        let Some(panel) = self.settings.as_mut() else {
+            return true;
+        };
         match target {
             ServerTarget::CreateChannel { kind: Some(_), .. } => {
                 panel.new_channel = NewChannelForm::default();
@@ -133,6 +142,7 @@ impl Shell {
             row,
             target,
             resources: None,
+            created: None,
         })
     }
 }
@@ -144,17 +154,30 @@ struct Answer {
     target: ServerTarget,
     /// The account's resources once the call was confirmed; none when it failed.
     resources: Option<Arc<ResourceSnapshot>>,
+    /// A webhook the call made, with its one-time token.
+    created: Option<(WebhookFacts, WebhookToken)>,
+}
+
+/// What a confirmed call leaves: the account's resources by then, and a webhook it made.
+struct Sent {
+    resources: Arc<ResourceSnapshot>,
+    created: Option<(WebhookFacts, WebhookToken)>,
 }
 
 /// Sends `target` as `account`; the account's resources as the SDK published them once the
 /// call was confirmed (its refresh included).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat arm per server settings change, each a single SDK call"
+)]
 async fn send(
     client: &papo_sdk::ClientHandle,
     account: papo_sdk::AccountId,
     target: ServerTarget,
-) -> Result<Arc<ResourceSnapshot>, AccountCallError> {
+) -> Result<Sent, AccountCallError> {
     let session = client.session(account)?;
     let operations = session.operations();
+    let mut created = None;
     match target {
         ServerTarget::Name(name) => {
             operations
@@ -247,9 +270,12 @@ async fn send(
         ServerTarget::Emoji(target) => {
             super::server_settings_emoji::send_emoji(&session, target).await?;
         }
+        ServerTarget::Webhook(target) => {
+            created = super::server_settings_webhooks::send_webhook(&session, target).await?;
+        }
     }
-    let published = Arc::clone(&session.subscribe_resources().borrow());
-    Ok(published)
+    let resources = Arc::clone(&session.subscribe_resources().borrow());
+    Ok(Sent { resources, created })
 }
 
 /// Sends a role's or a person's change (`send`'s rest). A role's change is made to the role

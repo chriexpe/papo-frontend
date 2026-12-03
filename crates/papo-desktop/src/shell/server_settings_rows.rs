@@ -10,6 +10,7 @@ use crate::settings::role_colour::typed_colour;
 use crate::settings::rows::server::SERVER_NAME_MOST;
 use crate::settings::rows::server_channels::{CHANNEL_NAME_MOST, CHANNEL_TOPIC_MOST, siblings};
 use crate::settings::rows::server_roles::{COLOUR_CODE_MOST, ROLE_NAME_MOST};
+use crate::settings::rows::server_webhooks::{DISPLAY_NAME_MOST, WEBHOOK_NAME_MOST};
 use crate::settings::scope::{CategoryMove, NewChannelKind};
 use crate::settings::text_row::field_key;
 use crate::settings::{RowId, ServerTarget};
@@ -84,7 +85,11 @@ impl Shell {
                     },
                 );
             }
-            _ => return self.role_action(row) || self.emoji_action(row),
+            _ => {
+                return self.role_action(row)
+                    || self.emoji_action(row)
+                    || self.webhook_action(row, tx);
+            }
         }
         true
     }
@@ -134,6 +139,10 @@ impl Shell {
         let value = match row {
             RowId::ServerName => facts.name,
             RowId::CreateCategory | RowId::CreateRole => String::new(),
+            RowId::NewWebhookName => facts.new_webhook.0,
+            RowId::WebhookDisplayName(id) => {
+                facts.webhook(id)?.display_name.clone().unwrap_or_default()
+            }
             RowId::NewChannelName => facts.new_channel.name,
             RowId::ChannelName(id) => facts.channel(id)?.name.clone(),
             RowId::ChannelTopic(id) => facts.channel(id)?.topic.clone().unwrap_or_default(),
@@ -156,6 +165,8 @@ impl Shell {
                 CHANNEL_NAME_MOST
             }
             RowId::CreateRole | RowId::RoleName(_) => ROLE_NAME_MOST,
+            RowId::NewWebhookName => WEBHOOK_NAME_MOST,
+            RowId::WebhookDisplayName(_) => DISPLAY_NAME_MOST,
             RowId::RoleColourHex(_) => COLOUR_CODE_MOST,
             _ => return false,
         };
@@ -177,10 +188,16 @@ impl Shell {
         }
         tx.focus(row.key(), true);
         // A name can't be empty; an unchanged value sends nothing.
-        let empty_name =
-            text.is_empty() && !matches!(row, RowId::ChannelTopic(_) | RowId::RoleColourHex(_));
+        let empty_name = text.is_empty()
+            && !matches!(
+                row,
+                RowId::ChannelTopic(_) | RowId::RoleColourHex(_) | RowId::WebhookDisplayName(_)
+            );
         let creates = matches!(row, RowId::CreateCategory | RowId::CreateRole);
         if empty_name || (saved == text && !creates) {
+            return true;
+        }
+        if self.webhook_text_saved(row, text.clone()) {
             return true;
         }
         let target = match row {

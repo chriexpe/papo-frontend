@@ -50,6 +50,7 @@ pub(crate) mod scope;
 pub(crate) mod search;
 mod sizes;
 mod tile;
+mod webhook_draft;
 pub(crate) use sizes::{SizeChoice, SizeSetting, SizedMedia};
 mod slider;
 mod swatches;
@@ -155,6 +156,10 @@ pub(crate) struct SettingsPanel {
     scope: Scope,
     /// Add emoji's form: its picture and name, kept while the Emoji page shows.
     pub(crate) emoji_draft: scope::EmojiDraft,
+    /// New webhook's form before it is sent.
+    pub(crate) new_webhook: scope::NewWebhookForm,
+    /// A webhook just made and its token, shown on its page until the page is left.
+    pub(crate) made_webhook: Option<scope::MadeWebhook>,
     /// Server settings' New channel form before it is sent.
     pub(crate) new_channel: scope::NewChannelForm,
     /// Server settings' people search (a role's people, People and moderation).
@@ -195,6 +200,8 @@ impl SettingsPanel {
             scope: Scope::App,
             new_channel: scope::NewChannelForm::default(),
             emoji_draft: scope::EmojiDraft::default(),
+            new_webhook: scope::NewWebhookForm::default(),
+            made_webhook: None,
             list_search: TextEdit::new(""),
             role_colour: scope::RoleColourEdit::default(),
             page: PageId::Appearance,
@@ -246,6 +253,14 @@ impl SettingsPanel {
         self.search = TextEdit::new("");
         self.list_search = TextEdit::new("");
         self.emoji_draft = scope::EmojiDraft::default();
+        // The token shows once: leaving its page forgets it.
+        let made_page = self
+            .made_webhook
+            .as_ref()
+            .map(|made| PageId::ServerWebhook(made.webhook.id));
+        if made_page != Some(page) {
+            self.made_webhook = None;
+        }
         self.role_colour = scope::RoleColourEdit::default();
     }
 

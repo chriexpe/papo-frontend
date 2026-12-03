@@ -198,6 +198,83 @@ fn asking(line: El, id: RowId, question: String, button: &PersonButton, look: &L
         ))
 }
 
+/// A value to copy (a new webhook's address or token): its title, the value whole (it wraps) or
+/// dots while a secret is hidden, its note, then Reveal or Hide for a secret, and Copy, which
+/// puts the value on the clipboard either way.
+pub(super) fn copyable(setting: Row, look: &Look) -> El {
+    let Row {
+        id,
+        title,
+        sub,
+        kind,
+    } = setting;
+    let Kind::Copyable(value) = kind else {
+        return el();
+    };
+    let mut words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(
+            text(title.clone())
+                .font(look.font(TYPE_BODY_MEDIUM))
+                .color(look.palette.text_primary)
+                .wrap_anywhere(),
+        )
+        .child(
+            text(value.shown)
+                .font(look.font(crate::design::TYPE_CODE))
+                .color(look.palette.text_secondary)
+                .wrap_anywhere(),
+        );
+    if let Some(sub) = &sub {
+        words = words.child(
+            text(sub.clone())
+                .font(look.font(TYPE_CAPTION))
+                .color(look.palette.text_muted)
+                .wrap_anywhere(),
+        );
+    }
+    let what = title.to_lowercase();
+    let reveal = value.revealed.map(|revealed| {
+        let (word, spoken) = if revealed {
+            (strings::server_hide(), strings::server_hide_spoken(&what))
+        } else {
+            (
+                strings::server_reveal(),
+                strings::server_reveal_spoken(&what),
+            )
+        };
+        chip(
+            format!("{}-reveal", id.key()),
+            word,
+            &spoken,
+            Tone::Plain,
+            |shell: &mut Shell, _tx| shell.toggle_webhook_token(),
+            look,
+        )
+    });
+    row()
+        .key(id.key())
+        .w_full()
+        .min_h(look.space(ROW_MIN_HEIGHT))
+        .py(look.space(ROW_PADDING))
+        .px(ROW_INSET_PT)
+        .gap(look.space(SPACE_LG))
+        .center_y()
+        .role("group")
+        .label(title.clone())
+        .child(words)
+        .children(reveal)
+        .child(chip(
+            format!("{}-copy", id.key()),
+            strings::server_copy(),
+            &strings::server_copy_spoken(&what),
+            Tone::Plain,
+            move |shell: &mut Shell, tx| shell.settings_copy(id, tx),
+            look,
+        ))
+}
+
 /// A trusted domain's Remove.
 pub(super) fn remove_button(id: RowId, host: &str, look: &Look) -> El {
     let host = host.to_owned();

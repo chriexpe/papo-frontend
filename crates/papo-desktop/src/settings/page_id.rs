@@ -55,6 +55,12 @@ pub(crate) enum PageId {
     ServerPeople,
     /// Server settings › Emoji.
     ServerEmoji,
+    /// Server settings › Webhooks.
+    ServerWebhooks,
+    /// Webhooks › New webhook.
+    ServerNewWebhook,
+    /// Webhooks › one webhook.
+    ServerWebhook(papo_sdk::Uuid),
 }
 
 impl PageId {
@@ -106,7 +112,9 @@ impl PageId {
             | PageId::ServerChannels
             | PageId::ServerRoles
             | PageId::ServerPeople
-            | PageId::ServerEmoji => None,
+            | PageId::ServerEmoji
+            | PageId::ServerWebhooks => None,
+            PageId::ServerNewWebhook | PageId::ServerWebhook(_) => Some(PageId::ServerWebhooks),
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
             PageId::Highlights => Some(PageId::Conversations),
             PageId::Trusted | PageId::Players => Some(PageId::General),

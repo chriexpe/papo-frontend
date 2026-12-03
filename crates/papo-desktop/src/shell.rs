@@ -643,6 +643,8 @@ mod server_settings_facts;
 mod server_settings_roles;
 mod server_settings_rows;
 mod server_settings_send;
+mod server_settings_webhook_reads;
+mod server_settings_webhooks;
 mod settings;
 mod settings_account;
 mod settings_choices;

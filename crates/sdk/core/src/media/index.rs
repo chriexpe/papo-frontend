@@ -63,15 +63,15 @@ pub(super) fn source_key(source: &MediaSource) -> Result<Vec<u8>, MediaError> {
 }
 
 impl MediaStore {
-    /// `user` changed their avatar (the gateway said so): the held one is let go, and whoever
-    /// shows it reads it again.
+    /// An avatar changed (a person's, as the gateway said, or a webhook's this session set):
+    /// the held one is let go, and whoever shows it reads it again. `avatar` is a
+    /// [`MediaSource::UserAvatar`] or a [`MediaSource::WebhookAvatar`].
     pub(crate) async fn invalidate_avatar(
         &self,
         session: &Session,
-        user: crate::Uuid,
+        avatar: MediaSource,
     ) -> Result<(), MediaError> {
         let _gate = self.gate.lock().await;
-        let avatar = MediaSource::UserAvatar { user };
         // A removal grants nothing, so a newer connection does not undo it.
         let removed = self.remove_reference(session, None, &avatar).await?;
         // None was held (a first avatar, or one never read here): whoever shows the letter

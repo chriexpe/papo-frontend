@@ -77,6 +77,22 @@ pub(crate) enum RowId {
     /// The lines the emoji list ends with: none match, or how many more.
     EmojiNone,
     EmojiMore,
+    /// Webhooks' rows: Create webhook, each webhook, and the list's state when not shown.
+    CreateWebhook,
+    ServerWebhookItem(Uuid),
+    WebhooksState,
+    NewWebhookName,
+    NewWebhookChannel,
+    NewWebhookCreate,
+    WebhookDisplayName(Uuid),
+    WebhookName(Uuid),
+    WebhookChannel(Uuid),
+    /// The open webhook's image.
+    WebhookImage,
+    /// Right after it is made: where to post, and its token, each with Copy.
+    WebhookUrl(Uuid),
+    WebhookToken(Uuid),
+    RevokeWebhook(Uuid),
     /// The profile photo.
     Photo,
     /// The profile banner.

@@ -5,6 +5,7 @@
 //! Also the server changes a row sends ([`ServerTarget`]), kept whole so Try again sends the
 //! same change. What each does is the shell's (`shell/server_settings*.rs`).
 
+pub(crate) use super::webhook_draft::{MadeWebhook, NewWebhookForm, WebhookTarget, WebhookToken};
 use papo_sdk::{AccountId, Uuid};
 
 /// Whose settings the panel shows.
@@ -190,6 +191,8 @@ pub(crate) enum ServerTarget {
     Roles(RolesTarget),
     /// A custom emoji added from a picture (with its editor's turn and crop), or deleted.
     Emoji(EmojiTarget),
+    /// A webhook created, renamed, given or cleared an image, or revoked.
+    Webhook(WebhookTarget),
 }
 
 /// A custom emoji's change.

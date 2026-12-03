@@ -33,12 +33,19 @@ pub(crate) enum ServerChoice {
         channel: Uuid,
         role: Uuid,
     },
+    /// New webhook's channel.
+    WebhookChannel(Uuid),
+    /// The open webhook's image taken away.
+    RemoveWebhookImage,
 }
 
 impl Shell {
     /// A server settings choice row's menu, its current value ticked.
     pub(super) fn server_choice_items(&self, row: RowId) -> Option<Vec<MenuItem>> {
         let facts = self.server_facts()?;
+        if let Some(items) = self.webhook_choice_items(row, &facts) {
+            return Some(items);
+        }
         let item = |key: String, label: String, choice: ServerChoice, ticked: bool| {
             MenuItem::plain(
                 &key,
@@ -139,6 +146,9 @@ impl Shell {
             return;
         };
         match choice {
+            ServerChoice::WebhookChannel(_) | ServerChoice::RemoveWebhookImage => {
+                self.webhook_chosen(choice);
+            }
             ServerChoice::Access { public } if facts.public == Some(public) => {}
             ServerChoice::Access { public: false } => {
                 self.settings_page(PageId::ServerPassword, tx);
