@@ -288,7 +288,7 @@ fn key_row(id: RowId, line: El, spoken: &str, value: &str, listening: bool, look
     pressable(line, look)
         .role("button")
         .label(format!("{spoken}, {value}"))
-        .on_press_tx(move |shell: &mut Shell, tx| shell.settings_key_row_pressed(id, tx))
+        .on_press_tx(move |shell: &mut Shell, _tx| shell.settings_key_row_pressed(id))
         .child(shown)
         .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
 }

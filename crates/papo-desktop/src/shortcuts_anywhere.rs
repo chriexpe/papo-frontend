@@ -12,8 +12,8 @@
 //!
 //! Where the desktop has push to talk bound, its shortcut is push to talk's only path: Papo's own
 //! key (`call_keys`) waits. The microphone's and the sound's shortcuts work the call's buttons;
-//! Papo's own Ctrl+⇧M and Ctrl+⇧H stay too (a desktop takes the keys it binds, so one press
-//! never reaches both).
+//! Papo's own Ctrl+⇧M and Ctrl+⇧H stay too. Whether a desktop keeps a key it binds from the
+//! focused window, so one press never works both, is not verified on any desktop yet.
 
 use papo_sdk::PushToTalkSource;
 

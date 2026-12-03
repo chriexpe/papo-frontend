@@ -9,7 +9,7 @@
 //! session (`CreateSession`), the shortcuts (`BindShortcuts`) and their keys as the desktop
 //! describes them, the signals of this session only (`Activated`, `Deactivated`,
 //! `ShortcutsChanged`), and its end: closing it, or hearing the desktop close it. What a
-//! shortcut does is the shell's (`shell/global_shortcuts.rs`); waiting for each answer is
+//! shortcut does is the shell's (`shell/shortcuts_anywhere.rs`); waiting for each answer is
 //! `portal_request.rs`'s.
 
 use std::collections::HashMap;
@@ -20,6 +20,11 @@ use zbus::{OwnedObjectPath, Variant, zvariant::OwnedVariant};
 
 use crate::portal_request::{Pending, Unanswered};
 
+mod shortcuts;
+
+use shortcuts::Listed;
+pub(crate) use shortcuts::{Shortcut, Triggers};
+
 /// How long each answer is waited for; long enough for a desktop that asks the person.
 const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
@@ -27,9 +32,6 @@ const ANSWER_WAIT: Duration = Duration::from_secs(300);
 const CREATE_TOKEN: &str = "papo_shortcuts_create";
 const BIND_TOKEN: &str = "papo_shortcuts_bind";
 const SESSION_TOKEN: &str = "papo_shortcuts";
-
-/// Shortcuts as the portal lists them: each id with its properties.
-type Listed = Vec<(String, HashMap<String, OwnedVariant>)>;
 
 /// The portal version that has `ConfigureShortcuts`.
 const CONFIGURE_VERSION: u32 = 2;
@@ -71,79 +73,6 @@ trait Session {
 
     #[zbus(signal)]
     fn closed(&self, details: HashMap<String, OwnedVariant>) -> zbus::Result<()>;
-}
-
-/// One of Papo's shortcuts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Shortcut {
-    /// Push to talk: held to send.
-    PushToTalk,
-    /// Turns the microphone on or off.
-    Microphone,
-    /// Turns the sound on or off.
-    Sound,
-}
-
-impl Shortcut {
-    /// All three, as they are bound.
-    pub(crate) const ALL: [Shortcut; 3] =
-        [Shortcut::PushToTalk, Shortcut::Microphone, Shortcut::Sound];
-
-    /// Its id at the portal: kept across releases, so the desktop keeps the person's keys.
-    fn id(self) -> &'static str {
-        match self {
-            Shortcut::PushToTalk => "push-to-talk",
-            Shortcut::Microphone => "toggle-microphone",
-            Shortcut::Sound => "toggle-sound",
-        }
-    }
-
-    fn of_id(id: &str) -> Option<Shortcut> {
-        Shortcut::ALL
-            .into_iter()
-            .find(|shortcut| shortcut.id() == id)
-    }
-}
-
-/// The keys the desktop has for each shortcut, as it describes them ("Meta+Space"); none for
-/// one the person hasn't set.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Triggers(HashMap<Shortcut, String>);
-
-impl Triggers {
-    /// Whether the desktop has no key for any shortcut.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The key set for `shortcut`, as the desktop describes it.
-    pub(crate) fn of(&self, shortcut: Shortcut) -> Option<&str> {
-        self.0.get(&shortcut).map(String::as_str)
-    }
-
-    /// The same keys with `shortcut` set to `key`.
-    #[cfg(test)]
-    pub(crate) fn with(mut self, shortcut: Shortcut, key: &str) -> Triggers {
-        self.0.insert(shortcut, key.to_owned());
-        self
-    }
-
-    /// From the portal's list of shortcuts and their properties.
-    fn read(shortcuts: &Listed) -> Triggers {
-        Triggers(
-            shortcuts
-                .iter()
-                .filter_map(|(id, properties)| {
-                    let shortcut = Shortcut::of_id(id)?;
-                    let trigger = properties
-                        .get("trigger_description")
-                        .and_then(|value| String::try_from(value.clone()).ok())
-                        .filter(|trigger| !trigger.trim().is_empty())?;
-                    Some((shortcut, trigger))
-                })
-                .collect(),
-        )
-    }
 }
 
 /// What happened to the registration.
@@ -338,7 +267,7 @@ impl Registration {
         }
     }
 
-    /// Closes the session: the desktop forgets the session, never the person's keys.
+    /// Closes the session. (KDE kept the keys after a close, measured 2026-12-02.)
     pub(crate) async fn close(self) {
         if let Err(error) = self.session.close().await {
             log::info!("the shortcuts' session didn't close: {error}");

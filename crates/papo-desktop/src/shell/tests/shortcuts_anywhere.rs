@@ -39,17 +39,23 @@ fn registered() -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
         shell.shortcuts_anywhere_probed(true);
         let (registration, _) = shell.anywhere.state.starts();
         let keys = Triggers::default().with(Shortcut::PushToTalk, "Meta+Space");
-        shell.shortcuts_anywhere_ready(registration, keys);
+        shell.shortcuts_anywhere_ready(registration, keys, tx);
     });
     rt.frame(FRAME_S);
+    rt.update(|shell, _tx| {
+        assert!(
+            shell.voice_settings().input.shortcuts_set,
+            "the desktop has keys: registered at launch from now on"
+        );
+    });
     sent(&mut inbox);
     (rt, inbox)
 }
 
 fn desktop_says(rt: &mut Runtime<Shell>, signal: Signal) {
-    rt.update(move |shell, _tx| {
+    rt.update(move |shell, tx| {
         let registration = shell.anywhere.state.registration();
-        shell.shortcuts_anywhere_signal(registration, signal);
+        shell.shortcuts_anywhere_signal(registration, signal, tx);
     });
     rt.frame(FRAME_S);
 }
@@ -140,10 +146,10 @@ fn the_page_shows_the_desktop_s_keys_or_the_line_for_a_desktop_without_the_porta
     assert!(tree.contains(crate::strings::settings_shortcut_unset()));
     assert!(rt.find(&RowId::ShortcutSound.key()).is_some());
 
-    rt.update(|shell, _tx| {
+    rt.update(|shell, tx| {
         shell.shortcuts_anywhere_probed(false);
         let registration = shell.anywhere.state.registration();
-        shell.shortcuts_anywhere_signal(registration, Signal::Closed);
+        shell.shortcuts_anywhere_signal(registration, Signal::Closed, tx);
     });
     rt.frame(FRAME_S);
     let tree = super::tree(&rt);

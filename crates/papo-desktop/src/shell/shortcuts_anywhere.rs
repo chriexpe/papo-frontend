@@ -18,6 +18,9 @@ use crate::global_shortcuts::{self, Registration, Shortcut, Signal, Triggers};
 use crate::settings::RowId;
 use crate::shortcuts_anywhere::{Does, Portal};
 
+/// A bind that took this long went through the person.
+const ASKED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What the shell asks of the running registration.
 #[derive(Debug)]
 pub(crate) enum Ask {
@@ -79,20 +82,29 @@ impl Shell {
     }
 
     /// A row that opens the desktop's dialog was pressed: it opens, once a registration runs.
-    pub(crate) fn shortcuts_anywhere_row_pressed(&mut self, tx: &mut Tx) {
+    pub(crate) fn shortcuts_anywhere_row_pressed(&mut self) {
         if self.anywhere.state.portal() != Portal::Present {
             return;
-        }
-        if !self.voice_settings().input.shortcuts_set {
-            let mut next = self.voice_settings().clone();
-            next.input.shortcuts_set = true;
-            self.set_voice(next, None, tx);
         }
         match &self.anywhere.asks {
             Some(asks) if self.anywhere.state.running() => {
                 let _ = asks.send(Ask::Configure);
             }
-            _ => self.start_shortcuts_anywhere(true),
+            // A registration is starting: the desktop may be asking the person already.
+            Some(_) => {}
+            None => self.start_shortcuts_anywhere(true),
+        }
+    }
+
+    /// Once the desktop has a key for any shortcut, Papo registers at launch from then on.
+    fn remember_shortcuts_set(&mut self, tx: &mut Tx) {
+        let any = Shortcut::ALL
+            .into_iter()
+            .any(|shortcut| self.anywhere.state.trigger(shortcut).is_some());
+        if any && !self.voice_settings().input.shortcuts_set {
+            let mut next = self.voice_settings().clone();
+            next.input.shortcuts_set = true;
+            self.set_voice(next, None, tx);
         }
     }
 
@@ -117,6 +129,7 @@ impl Shell {
                     return;
                 }
             };
+            let started = std::time::Instant::now();
             let registered =
                 global_shortcuts::register(&connection, crate::window::APP_ID, describe).await;
             let Ok(mut running) = registered else {
@@ -124,10 +137,13 @@ impl Shell {
                 return;
             };
             let triggers = running.triggers().clone();
-            // A desktop that asks for the keys as it binds (KDE does the first time, measured
-            // 2026-12-02) has asked already: its dialog opens only where it didn't.
-            let desktop_asked = !triggers.is_empty();
-            updates.send(move |shell| shell.shortcuts_anywhere_ready(registration, triggers));
+            // A desktop that asks the person as it binds (KDE does the first time) has asked
+            // already: its dialog opens only after a bind that returned too soon for anyone to
+            // have been asked (KDE, 2026-12-02: 4 ms without asking, ~60 s asking).
+            let desktop_asked = started.elapsed() >= ASKED_AFTER;
+            updates.send_tx(move |shell, tx| {
+                shell.shortcuts_anywhere_ready(registration, triggers, tx)
+            });
             if configure && !desktop_asked {
                 configure_shortcuts(&mut running, &connection, registration, &updates).await;
             }
@@ -135,7 +151,9 @@ impl Shell {
                 tokio::select! {
                     signal = running.next() => {
                         let closed = signal == Signal::Closed;
-                        updates.send(move |shell| shell.shortcuts_anywhere_signal(registration, signal));
+                        updates.send_tx(move |shell, tx| {
+                            shell.shortcuts_anywhere_signal(registration, signal, tx)
+                        });
                         if closed {
                             return;
                         }
@@ -159,17 +177,30 @@ impl Shell {
         &mut self,
         registration: u64,
         triggers: Triggers,
+        tx: &mut Tx,
     ) -> bool {
-        self.anywhere.state.ready(registration, triggers)
+        let current = self.anywhere.state.ready(registration, triggers);
+        if current {
+            self.remember_shortcuts_set(tx);
+        }
+        current
     }
 
     fn shortcuts_anywhere_refused(&mut self, registration: u64) -> bool {
+        if registration == self.current_registration() {
+            self.anywhere.asks = None;
+        }
         self.anywhere.state.refused(registration);
         true
     }
 
     /// What registration `registration` heard from the desktop.
-    pub(super) fn shortcuts_anywhere_signal(&mut self, registration: u64, signal: Signal) -> bool {
+    pub(super) fn shortcuts_anywhere_signal(
+        &mut self,
+        registration: u64,
+        signal: Signal,
+        tx: &mut Tx,
+    ) -> bool {
         let in_call = self.call.active().is_some();
         let armed = in_call && self.voice_settings().input.input.mode == InputMode::PushToTalk;
         let closed = signal == Signal::Closed;
@@ -177,8 +208,12 @@ impl Shell {
             .anywhere
             .state
             .signal(registration, signal, armed, in_call);
-        if closed && registration == self.current_registration() {
+        let current = registration == self.current_registration();
+        if closed && current {
             self.anywhere.asks = None;
+        }
+        if current && !closed {
+            self.remember_shortcuts_set(tx);
         }
         match does {
             Does::Nothing => {}
@@ -217,12 +252,12 @@ impl Shell {
     }
 
     /// A row of the page that opens the desktop's dialog, or Papo's own key row.
-    pub(crate) fn settings_key_row_pressed(&mut self, row: RowId, tx: &mut Tx) {
+    pub(crate) fn settings_key_row_pressed(&mut self, row: RowId) {
         let portal = self.anywhere.state.portal() == Portal::Present;
         match row {
             RowId::PushToTalkKey if !portal => self.push_to_talk_key_row_pressed(),
             RowId::PushToTalkKey | RowId::ShortcutMicrophone | RowId::ShortcutSound => {
-                self.shortcuts_anywhere_row_pressed(tx);
+                self.shortcuts_anywhere_row_pressed();
             }
             _ => {}
         }
@@ -240,8 +275,8 @@ async fn configure_shortcuts(
     running.configure(connection, describe).await;
     if !running.configurable() {
         let triggers = running.triggers().clone();
-        updates.send(move |shell| {
-            shell.shortcuts_anywhere_signal(registration, Signal::Changed(triggers))
+        updates.send_tx(move |shell, tx| {
+            shell.shortcuts_anywhere_signal(registration, Signal::Changed(triggers), tx)
         });
     }
 }
