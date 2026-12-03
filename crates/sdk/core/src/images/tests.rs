@@ -461,6 +461,20 @@ fn a_banner_is_three_to_one() {
 }
 
 #[test]
+fn a_server_image_is_square_at_the_backend_icon_limit() {
+    let upload = fixed(
+        &mut Cursor::new(png(900, 300, None)),
+        FixedImage::ServerIcon,
+        0,
+        None,
+    )
+    .unwrap();
+    assert!(upload.bytes.len() <= FixedImage::ServerIcon.max_bytes());
+    let picture = decode(&upload.bytes);
+    assert_eq!((picture.width(), picture.height()), (512, 512));
+}
+
+#[test]
 fn an_animated_picture_cannot_become_a_fixed_upload() {
     assert_eq!(
         fixed(&mut Cursor::new(gif(2)), FixedImage::Avatar, 0, None).map(|_| ()),
