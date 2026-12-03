@@ -76,7 +76,7 @@ pub(crate) async fn fetch(
                 .client
                 .inner
                 .media
-                .invalidate_avatar(&session, user)
+                .invalidate_avatar(&session, crate::MediaSource::UserAvatar { user })
                 .await
             {
                 crate::media::report_disk_fault(&connection.client, &error);
