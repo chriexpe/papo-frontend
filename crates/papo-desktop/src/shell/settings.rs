@@ -25,6 +25,9 @@ impl Shell {
     /// The account pill's ⚙ or Ctrl+,: opens the panel on Appearance, or
     /// closes it.
     pub(crate) fn toggle_settings(&mut self, tx: &mut Tx) {
+        if self.settings_held() {
+            return;
+        }
         // Server settings give way to the app's.
         if self
             .settings
@@ -62,9 +65,22 @@ impl Shell {
         }
     }
 
+    /// Whether the panel holds against being dismissed (Escape, a press outside, ✕, either ⚙,
+    /// Ctrl+,): while a new webhook is being created. Its token comes once, in the answer, and
+    /// only to the panel that asked; closed, it would be lost for good. The call is short, and
+    /// what ends the account (signing out, removing it) or its permission still closes it.
+    pub(crate) fn settings_held(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|panel| panel.waiting == Some(RowId::NewWebhookCreate))
+    }
+
     /// Escape with nothing left to clear, or a press outside: the panel
     /// closes and the account pill's ⚙ gets the keyboard back.
     pub(crate) fn dismiss_settings(&mut self, tx: &mut Tx) {
+        if self.settings_held() {
+            return;
+        }
         let opener = match self.settings.as_ref().map(SettingsPanel::scope) {
             Some(crate::settings::Scope::Server(_)) => crate::channel_pane::SERVER_OPTIONS_KEY,
             _ => SETTINGS_BUTTON_KEY,

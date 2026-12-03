@@ -1,5 +1,6 @@
-//! Owns the fixture server's custom emoji roster and its pages; leaves authorization and the
-//! SDK's catalog semantics outside.
+//! Owns the fixture server's custom emoji roster, its pages and the `emoji_created` it
+//! broadcasts after a creation, as the backend does (without the image); leaves authorization
+//! and the SDK's catalog semantics outside.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +11,7 @@ use base64::Engine;
 
 use crate::{
     TestServer,
+    presence::Presence,
     resources::Resources,
     response::{Reply, problem},
 };
@@ -33,8 +35,9 @@ pub struct ServerEmoji {
 }
 
 impl TestServer {
-    /// Replaces the server's custom emoji. The pinned backend has no emoji event, so clients
-    /// see the change only when they list again.
+    /// Replaces the server's custom emoji, announcing nothing: clients see the change when they
+    /// list again, or on an `emoji_created` a test emits (`emit_event`). The backend sends no
+    /// event for a deletion.
     pub async fn set_emojis(&self, emojis: Vec<ServerEmoji>) {
         self.state.lock().await.resources.emojis = emojis
             .into_iter()
@@ -135,4 +138,28 @@ impl Resources {
             }),
         )
     }
+}
+
+/// Broadcasts `emoji_created` to every connected client after `POST /emojis` answered `reply`
+/// with a new emoji, as the backend does: the emoji's fields without its image.
+pub(crate) fn announce_created(presence: &Presence, method: &str, path: &str, reply: &Reply) {
+    if method != "POST" || path != "/emojis" || reply.status != 201 {
+        return;
+    }
+    let Some(emoji) = reply.body.as_ref() else {
+        return;
+    };
+    presence.emit(
+        None,
+        json!({
+            "type": "emoji_created",
+            "emoji": {
+                "id": emoji["id"],
+                "name": emoji["name"],
+                "format": emoji["format"],
+                "created_by": emoji["created_by"],
+                "created_at": emoji["created_at"],
+            },
+        }),
+    );
 }

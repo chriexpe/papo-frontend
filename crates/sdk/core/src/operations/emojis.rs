@@ -45,8 +45,8 @@ impl Operations {
     }
 
     /// Uploads an encoded static/animated GIF, JPEG, PNG or WebP once, then adds it to the
-    /// catalog from the answer, so this account's clients show it at once (the backend sends no
-    /// emoji event).
+    /// catalog from the answer, image and all, so it shows at once. The `emoji_created` the
+    /// backend sends for it then lists nothing: the catalog already names it.
     /// The backend validates the 256 KiB decoded limit, dimensions, magic bytes,
     /// name uniqueness and manage-server permission. No rename endpoint exists.
     /// # Errors
@@ -55,6 +55,8 @@ impl Operations {
         &self,
         request: CreateEmojiRequest,
     ) -> Result<OperationReceipt<Emoji>, OperationError> {
+        // Its `emoji_created` may come before the answer: it waits for the patch below.
+        let _creating = crate::emoji_catalog::refresh::creating(&self.session).await;
         let mut receipt = self
             .mutate(
                 move |rest| async move { rest.create_emoji(&request).await },

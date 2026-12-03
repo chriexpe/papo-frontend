@@ -307,6 +307,9 @@ fn head(title: &str, scope: &str, back: Option<PageId>, look: &Look) -> El {
     .child(
         button("settings-close", &X, strings::settings_close()).on_press_tx(
             |shell: &mut Shell, tx| {
+                if shell.settings_held() {
+                    return;
+                }
                 shell.close_settings();
                 tx.instant();
             },

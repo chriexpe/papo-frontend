@@ -1,9 +1,11 @@
 //! Listing the server's emoji and publishing the catalog: one watch per session, one listing at a
-//! time, a listing per connection that comes online, and a throttled listing when an emoji's image
-//! is missing. Durable reads and writes live in `persistence`.
+//! time, a listing per connection that comes online, one when another client creates an emoji
+//! (`emoji_created`, which carries no image), and a throttled listing when an emoji's image is
+//! missing. Durable reads and writes live in `persistence`.
 
 use super::{CustomEmoji, EmojiCatalog, EmojiCatalogError, EmojiCatalogUpdate, MAX_CUSTOM_EMOJI};
 use crate::{ClientError, ConnectionState, Generation, MediaSource, Session};
+use papo_api::gateway::{Event, KnownEvent};
 use std::collections::HashSet;
 use std::sync::{
     Arc,
@@ -28,6 +30,11 @@ pub(crate) struct Shared {
     finished: AtomicU64,
     /// Held for a whole listing, so listings never overlap.
     listing: tokio::sync::Mutex<Listings>,
+    /// Held shared by each of this session's creations until its answer patched the catalog,
+    /// and taken whole by an `emoji_created` before it looks: the event for an emoji this
+    /// session created (which may arrive before the answer) then finds it named, and lists
+    /// nothing.
+    creating: tokio::sync::RwLock<()>,
 }
 
 #[derive(Default)]
@@ -48,6 +55,7 @@ impl Default for Shared {
             started: tokio::sync::OnceCell::new(),
             finished: AtomicU64::new(0),
             listing: tokio::sync::Mutex::new(Listings::default()),
+            creating: tokio::sync::RwLock::new(()),
         }
     }
 }
@@ -60,6 +68,14 @@ impl Shared {
     /// Tells every subscriber the account is gone; nothing is published after it.
     pub(crate) fn close(&self) {
         self.updates.send_replace(EmojiCatalogUpdate::Closed);
+    }
+
+    /// Whether the catalog names emoji `id`, at any revision.
+    fn has(&self, id: crate::Uuid) -> bool {
+        match &*self.updates.borrow() {
+            EmojiCatalogUpdate::Ready(catalog) => catalog.get(id).is_some(),
+            _ => false,
+        }
     }
 
     /// Whether the catalog names emoji `id` at image revision `revision`.
@@ -102,6 +118,14 @@ pub(super) async fn start(session: &Session) {
                 let _token = token;
                 watch_connections(&watcher).await;
             });
+            let token = session.inner.tasks.token();
+            let watcher = session.clone();
+            // Subscribed here, before anything this session creates can be answered.
+            let events = session.subscribe_events();
+            session.client.inner.runtime.spawn(async move {
+                let _token = token;
+                watch_created(&watcher, events).await;
+            });
         })
         .await;
 }
@@ -131,6 +155,52 @@ async fn watch_connections(session: &Session) {
 /// Lists now, or takes the answer of a listing that succeeded while this waited.
 pub(super) async fn refresh(session: &Session) -> Result<(), EmojiCatalogError> {
     refresh_for(session, None).await
+}
+
+/// Lists when the server says an emoji the catalog doesn't name was created (by another client,
+/// or one of this session's creations whose answer never came), and when live events were missed
+/// (one may have been an emoji's).
+async fn watch_created(session: &Session, mut events: crate::SessionEvents) {
+    loop {
+        let created = match events.next().await {
+            Ok(event) => match event.value {
+                Event::Known(KnownEvent::EmojiCreated(created)) => {
+                    match created.emoji.id.parse::<crate::Uuid>() {
+                        Ok(id) => Some(id),
+                        // An id that isn't one names nothing the catalog could hold.
+                        Err(_) => continue,
+                    }
+                }
+                _ => continue,
+            },
+            Err(crate::SessionEventError::Lagged(_)) => None,
+            Err(crate::SessionEventError::Closed) => break,
+        };
+        // A failure keeps the catalog it had; the next connection lists again.
+        let _ = list_for_created(session, created).await;
+    }
+}
+
+/// Lists for created emoji `id` (none: an emoji event may have been missed), unless the
+/// catalog names it once this session's creations in flight have patched it.
+async fn list_for_created(
+    session: &Session,
+    id: Option<crate::Uuid>,
+) -> Result<(), EmojiCatalogError> {
+    let shared = &session.inner.emoji_catalog;
+    drop(shared.creating.write().await);
+    let mut listings = shared.listing.lock().await;
+    // Named already: this session created it, or a listing since has it.
+    if id.is_some_and(|id| shared.has(id)) {
+        return Ok(());
+    }
+    list_and_publish(session, &mut listings).await
+}
+
+/// Holds off the listing an `emoji_created` would start until this session's creation that
+/// holds it has patched the catalog with its answer (or failed).
+pub(crate) async fn creating(session: &Session) -> tokio::sync::RwLockReadGuard<'_, ()> {
+    session.inner.emoji_catalog.creating.read().await
 }
 
 /// Lists in a listing that starts now, after a change this session made whose outcome isn't

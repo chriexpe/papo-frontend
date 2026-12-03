@@ -1,5 +1,6 @@
 //! Server settings › Webhooks, headless: the list read when the page opens, a new webhook's
-//! page showing its address and token once, and New webhook needing its name and channel.
+//! page showing its address and token once, New webhook needing its name and channel, and the
+//! panel staying open while a creation waits for its token.
 
 use super::server_roles::on;
 use super::*;
@@ -136,4 +137,39 @@ fn a_new_webhook_s_token_shows_as_dots_until_reveal() {
         &format!("{}-reveal", RowId::WebhookToken(id).key()),
     );
     assert!(!tree(&rt).contains("token-once"));
+}
+
+#[test]
+fn settings_stay_open_while_a_new_webhook_is_created_so_its_token_is_not_lost() {
+    let mut rt = on(PageId::ServerNewWebhook);
+    // Create sent: it waits for the answer that carries the token.
+    rt.update(|shell, _tx| {
+        shell.settings.as_mut().unwrap().waiting = Some(RowId::NewWebhookCreate);
+    });
+    rt.frame(FRAME_S);
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(FRAME_S);
+    rt.update(Shell::dismiss_settings);
+    rt.update(Shell::toggle_server_settings);
+    rt.update(Shell::toggle_settings);
+    rt.frame(FRAME_S);
+    assert!(
+        shown(&rt, "settings-close"),
+        "Escape, a press outside, either ⚙ and Ctrl+, wait for the answer"
+    );
+    // The answer lands: the token shows, and the panel closes as before.
+    let webhook = hook(&rt);
+    let id = webhook.id;
+    rt.update(move |shell, _tx| {
+        shell.settings.as_mut().unwrap().waiting = None;
+        shell.webhook_made_for_test(webhook, "token-once");
+    });
+    rt.frame(FRAME_S);
+    assert!(shown(&rt, &RowId::WebhookToken(id).key()));
+    rt.update(Shell::dismiss_settings);
+    rt.frame(FRAME_S);
+    assert!(rt.state.settings().is_none());
 }
