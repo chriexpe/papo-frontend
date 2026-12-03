@@ -63,19 +63,28 @@ fn resting(row_of: TextRow<'_>, look: &Look) -> El {
     } else {
         look.palette.text_muted
     };
+    // Every line wraps at the row's width, a word too long for it too, so no value runs out of
+    // its tile (a channel's topic is up to 512 characters).
     let mut words = col().grow(1.0).min_w(0.0).child(
         text(title.clone())
             .font(look.font(TYPE_BODY_MEDIUM))
-            .color(look.palette.text_primary),
+            .color(look.palette.text_primary)
+            .wrap_anywhere(),
     );
     if let Some(sub) = &sub {
         words = words.child(
             text(sub.clone())
                 .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_muted),
+                .color(look.palette.text_muted)
+                .wrap_anywhere(),
         );
     }
-    words = words.child(text(shown.clone()).font(look.font(TYPE_BODY)).color(ink));
+    words = words.child(
+        text(shown.clone())
+            .font(look.font(TYPE_BODY))
+            .color(ink)
+            .wrap_anywhere(),
+    );
     let line = row()
         .key(id.key())
         .w_full()
@@ -96,13 +105,22 @@ fn resting(row_of: TextRow<'_>, look: &Look) -> El {
         .child(icon(&EDIT, ROW_ICON_PT).color(look.palette.text_muted))
 }
 
+/// Past this many characters a field wraps instead of scrolling on one line.
+const LONG_FIELD_MOST: usize = 64;
+
 fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let id = row_of.id;
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
-    let field = text_input(edit, look.font(TYPE_BODY))
-        .key(field_key(id))
-        .single_line()
+    let field = text_input(edit, look.font(TYPE_BODY)).key(field_key(id));
+    // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
+    // either way.
+    let field = if row_of.most > LONG_FIELD_MOST {
+        field.wrap_anywhere()
+    } else {
+        field.single_line()
+    };
+    let field = field
         .grow(1.0)
         .min_w(0.0)
         .color(look.palette.text_primary)

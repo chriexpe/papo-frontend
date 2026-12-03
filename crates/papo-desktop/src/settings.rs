@@ -38,9 +38,11 @@ mod ids;
 mod lines;
 mod meter;
 mod nav;
+mod ordered_row;
 pub(crate) mod password_form;
 mod picture_row;
 pub(crate) mod rows;
+pub(crate) mod scope;
 mod search;
 mod sizes;
 pub(crate) use sizes::{SizeChoice, SizeSetting, SizedMedia};
@@ -52,6 +54,7 @@ pub(crate) mod view;
 pub(crate) use account_forms::{PasswordForm, PasswordProblem, Presence};
 pub(crate) use held::{Held, HeldEvent};
 pub(crate) use ids::{Change, RowId};
+pub(crate) use scope::{Scope, ServerTarget};
 pub(crate) use view::view;
 
 /// The open panel's element key.
@@ -91,6 +94,16 @@ pub(crate) enum PageId {
     /// General › Embedded players.
     Players,
     Diagnostics,
+    /// Server settings' Overview: the nav's subject tile.
+    ServerOverview,
+    /// Overview › Server password.
+    ServerPassword,
+    /// Server settings › Channels.
+    ServerChannels,
+    /// Channels › New channel.
+    ServerNewChannel,
+    /// Channels › one channel or category.
+    ServerChannel(papo_sdk::Uuid),
 }
 
 impl PageId {
@@ -137,11 +150,15 @@ impl PageId {
             | PageId::Notifications
             | PageId::Voice
             | PageId::General
-            | PageId::Diagnostics => None,
+            | PageId::Diagnostics
+            | PageId::ServerOverview
+            | PageId::ServerChannels => None,
             PageId::Background | PageId::Shape => Some(PageId::Appearance),
             PageId::Highlights => Some(PageId::Conversations),
             PageId::Trusted | PageId::Players => Some(PageId::General),
             PageId::Blocked | PageId::Password => Some(PageId::Privacy),
+            PageId::ServerPassword => Some(PageId::ServerOverview),
+            PageId::ServerNewChannel | PageId::ServerChannel(_) => Some(PageId::ServerChannels),
         }
     }
 
@@ -194,6 +211,8 @@ pub(crate) enum Target {
     Notification(papo_sdk::operations::settings::NotificationSwitch),
     /// Start at login, set on or off.
     StartAtLogin(bool),
+    /// A server settings change, sent again as it was.
+    Server(ServerTarget),
 }
 
 /// A profile photo or banner as the editor saved it: the staged picture
@@ -232,6 +251,13 @@ struct Failed {
 
 /// The open panel.
 pub(crate) struct SettingsPanel {
+    /// This panel among every one opened this run: a call's answer lands only on the panel it
+    /// was sent from.
+    serial: u64,
+    /// Whose settings: the app's and the account's, or one server's.
+    scope: Scope,
+    /// Server settings' New channel form before it is sent.
+    pub(crate) new_channel: scope::NewChannelForm,
     page: PageId,
     pub(crate) search: TextEdit,
     /// The save that failed, if the last one under its row did.
@@ -260,7 +286,11 @@ pub(crate) struct SettingsPanel {
 
 impl SettingsPanel {
     pub(crate) fn new() -> SettingsPanel {
+        static SERIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         SettingsPanel {
+            serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            scope: Scope::App,
+            new_channel: scope::NewChannelForm::default(),
             page: PageId::Appearance,
             search: TextEdit::new(""),
             failed: None,
@@ -276,6 +306,24 @@ impl SettingsPanel {
             password: PasswordForm::default(),
             password_changed: false,
         }
+    }
+
+    /// The panel for server settings, as `account` sees its server, on Overview.
+    pub(crate) fn for_server(account: papo_sdk::AccountId) -> SettingsPanel {
+        SettingsPanel {
+            scope: Scope::Server(account),
+            page: PageId::ServerOverview,
+            ..SettingsPanel::new()
+        }
+    }
+
+    pub(crate) fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// This panel among every one opened this run.
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
     }
 
     pub(crate) fn page(&self) -> PageId {

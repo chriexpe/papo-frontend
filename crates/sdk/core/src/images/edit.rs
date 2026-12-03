@@ -128,6 +128,8 @@ pub enum FixedImage {
     Avatar,
     /// Profile banner: 1500 × 500 (3 : 1 until the backend states its ratio), at most two MiB.
     Banner,
+    /// Server image: 512 × 512, at most two MiB (the backend's limits for a server icon).
+    ServerIcon,
 }
 
 impl FixedImage {
@@ -135,7 +137,7 @@ impl FixedImage {
     #[must_use]
     pub const fn size(self) -> (u32, u32) {
         match self {
-            Self::Avatar => (512, 512),
+            Self::Avatar | Self::ServerIcon => (512, 512),
             Self::Banner => (1500, 500),
         }
     }

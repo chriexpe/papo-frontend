@@ -8,6 +8,7 @@
 use rune::{El, Image, col, el, icon, row, text, text_input};
 
 use super::rows::account::AccountFacts;
+use super::rows::server::ServerFacts;
 use super::rows::{self, Context, page_title};
 use super::{PageId, SEARCH_KEY, SettingsPanel};
 use crate::design::settings::{
@@ -27,6 +28,9 @@ use crate::strings;
 /// when an account is signed in, then the App pages.
 pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) -> El {
     let current = panel.query().is_empty().then(|| panel.page().nav());
+    if let Some(server) = context.server {
+        return server_nav(panel, server, context.pictures, current, look);
+    }
     let pages = PageId::NAV.into_iter().map(|page| {
         let summary = match page {
             PageId::Appearance => rows::appearance_summary(context.appearance, context.system_dark),
@@ -70,6 +74,64 @@ pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) ->
     }
     nav.child(group_label(strings::settings_group_app(), look))
         .children(pages)
+}
+
+/// Server settings' nav: the search field, the server's tile (its image and name, opening
+/// Overview, while Overview is allowed), then the other pages the account may use.
+fn server_nav(
+    panel: &SettingsPanel,
+    server: &ServerFacts,
+    pictures: Option<&crate::shell::Pictures>,
+    current: Option<PageId>,
+    look: &Look,
+) -> El {
+    let mut nav = col()
+        .w(NAV_WIDTH_PT)
+        .h_full()
+        .padding(look.space(NAV_PADDING))
+        .gap(look.space(SPACE_XS))
+        .border_sides([0.0, PANE_EDGE_PT, 0.0, 0.0], look.palette.line_subtle)
+        .role("navigation")
+        .label(strings::server_settings_title())
+        .child(search_field(panel, look));
+    for page in server.pages() {
+        nav = nav.child(match page {
+            PageId::ServerOverview => {
+                let tile = el()
+                    .size(AVATAR_ROW.side_pt, AVATAR_ROW.side_pt)
+                    .radius(
+                        AVATAR_ROW.side_pt * look.radius(crate::design::RADIUS_ICON)
+                            / crate::design::RAIL_TILE_PT,
+                    )
+                    .fill(look.palette.surface_tile);
+                let tile = match pictures.and_then(|pictures| pictures.avatar.as_ref()) {
+                    Some(image) if image.error().is_none() => {
+                        tile.pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+                    }
+                    _ => tile.center().child(
+                        text(crate::rail::initial(&server.name))
+                            .font(look.font(TYPE_BODY_MEDIUM))
+                            .color(look.palette.text_secondary),
+                    ),
+                };
+                nav_entry(
+                    page,
+                    &server.name,
+                    &rows::server::overview_summary(server),
+                    current == Some(page),
+                    tile,
+                    look,
+                )
+            }
+            _ => nav_row(
+                page,
+                strings::server_channels_summary(),
+                current == Some(page),
+                look,
+            ),
+        });
+    }
+    nav
 }
 
 /// A group's name over its pages, in capitals.
@@ -118,6 +180,10 @@ fn nav_icon(page: PageId) -> &'static rune::Icon {
         PageId::Diagnostics => &PULSE,
         PageId::Appearance | PageId::Background | PageId::Shape => &PALETTE,
         PageId::Privacy | PageId::Blocked | PageId::Password | PageId::Profile => &SHIELD,
+        PageId::ServerOverview | PageId::ServerPassword => &crate::icons::GEAR,
+        PageId::ServerChannels | PageId::ServerNewChannel | PageId::ServerChannel(_) => {
+            &crate::icons::HASH
+        }
     }
 }
 

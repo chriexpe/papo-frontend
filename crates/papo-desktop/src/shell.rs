@@ -133,6 +133,10 @@ pub(crate) struct Shell {
     layout: crate::layout_prefs::LayoutPrefs,
     /// The members pane: shown or not for this window, its sheet, its watch and folds.
     members: crate::members_pane::MembersPane,
+    /// Server settings' watch of the account's resources, while they show.
+    server_admin: Option<server_settings::AdminWatch>,
+    /// The last ticket handed to that watch.
+    admin_tickets: u64,
     /// The people this run has seen a conversation with, by account: an
     /// unblock reopens it (`set_blocked`).
     dm_peers: std::collections::BTreeSet<(AccountId, papo_sdk::Uuid)>,
@@ -378,6 +382,8 @@ impl Default for Shell {
             openings: 0,
             pins_panel: None,
             members: crate::members_pane::MembersPane::default(),
+            server_admin: None,
+            admin_tickets: 0,
             shortcuts_open: false,
             jump: None,
             jump_asks: 0,
@@ -630,6 +636,10 @@ mod search_open;
 mod search_panel;
 mod search_run;
 mod server_card;
+mod server_settings;
+mod server_settings_choices;
+mod server_settings_rows;
+mod server_settings_send;
 mod settings;
 mod settings_account;
 mod settings_choices;

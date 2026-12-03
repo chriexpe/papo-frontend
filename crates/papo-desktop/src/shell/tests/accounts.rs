@@ -151,15 +151,6 @@ fn closing_add_account_keeps_the_server() {
 }
 
 #[test]
-fn the_gear_on_the_grown_pill_opens_the_server_menu_in_its_place() {
-    let mut rt = two_accounts();
-    click(&mut rt, SWITCH_ACCOUNT_KEY);
-    click(&mut rt, "server-options");
-    assert!(rt.find(ACCOUNTS_KEY).is_none());
-    assert!(rt.find("menu").is_some());
-}
-
-#[test]
 fn a_settled_switch_asks_for_no_more_frames() {
     let mut rt = two_accounts();
     click(&mut rt, SWITCH_ACCOUNT_KEY);
@@ -191,14 +182,4 @@ fn picking_a_signed_out_account_opens_its_sign_in() {
     click(&mut rt, &account_key(bia().id));
     assert!(rt.find("sign-in-popup").is_some(), "{}", tree(&rt));
     assert!(rt.state.sign_in().is_some_and(SignIn::is_renewing));
-}
-
-#[test]
-fn escape_on_the_menu_from_the_grown_pill_returns_to_the_gear() {
-    let mut rt = two_accounts();
-    click(&mut rt, SWITCH_ACCOUNT_KEY);
-    click(&mut rt, "server-options");
-    press(&mut rt, Key::Escape);
-    assert!(rt.find("menu").is_none());
-    assert_eq!(focused(&rt).as_deref(), Some("server-options"));
 }

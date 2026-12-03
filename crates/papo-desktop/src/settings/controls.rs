@@ -47,6 +47,8 @@ pub(super) struct Ctx<'a> {
     pub(super) pictures: Option<&'a crate::shell::Pictures>,
     /// Start at login's muted line, while it has one.
     pub(super) at_login_note: Option<AtLoginNote>,
+    /// The panel shows server settings.
+    pub(super) server: bool,
 }
 
 /// A group: its optional title, then its rows as one block of tiles.
@@ -102,6 +104,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
             cx.password,
             setting.sub.clone(),
             cx.waiting == Some(setting.id),
+            !cx.server,
             look,
         ),
         Kind::Text {
@@ -132,7 +135,10 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     let corners = [top, top, bottom, bottom];
     // The row takes its tile's corners too, so its focus highlight and
     // ring follow them rather than squaring them off.
+    // Keyed by its row, so a row that changes place (a channel moved) slides there with its
+    // tile instead of the tiles staying put while their contents swap.
     let tile = el()
+        .key(format!("{}-tile", setting_id.key()))
         .w_full()
         .corners(corners)
         .fill(look.palette.surface_tile)
@@ -158,16 +164,19 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
 
 /// A row's title, and its line under it when it has one.
 fn row_words(title: &str, sub: Option<&str>, look: &Look) -> El {
+    // Titles and summaries wrap at the row's width, never past its tile.
     let words = col().grow(1.0).min_w(0.0).child(
         text(title.to_owned())
             .font(look.font(TYPE_BODY_MEDIUM))
-            .color(look.palette.text_primary),
+            .color(look.palette.text_primary)
+            .wrap_anywhere(),
     );
     match sub {
         Some(sub) => words.child(
             text(sub.to_owned())
                 .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_muted),
+                .color(look.palette.text_muted)
+                .wrap_anywhere(),
         ),
         None => words,
     }
@@ -243,6 +252,12 @@ fn plain_row(setting: Row, look: &Look) -> El {
         Kind::Value(value) => line
             .label(format!("{spoken}, {value}"))
             .child(value_text(&value, look)),
+        Kind::Ordered {
+            page,
+            value,
+            up,
+            down,
+        } => super::ordered_row::view(line, id, &title, &spoken, (page, &value), [up, down], look),
         Kind::Action | Kind::Opens => pressable(line, look)
             .role("button")
             .label(spoken)
@@ -281,11 +296,14 @@ pub(super) fn pressable(line: El, look: &Look) -> El {
 }
 
 /// A choice's or sub-page's current value, before its chevron.
-fn value_text(value: &str, look: &Look) -> El {
+/// One line, shortened before it could push the row's title out (a long category name).
+pub(super) fn value_text(value: &str, look: &Look) -> El {
     text(value.to_owned())
         .font(look.font(TYPE_BODY))
         .color(look.palette.text_secondary)
         .max_lines(1)
+        .shrink()
+        .min_w(0.0)
 }
 
 /// A switch: the accent when on, a strong line when off, the knob at its

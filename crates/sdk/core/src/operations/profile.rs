@@ -204,7 +204,7 @@ impl Operations {
         .await
     }
 
-    async fn fixed_image(
+    pub(super) async fn fixed_image(
         &self,
         source: &StagedAttachment,
         target: FixedImage,

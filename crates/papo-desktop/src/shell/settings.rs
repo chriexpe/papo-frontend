@@ -24,12 +24,18 @@ impl Shell {
     /// The account pill's ⚙ or Ctrl+,: opens the panel on Appearance, or
     /// closes it.
     pub(crate) fn toggle_settings(&mut self, tx: &mut Tx) {
-        if self.settings.is_some() {
+        // Server settings give way to the app's.
+        if self
+            .settings
+            .as_ref()
+            .is_some_and(|panel| panel.scope() == crate::settings::Scope::App)
+        {
             self.close_settings();
             tx.focus(SETTINGS_BUTTON_KEY, true);
             tx.instant();
             return;
         }
+        self.close_settings();
         self.settings = Some(SettingsPanel::new());
         tx.focus(SEARCH_KEY, true);
         tx.instant();
@@ -38,6 +44,16 @@ impl Shell {
     /// Closes the panel; a drag still running is dropped, not saved, and Test microphone
     /// stops.
     pub(crate) fn close_settings(&mut self) {
+        self.stop_server_admin();
+        // A row's menu goes with its panel.
+        if self
+            .nav
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.trigger.starts_with("settings-"))
+        {
+            self.nav.menu = None;
+        }
         if self.settings.take().is_some() {
             self.stop_microphone_test();
             self.stop_camera_test();
@@ -48,8 +64,12 @@ impl Shell {
     /// Escape with nothing left to clear, or a press outside: the panel
     /// closes and the account pill's ⚙ gets the keyboard back.
     pub(crate) fn dismiss_settings(&mut self, tx: &mut Tx) {
+        let opener = match self.settings.as_ref().map(SettingsPanel::scope) {
+            Some(crate::settings::Scope::Server(_)) => crate::channel_pane::SERVER_OPTIONS_KEY,
+            _ => SETTINGS_BUTTON_KEY,
+        };
         self.close_settings();
-        tx.focus(SETTINGS_BUTTON_KEY, true);
+        tx.focus(opener, true);
         tx.instant();
     }
 
@@ -128,6 +148,10 @@ impl Shell {
 
     /// A row's change: drawn while a drag runs, else saved.
     pub(crate) fn settings_change(&mut self, change: Change, tx: &mut Tx) {
+        if let Change::Switch(row @ RowId::ChannelAccess(..), on) = change {
+            self.server_switch(row, on);
+            return;
+        }
         if let Change::Presence(presence) = change {
             self.save_presence(presence);
             return;
@@ -220,6 +244,7 @@ impl Shell {
             Target::PickPicture(use_) => self.pick_profile_picture(use_, tx),
             Target::Notification(switch) => self.save_notification_switch(row, switch),
             Target::StartAtLogin(on) => self.set_start_at_login(on),
+            Target::Server(target) => self.server_send(row, target),
         }
     }
 

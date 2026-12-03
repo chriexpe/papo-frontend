@@ -254,6 +254,8 @@ fn settings_panel(
     reduced_motion: bool,
 ) -> Option<El> {
     let panel = shell.settings.as_ref()?;
+    let server = shell.server_facts();
+    let server_pictures = shell.server_settings_pictures();
     let diagnostics = shell.diagnostics_facts();
     let account = shell.account_facts();
     let preview = account
@@ -276,15 +278,18 @@ fn settings_panel(
             .grain
             .as_ref()
             .map(|tiles| tiles.pixels(look.theme().is_dark())),
-        pictures: shell
-            .subject_account()
-            .and_then(|account| shell.profile_pictures.get(account, account.user())),
+        pictures: server_pictures.as_ref().or_else(|| {
+            shell
+                .subject_account()
+                .and_then(|account| shell.profile_pictures.get(account, account.user()))
+        }),
         system: crate::settings::rows::SystemFacts {
             tray_shown: shell.tray_shown(),
             start_at_login: shell.start_at_login(),
             at_login_note: shell.start_at_login_note(),
         },
         voice: shell.voice_facts(),
+        server: server.as_ref(),
     };
     Some(crate::settings::view(&view, preview, look))
 }

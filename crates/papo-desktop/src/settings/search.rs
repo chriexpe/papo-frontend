@@ -33,7 +33,25 @@ fn matches(page: PageId, query: &str, cx: &Context<'_>) -> Vec<Row> {
 
 /// Every page's matching rows, page by page, the pages with none left out.
 pub(super) fn results(query: &str, cx: &Context<'_>) -> Vec<(PageId, Vec<Row>)> {
-    PageId::ALL
+    // Server settings look through the server's pages, each channel's included.
+    let pages: Vec<PageId> = match cx.server {
+        Some(server) => [
+            PageId::ServerOverview,
+            PageId::ServerPassword,
+            PageId::ServerChannels,
+            PageId::ServerNewChannel,
+        ]
+        .into_iter()
+        .chain(
+            server
+                .channels
+                .iter()
+                .map(|channel| PageId::ServerChannel(channel.id)),
+        )
+        .collect(),
+        None => PageId::ALL.to_vec(),
+    };
+    pages
         .into_iter()
         .map(|page| (page, matches(page, query, cx)))
         .filter(|(_, rows)| !rows.is_empty())

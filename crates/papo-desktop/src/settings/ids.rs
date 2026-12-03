@@ -15,6 +15,35 @@ use crate::general_settings::Language;
 /// One row, by what it sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RowId {
+    /// Server settings › Overview's rows.
+    ServerName,
+    ServerImage,
+    ServerAccess,
+    ServerPassword,
+    /// Going public, which signs everyone out: it asks first.
+    ServerMakePublic,
+    /// Channels' rows.
+    CreateChannel,
+    CreateCategory,
+    /// A channel or category in the list, by id.
+    ServerChannel(Uuid),
+    NewChannelName,
+    NewChannelType,
+    NewChannelCategory,
+    NewChannelCreate,
+    ChannelName(Uuid),
+    ChannelTopic(Uuid),
+    ChannelType(Uuid),
+    ChannelCategory(Uuid),
+    /// "Everyone can read, write and join" on an open channel.
+    ChannelOpen(Uuid),
+    /// Limit to roles…, or Add a role…: the roles not listed yet.
+    ChannelAddRole(Uuid),
+    /// A listed role's switch on a channel.
+    ChannelAccess(Uuid, Uuid, super::scope::AccessBit),
+    /// A listed role taken off a channel.
+    ChannelRemoveRole(Uuid, Uuid),
+    DeleteChannel(Uuid),
     /// The profile photo.
     Photo,
     /// The profile banner.

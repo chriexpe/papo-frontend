@@ -39,6 +39,7 @@ pub(super) fn server_row(
     image: Option<&Image>,
     grown: Grown,
     badge: Badge,
+    settings: bool,
     look: &Look,
 ) -> El {
     let mut names = col().grow(1.0).min_w(0.0).child(
@@ -55,9 +56,13 @@ pub(super) fn server_row(
                 .max_lines(1),
         );
     }
-    let options = pill_button(SERVER_OPTIONS_KEY, &GEAR, look)
-        .label(strings::server_options())
-        .on_press_tx(|shell: &mut Shell, tx| shell.open_server_menu(tx));
+    // ⚙ opens server settings, and shows only when a page of them is allowed (Christian,
+    // 2026-12-03); Remove server stays on the card and the tile's menu.
+    let options = settings.then(|| {
+        pill_button(SERVER_OPTIONS_KEY, &GEAR, look)
+            .label(strings::server_settings_title())
+            .on_press_tx(Shell::toggle_server_settings)
+    });
     let body = row()
         .key(SERVER_BODY_KEY)
         .grow(1.0)
@@ -84,7 +89,7 @@ pub(super) fn server_row(
             Shell::toggle_accounts,
             look,
         ))
-        .child(options)
+        .children(options)
 }
 
 /// What the accounts on `server` have unread, all of them together: the
