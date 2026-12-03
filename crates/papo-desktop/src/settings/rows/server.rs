@@ -9,6 +9,8 @@
 use papo_sdk::Uuid;
 use papo_sdk_ui::ServerCapabilities;
 
+pub(crate) use super::server_pages::{page_allowed, server_pages};
+
 use super::{Context, Group, Kind, Row};
 use crate::image_editor::state::Use;
 use crate::settings::scope::Access;
@@ -183,34 +185,12 @@ pub(crate) struct NewChannelFacts {
 impl ServerFacts {
     /// Whether `page` may show for these capabilities.
     pub(crate) fn allows(&self, page: PageId) -> bool {
-        let Some(can) = self.capabilities else {
-            return false;
-        };
-        match page.nav() {
-            // The backend reads the audit log to those who manage the server.
-            PageId::ServerOverview | PageId::ServerEmoji | PageId::ServerAudit => can.manage_server,
-            PageId::ServerChannels => can.manage_channels,
-            PageId::ServerRoles => can.manage_roles,
-            PageId::ServerPeople => can.ban_nonowner,
-            PageId::ServerWebhooks => can.manage_webhooks,
-            _ => false,
-        }
+        self.capabilities.is_some_and(|can| page_allowed(can, page))
     }
 
     /// The pages in the nav that show, Overview (the subject tile) first.
     pub(crate) fn pages(&self) -> Vec<PageId> {
-        [
-            PageId::ServerOverview,
-            PageId::ServerChannels,
-            PageId::ServerRoles,
-            PageId::ServerPeople,
-            PageId::ServerEmoji,
-            PageId::ServerWebhooks,
-            PageId::ServerAudit,
-        ]
-        .into_iter()
-        .filter(|page| self.allows(*page))
-        .collect()
+        self.capabilities.map(server_pages).unwrap_or_default()
     }
 
     pub(crate) fn channel(&self, id: Uuid) -> Option<&ChannelFacts> {

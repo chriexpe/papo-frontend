@@ -34,6 +34,7 @@ pub(crate) mod server_channels;
 pub(crate) mod server_emoji;
 pub(crate) use server_emoji::{EmojiCell, EmojiForm, FormNote};
 pub(crate) mod server_audit;
+pub(crate) mod server_pages;
 pub(crate) mod server_people;
 pub(crate) mod server_roles;
 pub(crate) mod server_webhooks;

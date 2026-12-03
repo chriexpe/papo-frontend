@@ -78,7 +78,8 @@ impl Shell {
         };
         watched
             .or_else(shown)
-            .is_some_and(|can| can.manage_server || can.manage_channels)
+            // Any page it may use: a role that only bans, manages roles or webhooks has one too.
+            .is_some_and(|can| !crate::settings::rows::server::server_pages(can).is_empty())
     }
 
     /// The server pill's ⚙: server settings open for the selected server's account, or close.
