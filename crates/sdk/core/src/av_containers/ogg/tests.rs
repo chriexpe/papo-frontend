@@ -1,5 +1,9 @@
 //! Page- and packet-level checks on synthetic Ogg streams whose audio packets are opaque bytes.
 
+use super::headers::{
+    FLAC_COMMENT, FLAC_COMMENT_BODY, FLAC_LAST_BLOCK, FLAC_SEEKTABLE, OPUS_TAGS, VORBIS_COMMENT,
+    VORBIS_IDENT_BYTES, lacing_of,
+};
 use super::*;
 use std::io::Cursor;
 
