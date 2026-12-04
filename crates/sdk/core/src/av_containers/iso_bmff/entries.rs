@@ -21,14 +21,17 @@ const CODEC_CONFIG: [&[u8; 4]; 26] = [
 ];
 
 /// Display boxes with a fixed payload length: pixel aspect, clean aperture, field order, gamma,
-/// mastering display, content light level.
-const DISPLAY: [(&[u8; 4], usize); 6] = [
+/// mastering display, content light level, ambient viewing environment (iPhone HDR), stereo
+/// layout (a full box of one byte).
+const DISPLAY: [(&[u8; 4], usize); 8] = [
     (b"pasp", 8),
     (b"clap", 32),
     (b"fiel", 2),
     (b"gama", 4),
     (b"mdcv", 24),
     (b"clli", 4),
+    (b"amve", 8),
+    (b"st3d", 5),
 ];
 
 /// Children that are user data: made `free`.
