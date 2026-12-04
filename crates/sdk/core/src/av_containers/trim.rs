@@ -187,7 +187,10 @@ pub(super) fn grid<R: BufRead + Seek>(
     // A structure the trimmer does not take is a file it does not cut, not a damaged one: the
     // walker has already accepted it.
     match grid {
-        Err(AvError::Malformed | AvError::Unsupported(_) | AvError::Empty) => Ok(None),
+        Err(reason @ (AvError::Malformed | AvError::Unsupported(_) | AvError::Empty)) => {
+            log::debug!("a {container:?} file the trimmer does not cut: {reason:?}");
+            Ok(None)
+        }
         other => other,
     }
 }

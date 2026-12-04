@@ -240,15 +240,11 @@ fn a_recording_with_audio_missing_is_not_cut() {
 }
 
 #[test]
-fn a_live_recording_whose_timestamps_wander_is_still_cut() {
-    // The same chain with bursty arrival and nothing lost (71_680 samples in): one page 64 ms
-    // ahead that the next takes back, and a 14 ms re-anchoring early on.
+fn a_stream_whose_granules_wander_off_its_samples_is_not_cut() {
+    // `opusenc ! oggmux` fed in held-back bursts: nothing lost, but the encoder carried the
+    // arrival jitter into its granules (one page 64 ms ahead, then back), which RFC 7845 does
+    // not allow. Desktop recordings keep their granules on their samples exactly.
     let source = fixture("jitter-opus.ogg");
-    let (_, grid) = grid_of(&source);
-    let captured_us = 71_680 * 1_000_000 / 48_000;
-    assert!(
-        grid.duration_us().abs_diff(captured_us) < 20_000,
-        "{grid:?}"
-    );
-    trimmed(&source, range(200_000, 1_100_000));
+    let info = inspect(&mut Cursor::new(source)).unwrap().unwrap();
+    assert_eq!(info.trimming, None);
 }
