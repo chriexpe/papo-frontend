@@ -12,6 +12,9 @@
 //! understand is [`AvError::Malformed`] or a typed [`AvError::Unsupported`], never copied
 //! through.
 //!
+//! Trimming (`trim`) cuts a file to a time range between its codec frames, also without
+//! re-encoding, keeping the file's own metadata; anonymizing a trimmed file is a second pass.
+//!
 //! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3. MP4/MOV and Matroska/WebM are not
 //! recognised yet, so they still pass through unchanged where anonymizing is only "where
 //! supported".
@@ -24,9 +27,11 @@ mod ogg;
 mod sniff;
 mod stream;
 mod tags;
+mod trim;
 mod wav;
 
 pub use error::{AvError, UnsupportedMedia};
+pub use trim::{TrimGrid, TrimRange};
 
 use std::io::{BufRead, Read, Seek, Write};
 
@@ -50,6 +55,8 @@ pub enum MediaContainer {
 pub struct MediaInfo {
     /// The container.
     pub container: MediaContainer,
+    /// Where the file can be cut, and its length; `None` when the SDK cannot trim it.
+    pub trimming: Option<TrimGrid>,
 }
 
 /// How much a prepared file must prove.
@@ -114,8 +121,23 @@ pub(crate) fn inspect<R: BufRead + Seek>(src: &mut R) -> Result<Option<MediaInfo
         return Ok(None);
     };
     verify(container, src, Check::Structure)?;
+    let trimming = trim::grid(container, src)?;
     stream::rewind(src)?;
-    Ok(Some(MediaInfo { container }))
+    Ok(Some(MediaInfo {
+        container,
+        trimming,
+    }))
+}
+
+/// Streams `src` into `out` keeping only `range`, cut between the file's codec frames
+/// ([`TrimGrid::snap`]); the file's own metadata stays.
+pub(crate) fn trim<R: BufRead + Seek>(
+    container: MediaContainer,
+    src: &mut R,
+    out: &mut dyn Write,
+    range: TrimRange,
+) -> Result<(), AvError> {
+    trim::trim(container, src, out, range)
 }
 
 fn walk<R: BufRead + Seek>(container: MediaContainer, src: &mut R) -> Result<Walked, AvError> {

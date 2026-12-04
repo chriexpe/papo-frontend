@@ -13,6 +13,9 @@ pub enum UnsupportedMedia {
     Multiplexed,
     /// RF64 or BW64, the 64-bit WAV variants.
     Rf64,
+    /// A file the SDK cannot cut without re-encoding: MP3, Vorbis, Ogg FLAC, compressed WAV, or
+    /// codec frames of varying length.
+    Trim,
 }
 
 /// Why an audio or video file could not be recognised, cleaned or verified.

@@ -10,6 +10,7 @@
 //! whose CRC does not match, or bytes that are not a page, are malformed.
 
 mod headers;
+pub(super) mod trim;
 
 use super::{AvError, UnsupportedMedia, Walked, crc, stream};
 use headers::{FLAC_IDENT_BYTES, header_pages, kept_headers};

@@ -377,6 +377,7 @@ impl Editor {
                 random_name_chosen: self.random_name && self.drawn,
                 quarter_turns,
                 crop,
+                trim: None,
             },
         }
     }

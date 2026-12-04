@@ -29,7 +29,6 @@ pub(super) const fn flac16_step(crc: u16, byte: u8) -> u16 {
 }
 
 /// FLAC's frame checksum over `bytes`.
-#[cfg(test)]
 pub(super) fn flac16(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0, |crc, &byte| flac16_step(crc, byte))
 }

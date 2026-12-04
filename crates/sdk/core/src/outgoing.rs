@@ -11,6 +11,7 @@ mod file_io;
 pub(crate) mod files;
 mod pending;
 mod persistence;
+mod prepared;
 mod preparing;
 mod progress;
 mod projection;
@@ -32,6 +33,7 @@ pub use content::{
     MAX_MESSAGE_ATTACHMENT_BYTES,
 };
 pub use pending::{PendingAttachment, StagingFailure};
+pub use prepared::PreparedAttachment;
 pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;
 use std::sync::{Arc, atomic::AtomicBool};
