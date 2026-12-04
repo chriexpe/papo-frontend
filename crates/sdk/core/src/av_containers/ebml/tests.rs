@@ -341,3 +341,51 @@ fn a_seek_to_a_voided_element_is_voided_whole() {
     let out = cleaned(&file).unwrap();
     assert!(!contains(&out, &TAGS.to_be_bytes()));
 }
+
+#[test]
+fn a_repeated_codec_private_or_codec_id_is_refused_by_cleaning_and_verification() {
+    let mut ident = b"\x01vorbis".to_vec();
+    ident.resize(30, 0);
+    let comment = [
+        b"\x03vorbis\x04\0\0\0Lavf\x01\0\0\0\x13\0\0\0".as_slice(),
+        SECRET,
+        b"\x01",
+    ]
+    .concat();
+    let private = [
+        vec![2, 30, u8::try_from(comment.len()).unwrap()],
+        ident,
+        comment,
+        b"\x05vorbis-setup".to_vec(),
+    ]
+    .concat();
+    // An earlier CodecPrivate carrying the secret, then a clean-looking one.
+    let twice = [
+        el(CODEC_ID, b"A_VORBIS"),
+        el(CODEC_PRIVATE, &private),
+        el(CODEC_PRIVATE, &[0; 8]),
+    ]
+    .concat();
+    let codec_twice = [
+        el(CODEC_ID, b"A_OPUS"),
+        el(CODEC_ID, b"A_VORBIS"),
+        el(CODEC_PRIVATE, &private),
+    ]
+    .concat();
+    for extra in [twice, codec_twice] {
+        let file = with_track(&extra, &[]);
+        assert_eq!(cleaned(&file), Err(AvError::Malformed));
+        assert_eq!(walked(&file), Err(AvError::Malformed));
+    }
+}
+
+#[test]
+fn a_repeated_field_elsewhere_is_refused_too() {
+    let video = el(
+        VIDEO,
+        &[el(PIXEL_WIDTH, &[64]), el(PIXEL_WIDTH, &[32])].concat(),
+    );
+    assert_eq!(cleaned(&with_track(&video, &[])), Err(AvError::Malformed));
+    let types = [el(TRACK_TYPE, &[17])].concat();
+    assert_eq!(cleaned(&with_track(&types, &[])), Err(AvError::Malformed));
+}

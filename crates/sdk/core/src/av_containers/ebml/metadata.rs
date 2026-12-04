@@ -5,7 +5,8 @@
 use super::Walk;
 use super::element::Element;
 use super::ids::{
-    CLUSTER, CODEC_ID, CODEC_PRIVATE, CUES, DOC_TYPE, INFO, SEEK, SEEK_HEAD, SEEK_ID,
+    BLOCK_ADDITION_MAPPING, BLOCK_MORE, CLUSTER, CODEC_ID, CODEC_PRIVATE, CONTENT_ENCODING,
+    CUE_POINT, CUE_REFERENCE, CUE_TRACK_POSITIONS, CUES, DOC_TYPE, INFO, SEEK, SEEK_HEAD, SEEK_ID,
     SEEK_POSITION, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE, TRACKS,
 };
 use super::schema::{self, Rule};
@@ -13,6 +14,16 @@ use crate::av_containers::{AvError, UnsupportedMedia, codec_config};
 
 const VIDEO_TRACK: u64 = 1;
 const AUDIO_TRACK: u64 = 2;
+/// Children the specification lets repeat inside a kept master; any other may appear once.
+const REPEATABLE: [u32; 6] = [
+    BLOCK_ADDITION_MAPPING,
+    CONTENT_ENCODING,
+    CUE_POINT,
+    CUE_TRACK_POSITIONS,
+    CUE_REFERENCE,
+    BLOCK_MORE,
+];
+
 /// Seek entries may point only at these: the rest are voided.
 const SEEK_TARGETS: [u32; 5] = [SEEK_HEAD, INFO, TRACKS, CLUSTER, CUES];
 
@@ -67,10 +78,16 @@ impl Walk {
         }
     }
 
-    /// Every child of `element` checked against the schema.
+    /// Every child of `element` checked against the schema; a kept child that may appear only
+    /// once and appears again is malformed, since the copies could be read differently.
     pub(super) fn master(&mut self, payload: &[u8], element: &Element) -> Result<(), AvError> {
         let parent = element.id;
+        let mut seen = std::collections::BTreeSet::new();
         self.children(payload, element, |walk, child, bytes| {
+            let kept = schema::rule(parent, child.id) != Rule::Void;
+            if kept && !REPEATABLE.contains(&child.id) && !seen.insert(child.id) {
+                return Err(AvError::Malformed);
+            }
             walk.field(parent, child, bytes)
         })
     }
@@ -108,12 +125,33 @@ impl Walk {
         let mut kind = None;
         let mut codec = None;
         let mut private = None;
+        // Each of these decides how the track is cleaned: a second copy is refused, never
+        // left to override the first.
+        let once = |slot: bool| {
+            if slot {
+                Err(AvError::Malformed)
+            } else {
+                Ok(())
+            }
+        };
         self.children(payload, entry, |_, child, bytes| {
             match child.id {
-                TRACK_NUMBER => number = Some(unsigned(bytes)?),
-                TRACK_TYPE => kind = Some(unsigned(bytes)?),
-                CODEC_ID => codec = Some(bytes.to_vec()),
-                CODEC_PRIVATE => private = Some((child.payload, bytes.to_vec())),
+                TRACK_NUMBER => {
+                    once(number.is_some())?;
+                    number = Some(unsigned(bytes)?);
+                }
+                TRACK_TYPE => {
+                    once(kind.is_some())?;
+                    kind = Some(unsigned(bytes)?);
+                }
+                CODEC_ID => {
+                    once(codec.is_some())?;
+                    codec = Some(bytes.to_vec());
+                }
+                CODEC_PRIVATE => {
+                    once(private.is_some())?;
+                    private = Some((child.payload, bytes.to_vec()));
+                }
                 _ => {}
             }
             Ok(())
