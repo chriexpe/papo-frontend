@@ -375,7 +375,7 @@ impl Shell {
 
 /// Draws a random name for `editor`'s field when Random name is on without
 /// one.
-fn draw_if_needed(editor: &mut Editor) {
+pub(super) fn draw_if_needed(editor: &mut Editor) {
     if editor.needs_draw() {
         draw(editor);
     }

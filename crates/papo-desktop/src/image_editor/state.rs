@@ -153,6 +153,33 @@ impl Editor {
         self.trim = Some(TrimEdit::new(Trim::new(grid, self.opened_trim)));
     }
 
+    /// The tile's inspection landed while the editor was open: a file the SDK cleans gets its
+    /// Anonymize switch, and a recording it can cut gets its handles. Nothing the person set
+    /// changes: a listening timeline keeps its playhead and play state, one with handles is
+    /// left as it is.
+    pub(crate) fn media_inspected(&mut self, cleanable: bool, trimming: Option<TrimGrid>) {
+        if self.use_ == Use::Attachment && cleanable && self.anonymize.is_none() {
+            self.anonymize = Some(self.kept_anonymize);
+            if self.kept_anonymize.is_on() {
+                self.random_name = true;
+            }
+        }
+        let Some(grid) = trimming else {
+            return;
+        };
+        match self.trim.take() {
+            Some(edit) if edit.adjustable => self.trim = Some(edit),
+            listening => {
+                let mut edit = TrimEdit::new(Trim::new(grid, self.opened_trim));
+                if let Some(listening) = listening {
+                    edit.trim.seek(listening.trim.playhead_us);
+                    edit.playing = listening.playing;
+                }
+                self.trim = Some(edit);
+            }
+        }
+    }
+
     /// A recording the SDK can't cut was read, `duration_ms` long: it can be listened to.
     pub(crate) fn set_listening(&mut self, duration_ms: u64) {
         if self.trim.is_none() {

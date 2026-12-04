@@ -228,3 +228,103 @@ fn a_player_that_fails_or_never_says_playing_does_not_stay_playing() {
     });
     assert!(!playing(&rt));
 }
+
+/// #general with one recording in its tray, not inspected yet, the editor open on it.
+fn editing_before_inspection() -> (Runtime<Shell>, crate::composer::tray::TileId) {
+    let mut rt = writing("");
+    let mut id = None;
+    rt.update(|shell, _tx| {
+        let key = shown(shell);
+        let audio = tile(shell, "audio_20261204_101500.ogg", TileKind::Audio);
+        id = Some(audio.id);
+        let _ = shell.composer.attach(key, vec![audio]);
+    });
+    rt.frame(FRAME_S);
+    shift_tab(&mut rt);
+    key_with(&mut rt, Key::Enter, Mods::default());
+    (rt, id.unwrap())
+}
+
+#[test]
+fn an_inspection_landing_after_the_editor_opened_brings_the_handles_and_keeps_edits() {
+    let (mut rt, id) = editing_before_inspection();
+    assert!(!tree(&rt).contains("editor-trim-start"));
+    assert!(
+        !tree(&rt).contains("editor-anonymize"),
+        "not known to be cleanable yet"
+    );
+    rt.update(|shell, _tx| {
+        if let Some(open) = shell.editor.as_mut() {
+            open.editor.name.replace_text("memo");
+        }
+        shell.editor_name_changed();
+    });
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let inspection = Inspection::CleanableMedia {
+            trimming: Some(voice_grid()),
+        };
+        shell.tile_read(key, id, inspection, None, tx);
+    });
+    rt.frame(FRAME_S);
+    let tree = tree(&rt);
+    assert!(
+        tree.contains("editor-trim-start") && tree.contains("editor-anonymize"),
+        "{tree}"
+    );
+    let name = rt
+        .state
+        .editor
+        .as_ref()
+        .map(|open| open.editor.name.text.clone());
+    assert_eq!(name.as_deref(), Some("memo"), "what was typed stays");
+}
+
+#[test]
+fn another_tile_s_inspection_leaves_the_open_editor_alone() {
+    let (mut rt, id) = editing_before_inspection();
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let other = tile(shell, "other.ogg", TileKind::Audio);
+        let other_id = other.id;
+        assert_ne!(other_id, id);
+        let _ = shell.composer.attach(key, vec![other]);
+        let inspection = Inspection::CleanableMedia {
+            trimming: Some(voice_grid()),
+        };
+        shell.tile_read(key, other_id, inspection, None, tx);
+    });
+    rt.frame(FRAME_S);
+    assert!(!tree(&rt).contains("editor-trim-start"));
+}
+
+#[test]
+fn a_listening_editor_gains_its_handles_and_keeps_its_playhead() {
+    let (mut rt, id) = editing_before_inspection();
+    let opening = rt.state.editor.as_ref().map(|open| open.opening).unwrap();
+    rt.update(|shell, _tx| {
+        shell.trim_waveform_read(opening, None, Some(9_400));
+        if let Some(edit) = shell
+            .editor
+            .as_mut()
+            .and_then(|open| open.editor.trim.as_mut())
+        {
+            edit.trim.seek(3_000_000);
+        }
+    });
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let inspection = Inspection::CleanableMedia {
+            trimming: Some(voice_grid()),
+        };
+        shell.tile_read(key, id, inspection, None, tx);
+    });
+    rt.frame(FRAME_S);
+    let edit = rt
+        .state
+        .editor
+        .as_ref()
+        .and_then(|open| open.editor.trim.as_ref());
+    assert!(edit.is_some_and(|edit| edit.adjustable && edit.trim.playhead_us == 3_000_000));
+    assert!(tree(&rt).contains("editor-trim-start"));
+}
