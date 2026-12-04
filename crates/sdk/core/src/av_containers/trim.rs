@@ -42,9 +42,12 @@ pub struct TrimGrid {
 }
 
 impl TrimGrid {
-    /// A grid, or `None` when its numbers cannot describe a file (no rate, no samples, no
-    /// frame).
-    pub(super) fn new(
+    /// A grid of `total_samples` at `sample_rate_hz`, its frames `frame_samples` long and
+    /// shifted back by `offset_samples`; `None` when the numbers cannot describe a file (no
+    /// rate, no samples, no frame). The SDK makes these from a file ([`super::MediaInfo`]); a
+    /// client makes one only to test against.
+    #[must_use]
+    pub fn new(
         sample_rate_hz: u32,
         total_samples: u64,
         frame_samples: u32,
@@ -72,7 +75,9 @@ impl TrimGrid {
     }
 
     /// `range` as it will be cut: the start moved back to its frame's start, the end forward to
-    /// its frame's end, both within the file. `None` when nothing would be kept.
+    /// its frame's end, both within the file. `None` when nothing would be kept. The cut file
+    /// plays the samples between the two; its own length in microseconds, rounded down from
+    /// them, may be 1 µs under `end_us - start_us`.
     #[must_use]
     pub fn snap(&self, range: TrimRange) -> Option<TrimRange> {
         let (start, end) = self.samples(range)?;
@@ -87,7 +92,7 @@ impl TrimGrid {
         if range.start_us >= range.end_us {
             return None;
         }
-        let start = self.sample_at(range.start_us);
+        let start = self.sample_before(range.start_us);
         if start >= self.total_samples {
             return None;
         }
@@ -99,6 +104,19 @@ impl TrimGrid {
     #[cfg(test)]
     pub(super) const fn total_samples(&self) -> u64 {
         self.total_samples
+    }
+
+    /// Microseconds to the sample they fall in: the inverse of `micros`, so a snapped time read
+    /// back lands on the same sample.
+    fn sample_before(&self, micros: u64) -> u64 {
+        let scaled = u128::from(micros) * u128::from(self.sample_rate_hz) / MICROS_PER_SECOND;
+        let sample = u64::try_from(scaled).unwrap_or(u64::MAX);
+        // `micros` rounds down, so a sample's own time can read back as the sample before it.
+        if self.micros(sample.saturating_add(1)) <= micros {
+            sample.saturating_add(1)
+        } else {
+            sample
+        }
     }
 
     /// Microseconds to the first sample at or after them: the inverse of `micros`, so a snapped

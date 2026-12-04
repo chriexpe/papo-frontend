@@ -53,6 +53,12 @@ impl PreparedAttachment {
         self.output.outcome()
     }
 
+    /// Resolves once the work has ended (or was abandoned), without keeping it alive: the
+    /// handle a client's tile holds stays the only thing that does.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.output.ended()
+    }
+
     /// Waits for the work to end.
     /// # Errors
     /// [`StagingFailure::Refused`] for an edit this file cannot take, and the reasons a staging

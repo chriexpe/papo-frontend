@@ -40,11 +40,19 @@ impl Registry {
         identity: Uuid,
     ) -> Result<(), OutgoingError> {
         for index in 0..message.attachments.len() {
-            if message.attachments[index].edit().is_identity() {
+            // A prepared file already went through its edit (`prepared`); only the name is
+            // left. An edit changed since to write other bytes cannot be written from it.
+            let attachment = &message.attachments[index];
+            let prepared = attachment.prepared_edit().is_some();
+            if attachment
+                .prepared_edit()
+                .is_some_and(|written| !written.writes_same_bytes(attachment.edit()))
+            {
+                return Err(OutgoingError::InvalidInput);
+            }
+            if attachment.edit().is_identity() {
                 continue;
             }
-            // A prepared file already went through its edit (`prepared`); only the name is left.
-            let prepared = message.attachments[index].is_prepared();
             let mut edit = message.attachments[index].take_edit();
             // A random name alone leaves the bytes exactly as they are.
             let mut written = None;

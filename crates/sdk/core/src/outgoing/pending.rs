@@ -73,6 +73,19 @@ impl PendingAttachment {
         self.outcome.borrow().clone()
     }
 
+    /// Resolves once the copy has ended (or was abandoned), without keeping it alive: a client
+    /// redraws on it while only its tile holds the handle.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut outcome = self.outcome.clone();
+        async move {
+            while outcome.borrow_and_update().is_none() {
+                if outcome.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Waits for the copy to end.
     /// # Errors
     /// Returns the typed reason the copy produced no staged file.

@@ -4,8 +4,8 @@
 
 use super::*;
 use papo_sdk::{
-    Anonymize, AttachmentEdit, AttachmentInspection, AvError, MediaInfo, StagedAttachment,
-    StagingFailure, TrimRange, UnsupportedMedia,
+    Anonymize, AttachmentEdit, AttachmentInspection, AvError, MediaInfo, OperationFailure,
+    StagedAttachment, StagingFailure, TrimRange, UnsupportedMedia,
 };
 
 const SECRET: &[u8] = b"GPS-SECRET-48.8584N";
@@ -185,6 +185,10 @@ fn a_preparation_for_other_bytes_is_not_taken() -> Result {
             assert!(OutgoingAttachment::from_prepared("a.wav", &prepared, stale).is_none());
         }
         assert!(!prepared.is_for(&other, &edit));
+        // Watching it does not keep it alive: the last handle gone, it ends.
+        let ended = prepared.ended();
+        drop(prepared);
+        tokio::time::timeout(std::time::Duration::from_secs(5), ended).await?;
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -224,6 +228,45 @@ fn a_file_without_a_grid_refuses_a_trim() -> Result {
             queue.prepare_attachment(mp3, AttachmentEdit::default()),
             Err(OutgoingError::InvalidInput)
         ));
+        assert!(f.server().take_received_upload().await.is_none());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn an_edit_changed_after_its_preparation_is_refused_never_skipped() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("opus-tagged.ogg")))
+            .await?;
+        let edit = trim(100_000, 300_000, Anonymize::Off);
+        let prepared = queue.prepare_attachment(original, edit)?;
+        for (local, changed) in [
+            (1_u8, trim(100_000, 300_000, Anonymize::Required)),
+            (2, trim(0, 450_000, Anonymize::Off)),
+            (3, AttachmentEdit::default()),
+        ] {
+            let attachment = OutgoingAttachment::from_prepared("memo.ogg", &prepared, edit)
+                .ok_or("stale")?
+                .with_edit(changed);
+            let refused = queue
+                .enqueue(
+                    channel,
+                    id(local.into()),
+                    message_with(attachment),
+                    UnixMicros(0),
+                )
+                .await;
+            // A message holding a preparation waits as Preparing; it fails once it is ready.
+            if refused.is_ok() {
+                let failed = state(&session, id(local.into()), OperationState::Failed).await?;
+                assert_eq!(failed.failure, Some(OperationFailure::AttachmentRefused));
+            }
+        }
         assert!(f.server().take_received_upload().await.is_none());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;

@@ -34,10 +34,11 @@ fn trimmed(bytes: &[u8], range: TrimRange) -> Vec<u8> {
     let mut cut = Cursor::new(out.clone());
     assert_eq!(verify(container, &mut cut, Check::Structure), Ok(()));
     let (_, kept) = grid_of(&out);
-    assert_eq!(
-        kept.duration_us(),
-        snapped.end_us - snapped.start_us,
-        "the file plays exactly the snapped range"
+    assert!(
+        kept.duration_us()
+            .abs_diff(snapped.end_us - snapped.start_us)
+            <= 1,
+        "the file plays the snapped range"
     );
     out
 }
@@ -168,5 +169,24 @@ fn files_without_a_grid_are_not_trimmed() {
             Err(AvError::Unsupported(UnsupportedMedia::Trim)),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn a_start_never_moves_forward() {
+    // 44.1 kHz FLAC in 4096-sample frames: sample times are not whole microseconds.
+    let flac = TrimGrid::new(44_100, 441_000, 4096, 0).unwrap();
+    let last = flac.duration_us() - 1;
+    let kept = flac.snap(range(last, u64::MAX)).unwrap();
+    assert!(kept.start_us <= last && kept.end_us == flac.duration_us());
+    let opus = opus();
+    // 13.49 ms is inside the first frame (it ends at 13.5 ms).
+    assert_eq!(opus.snap(range(13_490, 1_000_000)).unwrap().start_us, 0);
+    let wav = TrimGrid::new(8_000, 8_000, 1, 0).unwrap();
+    assert_eq!(wav.snap(range(100, 500_000)).unwrap().start_us, 0);
+    for start in [92_879, 185_759, 1_234_567] {
+        let snapped = flac.snap(range(start, 9_000_000)).unwrap();
+        assert!(snapped.start_us <= start);
+        assert_eq!(flac.snap(snapped), Some(snapped));
     }
 }

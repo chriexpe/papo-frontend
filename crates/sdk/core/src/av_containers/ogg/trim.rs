@@ -20,6 +20,12 @@ const PRE_SKIP: std::ops::Range<usize> = 10..12;
 const PAGE_TARGET_BYTES: usize = 4096;
 /// The longest Opus packet, in samples at 48 kHz (120 ms).
 const MAX_PACKET_SAMPLES: u32 = 5760;
+/// The most bytes of comment-header pages held while cutting: a larger one (pictures in the
+/// tags) is a file this does not cut.
+const MAX_COMMENT_BYTES: usize = 16 * 1024 * 1024;
+/// The most bytes of one audio packet held: an Opus packet is at most 120 ms of 48 frames of
+/// 1275 bytes.
+const MAX_PACKET_BYTES: usize = 64 * 1024;
 const NO_GRANULE: [u8; 8] = [0xFF; 8];
 
 /// The stream's headers as found: the identification page and the comment header's pages.
@@ -72,6 +78,7 @@ fn head<R: Read>(src: &mut R) -> Result<Head, AvError> {
     let skip = ident.body.get(PRE_SKIP).ok_or(AvError::Malformed)?;
     let pre_skip = u32::from(u16::from_le_bytes([skip[0], skip[1]]));
     let mut comment = Vec::new();
+    let mut held = 0_usize;
     loop {
         let page = read_page(src)?.ok_or(AvError::Malformed)?;
         if page.serial != ident.serial || page.flags & FIRST != 0 {
@@ -83,6 +90,10 @@ fn head<R: Read>(src: &mut R) -> Result<Head, AvError> {
             Some(at) if at + 1 == page.lacing.len() => true,
             Some(_) => return Err(AvError::Malformed),
         };
+        held += page.body.len();
+        if held > MAX_COMMENT_BYTES {
+            return Err(AvError::Unsupported(UnsupportedMedia::Trim));
+        }
         comment.push(page);
         if done {
             return Ok(Head {
@@ -122,6 +133,9 @@ fn packets<R: Read>(
             let end = at + usize::from(value);
             open.extend_from_slice(&page.body[at..end]);
             at = end;
+            if open.len() > MAX_PACKET_BYTES {
+                return Err(AvError::Malformed);
+            }
             if value < 255 {
                 each(&open)?;
                 open.clear();
@@ -198,6 +212,7 @@ pub(in crate::av_containers) fn trim<R: Read + std::io::Seek>(
     };
     let last = (end + pre_skip).div_ceil(frame).min(audio.packets);
     let final_granule = end + pre_skip - first * frame;
+    drop(found);
     // The walk above proved the stream; this pass writes it.
     stream::rewind(src)?;
     let Head {

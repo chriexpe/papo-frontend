@@ -44,7 +44,13 @@ fn stream<R: BufRead + Seek>(src: &mut R) -> Result<Stream, AvError> {
     let rate_hz = u32::from(info[10]) << 12 | u32::from(info[11]) << 4 | u32::from(info[12]) >> 4;
     let declared = u64::from(info[13] & 0x0F) << 32
         | u64::from(u32::from_be_bytes([info[14], info[15], info[16], info[17]]));
-    if smallest != largest {
+    // One block size, and one STREAMINFO: the one this rewrites.
+    let streaminfos = layout
+        .blocks
+        .iter()
+        .filter(|block| block.kind == STREAMINFO)
+        .count();
+    if smallest != largest || streaminfos != 1 {
         return Err(AvError::Unsupported(UnsupportedMedia::Trim));
     }
     stream::seek(src, layout.audio_start)?;

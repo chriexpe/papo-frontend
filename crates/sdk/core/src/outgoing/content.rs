@@ -58,18 +58,12 @@ pub struct OutgoingAttachment {
     /// What the sender chose to do to the file at send time; the staged bytes stay the original.
     #[serde(default, skip_serializing_if = "AttachmentEdit::is_identity")]
     edit: AttachmentEdit,
-    /// The content is the edit's bytes already written ([`Self::from_prepared`]): an enqueue
-    /// only renames it.
-    #[serde(default, skip_serializing_if = "is_false")]
-    prepared: bool,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes the field by reference"
-)]
-const fn is_false(value: &bool) -> bool {
-    !*value
+    /// The edit whose bytes the content already holds ([`Self::from_prepared`]): an enqueue
+    /// only renames it, and refuses an edit since changed to write other bytes (the original is
+    /// not at hand to write them from). Never stored: a preparation does not outlive the
+    /// process.
+    #[serde(skip)]
+    prepared: Option<AttachmentEdit>,
 }
 
 impl OutgoingAttachment {
@@ -83,7 +77,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Bytes(bytes),
             edit: AttachmentEdit::default(),
-            prepared: false,
+            prepared: None,
         }
     }
 
@@ -94,7 +88,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Staged(staged),
             edit: AttachmentEdit::default(),
-            prepared: false,
+            prepared: None,
         }
     }
 
@@ -106,7 +100,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Pending(pending),
             edit: AttachmentEdit::default(),
-            prepared: false,
+            prepared: None,
         }
     }
 
@@ -124,7 +118,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Pending(prepared.output().clone()),
             edit,
-            prepared: true,
+            prepared: Some(edit),
         })
     }
 
@@ -151,9 +145,9 @@ impl OutgoingAttachment {
         self
     }
 
-    /// Whether the content already holds the edit's bytes ([`Self::from_prepared`]).
-    pub(super) const fn is_prepared(&self) -> bool {
-        self.prepared
+    /// The edit whose bytes the content already holds ([`Self::from_prepared`]).
+    pub(super) const fn prepared_edit(&self) -> Option<&AttachmentEdit> {
+        self.prepared.as_ref()
     }
 
     pub(super) fn take_edit(&mut self) -> AttachmentEdit {
