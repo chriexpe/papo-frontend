@@ -15,7 +15,6 @@ use rune::{
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
 use super::timeline::timeline;
-use super::trim::format_time;
 use crate::attaching::extension_label;
 use crate::composer::tray::TileKind;
 use crate::design::{
@@ -28,6 +27,9 @@ use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
 use crate::strings;
+
+mod note;
+use note::note;
 use papo_sdk_ui::Waveform;
 
 /// The element key of the dialog.
@@ -353,69 +355,4 @@ fn foot(shown: &Shown<'_>, look: &Look) -> El {
         )
         .child(cancel)
         .child(save)
-}
-
-/// The foot's note: "3151 × 2102 · JPEG · 1.8 MB", once edited
-/// "3151 × 2102 → 2102 × 2102 · JPEG"; for a fixed use, the size it is
-/// saved at.
-fn note(shown: &Shown<'_>) -> String {
-    let editor = shown.editor;
-    // A video shows its file card too: its Anonymize and preview come with the SDK's video
-    // cleaning.
-    if matches!(
-        shown.kind,
-        TileKind::File | TileKind::Video | TileKind::Audio
-    ) {
-        // What goes: its kind and size; a file is never re-encoded.
-        let size = shown.size_bytes.map(strings::size).unwrap_or_default();
-        let format = extension_label(shown.name);
-        return match editor
-            .trim
-            .as_ref()
-            .filter(|edit| edit.trim.saved().is_some())
-        {
-            Some(edit) => {
-                // About the kept share of the file, until the cut is written.
-                let kept_bytes = shown.size_bytes.map(|bytes| {
-                    let share = u128::from(edit.trim.kept_us()) * u128::from(bytes)
-                        / u128::from(edit.trim.duration_us().max(1));
-                    u64::try_from(share).unwrap_or(bytes)
-                });
-                strings::editor_note_trimmed(
-                    &format,
-                    &format_time(edit.trim.duration_us()),
-                    &format_time(edit.trim.kept_us()),
-                    &kept_bytes.map(strings::size).unwrap_or_default(),
-                )
-            }
-            None => strings::editor_note_file(&format, &size),
-        };
-    }
-    let Some(facts) = &editor.facts else {
-        return String::new();
-    };
-    match editor.use_ {
-        Use::Avatar | Use::ServerImage | Use::WebhookImage => strings::editor_note_fixed(512, 512),
-        Use::Emoji => strings::editor_note_fixed(320, 320),
-        Use::Banner => strings::editor_note_fixed(1500, 500),
-        Use::Attachment => {
-            let size = strings::size(facts.size_bytes);
-            match editor.crop.as_ref().filter(|crop| !crop.untouched()) {
-                Some(crop) => {
-                    let (cw, ch) = crop.rect().map_or_else(
-                        || {
-                            if crop.turns % 2 == 1 {
-                                (facts.height, facts.width)
-                            } else {
-                                (facts.width, facts.height)
-                            }
-                        },
-                        |rect| (rect.width, rect.height),
-                    );
-                    strings::editor_note_edited(facts.width, facts.height, cw, ch, facts.format)
-                }
-                None => strings::editor_note(facts.width, facts.height, facts.format, &size),
-            }
-        }
-    }
 }

@@ -25,9 +25,11 @@ use crate::design::{
 };
 use crate::icons::{ANONYMOUS, CUT, RENAMED, SPINNER, X};
 use crate::image_editor::cut::cut_picture;
-use crate::image_editor::trim::format_time;
 use crate::shell::Shell;
 use crate::strings;
+
+mod words;
+use words::{size_words, spoken};
 
 /// The element key of the tray, its one tab stop.
 pub(crate) const TRAY_KEY: &str = "composer-tray";
@@ -286,29 +288,6 @@ fn file_tile(tile: &Tile, look: &Look) -> El {
         .child(words)
 }
 
-/// A file tile's line: its size, or for a trimmed recording the kept length
-/// and the prepared file's size ("0:06.6 · 27 KB").
-fn size_words(tile: &Tile) -> String {
-    let prepared_bytes = match tile.preparation() {
-        Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
-        _ => None,
-    };
-    let size = prepared_bytes
-        .or(tile.size_bytes)
-        .map(strings::size)
-        .unwrap_or_default();
-    match tile.edit.trim {
-        Some(kept) => {
-            let snapped = tile
-                .trimming()
-                .and_then(|grid| grid.snap(kept))
-                .unwrap_or(kept);
-            strings::tray_trimmed_line(&format_time(snapped.end_us - snapped.start_us), &size)
-        }
-        None => size,
-    }
-}
-
 /// ✕ at a tile's top-right, faded in while the tile is hovered or has
 /// the keyboard. Not `danger`: nothing is lost (§14.2).
 fn remove_button(tile: &Tile, current: bool, look: &Look) -> El {
@@ -405,30 +384,4 @@ fn slot_line(look: &Look) -> El {
         .radius(DROP_SLOT_PT / 2.0)
         .fill(look.palette.accent)
         .a11y_hidden()
-}
-
-/// What assistive technology hears for a tile: "Image, praia.jpg, 2.4 MB",
-/// or "Preparing praia.jpg" while it copies.
-fn spoken(tile: &Tile) -> String {
-    if tile.busy() {
-        return strings::tray_preparing(&tile.name);
-    }
-    let size = size_words(tile);
-    let mut spoken = match tile.kind {
-        TileKind::Image => strings::tray_tile_image(&tile.name, &size),
-        TileKind::Gif => strings::tray_tile_gif(&tile.name, &size),
-        TileKind::Video => strings::tray_tile_video(&tile.name, &size),
-        TileKind::Audio | TileKind::File => strings::tray_tile_file(&tile.name, &size),
-    };
-    for (on, mark) in [
-        (tile.edit.trim.is_some(), strings::tray_trimmed()),
-        (tile.anonymized(), strings::tray_anonymous()),
-        (tile.renamed(), strings::tray_renamed()),
-    ] {
-        if on {
-            spoken.push_str(", ");
-            spoken.push_str(mark);
-        }
-    }
-    spoken
 }

@@ -66,3 +66,40 @@ fn typed_times_read_as_seconds_or_minutes() {
     assert_eq!(format_time(1_234_000), "0:01.2");
     assert_eq!(format_time(75_000_000), "1:15.0");
 }
+
+#[test]
+fn a_stored_range_too_short_or_backwards_is_widened_not_a_crash() {
+    let grid = TrimGrid::new(48_000, 451_200, 960, 312).unwrap();
+    let near_end = Trim::new(
+        grid,
+        Some(TrimRange {
+            start_us: 9_350_000,
+            end_us: 9_400_000,
+        }),
+    );
+    assert!(near_end.kept_us() >= MIN_KEPT_US);
+    let mut trim = near_end;
+    trim.set(Handle::End, 0);
+    trim.nudge(Handle::End, 100_000, true);
+    assert!(trim.kept_us() >= MIN_KEPT_US);
+    let backwards = Trim::new(
+        grid,
+        Some(TrimRange {
+            start_us: 5_000_000,
+            end_us: 1_000_000,
+        }),
+    );
+    assert_eq!(backwards.saved(), None);
+}
+
+#[test]
+fn committing_one_field_keeps_what_is_typed_in_the_other() {
+    let mut edit = TrimEdit::new(voice());
+    edit.start.replace_text("2");
+    edit.end.replace_text("5");
+    edit.commit(Handle::Start);
+    assert_eq!(edit.end.text, "5");
+    edit.commit(Handle::End);
+    let kept = edit.trim.kept();
+    assert!(kept.start_us <= 2_000_000 && kept.end_us >= 5_000_000 && kept.end_us < 5_020_000);
+}

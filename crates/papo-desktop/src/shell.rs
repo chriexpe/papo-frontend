@@ -681,6 +681,7 @@ mod timeline_host;
 mod title;
 mod tray;
 pub(crate) mod trim_editing;
+mod trim_input;
 mod unsent;
 mod unsent_audio;
 mod video_bytes;

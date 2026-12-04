@@ -96,7 +96,7 @@ fn a_recording_opens_on_its_timeline_and_saves_the_snapped_range() {
 #[test]
 fn a_typed_time_moves_its_handle_and_reset_keeps_it_whole() {
     let mut rt = editing_recording(Some(voice_grid()));
-    rt.update(|shell, _tx| {
+    rt.update(|shell, tx| {
         shell.editor_trim_start_mut().replace_text("0:02,5");
         shell.editor_trim_field_key(
             Handle::Start,
@@ -104,6 +104,7 @@ fn a_typed_time_moves_its_handle_and_reset_keeps_it_whole() {
                 key: Key::Enter,
                 mods: Mods::default(),
             },
+            tx,
         );
     });
     let start = rt
@@ -123,4 +124,44 @@ fn a_recording_the_sdk_cannot_cut_opens_without_a_timeline() {
     let rt = editing_recording(None);
     assert!(rt.state.editor.is_some());
     assert!(!tree(&rt).contains(TRIM_KEY));
+}
+
+#[test]
+fn play_after_the_end_waits_for_the_player_instead_of_stopping_at_once() {
+    use super::audio::Fake;
+    use crate::playback::PlayerState;
+    let mut rt = editing_recording(Some(voice_grid()));
+    let opening = rt.state.editor.as_ref().map(|open| open.opening).unwrap();
+    // The player stopped at the end last time: until it plays again, its state is that.
+    rt.update(|shell, _tx| {
+        let ended = Fake {
+            state: PlayerState::Ended,
+            position_ms: 9_400,
+        };
+        shell.trim_player_opened(opening, Box::new(ended));
+        shell.editor_trim_toggle_play();
+    });
+    rt.update(|shell, tx| {
+        shell.poll_trim_playing(tx);
+    });
+    let playing = |rt: &Runtime<Shell>| {
+        rt.state
+            .editor
+            .as_ref()
+            .and_then(|open| open.editor.trim.as_ref())
+            .map(|edit| (edit.playing, edit.trim.playhead_us))
+    };
+    assert_eq!(playing(&rt).map(|(on, _)| on), Some(true));
+    // Playing, it reaches the end handle: it stops, the playhead back at the start.
+    rt.update(|shell, _tx| {
+        let at_end = Fake {
+            state: PlayerState::Playing,
+            position_ms: 9_400,
+        };
+        shell.trim_player_opened(opening, Box::new(at_end));
+    });
+    rt.update(|shell, tx| {
+        shell.poll_trim_playing(tx);
+    });
+    assert_eq!(playing(&rt), Some((false, 0)));
 }

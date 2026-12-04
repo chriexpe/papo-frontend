@@ -169,6 +169,11 @@ fn handle(edit: &TrimEdit, which: Handle, x: f32, look: &Look) -> El {
         .fill(Color::WHITE)
         .role("slider")
         .label(strings::editor_trim_handle(name, &format_time(at_us)))
+        .range_value(seconds(at_us), 0.0, seconds(edit.trim.duration_us()))
+        .range_step(seconds(edit.trim.handle_step_us()))
+        .on_step(move |shell: &mut Shell, delta, _tx| {
+            shell.editor_trim_handle_step(which, delta);
+        })
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.accent)
         .on_key(move |shell: &mut Shell, key: &KeyEvent, _tx| {
@@ -182,6 +187,13 @@ fn handle(edit: &TrimEdit, which: Handle, x: f32, look: &Look) -> El {
                 .radius(grip_width / 2.0)
                 .fill(EDITOR_STAGE.alpha(EDITOR_OUTSIDE_ALPHA)),
         )
+}
+
+/// A time in seconds, for assistive technology's value.
+fn seconds(us: u64) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "a recording's length")]
+    let seconds = us as f64 / 1_000_000.0;
+    seconds
 }
 
 /// Play, the time played of the kept part, Start, End and Reset.
@@ -254,8 +266,8 @@ fn field(edit: &TrimEdit, which: Handle, look: &Look) -> El {
         .caret(look.palette.accent, look.palette.text_selection)
         .single_line()
         .on_edit(edit_of)
-        .on_input_key(move |shell: &mut Shell, key: &KeyEvent, _tx| {
-            shell.editor_trim_field_key(which, key)
+        .on_input_key(move |shell: &mut Shell, key: &KeyEvent, tx| {
+            shell.editor_trim_field_key(which, key, tx)
         });
     let (width, height) = TIMELINE_FIELD_PT;
     row()

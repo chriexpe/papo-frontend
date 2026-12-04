@@ -11,9 +11,12 @@
 
 use papo_sdk::{
     AttachmentEdit, OutgoingAttachment, PendingAttachment, PreparedAttachment, StagedAttachment,
-    StagingFailure, TrimGrid,
+    TrimGrid,
 };
 use rune::Image;
+
+mod prepared;
+pub(crate) use prepared::Preparation;
 
 /// A tile's identity for this run: element keys, focus, and matching a
 /// copy's end or a thumbnail to its tile. Never reused within a run.
@@ -117,17 +120,6 @@ pub(crate) struct Tile {
     pub(crate) prepared: Option<PreparedAttachment>,
 }
 
-/// Where a tile's preparation stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Preparation {
-    /// The trim is being written.
-    Running,
-    /// Written: the file that goes.
-    Ready(StagedAttachment),
-    /// It could not be written; the SDK refuses the edit at Send too.
-    Failed(StagingFailure),
-}
-
 impl PartialEq for Tile {
     fn eq(&self, other: &Tile) -> bool {
         let same_source = match (&self.source, &other.source) {
@@ -208,43 +200,6 @@ impl Tile {
         )
     }
 
-    /// Where its recording can be cut, once inspected and when it can.
-    pub(crate) fn trimming(&self) -> Option<TrimGrid> {
-        match self.inspection {
-            Inspection::CleanableMedia { trimming } => trimming,
-            _ => None,
-        }
-    }
-
-    /// Its preparation, while it matches the file and the edit: a stale
-    /// one is never shown or sent.
-    pub(crate) fn preparation(&self) -> Option<Preparation> {
-        let prepared = self.current_preparation()?;
-        Some(match prepared.outcome() {
-            None => Preparation::Running,
-            Some(Ok(staged)) => Preparation::Ready(staged),
-            Some(Err(failure)) => Preparation::Failed(failure),
-        })
-    }
-
-    fn current_preparation(&self) -> Option<&PreparedAttachment> {
-        let staged = self.staged()?;
-        self.prepared
-            .as_ref()
-            .filter(|prepared| prepared.is_for(staged, &self.edit))
-    }
-
-    /// Whether it needs a preparation started: staged, trimmed, and none
-    /// for its edit yet.
-    pub(crate) fn needs_preparation(&self) -> bool {
-        self.edit.trim.is_some() && self.staged().is_some() && self.current_preparation().is_none()
-    }
-
-    /// Whether its ring shows: its copy runs, or its trim is being written.
-    pub(crate) fn busy(&self) -> bool {
-        self.preparing() || self.preparation() == Some(Preparation::Running)
-    }
-
     /// Whether it goes anonymized: Anonymize on, and a file the SDK cleans
     /// (with the device default, other files go as they are).
     pub(crate) fn anonymized(&self) -> bool {
@@ -298,6 +253,9 @@ impl Tile {
             }
             TileSource::Staged(staged) => self
                 .current_preparation()
+                // A failed one is never sent: the SDK writes the edit at Send, and a file it
+                // refuses comes back to the tray with a notice.
+                .filter(|prepared| !matches!(prepared.outcome(), Some(Err(_))))
                 .and_then(|prepared| {
                     OutgoingAttachment::from_prepared(self.name.clone(), prepared, self.edit)
                 })
@@ -444,27 +402,4 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    //! The order rules; tiles themselves need SDK handles, which the shell
-    //! tests make.
-    use super::move_item;
-
-    #[test]
-    fn an_item_moves_one_place_and_stops_at_the_ends() {
-        let mut items = vec![1, 2, 3];
-        assert!(move_item(&mut items, 0, 1));
-        assert_eq!(items, [2, 1, 3]);
-        assert!(!move_item(&mut items, 2, 3));
-        assert_eq!(items, [2, 1, 3]);
-    }
-
-    #[test]
-    fn a_dragged_item_lands_where_it_was_dropped() {
-        let mut items = vec![1, 2, 3, 4];
-        assert!(move_item(&mut items, 0, 2));
-        assert_eq!(items, [2, 3, 1, 4]);
-        assert!(move_item(&mut items, 3, 0));
-        assert_eq!(items, [4, 2, 3, 1]);
-        assert!(!move_item(&mut items, 1, 1));
-    }
-}
+mod tests;

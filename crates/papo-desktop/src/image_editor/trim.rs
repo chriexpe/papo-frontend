@@ -38,12 +38,20 @@ impl Trim {
             start_us: 0,
             end_us: grid.duration_us(),
         };
-        let kept = opened.and_then(|range| grid.snap(range)).unwrap_or(whole);
-        Self {
+        let mut trim = Self {
             grid,
-            kept,
-            playhead_us: kept.start_us,
+            kept: whole,
+            playhead_us: 0,
+        };
+        // A stored range is taken through the handles, so one from another client that keeps
+        // too little, or ends before it starts, is widened like a drag would be.
+        if let Some(range) = opened.filter(|range| range.start_us < range.end_us) {
+            trim.set(Handle::End, range.end_us);
+            trim.set(Handle::Start, range.start_us);
+            trim.set(Handle::End, range.end_us);
         }
+        trim.playhead_us = trim.kept.start_us;
+        trim
     }
 
     pub(crate) fn duration_us(&self) -> u64 {
@@ -86,7 +94,7 @@ impl Trim {
             },
             Handle::End => TrimRange {
                 start_us: self.kept.start_us,
-                end_us: at_us.clamp(self.kept.start_us + least, duration),
+                end_us: at_us.max(self.kept.start_us + least).min(duration),
             },
         };
         if let Some(snapped) = self.grid.snap(range) {
@@ -156,9 +164,18 @@ impl TrimEdit {
 
     /// The fields show the handles' times again.
     pub(crate) fn show_kept(&mut self) {
+        self.show_kept_of(Handle::Start);
+        self.show_kept_of(Handle::End);
+    }
+
+    /// `handle`'s field shows its time again; the other field keeps what is
+    /// typed in it.
+    fn show_kept_of(&mut self, handle: Handle) {
         let kept = self.trim.kept();
-        self.start = TextEdit::new(format_time(kept.start_us));
-        self.end = TextEdit::new(format_time(kept.end_us));
+        match handle {
+            Handle::Start => self.start = TextEdit::new(format_time(kept.start_us)),
+            Handle::End => self.end = TextEdit::new(format_time(kept.end_us)),
+        }
     }
 
     pub(crate) fn field_mut(&mut self, handle: Handle) -> &mut TextEdit {
@@ -182,7 +199,7 @@ impl TrimEdit {
         {
             self.trim.set(handle, typed_us);
         }
-        self.show_kept();
+        self.show_kept_of(handle);
     }
 
     /// A drag on the stage began at `share` of its width: on a handle (within
