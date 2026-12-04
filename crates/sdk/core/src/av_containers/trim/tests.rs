@@ -190,3 +190,65 @@ fn a_start_never_moves_forward() {
         assert_eq!(flac.snap(snapped), Some(snapped));
     }
 }
+
+#[test]
+fn a_live_recording_with_a_positive_origin_is_cut_on_its_own_timeline() {
+    // `opusenc ! oggmux` fed by a live source whose first buffer came 0.2 s after the clock
+    // started: the first page's granule is 9_617 samples above its packets (RFC 7845 §4.5).
+    let source = fixture("origin-opus.ogg");
+    let (_, grid) = grid_of(&source);
+    assert_eq!(grid.frame_us(), 20_000);
+    // The origin less the pre-skip: where FFmpeg and GStreamer put the first sample.
+    assert_eq!(grid.start_us(), (9_617 - 312) * 1_000_000 / 48_000);
+    // The last granule less the origin and the pre-skip: exactly the 1.2 s the source gave.
+    assert_eq!(
+        grid.duration_us(),
+        (67_529 - 9_617 - 312) * 1_000_000 / 48_000
+    );
+    assert_eq!(grid.duration_us(), 1_200_000);
+    for wanted in [
+        range(0, 600_000),
+        range(300_000, 900_000),
+        range(700_000, u64::MAX),
+    ] {
+        let cut = trimmed(&source, wanted);
+        // A cut file starts its own timeline at zero.
+        assert_eq!(grid_of(&cut).1.start_us(), 0);
+    }
+}
+
+#[test]
+fn a_recording_with_audio_missing_is_not_cut() {
+    // The same chain with a stalled consumer and the call's leaky 80 ms capture queue: pages
+    // skip ahead where buffers were dropped, as in a recording that failed to trim.
+    let source = fixture("gaps-opus.ogg");
+    let info = inspect(&mut Cursor::new(source.clone())).unwrap().unwrap();
+    assert_eq!(
+        info.trimming, None,
+        "a well-formed file, but not one this cuts"
+    );
+    let mut out = Vec::new();
+    assert_eq!(
+        trim(
+            info.container,
+            &mut Cursor::new(source),
+            &mut out,
+            range(0, 500_000)
+        ),
+        Err(AvError::Unsupported(UnsupportedMedia::Trim))
+    );
+}
+
+#[test]
+fn a_live_recording_whose_timestamps_wander_is_still_cut() {
+    // The same chain with bursty arrival and nothing lost (71_680 samples in): one page 64 ms
+    // ahead that the next takes back, and a 14 ms re-anchoring early on.
+    let source = fixture("jitter-opus.ogg");
+    let (_, grid) = grid_of(&source);
+    let captured_us = 71_680 * 1_000_000 / 48_000;
+    assert!(
+        grid.duration_us().abs_diff(captured_us) < 20_000,
+        "{grid:?}"
+    );
+    trimmed(&source, range(200_000, 1_100_000));
+}

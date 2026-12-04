@@ -39,6 +39,9 @@ pub struct TrimGrid {
     total_samples: u64,
     frame_samples: u32,
     offset_samples: u32,
+    /// Where a player puts the first sample (an Opus stream's origin); grid times are counted
+    /// from that sample.
+    start_samples: u64,
 }
 
 impl TrimGrid {
@@ -58,7 +61,24 @@ impl TrimGrid {
             total_samples,
             frame_samples,
             offset_samples,
+            start_samples: 0,
         })
+    }
+
+    /// The grid of a file whose first sample a player shows `start_samples` in (an Ogg Opus
+    /// stream with a positive origin, RFC 7845 §4.5).
+    #[must_use]
+    pub const fn starting_at(mut self, start_samples: u64) -> Self {
+        self.start_samples = start_samples;
+        self
+    }
+
+    /// How far into its own timeline a player shows the file's first sample, in microseconds:
+    /// a player's position less this is a time on this grid. Zero for most files; a live
+    /// recording's Opus stream may start later.
+    #[must_use]
+    pub fn start_us(&self) -> u64 {
+        self.micros(self.start_samples)
     }
 
     /// The file's length in microseconds.
