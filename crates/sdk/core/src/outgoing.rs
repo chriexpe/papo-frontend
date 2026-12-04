@@ -1,13 +1,14 @@
 //! Durable account-owned operations and drafts; transport is API work, timeline projection belongs to UI.
 
 mod attachment_service;
+pub use attachment_service::AttachmentInspection;
+mod attachment_edit;
 mod content;
 pub(crate) mod dispatch;
 mod drafts;
 mod enqueue;
 mod file_io;
 pub(crate) mod files;
-mod image_edit;
 mod pending;
 mod persistence;
 mod preparing;
@@ -213,6 +214,10 @@ pub enum OutgoingError {
     /// An attachment's anonymizing, crop or turn could not be applied; nothing was sent.
     #[error(transparent)]
     Image(#[from] crate::ImageError),
+    /// An audio or video attachment could not be cleaned, or its cleaned copy failed
+    /// verification; nothing was sent.
+    #[error(transparent)]
+    Media(#[from] crate::AvError),
     /// Durable storage could not acknowledge success.
     #[error(transparent)]
     Storage(#[from] StorageError),
