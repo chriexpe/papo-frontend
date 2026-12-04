@@ -120,3 +120,10 @@ fn damaged_or_padded_frames_are_refused() {
     let no_frames = [b"fLaC".to_vec(), block(STREAMINFO, true, &stream_info())].concat();
     assert_eq!(cleaned(&no_frames), Err(AvError::Empty));
 }
+
+#[test]
+fn a_frame_header_cut_after_its_fixed_fields_is_not_a_header() {
+    assert_eq!(header_length(&[0xFF, 0xF8, 0xC9, 0x08]), None);
+    assert_eq!(header_length(&[0xFF, 0xF8, 0xC9]), None);
+    assert_eq!(header_length(&[]), None);
+}

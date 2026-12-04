@@ -141,7 +141,7 @@ pub(super) fn header_length(bytes: &[u8]) -> Option<usize> {
     if block_code == 0 || rate_code == 15 || channels > 10 || depth == 3 {
         return None;
     }
-    let number_bytes = match bytes[4] {
+    let number_bytes = match *bytes.get(4)? {
         byte if byte & 0x80 == 0 => 1,
         byte if byte & 0xE0 == 0xC0 => 2,
         byte if byte & 0xF0 == 0xE0 => 3,

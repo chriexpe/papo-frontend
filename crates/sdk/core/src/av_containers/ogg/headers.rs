@@ -92,7 +92,11 @@ fn flac_headers(ident: &[u8], blocks: &[Packet]) -> Result<Vec<Vec<u8>>, AvError
         .find(|packet| kind(packet) == Some(FLAC_SEEKTABLE))
     {
         let mut table = table.held()?.to_vec();
-        if (table.len() - 4) % SEEK_POINT_BYTES != 0 {
+        // A block header, then whole seek points: exactly as many bytes as the header says.
+        let points = table.len().checked_sub(4).ok_or(AvError::Malformed)?;
+        let declared =
+            usize::from(table[1]) << 16 | usize::from(table[2]) << 8 | usize::from(table[3]);
+        if points != declared || !points.is_multiple_of(SEEK_POINT_BYTES) {
             return Err(AvError::Malformed);
         }
         table[0] = FLAC_SEEKTABLE;
