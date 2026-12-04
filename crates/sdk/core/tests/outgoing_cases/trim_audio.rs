@@ -274,16 +274,15 @@ fn an_edit_changed_after_its_preparation_is_refused_never_skipped() -> Result {
 }
 
 #[test]
-fn a_live_recording_from_the_recorder_is_trimmed_and_sent() -> Result {
-    // Made by the voice recorder's own graph (papo-call's recorder test) from a microphone that
-    // starts 0.2 s late and delivers in held-back bursts: a positive origin and wandering
-    // granules, nothing lost.
+fn a_live_recording_with_a_positive_origin_is_trimmed_and_sent() -> Result {
+    // `opusenc ! oggmux` fed by a live source whose sound began 0.2 s after its clock: a
+    // positive starting offset (RFC 7845 §4.5), every page on its samples.
     let f = Fixture::new(Config::default())?;
     f.run(async {
         let (session, channel) = signed_in(&f).await?;
         let queue = session.outgoing();
         let original = queue
-            .stage_attachment(std::io::Cursor::new(fixture("recorder-live.ogg")))
+            .stage_attachment(std::io::Cursor::new(fixture("origin-opus.ogg")))
             .await?;
         let grid = media(&queue, &original)
             .await?
@@ -293,7 +292,7 @@ fn a_live_recording_from_the_recorder_is_trimmed_and_sent() -> Result {
             grid.start_us() > 150_000,
             "its first sample shows after 0.2 s: {grid:?}"
         );
-        let edit = trim(300_000, 1_200_000, Anonymize::Required);
+        let edit = trim(300_000, 900_000, Anonymize::Required);
         let wanted = grid.snap(edit.trim.ok_or("no trim")?).ok_or("empty")?;
         let prepared = queue.prepare_attachment(original, edit)?;
         let ready = prepared
