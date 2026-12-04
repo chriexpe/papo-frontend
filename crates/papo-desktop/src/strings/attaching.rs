@@ -120,3 +120,18 @@ pub(crate) fn attach_refused(refused: &Refused) -> String {
         Refused::CannotAnonymize { name } => super::attach_cannot_anonymize(name),
     }
 }
+
+/// A tile's mark for a trimmed recording, as assistive technology hears it.
+pub(crate) fn tray_trimmed() -> &'static str {
+    text!("tray.trimmed")
+}
+
+/// A trimmed recording's line on its tile: "0:06.6 · 27 KB".
+pub(crate) fn tray_trimmed_line(length: &str, size: &str) -> String {
+    template!("tray.trimmed_line", "length" => length, "size" => size)
+}
+
+/// A tile whose trim could not be written: "Couldn't prepare memo.ogg".
+pub(crate) fn tray_failed(name: &str) -> String {
+    template!("tray.failed", "name" => name)
+}

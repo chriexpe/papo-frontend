@@ -67,6 +67,7 @@ mod system_tray;
 mod timeline;
 mod tracks;
 mod tray;
+mod trimming;
 mod typing;
 mod unsent_audio;
 mod video;

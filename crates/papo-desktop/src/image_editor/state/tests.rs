@@ -1,5 +1,6 @@
 //! The switches' rule, the name field and what Save keeps.
 use super::*;
+use rune::{Key, KeyEvent};
 
 fn photo() -> Editor {
     let mut editor = Editor::attachment("IMG_2041.JPG", AttachmentEdit::default(), true);

@@ -208,6 +208,7 @@ fn with_dialogs(
             name: &open.name,
             held: shell.editor_held(),
             size_bytes: open.size_bytes,
+            waveform: open.audio.waveform.as_ref(),
         };
         app = app.child(crate::image_editor::view::dialog(&shown, &look));
     }

@@ -13,6 +13,7 @@ use rune::{Drag, Image, Key, KeyEvent, Phase, TextEdit, Tx};
 
 use super::Shell;
 use super::staged_files::read_staged;
+use super::trim_editing::EditorAudio;
 use crate::attaching::THUMBNAIL_SOURCE_MAX_BYTES;
 use crate::composer::tray::{TileId, TileKind};
 use crate::image_editor::crop::{Corner, Shape, ZOOM_RANGE};
@@ -53,7 +54,9 @@ pub(crate) struct OpenEditor {
     /// size is known.
     opened_with: AttachmentEdit,
     /// This opening, so a read asked by an earlier one is dropped.
-    opening: u64,
+    pub(super) opening: u64,
+    /// A recording's waveform and player, for its trim.
+    pub(crate) audio: EditorAudio,
 }
 
 impl Shell {
@@ -83,10 +86,18 @@ impl Shell {
             size_bytes: tile.size_bytes,
             opened_with: tile.edit,
             opening,
+            audio: EditorAudio::default(),
         });
-        if let (Some(staged), true) = (staged, matches!(tile.kind, TileKind::Image | TileKind::Gif))
-        {
-            self.read_for_editor(key.account, staged, opening);
+        let trimming = tile.trimming().filter(|_| tile.kind == TileKind::Audio);
+        if let (Some(grid), Some(open)) = (trimming, self.editor.as_mut()) {
+            open.editor.set_trimming(grid);
+        }
+        match (staged, trimming) {
+            (Some(staged), Some(_)) => self.read_for_trim(key.account, staged, opening),
+            (Some(staged), None) if matches!(tile.kind, TileKind::Image | TileKind::Gif) => {
+                self.read_for_editor(key.account, staged, opening);
+            }
+            _ => {}
         }
     }
 
@@ -111,6 +122,7 @@ impl Shell {
             size_bytes: Some(staged.size_bytes()),
             opened_with: AttachmentEdit::default(),
             opening,
+            audio: EditorAudio::default(),
         });
         self.read_for_editor(account, staged, opening);
     }
@@ -317,6 +329,7 @@ impl Shell {
     /// Save: a tile keeps its name and edit; a profile picture goes to the
     /// SDK, its row waiting for it.
     pub(crate) fn editor_save(&mut self, tx: &mut Tx) {
+        self.commit_trim_fields();
         let Some(open) = &self.editor else {
             return;
         };
@@ -330,6 +343,8 @@ impl Shell {
                 self.composer.tile_typed_name(key, id, saved.typed);
                 let effects = self.composer.tile_edited(key, id, saved.name, saved.edit);
                 self.run_composer(effects, Some(tx));
+                // A trim is written now, so Send need not wait for it.
+                self.prepare_tile(key, id);
                 tx.focus(crate::composer::tray_view::TRAY_KEY, true);
             }
             Target::Profile { account, staged } => {
