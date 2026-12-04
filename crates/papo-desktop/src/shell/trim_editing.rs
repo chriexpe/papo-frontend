@@ -20,6 +20,10 @@ use crate::playback::{Player, PlayerSetup, PlayerState, SeekMode};
 
 /// How often the playhead moves while it plays.
 const PLAYHEAD_TICK: Duration = Duration::from_millis(33);
+/// How many ticks (about a second) Play waits for the player to say
+/// Playing before its state counts again: a play that ended between two
+/// ticks never says it.
+const STARTING_TICKS: u8 = 30;
 /// How near a handle a press grabs it, in points.
 pub(crate) const HANDLE_GRAB_PT: f32 = 12.0;
 
@@ -29,8 +33,9 @@ pub(crate) struct EditorAudio {
     pub(crate) waveform: Option<Waveform>,
     player: Option<Box<dyn Player>>,
     /// Play was asked and the player has not said Playing yet: until it
-    /// does, its time and state are from before the seek.
-    starting: bool,
+    /// does (or these ticks pass), its time and an end are from before the
+    /// seek.
+    starting: Option<u8>,
     /// Ends the waveform's read once the editor closes.
     stop_reading: Arc<AtomicBool>,
 }
@@ -124,13 +129,23 @@ impl Shell {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };
-        let ended = !open.audio.starting
-            && open.audio.player.as_ref().is_some_and(|player| {
-                matches!(
-                    player.status().state,
-                    PlayerState::Ended | PlayerState::Failed(_)
-                )
-            });
+        let Some(state) = open
+            .audio
+            .player
+            .as_ref()
+            .map(|player| player.status().state)
+        else {
+            return false;
+        };
+        let ended = match state {
+            PlayerState::Failed(_) => true,
+            PlayerState::Playing => {
+                open.audio.starting = None;
+                false
+            }
+            PlayerState::Ended => open.audio.starting.is_none(),
+            PlayerState::Loading | PlayerState::Paused => false,
+        };
         if ended {
             self.stop_trim_playing();
             if let Some(edit) = self.trim_edit() {
@@ -174,7 +189,7 @@ impl Shell {
         player.seek(from_us / 1000, SeekMode::Accurate);
         player.play();
         edit.playing = true;
-        open.audio.starting = true;
+        open.audio.starting = Some(STARTING_TICKS);
     }
 
     /// Pauses, the playhead where it stopped.
@@ -182,7 +197,7 @@ impl Shell {
         let Some(open) = self.editor.as_mut() else {
             return;
         };
-        open.audio.starting = false;
+        open.audio.starting = None;
         let Some(edit) = open.editor.trim.as_mut() else {
             return;
         };
@@ -206,18 +221,23 @@ impl Shell {
             return false;
         }
         let status = player.status();
-        if open.audio.starting {
+        let failed = matches!(status.state, PlayerState::Failed(_));
+        if let Some(ticks) = open.audio.starting
+            && !failed
+        {
             // Its time is from before the seek until it plays.
-            if status.state == PlayerState::Playing {
-                open.audio.starting = false;
+            if status.state == PlayerState::Playing || ticks == 0 {
+                open.audio.starting = None;
             } else {
+                open.audio.starting = Some(ticks - 1);
                 tx.wake_after(PLAYHEAD_TICK);
                 return false;
             }
         }
         let at_us = status.position_ms * 1000;
         let end_us = edit.trim.kept().end_us;
-        if at_us >= end_us || status.state == PlayerState::Ended {
+        if failed || at_us >= end_us || status.state == PlayerState::Ended {
+            open.audio.starting = None;
             player.pause();
             edit.playing = false;
             edit.trim.seek(edit.trim.kept().start_us);

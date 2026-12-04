@@ -165,3 +165,49 @@ fn play_after_the_end_waits_for_the_player_instead_of_stopping_at_once() {
     });
     assert_eq!(playing(&rt), Some((false, 0)));
 }
+
+#[test]
+fn a_player_that_fails_or_never_says_playing_does_not_stay_playing() {
+    use super::audio::Fake;
+    use crate::playback::{PlaybackFailure, PlayerState};
+    let playing = |rt: &Runtime<Shell>| {
+        rt.state
+            .editor
+            .as_ref()
+            .and_then(|open| open.editor.trim.as_ref())
+            .is_some_and(|edit| edit.playing)
+    };
+    // Fails on Play.
+    let mut rt = editing_recording(Some(voice_grid()));
+    let opening = rt.state.editor.as_ref().map(|open| open.opening).unwrap();
+    rt.update(|shell, tx| {
+        let paused = Fake {
+            state: PlayerState::Paused,
+            position_ms: 0,
+        };
+        shell.trim_player_opened(opening, Box::new(paused));
+        shell.editor_trim_toggle_play();
+        let failed = Fake {
+            state: PlayerState::Failed(PlaybackFailure::Broken),
+            position_ms: 0,
+        };
+        shell.trim_player_opened(opening, Box::new(failed));
+        shell.poll_trim_playing(tx);
+    });
+    assert!(!playing(&rt));
+    // Played and ended between two ticks: it never said Playing.
+    let mut rt = editing_recording(Some(voice_grid()));
+    let opening = rt.state.editor.as_ref().map(|open| open.opening).unwrap();
+    rt.update(|shell, tx| {
+        let ended = Fake {
+            state: PlayerState::Ended,
+            position_ms: 9_400,
+        };
+        shell.trim_player_opened(opening, Box::new(ended));
+        shell.editor_trim_toggle_play();
+        for _ in 0..40 {
+            shell.poll_trim_playing(tx);
+        }
+    });
+    assert!(!playing(&rt));
+}
