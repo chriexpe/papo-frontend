@@ -272,3 +272,50 @@ fn an_edit_changed_after_its_preparation_is_refused_never_skipped() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn a_live_recording_from_the_recorder_is_trimmed_and_sent() -> Result {
+    // Made by the voice recorder's own graph (papo-call's recorder test) from a microphone that
+    // starts 0.2 s late and delivers in held-back bursts: a positive origin and wandering
+    // granules, nothing lost.
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("recorder-live.ogg")))
+            .await?;
+        let grid = media(&queue, &original)
+            .await?
+            .trimming
+            .ok_or("a live recording must be trimmable")?;
+        assert!(
+            grid.start_us() > 150_000,
+            "its first sample shows after 0.2 s: {grid:?}"
+        );
+        let edit = trim(300_000, 1_200_000, Anonymize::Required);
+        let wanted = grid.snap(edit.trim.ok_or("no trim")?).ok_or("empty")?;
+        let prepared = queue.prepare_attachment(original, edit)?;
+        let ready = prepared
+            .ready()
+            .await
+            .map_err(|failure| format!("{failure:?}"))?;
+        let kept = media(&queue, &ready)
+            .await?
+            .trimming
+            .ok_or("cut not trimmable")?;
+        assert!(kept.duration_us().abs_diff(wanted.end_us - wanted.start_us) <= 1);
+        assert_eq!(kept.start_us(), 0, "a cut starts its own timeline at zero");
+        let attachment =
+            OutgoingAttachment::from_prepared("audio_20261204_001500.ogg", &prepared, edit)
+                .ok_or("stale")?;
+        queue
+            .enqueue(channel, id(1), message_with(attachment), UnixMicros(0))
+            .await?;
+        state(&session, id(1), OperationState::Sent).await?;
+        let upload = f.server().take_received_upload().await.ok_or("no upload")?;
+        assert_eq!(upload.files[0].sha256, *ready.digest());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
