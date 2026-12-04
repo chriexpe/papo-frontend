@@ -83,6 +83,7 @@ impl Shell {
             Key::Home => edit.trim.seek(edit.trim.kept().start_us),
             Key::End => edit.trim.seek(edit.trim.kept().end_us),
             Key::Text(text) => match text.as_str() {
+                "i" | "I" | "o" | "O" | "0" if !edit.adjustable => return false,
                 "i" | "I" => edit.trim.set(Handle::Start, playhead),
                 "o" | "O" => edit.trim.set(Handle::End, playhead),
                 "0" => edit.trim.reset(),

@@ -103,3 +103,20 @@ fn committing_one_field_keeps_what_is_typed_in_the_other() {
     let kept = edit.trim.kept();
     assert!(kept.start_us <= 2_000_000 && kept.end_us >= 5_000_000 && kept.end_us < 5_020_000);
 }
+
+#[test]
+fn a_player_s_time_is_the_grid_s_moved_by_the_stream_s_start() {
+    // A live recording whose player shows its first sample 0.2 s in.
+    let grid = TrimGrid::new(48_000, 451_200, 960, 312)
+        .unwrap()
+        .starting_at(9_600);
+    let trim = Trim::new(grid, None);
+    assert_eq!(trim.player_ms(0), 200);
+    assert_eq!(trim.player_ms(1_000_000), 1_200);
+    assert_eq!(trim.grid_us_at(1_200), 1_000_000);
+    assert_eq!(
+        trim.grid_us_at(100),
+        0,
+        "before the first sample is the start"
+    );
+}

@@ -120,10 +120,27 @@ fn a_typed_time_moves_its_handle_and_reset_keeps_it_whole() {
 }
 
 #[test]
-fn a_recording_the_sdk_cannot_cut_opens_without_a_timeline() {
-    let rt = editing_recording(None);
+fn a_recording_the_sdk_cannot_cut_still_plays_without_handles() {
+    let mut rt = editing_recording(None);
     assert!(rt.state.editor.is_some());
+    // Until it is read there is nothing to draw; once read, it plays, with nothing to cut.
     assert!(!tree(&rt).contains(TRIM_KEY));
+    let opening = rt.state.editor.as_ref().map(|open| open.opening).unwrap();
+    rt.update(|shell, _tx| {
+        shell.trim_waveform_read(opening, None, Some(5_018));
+    });
+    rt.frame(FRAME_S);
+    let tree = tree(&rt);
+    assert!(
+        tree.contains(TRIM_KEY) && tree.contains("editor-trim-play"),
+        "{tree}"
+    );
+    assert!(!tree.contains("editor-trim-start") && !tree.contains("editor-trim-reset"));
+    // I, O and 0 cut nothing here, and Save keeps no trim.
+    stage_key(&mut rt, "i");
+    stage_key(&mut rt, "0");
+    save(&mut rt);
+    assert_eq!(recording(&rt).edit.trim, None);
 }
 
 #[test]

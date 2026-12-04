@@ -153,6 +153,13 @@ impl Editor {
         self.trim = Some(TrimEdit::new(Trim::new(grid, self.opened_trim)));
     }
 
+    /// A recording the SDK can't cut was read, `duration_ms` long: it can be listened to.
+    pub(crate) fn set_listening(&mut self, duration_ms: u64) {
+        if self.trim.is_none() {
+            self.trim = TrimEdit::listening(duration_ms);
+        }
+    }
+
     /// An editor for the profile photo or banner.
     pub(crate) fn profile(use_: Use) -> Editor {
         Editor {
@@ -307,6 +314,7 @@ impl Editor {
                 trim: self
                     .trim
                     .as_ref()
+                    .filter(|edit| edit.adjustable)
                     .map_or(self.opened_trim, |edit| edit.trim.saved()),
             },
         }

@@ -131,6 +131,17 @@ impl Trim {
         }
     }
 
+    /// Where a player is at `grid_us`, in its own milliseconds: an Opus recording's player
+    /// shows its first sample at the stream's origin (`TrimGrid::start_us`).
+    pub(crate) fn player_ms(&self, grid_us: u64) -> u64 {
+        (grid_us + self.grid.start_us()) / 1000
+    }
+
+    /// The grid time of a player's `position_ms`.
+    pub(crate) fn grid_us_at(&self, position_ms: u64) -> u64 {
+        (position_ms * 1000).saturating_sub(self.grid.start_us())
+    }
+
     /// The whole recording kept again (0).
     pub(crate) fn reset(&mut self) {
         *self = Self::new(self.grid, None);
@@ -147,6 +158,9 @@ pub(crate) struct TrimEdit {
     pub(crate) playing: bool,
     /// The handle a drag on the stage holds; none while it moves the playhead.
     pub(crate) held: Option<Handle>,
+    /// The recording can be cut: handles, fields and Reset show. Without, it can only be
+    /// listened to.
+    pub(crate) adjustable: bool,
 }
 
 impl TrimEdit {
@@ -157,9 +171,20 @@ impl TrimEdit {
             end: TextEdit::new(""),
             playing: false,
             held: None,
+            adjustable: true,
         };
         edit.show_kept();
         edit
+    }
+
+    /// A recording the SDK can't cut, `duration_ms` long as its player reads it: it plays, with
+    /// a playhead, but has no handles.
+    pub(crate) fn listening(duration_ms: u64) -> Option<Self> {
+        let grid = TrimGrid::new(1_000, duration_ms, 1, 0)?;
+        Some(Self {
+            adjustable: false,
+            ..Self::new(Trim::new(grid, None))
+        })
     }
 
     /// The fields show the handles' times again.
@@ -211,8 +236,9 @@ impl TrimEdit {
             share_of(kept.start_us, duration),
             share_of(kept.end_us, duration),
         );
-        self.held = if (share - start).abs() <= grab && (share - start).abs() <= (share - end).abs()
-        {
+        self.held = if !self.adjustable {
+            None
+        } else if (share - start).abs() <= grab && (share - start).abs() <= (share - end).abs() {
             Some(Handle::Start)
         } else if (share - end).abs() <= grab {
             Some(Handle::End)

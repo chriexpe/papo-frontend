@@ -58,31 +58,41 @@ fn stage(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
         )
         .h(TIMELINE_HEIGHT_PT)
         .role("group")
-        .label(strings::editor_trim_area())
+        .label(if edit.adjustable {
+            strings::editor_trim_area()
+        } else {
+            strings::editor_listen_area()
+        })
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_key(|shell: &mut Shell, key: &KeyEvent, _tx| shell.editor_trim_stage_key(key))
         .on_drag(|shell: &mut Shell, drag: &mut Drag, _tx| shell.editor_trim_drag(drag))
-        .children(bars(waveform))
-        .child(
-            el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-                .w(start)
-                .fill(outside),
-        )
-        .child(
-            el().pin(Some(end), Some(0.0), Some(0.0), Some(0.0))
-                .fill(outside),
-        )
-        .child(
-            el().pin(Some(start), Some(-edge), None, None)
-                .size(end - start, TIMELINE_HEIGHT_PT + 2.0 * edge)
-                .radius(look.radius(RADIUS_CONTROL))
-                .border(edge, Color::WHITE)
-                .a11y_hidden(),
-        )
-        .child(playhead(edit, look))
-        .child(handle(edit, Handle::Start, start, look))
-        .child(handle(edit, Handle::End, end, look));
+        .children(bars(waveform));
+    // A recording that can't be cut plays with its playhead, and nothing to cut with.
+    let track = if edit.adjustable {
+        track
+            .child(
+                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                    .w(start)
+                    .fill(outside),
+            )
+            .child(
+                el().pin(Some(end), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(outside),
+            )
+            .child(
+                el().pin(Some(start), Some(-edge), None, None)
+                    .size(end - start, TIMELINE_HEIGHT_PT + 2.0 * edge)
+                    .radius(look.radius(RADIUS_CONTROL))
+                    .border(edge, Color::WHITE)
+                    .a11y_hidden(),
+            )
+            .child(playhead(edit, look))
+            .child(handle(edit, Handle::Start, start, look))
+            .child(handle(edit, Handle::End, end, look))
+    } else {
+        track.child(playhead(edit, look))
+    };
     el().w_full()
         .h(TIMELINE_STAGE_HEIGHT_PT)
         .fill(EDITOR_STAGE)
@@ -227,7 +237,7 @@ fn controls(edit: &TrimEdit, look: &Look) -> El {
     let reset =
         crate::confirm::plain_button("editor-trim-reset", strings::editor_trim_reset(), look)
             .on_press(Shell::editor_trim_reset);
-    row()
+    let line = row()
         .w_full()
         .px(look.space(SPACE_LG))
         .py(look.space(SPACE_MD))
@@ -235,8 +245,11 @@ fn controls(edit: &TrimEdit, look: &Look) -> El {
         .items_center()
         .child(play)
         .child(clock)
-        .child(el().grow(1.0))
-        .child(field(edit, Handle::Start, look))
+        .child(el().grow(1.0));
+    if !edit.adjustable {
+        return line;
+    }
+    line.child(field(edit, Handle::Start, look))
         .child(field(edit, Handle::End, look))
         .child(reset)
 }

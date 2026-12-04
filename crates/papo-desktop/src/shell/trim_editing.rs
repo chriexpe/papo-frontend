@@ -60,7 +60,7 @@ impl Shell {
         };
         let start_ms = self
             .trim_edit()
-            .map_or(0, |edit| edit.trim.kept().start_us / 1000);
+            .map_or(0, |edit| edit.trim.player_ms(edit.trim.kept().start_us));
         let engine = self.videos.engine();
         let updates = sdk.updates();
         let stop_reading = self.editor.as_ref().map_or_else(
@@ -99,11 +99,10 @@ impl Shell {
                 engine.read_audio(bytes, None, &|_| {}, &stop_reading)
             })
             .await;
-            let waveform = read
-                .ok()
-                .and_then(Result::ok)
-                .and_then(|read| read.waveform);
-            updates.send(move |shell| shell.trim_waveform_read(opening, waveform));
+            let read = read.ok().and_then(Result::ok);
+            let duration_ms = read.as_ref().and_then(|read| read.duration_ms);
+            let waveform = read.and_then(|read| read.waveform);
+            updates.send(move |shell| shell.trim_waveform_read(opening, waveform, duration_ms));
         });
     }
 
@@ -115,11 +114,21 @@ impl Shell {
         true
     }
 
-    fn trim_waveform_read(&mut self, opening: u64, waveform: Option<Waveform>) -> bool {
+    /// The recording was read: its waveform, and for one the SDK can't cut, its length, so it
+    /// can still be listened to.
+    pub(super) fn trim_waveform_read(
+        &mut self,
+        opening: u64,
+        waveform: Option<Waveform>,
+        duration_ms: Option<u64>,
+    ) -> bool {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };
         open.audio.waveform = waveform;
+        if let Some(duration_ms) = duration_ms {
+            open.editor.set_listening(duration_ms);
+        }
         true
     }
 
@@ -186,7 +195,7 @@ impl Shell {
         };
         let from_us = edit.trim.play_from_us();
         edit.trim.seek(from_us);
-        player.seek(from_us / 1000, SeekMode::Accurate);
+        player.seek(edit.trim.player_ms(from_us), SeekMode::Accurate);
         player.play();
         edit.playing = true;
         open.audio.starting = Some(STARTING_TICKS);
@@ -234,7 +243,7 @@ impl Shell {
                 return false;
             }
         }
-        let at_us = status.position_ms * 1000;
+        let at_us = edit.trim.grid_us_at(status.position_ms);
         let end_us = edit.trim.kept().end_us;
         if failed || at_us >= end_us || status.state == PlayerState::Ended {
             open.audio.starting = None;
@@ -258,7 +267,10 @@ impl Shell {
             return;
         };
         if edit.playing {
-            player.seek(edit.trim.play_from_us() / 1000, SeekMode::Accurate);
+            player.seek(
+                edit.trim.player_ms(edit.trim.play_from_us()),
+                SeekMode::Accurate,
+            );
         }
     }
 }

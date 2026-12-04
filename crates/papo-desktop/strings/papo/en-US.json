@@ -617,6 +617,7 @@
   "editor.trim_end": "End",
   "editor.trim_reset": "Reset",
   "editor.trim_area": "Trim. Space plays, I and O set the start and end at the playhead.",
+  "editor.listen_area": "Recording. Space plays.",
   "editor.trim_handle": "{{handle}}, {{time}}",
   "editor.note_trimmed": "{{format}} · {{total}} → {{kept}} · {{size}}",
   "tray.trimmed": "trimmed",

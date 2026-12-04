@@ -92,9 +92,10 @@ impl Shell {
         if let (Some(grid), Some(open)) = (trimming, self.editor.as_mut()) {
             open.editor.set_trimming(grid);
         }
-        match (staged, trimming) {
-            (Some(staged), Some(_)) => self.read_for_trim(key.account, staged, opening),
-            (Some(staged), None) if matches!(tile.kind, TileKind::Image | TileKind::Gif) => {
+        // Any audio can be listened to; the grid only decides whether it can be cut.
+        match (staged, &tile.kind) {
+            (Some(staged), TileKind::Audio) => self.read_for_trim(key.account, staged, opening),
+            (Some(staged), TileKind::Image | TileKind::Gif) => {
                 self.read_for_editor(key.account, staged, opening);
             }
             _ => {}

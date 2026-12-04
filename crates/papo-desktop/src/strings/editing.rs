@@ -246,3 +246,8 @@ pub(crate) fn editor_note_trimmed(format: &str, total: &str, kept: &str, size: &
         "size" => size
     )
 }
+
+/// What assistive technology hears for a recording's stage when it can't be cut.
+pub(crate) fn editor_listen_area() -> &'static str {
+    text!("editor.listen_area")
+}
