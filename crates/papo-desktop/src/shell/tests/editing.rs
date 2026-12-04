@@ -2,7 +2,7 @@
 //! Enter on a tile opens it, the keyboard alone renames and saves
 //! (Ctrl+Enter) or cancels (Escape); a tile shows and says the marks of
 //! what it goes as; an image the SDK can't clean is refused while
-//! Anonymize is on; an audio file the SDK cleans offers Anonymize; and
+//! Anonymize is on; audio and video the SDK cleans offer Anonymize; and
 //! "Anonymize new attachments" sets what a new file starts with.
 
 use papo_sdk::{Anonymize, AttachmentEdit};
@@ -201,6 +201,26 @@ fn an_audio_file_the_sdk_cleans_offers_anonymize_and_goes_anonymized_by_default(
     let tree = tree(&rt);
     assert!(
         tree.contains("Only the sound, under a random name"),
+        "{tree}"
+    );
+}
+
+#[test]
+fn a_video_the_sdk_cleans_offers_anonymize_with_its_own_words() {
+    let mut rt = super::composer::writing("");
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let video = tile(shell, "trip.mp4", TileKind::Video);
+        let id = video.id;
+        let _ = shell.composer.attach(key, vec![video]);
+        shell.tile_read(key, id, Inspection::CleanableMedia, None, tx);
+    });
+    rt.frame(FRAME_S);
+    shift_tab(&mut rt);
+    key_with(&mut rt, Key::Enter, Mods::default());
+    let tree = tree(&rt);
+    assert!(
+        tree.contains("Only the video, under a random name"),
         "{tree}"
     );
 }

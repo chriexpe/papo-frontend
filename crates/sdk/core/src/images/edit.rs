@@ -55,11 +55,11 @@ pub enum Anonymize {
     /// Cleaned; any file the SDK cannot clean is refused, never sent as it is.
     Required,
     /// Cleaned when the SDK can clean its kind of file, told by its magic bytes only: pictures
-    /// (JPEG, PNG, GIF, WebP) and audio (Ogg, WAV, FLAC, MP3). A picture or recording it
-    /// recognises but cannot clean (HEIC and other HEIF, AVIF, TIFF, camera RAW, JPEG 2000, JPEG
-    /// XL, BMP, ICO, PSD, QOI; AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64) or a damaged one is
-    /// refused, as with [`Self::Required`]. Any other file (documents, text, and MP4 or `WebM`
-    /// until their cleaning exists) goes unchanged under its own name, its metadata included.
+    /// (JPEG, PNG, GIF, WebP), audio (Ogg, WAV, FLAC, MP3, M4A) and video (MP4, MOV, Matroska,
+    /// `WebM`). A file it recognises but cannot clean (HEIC and other HEIF, AVIF, TIFF, camera
+    /// RAW, JPEG 2000, JPEG XL, BMP, ICO, PSD, QOI; AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64,
+    /// fragmented MP4) or a damaged one is refused, as with [`Self::Required`]. Any other file
+    /// (documents, text) goes unchanged under its own name, its metadata included.
     /// This is what a "new attachments are anonymized" default asks for, decided only at
     /// enqueue, so a file still copying needs no inspection first.
     WhereSupported,

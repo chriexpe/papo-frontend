@@ -10,9 +10,9 @@ use crate::{ImageInfo, MediaInfo};
 pub enum AttachmentInspection {
     /// A picture the image path cleans and edits.
     Image(ImageInfo),
-    /// An audio file the SDK cleans (its container keep-list).
+    /// An audio or video file the SDK cleans (its container keep-list).
     Media(MediaInfo),
-    /// Any other file: it goes as it is, and has nothing to anonymize that the SDK can clean.
+    /// Any other file (a document): it goes as it is, and has nothing the SDK can clean.
     Other,
 }
 
@@ -40,10 +40,10 @@ impl OutgoingService {
     }
 
     /// Says what a staged file is, as far as editing and anonymizing go, walking its structure
-    /// without decoding: a picture (format, displayed size, animation), an audio file the SDK
-    /// cleans, or another file (a document, or a video until its cleaning exists), which goes as
-    /// it is. A recognised file that anonymizing would refuse (HEIC, TIFF, RAW, AIFF, a damaged
-    /// picture or recording) fails here with its typed reason, so a client can say so when the
+    /// without decoding: a picture (format, displayed size, animation), an audio or video file
+    /// the SDK cleans, or another file (a document), which goes as it is. A recognised file that
+    /// anonymizing would refuse (HEIC, TIFF, RAW, AIFF, a fragmented MP4, a damaged picture or
+    /// recording) fails here with its typed reason, so a client can say so when the
     /// switch is flipped; the same check still runs at enqueue.
     /// # Errors
     /// Returns [`OutgoingError::Image`] or [`OutgoingError::Media`] with the typed reason, or

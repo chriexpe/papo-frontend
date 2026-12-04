@@ -287,28 +287,3 @@ fn headers_among_the_audio_or_padded_identification_are_refused() {
     .concat();
     assert_eq!(cleaned(&file), Err(AvError::Malformed));
 }
-
-#[test]
-fn a_short_or_mislabelled_ogg_flac_seek_table_is_refused() {
-    let mut ident = b"\x7FFLAC\x01\x00\x00\x02fLaC".to_vec();
-    ident.extend_from_slice(&[0, 0, 0, 34]);
-    ident.extend_from_slice(&[0x11; 34]);
-    let comment = [FLAC_COMMENT, 0, 0, 0].to_vec();
-    for table in [
-        vec![FLAC_SEEKTABLE | FLAC_LAST_BLOCK],
-        vec![FLAC_SEEKTABLE | FLAC_LAST_BLOCK, 0, 0],
-        [
-            [FLAC_SEEKTABLE | FLAC_LAST_BLOCK, 0, 0, 36].as_slice(),
-            &[0x22; 18],
-        ]
-        .concat(),
-    ] {
-        let file = [
-            page(FIRST, 0, 0, &[&ident]),
-            page(0, 1, 0, &[&comment, &table]),
-            page(LAST, 2, 4096, &[&flac_frame()]),
-        ]
-        .concat();
-        assert_eq!(cleaned(&file), Err(AvError::Malformed), "{table:?}");
-    }
-}

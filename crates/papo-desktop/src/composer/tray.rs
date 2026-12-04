@@ -61,11 +61,10 @@ pub(crate) enum Inspection {
         height: u32,
         animated: bool,
     },
-    /// An audio file the SDK cleans (its container's keep-list).
+    /// An audio or video file the SDK cleans (its container's keep-list).
     CleanableMedia,
-    /// A file the SDK has nothing to clean in (a document, a video until
-    /// its cleaning exists): it goes as it is, and Anonymize is not
-    /// offered.
+    /// A file the SDK has nothing to clean in (a document): it goes as it
+    /// is, and Anonymize is not offered.
     Other,
     /// A picture or recording the SDK recognises but cannot clean (HEIC,
     /// TIFF, RAW, AIFF) or a damaged one: refused while Anonymize is on.
@@ -173,7 +172,7 @@ impl Tile {
         }
     }
 
-    /// Whether the SDK cleans this file: a picture or an audio file it can
+    /// Whether the SDK cleans this file: a picture, audio or video it can
     /// rewrite.
     pub(crate) fn cleanable(&self) -> bool {
         matches!(
