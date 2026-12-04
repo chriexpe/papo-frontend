@@ -11,7 +11,7 @@ use rune::{
     text,
 };
 
-use super::tray::{Tile, TileId, TileKind, Tray};
+use super::tray::{Preparation, Tile, TileId, TileKind, Tray};
 use super::tray_ui::{Gesture, TrayUi};
 use crate::attaching::extension_label;
 use crate::design::{
@@ -23,8 +23,9 @@ use crate::design::{
     TILE_REMOVE_ICON_PT, TILE_REMOVE_INSET_PT, TILE_REMOVE_PT, TYPE_CAPTION, TYPE_EXTENSION,
     TYPE_MEDIA_BADGE, TYPE_SMALL_MEDIUM,
 };
-use crate::icons::{ANONYMOUS, RENAMED, SPINNER, X};
+use crate::icons::{ANONYMOUS, CUT, RENAMED, SPINNER, X};
 use crate::image_editor::cut::cut_picture;
+use crate::image_editor::trim::format_time;
 use crate::shell::Shell;
 use crate::strings;
 
@@ -125,7 +126,7 @@ fn tile_view(tile: &Tile, shown: Shown, look: &Look) -> El {
     } else {
         file_tile(tile, look)
     };
-    let size = tile.size_bytes.map(strings::size).unwrap_or_default();
+    let size = size_words(tile);
     let mut tile_el = face
         .key(tile_key(tile))
         .radius(look.radius(RADIUS_CONTROL))
@@ -214,7 +215,7 @@ fn media_tile(tile: &Tile, look: &Look) -> El {
             .child(media_badge(strings::media_gif(), look)),
         );
     }
-    if tile.preparing() {
+    if tile.busy() {
         face = face.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .center()
@@ -241,11 +242,18 @@ fn file_tile(tile: &Tile, look: &Look) -> El {
                 .a11y_hidden(),
         );
     let size_line = row().gap(look.space(SPACE_XS)).items_center();
-    let size_line = if tile.preparing() {
+    let size_line = if tile.busy() {
         size_line.child(spinner(look.palette.text_muted))
+    } else if let Some(Preparation::Failed(_)) = tile.preparation() {
+        size_line.child(
+            text(strings::tray_failed(&tile.name))
+                .font(look.font(TYPE_CAPTION))
+                .color(look.palette.danger)
+                .truncate(),
+        )
     } else {
         size_line.child(
-            text(tile.size_bytes.map(strings::size).unwrap_or_default())
+            text(size_words(tile))
                 .font(look.font(TYPE_CAPTION).mono())
                 .color(look.palette.text_muted),
         )
@@ -276,6 +284,29 @@ fn file_tile(tile: &Tile, look: &Look) -> El {
         .hover(look.palette.surface_hover)
         .child(extension)
         .child(words)
+}
+
+/// A file tile's line: its size, or for a trimmed recording the kept length
+/// and the prepared file's size ("0:06.6 · 27 KB").
+fn size_words(tile: &Tile) -> String {
+    let prepared_bytes = match tile.preparation() {
+        Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
+        _ => None,
+    };
+    let size = prepared_bytes
+        .or(tile.size_bytes)
+        .map(strings::size)
+        .unwrap_or_default();
+    match tile.edit.trim {
+        Some(kept) => {
+            let snapped = tile
+                .trimming()
+                .and_then(|grid| grid.snap(kept))
+                .unwrap_or(kept);
+            strings::tray_trimmed_line(&format_time(snapped.end_us - snapped.start_us), &size)
+        }
+        None => size,
+    }
 }
 
 /// ✕ at a tile's top-right, faded in while the tile is hovered or has
@@ -310,10 +341,11 @@ fn remove_button(tile: &Tile, current: bool, look: &Look) -> El {
 }
 
 /// The marks of what a tile's file will go as, always shown at its top
-/// left: anonymized, and a random name, side by side.
+/// left: trimmed, anonymized, and a random name, side by side.
 fn marks(tile: &Tile, look: &Look) -> Option<El> {
-    let (anonymized, renamed) = (tile.anonymized(), tile.renamed());
-    if !anonymized && !renamed {
+    let (trimmed, anonymized, renamed) =
+        (tile.edit.trim.is_some(), tile.anonymized(), tile.renamed());
+    if !trimmed && !anonymized && !renamed {
         return None;
     }
     let (side, ink) = TILE_MARK_PT;
@@ -334,6 +366,9 @@ fn marks(tile: &Tile, look: &Look) -> Option<El> {
         )
         .gap(TILE_REMOVE_INSET_PT / 2.0)
         .a11y_hidden();
+    if trimmed {
+        line = line.child(mark(&CUT));
+    }
     if anonymized {
         line = line.child(mark(&ANONYMOUS));
     }
@@ -375,10 +410,10 @@ fn slot_line(look: &Look) -> El {
 /// What assistive technology hears for a tile: "Image, praia.jpg, 2.4 MB",
 /// or "Preparing praia.jpg" while it copies.
 fn spoken(tile: &Tile) -> String {
-    if tile.preparing() {
+    if tile.busy() {
         return strings::tray_preparing(&tile.name);
     }
-    let size = tile.size_bytes.map(strings::size).unwrap_or_default();
+    let size = size_words(tile);
     let mut spoken = match tile.kind {
         TileKind::Image => strings::tray_tile_image(&tile.name, &size),
         TileKind::Gif => strings::tray_tile_gif(&tile.name, &size),
@@ -386,6 +421,7 @@ fn spoken(tile: &Tile) -> String {
         TileKind::Audio | TileKind::File => strings::tray_tile_file(&tile.name, &size),
     };
     for (on, mark) in [
+        (tile.edit.trim.is_some(), strings::tray_trimmed()),
         (tile.anonymized(), strings::tray_anonymous()),
         (tile.renamed(), strings::tray_renamed()),
     ] {

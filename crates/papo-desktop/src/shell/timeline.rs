@@ -355,6 +355,7 @@ impl Shell {
         let video_clock = self.poll_videos(clock_s, tx)
             | self.poll_viewer_video(clock_s, tx)
             | self.poll_audio(clock_s, tx)
+            | self.poll_trim_playing(tx)
             | self.poll_players(clock_s, tx)
             | self.poll_media(clock_s, tx);
         let list_closed = self.poll_reactions() | self.poll_emoji_picker(tx);

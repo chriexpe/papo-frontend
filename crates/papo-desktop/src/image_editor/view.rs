@@ -14,6 +14,8 @@ use rune::{
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
+use super::timeline::timeline;
+use super::trim::format_time;
 use crate::attaching::extension_label;
 use crate::composer::tray::TileKind;
 use crate::design::{
@@ -26,6 +28,7 @@ use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
 use crate::strings;
+use papo_sdk_ui::Waveform;
 
 /// The element key of the dialog.
 pub(crate) const EDITOR_KEY: &str = "editor";
@@ -45,6 +48,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) held: bool,
     /// The file's size, when known (a file card's note).
     pub(crate) size_bytes: Option<u64>,
+    /// A recording's waveform, once read.
+    pub(crate) waveform: Option<&'a Waveform>,
 }
 
 /// The dialog over the dimmed app.
@@ -59,9 +64,10 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         Use::WebhookImage => strings::editor_webhook_image(),
     };
     let (drop, blur) = POPUP_SHADOW_PT;
-    let body = match stage(editor, shown.picture, look) {
-        Some(stage) => col().w_full().child(stage).children(controls(editor, look)),
-        None => preview(shown, look),
+    let body = match (stage(editor, shown.picture, look), &editor.trim) {
+        (Some(stage), _) => col().w_full().child(stage).children(controls(editor, look)),
+        (None, Some(trim)) => timeline(trim, shown.waveform, look),
+        (None, None) => preview(shown, look),
     };
     let frame = col()
         .key(EDITOR_KEY)
@@ -362,7 +368,28 @@ fn note(shown: &Shown<'_>) -> String {
     ) {
         // What goes: its kind and size; a file is never re-encoded.
         let size = shown.size_bytes.map(strings::size).unwrap_or_default();
-        return strings::editor_note_file(&extension_label(shown.name), &size);
+        let format = extension_label(shown.name);
+        return match editor
+            .trim
+            .as_ref()
+            .filter(|edit| edit.trim.saved().is_some())
+        {
+            Some(edit) => {
+                // About the kept share of the file, until the cut is written.
+                let kept_bytes = shown.size_bytes.map(|bytes| {
+                    let share = u128::from(edit.trim.kept_us()) * u128::from(bytes)
+                        / u128::from(edit.trim.duration_us().max(1));
+                    u64::try_from(share).unwrap_or(bytes)
+                });
+                strings::editor_note_trimmed(
+                    &format,
+                    &format_time(edit.trim.duration_us()),
+                    &format_time(edit.trim.kept_us()),
+                    &kept_bytes.map(strings::size).unwrap_or_default(),
+                )
+            }
+            None => strings::editor_note_file(&format, &size),
+        };
     }
     let Some(facts) = &editor.facts else {
         return String::new();

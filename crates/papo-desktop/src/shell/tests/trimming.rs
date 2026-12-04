@@ -1,0 +1,126 @@
+//! A recording's trim in the editor, headless (`docs/design.md` §14.10, the
+//! audio editor): a recording the SDK can cut opens on a timeline, I and O
+//! put the handles at the playhead, a typed time moves a handle, Save keeps
+//! the snapped range and the tile shows the kept length with its mark;
+//! a recording without a grid opens without one, and Reset keeps it whole.
+
+use papo_sdk::TrimGrid;
+use rune::{Key, KeyEvent, Mods, Runtime};
+
+use super::composer::{shown, writing};
+use super::tray::{key_with, shift_tab, tile};
+use super::{FRAME_S, Shell, tree};
+use crate::composer::tray::{Inspection, Tile, TileKind};
+use crate::image_editor::timeline::TRIM_KEY;
+use crate::image_editor::trim::Handle;
+
+/// 9.4 s of 48 kHz Opus in 20 ms frames, as the recorder writes it.
+fn voice_grid() -> TrimGrid {
+    TrimGrid::new(48_000, 451_200, 960, 312).unwrap()
+}
+
+/// #general with one recording in its tray, inspected with `trimming`, the
+/// editor open on it.
+fn editing_recording(trimming: Option<TrimGrid>) -> Runtime<Shell> {
+    let mut rt = writing("");
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let audio = tile(shell, "audio_20261203_141502.ogg", TileKind::Audio);
+        let id = audio.id;
+        let _ = shell.composer.attach(key, vec![audio]);
+        shell.tile_read(key, id, Inspection::CleanableMedia { trimming }, None, tx);
+    });
+    rt.frame(FRAME_S);
+    shift_tab(&mut rt);
+    key_with(&mut rt, Key::Enter, Mods::default());
+    rt
+}
+
+fn recording(rt: &Runtime<Shell>) -> Tile {
+    rt.state
+        .composer
+        .shown()
+        .and_then(|(_, draft)| draft.tray.tiles().first().cloned())
+        .expect("the recording")
+}
+
+fn stage_key(rt: &mut Runtime<Shell>, text: &str) {
+    rt.update(|shell, _tx| {
+        shell.editor_trim_stage_key(&KeyEvent {
+            key: Key::Text(text.into()),
+            mods: Mods::default(),
+        });
+    });
+}
+
+fn save(rt: &mut Runtime<Shell>) {
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    key_with(rt, Key::Enter, ctrl);
+}
+
+#[test]
+fn a_recording_opens_on_its_timeline_and_saves_the_snapped_range() {
+    let mut rt = editing_recording(Some(voice_grid()));
+    assert!(tree(&rt).contains(TRIM_KEY), "{}", tree(&rt));
+    rt.update(|shell, _tx| {
+        let edit = shell
+            .editor
+            .as_mut()
+            .and_then(|open| open.editor.trim.as_mut());
+        edit.expect("a trim").trim.seek(1_234_000);
+    });
+    stage_key(&mut rt, "i");
+    rt.update(|shell, _tx| {
+        let edit = shell
+            .editor
+            .as_mut()
+            .and_then(|open| open.editor.trim.as_mut());
+        edit.expect("a trim").trim.seek(7_800_000);
+    });
+    stage_key(&mut rt, "o");
+    save(&mut rt);
+    assert!(rt.state.editor.is_none());
+    let kept = recording(&rt).edit.trim.expect("trimmed");
+    assert_eq!(voice_grid().snap(kept), Some(kept), "saved on the grid");
+    assert!(kept.start_us <= 1_234_000 && 1_234_000 - kept.start_us < 20_000);
+    assert!(kept.end_us >= 7_800_000 && kept.end_us - 7_800_000 < 20_000);
+    // The tile says it goes trimmed, and how long it plays.
+    let tree = tree(&rt);
+    assert!(tree.contains("trimmed"), "{tree}");
+    assert!(tree.contains("0:06.5") || tree.contains("0:06.6"), "{tree}");
+}
+
+#[test]
+fn a_typed_time_moves_its_handle_and_reset_keeps_it_whole() {
+    let mut rt = editing_recording(Some(voice_grid()));
+    rt.update(|shell, _tx| {
+        shell.editor_trim_start_mut().replace_text("0:02,5");
+        shell.editor_trim_field_key(
+            Handle::Start,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            },
+        );
+    });
+    let start = rt
+        .state
+        .editor
+        .as_ref()
+        .and_then(|open| open.editor.trim.as_ref())
+        .map(|edit| edit.trim.kept().start_us);
+    assert!(start.is_some_and(|start| start <= 2_500_000 && 2_500_000 - start < 20_000));
+    stage_key(&mut rt, "0");
+    save(&mut rt);
+    assert_eq!(recording(&rt).edit.trim, None);
+}
+
+#[test]
+fn a_recording_the_sdk_cannot_cut_opens_without_a_timeline() {
+    let rt = editing_recording(None);
+    assert!(rt.state.editor.is_some());
+    assert!(!tree(&rt).contains(TRIM_KEY));
+}

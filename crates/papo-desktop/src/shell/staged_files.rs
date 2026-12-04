@@ -46,6 +46,7 @@ impl Shell {
             inspection: Inspection::Pending,
             edit: file.edit,
             typed_name: None,
+            prepared: None,
         }
     }
 
@@ -113,7 +114,10 @@ impl Shell {
             let name = tile.name.clone();
             self.take_tile_out(key, id, tx);
             self.refuse(Refusal::Attach(Refused::CannotAnonymize { name }), tx);
+            return true;
         }
+        // A restored draft's trim is written again, as at its Save.
+        self.prepare_tile(key, id);
         true
     }
 
@@ -152,7 +156,9 @@ fn inspection_of(inspected: &Result<AttachmentInspection, OutgoingError>) -> Ins
             height: info.height,
             animated: info.animated,
         },
-        Ok(AttachmentInspection::Media(_)) => Inspection::CleanableMedia,
+        Ok(AttachmentInspection::Media(info)) => Inspection::CleanableMedia {
+            trimming: info.trimming,
+        },
         // Reading the file failed: that says nothing of the file.
         Err(
             OutgoingError::Image(ImageError::Source(_)) | OutgoingError::Media(AvError::Source(_)),

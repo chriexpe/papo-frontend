@@ -3,7 +3,7 @@
 //! change that the stored draft must hold saves it at once; nothing here
 //! talks to the SDK.
 
-use papo_sdk::{AttachmentEdit, StagedAttachment};
+use papo_sdk::{AttachmentEdit, PreparedAttachment, StagedAttachment};
 use rune::Image;
 
 use super::tray::{Inspection, Tile, TileId};
@@ -221,7 +221,36 @@ impl Composer {
         }
         tile.name = name;
         tile.edit = edit;
+        // A preparation for other bytes goes now, which stops it.
+        let stale = tile.staged().is_some_and(|staged| {
+            tile.prepared
+                .as_ref()
+                .is_some_and(|prepared| !prepared.is_for(staged, &tile.edit))
+        });
+        if stale {
+            tile.prepared = None;
+        }
         self.tray_changed(key)
+    }
+
+    /// Tile `id` of `key`'s tray got `prepared` for its edit. One made for an
+    /// edit since changed is let go (dropping it stops it).
+    pub(crate) fn tile_prepared(
+        &mut self,
+        key: TimelineKey,
+        id: TileId,
+        prepared: PreparedAttachment,
+    ) -> bool {
+        let Some(tile) = self.tile_mut(key, id) else {
+            return false;
+        };
+        let current = tile
+            .staged()
+            .is_some_and(|staged| prepared.is_for(staged, &tile.edit));
+        if current {
+            tile.prepared = Some(prepared);
+        }
+        current
     }
 
     /// The name tile `id` of `key`'s tray had before a random one, this run.

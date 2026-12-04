@@ -9,7 +9,10 @@
 //! between loses it. Owns the tiles and their order; the view is
 //! `tray_view`'s, adding and staging the shell's (`shell/attaching.rs`).
 
-use papo_sdk::{AttachmentEdit, OutgoingAttachment, PendingAttachment, StagedAttachment};
+use papo_sdk::{
+    AttachmentEdit, OutgoingAttachment, PendingAttachment, PreparedAttachment, StagedAttachment,
+    StagingFailure, TrimGrid,
+};
 use rune::Image;
 
 /// A tile's identity for this run: element keys, focus, and matching a
@@ -61,8 +64,9 @@ pub(crate) enum Inspection {
         height: u32,
         animated: bool,
     },
-    /// An audio file the SDK cleans (its container's keep-list).
-    CleanableMedia,
+    /// An audio file the SDK cleans (its container's keep-list), and
+    /// where it can be cut, when it can.
+    CleanableMedia { trimming: Option<TrimGrid> },
     /// A file the SDK has nothing to clean in (a document, a video until
     /// its cleaning exists): it goes as it is, and Anonymize is not
     /// offered.
@@ -108,6 +112,20 @@ pub(crate) struct Tile {
     /// The name it had before a random one replaced it, this run: Random
     /// name off brings it back.
     pub(crate) typed_name: Option<String>,
+    /// Its trim written ahead of Send (`OutgoingService::prepare_attachment`),
+    /// started at Save; Send takes it while it matches the edit.
+    pub(crate) prepared: Option<PreparedAttachment>,
+}
+
+/// Where a tile's preparation stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Preparation {
+    /// The trim is being written.
+    Running,
+    /// Written: the file that goes.
+    Ready(StagedAttachment),
+    /// It could not be written; the SDK refuses the edit at Send too.
+    Failed(StagingFailure),
 }
 
 impl PartialEq for Tile {
@@ -130,6 +148,14 @@ impl PartialEq for Tile {
             && self.inspection == other.inspection
             && self.edit == other.edit
             && self.typed_name == other.typed_name
+            && self
+                .prepared
+                .as_ref()
+                .map(|prepared| (prepared.id(), prepared.outcome().is_some()))
+                == other
+                    .prepared
+                    .as_ref()
+                    .map(|prepared| (prepared.id(), prepared.outcome().is_some()))
     }
 }
 
@@ -151,7 +177,7 @@ impl Tile {
         match self.inspection {
             Inspection::Cleanable { width, height, .. } => Some((width, height)),
             Inspection::Pending
-            | Inspection::CleanableMedia
+            | Inspection::CleanableMedia { .. }
             | Inspection::Other
             | Inspection::Uncleanable => None,
         }
@@ -178,8 +204,45 @@ impl Tile {
     pub(crate) fn cleanable(&self) -> bool {
         matches!(
             self.inspection,
-            Inspection::Cleanable { .. } | Inspection::CleanableMedia
+            Inspection::Cleanable { .. } | Inspection::CleanableMedia { .. }
         )
+    }
+
+    /// Where its recording can be cut, once inspected and when it can.
+    pub(crate) fn trimming(&self) -> Option<TrimGrid> {
+        match self.inspection {
+            Inspection::CleanableMedia { trimming } => trimming,
+            _ => None,
+        }
+    }
+
+    /// Its preparation, while it matches the file and the edit: a stale
+    /// one is never shown or sent.
+    pub(crate) fn preparation(&self) -> Option<Preparation> {
+        let prepared = self.current_preparation()?;
+        Some(match prepared.outcome() {
+            None => Preparation::Running,
+            Some(Ok(staged)) => Preparation::Ready(staged),
+            Some(Err(failure)) => Preparation::Failed(failure),
+        })
+    }
+
+    fn current_preparation(&self) -> Option<&PreparedAttachment> {
+        let staged = self.staged()?;
+        self.prepared
+            .as_ref()
+            .filter(|prepared| prepared.is_for(staged, &self.edit))
+    }
+
+    /// Whether it needs a preparation started: staged, trimmed, and none
+    /// for its edit yet.
+    pub(crate) fn needs_preparation(&self) -> bool {
+        self.edit.trim.is_some() && self.staged().is_some() && self.current_preparation().is_none()
+    }
+
+    /// Whether its ring shows: its copy runs, or its trim is being written.
+    pub(crate) fn busy(&self) -> bool {
+        self.preparing() || self.preparation() == Some(Preparation::Running)
     }
 
     /// Whether it goes anonymized: Anonymize on, and a file the SDK cleans
@@ -225,18 +288,24 @@ impl Tile {
         matches!(self.source, TileSource::Copying(_))
     }
 
-    /// The tile as the SDK sends it: a staged file, or one still copying
-    /// (the message then waits as Preparing).
+    /// The tile as the SDK sends it: a staged file, its preparation, or one
+    /// still copying (the message then waits as Preparing until it ends).
     pub(crate) fn outgoing(&self) -> OutgoingAttachment {
         match &self.source {
             TileSource::Copying(pending) => {
                 OutgoingAttachment::from_pending(self.name.clone(), pending.clone())
                     .with_edit(self.edit)
             }
-            TileSource::Staged(staged) => {
-                OutgoingAttachment::from_staged(self.name.clone(), staged.clone())
-                    .with_edit(self.edit)
-            }
+            TileSource::Staged(staged) => self
+                .current_preparation()
+                .and_then(|prepared| {
+                    OutgoingAttachment::from_prepared(self.name.clone(), prepared, self.edit)
+                })
+                // Without a preparation the SDK writes the trim at Send, the same way.
+                .unwrap_or_else(|| {
+                    OutgoingAttachment::from_staged(self.name.clone(), staged.clone())
+                        .with_edit(self.edit)
+                }),
             #[cfg(test)]
             TileSource::Fixture => OutgoingAttachment::from_bytes(self.name.clone(), Vec::new()),
         }
