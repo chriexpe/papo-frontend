@@ -5,8 +5,19 @@
 //! start gets no pre-skip: its first kept packet decodes from its own start. The kept packets are
 //! laid out on fresh pages with their granule positions counted from the new start, and the last
 //! page's granule ends the stream exactly at the cut, so nothing outside the kept range decodes.
-//! The first audio page must not claim an earlier start (a granule below its packets), and the
-//! last page's granule must trim less than one packet, as a recorder writes them.
+//!
+//! The timeline is RFC 7845's (§4.3, §4.5): the first audio page's granule less the samples of
+//! the packets it completes is the stream's origin, which may be positive (a live recording
+//! starts some time after its clock), and a decoder plays the packets from there, ending the
+//! stream early by what the last page's granule falls short of them. An origin below zero
+//! (samples trimmed from the start) is not cut.
+//!
+//! Later pages' granules come from capture timestamps, so a live recording's wander: within a
+//! packet of the origin plus the samples so far, and now and then one page a few tens of
+//! milliseconds ahead that the next page takes back (arrival jitter, nothing lost). Two pages in a
+//! row away from it are audio missing before the encoder (buffers a capture queue dropped):
+//! players time such a file by its granules and play it by its packets, so no cut here would
+//! land where it shows, and the stream is not cut.
 
 use super::{CONTINUED, FIRST, LAST, Page, read_page};
 use crate::av_containers::{AvError, UnsupportedMedia, stream, trim::TrimGrid};
@@ -35,11 +46,14 @@ struct Head {
     pre_skip: u32,
 }
 
-/// What the audio pages say: the packets' common length, how many there are, and the last
-/// page's granule position.
+/// What the audio pages say: the packets' common length, how many there are, the stream's
+/// origin, and where the last page ends it, counted from the origin.
 struct Audio {
     packet_samples: u32,
     packets: u64,
+    /// The first audio page's granule less its packets' samples (RFC 7845 §4.5).
+    origin: u64,
+    /// The samples the stream plays, pre-skip included: its packets less the end trimming.
     final_granule: u64,
 }
 
@@ -164,22 +178,50 @@ fn audio<R: Read>(src: &mut R, head: &Head) -> Result<Audio, AvError> {
         Ok(())
     })?;
     let packet_samples = common.ok_or(AvError::Empty)?;
-    let (&(first_count, first_granule), &(packets, final_granule)) = (
+    let full = |count: u64| count * u64::from(packet_samples);
+    let (&(first_count, first_granule), &(packets, last_granule)) = (
         granules.first().ok_or(AvError::Empty)?,
         granules.last().ok_or(AvError::Empty)?,
     );
-    let full = |count: u64| count * u64::from(packet_samples);
-    let first_is_last = granules.len() == 1;
-    if (!first_is_last && first_granule != full(first_count))
-        || final_granule > full(packets)
-        || final_granule + u64::from(packet_samples) <= full(packets)
-        || final_granule <= u64::from(head.pre_skip)
-    {
+    // A single page can't tell an origin from end trimming: a granule above its packets is an
+    // origin, one within its last packet the end.
+    let origin = if granules.len() == 1 {
+        last_granule.saturating_sub(full(packets))
+    } else {
+        first_granule
+            .checked_sub(full(first_count))
+            .ok_or(AvError::Unsupported(UnsupportedMedia::Trim))?
+    };
+    let packet = i128::from(packet_samples);
+    let off_by = |count: u64, granule: u64| {
+        i128::from(granule) - i128::from(origin) - i128::from(full(count))
+    };
+    // Each page within a packet of where its packets end, or a lone page off it that the next
+    // takes back: two in a row are audio missing.
+    let mut previous_off = false;
+    for &(count, granule) in &granules[..granules.len() - 1] {
+        let off = off_by(count, granule).abs() > packet;
+        if off && previous_off {
+            return Err(AvError::Unsupported(UnsupportedMedia::Trim));
+        }
+        previous_off = off;
+    }
+    // The last page ends the stream at most a packet early (end trimming), and never past its
+    // packets by more than the wander allows.
+    let last_off = off_by(packets, last_granule);
+    if last_off <= -packet || last_off > packet {
+        return Err(AvError::Unsupported(UnsupportedMedia::Trim));
+    }
+    // What a decoder plays, pre-skip included: the packets, less the end trimming.
+    let end_trimmed = u64::try_from(-last_off.min(0)).map_err(|_| AvError::Malformed)?;
+    let final_granule = full(packets) - end_trimmed;
+    if final_granule <= u64::from(head.pre_skip) {
         return Err(AvError::Unsupported(UnsupportedMedia::Trim));
     }
     Ok(Audio {
         packet_samples,
         packets,
+        origin,
         final_granule,
     })
 }
@@ -187,12 +229,16 @@ fn audio<R: Read>(src: &mut R, head: &Head) -> Result<Audio, AvError> {
 pub(in crate::av_containers) fn grid<R: Read>(src: &mut R) -> Result<Option<TrimGrid>, AvError> {
     let head = head(src)?;
     let audio = audio(src, &head)?;
+    // A player places the first sample at the origin less the pre-skip (both FFmpeg and
+    // GStreamer do), so its positions run that far ahead of the grid's.
+    let start = audio.origin.saturating_sub(u64::from(head.pre_skip));
     Ok(TrimGrid::new(
         OPUS_RATE_HZ,
         audio.final_granule - u64::from(head.pre_skip),
         audio.packet_samples,
         head.pre_skip,
-    ))
+    )
+    .map(|grid| grid.starting_at(start)))
 }
 
 pub(in crate::av_containers) fn trim<R: Read + std::io::Seek>(
