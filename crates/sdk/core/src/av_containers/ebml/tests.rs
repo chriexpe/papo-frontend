@@ -389,3 +389,43 @@ fn a_repeated_field_elsewhere_is_refused_too() {
     let types = [el(TRACK_TYPE, &[17])].concat();
     assert_eq!(cleaned(&with_track(&types, &[])), Err(AvError::Malformed));
 }
+
+#[test]
+fn a_padded_codec_id_cannot_skip_the_comment_cleaning() {
+    let blocks = [[4_u8 | 0x80, 0, 0, 19].as_slice(), SECRET].concat();
+    let streaminfo = [[0_u8, 0, 0, 34].as_slice(), &[7; 34]].concat();
+    let private = [b"fLaC".as_slice(), &streaminfo, &blocks].concat();
+    for codec in [b"A_FLAC\0".as_slice(), b"A_FLACX"] {
+        let extra = [el(CODEC_ID, codec), el(CODEC_PRIVATE, &private)].concat();
+        assert_eq!(cleaned(&with_track(&extra, &[])), Err(AvError::Malformed));
+    }
+    let exact = [el(CODEC_ID, b"A_FLAC"), el(CODEC_PRIVATE, &private)].concat();
+    assert!(!contains(
+        &cleaned(&with_track(&exact, &[])).unwrap(),
+        SECRET
+    ));
+}
+
+#[test]
+fn a_theora_codec_private_loses_its_comments_in_place() {
+    let mut ident = b"\x80theora".to_vec();
+    ident.resize(42, 0);
+    let comment = [
+        b"\x81theora\x04\0\0\0Lavf\x01\0\0\0\x13\0\0\0".as_slice(),
+        SECRET,
+    ]
+    .concat();
+    let private = [
+        vec![2, 42, u8::try_from(comment.len()).unwrap()],
+        ident,
+        comment,
+        b"\x82theora-setup".to_vec(),
+    ]
+    .concat();
+    let extra = [el(CODEC_ID, b"V_THEORA"), el(CODEC_PRIVATE, &private)].concat();
+    let source = with_track(&extra, &[]);
+    let out = cleaned(&source).unwrap();
+    assert_eq!(out.len(), source.len());
+    assert!(!contains(&out, SECRET) && !contains(&out, b"Lavf"));
+    assert!(walked(&out).unwrap().clean);
+}

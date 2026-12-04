@@ -14,16 +14,21 @@ use super::movie::{Media, Walk};
 use crate::av_containers::{AvError, UnsupportedMedia, codec_config};
 
 /// Codec configurations kept as written: the codec needs them, and their bytes are the codec's.
-const CODEC_CONFIG: [&[u8; 4]; 26] = [
+const CODEC_CONFIG: [&[u8; 4]; 25] = [
     b"avcC", b"hvcC", b"lhvC", b"vvcC", b"av1C", b"vpcC", b"dvcC", b"dvvC", b"dvwC", b"esds",
     b"dOps", b"alac", b"dac3", b"dec3", b"dac4", b"dmlp", b"ddts", b"mhaC", b"iacb", b"pcmC",
-    b"glbl", b"ARES", b"chnl", b"chan", b"SA3D", b"btrt",
+    b"glbl", b"ARES", b"chnl", b"chan", b"SA3D",
 ];
+
+/// 3GPP codec configurations (AMR `damr`, H.263 `d263`): a four-byte vendor code, zeroed, then
+/// fixed fields.
+const VENDOR_CONFIG: [(&[u8; 4], usize); 2] = [(b"damr", 9), (b"d263", 7)];
 
 /// Display boxes with a fixed payload length: pixel aspect, clean aperture, field order, gamma,
 /// mastering display, content light level, ambient viewing environment (iPhone HDR), stereo
-/// layout (a full box of one byte).
-const DISPLAY: [(&[u8; 4], usize); 8] = [
+/// layout (a full box of one byte), and the bitrate box.
+const DISPLAY: [(&[u8; 4], usize); 9] = [
+    (b"btrt", 12),
     (b"pasp", 8),
     (b"clap", 32),
     (b"fiel", 2),
@@ -107,6 +112,12 @@ fn entry_child(walk: &mut Walk<'_, '_>, child: &BoxHeader) -> Result<(), AvError
         } else {
             Err(AvError::Malformed)
         };
+    }
+    if let Some((_, expected)) = VENDOR_CONFIG.iter().find(|(kind, _)| *kind == &child.kind) {
+        if length != *expected {
+            return Err(AvError::Malformed);
+        }
+        return walk.zero(child.payload, child.payload + 4);
     }
     match &child.kind {
         b"colr" => colour(walk.buffer, child),

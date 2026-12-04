@@ -183,24 +183,28 @@ fn unreferenced(
             _ => merged.push((extent.at, end)),
         }
     }
-    for &(from, to) in &merged {
-        if !payloads
-            .iter()
-            .any(|&(start, end)| from >= start && to <= end)
-        {
-            return Err(AvError::Malformed);
-        }
-    }
-    for &(start, end) in payloads {
+    // Both lists are sorted and disjoint: one pass places every chunk in its `mdat` and zeroes
+    // the gaps between them.
+    let mut payloads: Vec<(u64, u64)> = payloads.clone();
+    payloads.sort_unstable();
+    let mut chunks = merged.iter().peekable();
+    for (start, end) in payloads {
         let mut cursor = start;
-        for &(from, to) in merged
-            .iter()
-            .filter(|(from, to)| *from >= start && *to <= end)
-        {
+        while let Some(&&(from, to)) = chunks.peek() {
+            if from >= end {
+                break;
+            }
+            if from < start || to > end {
+                return Err(AvError::Malformed);
+            }
             patch.zero(cursor, from - cursor);
             cursor = to;
+            chunks.next();
         }
         patch.zero(cursor, end - cursor);
+    }
+    if chunks.next().is_some() {
+        return Err(AvError::Malformed);
     }
     Ok(())
 }

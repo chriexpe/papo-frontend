@@ -10,7 +10,8 @@ use super::ids::{
     SEEK_POSITION, TRACK_ENTRY, TRACK_NUMBER, TRACK_TYPE, TRACKS,
 };
 use super::schema::{self, Rule};
-use crate::av_containers::{AvError, UnsupportedMedia, codec_config};
+use crate::av_containers::codec_config::{self, Xiph};
+use crate::av_containers::{AvError, UnsupportedMedia};
 
 const VIDEO_TRACK: u64 = 1;
 const AUDIO_TRACK: u64 = 2;
@@ -169,9 +170,21 @@ impl Walk {
         let Some((at, bytes)) = private else {
             return Ok(());
         };
-        match codec.as_deref() {
-            Some(b"A_VORBIS") => codec_config::vorbis(&bytes, at, &mut self.patch),
-            Some(b"A_FLAC") => {
+        // A player matches the codec by its name before any padding; so does this.
+        let codec = codec.as_deref().unwrap_or_default();
+        let name = codec.split(|&byte| byte == 0).next().unwrap_or_default();
+        let cleaned = [b"A_VORBIS".as_slice(), b"V_THEORA", b"A_FLAC"];
+        if name != codec && cleaned.contains(&name)
+            || cleaned
+                .iter()
+                .any(|known| name.starts_with(known) && name != *known)
+        {
+            return Err(AvError::Malformed);
+        }
+        match name {
+            b"A_VORBIS" => codec_config::xiph(Xiph::Vorbis, &bytes, at, &mut self.patch),
+            b"V_THEORA" => codec_config::xiph(Xiph::Theora, &bytes, at, &mut self.patch),
+            b"A_FLAC" => {
                 let blocks = bytes.strip_prefix(b"fLaC").ok_or(AvError::Malformed)?;
                 codec_config::flac_blocks(blocks, at + 4, &mut self.patch)
             }

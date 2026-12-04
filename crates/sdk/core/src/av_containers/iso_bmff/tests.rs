@@ -33,20 +33,21 @@ fn timed(kind: [u8; 4], rest: usize) -> Vec<u8> {
     full(kind, &[&TIME[..], &TIME, &vec![0; rest]].concat())
 }
 
-fn sample_entry(handler: [u8; 4]) -> Vec<u8> {
+/// The default video entry's children: a codec configuration and a `uuid` box.
+fn default_children() -> Vec<u8> {
+    [
+        bx(*b"avcC", &[1, 2, 3]),
+        bx(*b"uuid", &[b"0123456789abcdef".as_slice(), SECRET].concat()),
+    ]
+    .concat()
+}
+
+fn sample_entry(handler: [u8; 4], children: &[u8]) -> Vec<u8> {
     if &handler == b"vide" {
         let mut fixed = vec![0_u8; 78];
         fixed[12..16].copy_from_slice(b"appl");
         fixed[42..42 + SECRET.len()].copy_from_slice(SECRET);
-        bx(
-            *b"avc1",
-            &[
-                fixed,
-                bx(*b"avcC", &[1, 2, 3]),
-                bx(*b"uuid", &[b"0123456789abcdef".as_slice(), SECRET].concat()),
-            ]
-            .concat(),
-        )
+        bx(*b"avc1", &[fixed, children.to_vec()].concat())
     } else {
         bx(*b"mebx", SECRET)
     }
@@ -61,6 +62,18 @@ fn track(handler: [u8; 4], offset: u32, sizes: &[u32]) -> Vec<u8> {
 }
 
 fn track_with(handler: [u8; 4], offset: u32, sizes: &[u32], dref: &[u8]) -> Vec<u8> {
+    track_built(handler, offset, sizes, dref, &default_children(), &[])
+}
+
+/// A track whose video entry holds `children` and whose sample table also holds `extra`.
+fn track_built(
+    handler: [u8; 4],
+    offset: u32,
+    sizes: &[u32],
+    dref: &[u8],
+    children: &[u8],
+    extra: &[u8],
+) -> Vec<u8> {
     let count = u32::try_from(sizes.len()).unwrap();
     let hdlr = full(
         *b"hdlr",
@@ -69,8 +82,12 @@ fn track_with(handler: [u8; 4], offset: u32, sizes: &[u32], dref: &[u8]) -> Vec<
     let stbl = bx(
         *b"stbl",
         &[
-            full(*b"stsd", &[words(&[1]), sample_entry(handler)].concat()),
+            full(
+                *b"stsd",
+                &[words(&[1]), sample_entry(handler, children)].concat(),
+            ),
             full(*b"stts", &words(&[0])),
+            extra.to_vec(),
             full(*b"stsc", &words(&[1, 1, count, 1])),
             full(*b"stsz", &[words(&[0, count]), words(sizes)].concat()),
             full(*b"stco", &words(&[1, offset])),
@@ -315,6 +332,101 @@ fn many_constant_size_samples_are_refused_without_walking_them() {
     let moov = bx(
         *b"moov",
         &[timed(*b"mvhd", 88), bx(*b"trak", &mdia)].concat(),
+    );
+    assert_eq!(
+        cleaned(&[ftyp, moov, bx(*b"mdat", b"abcd")].concat()),
+        Err(AvError::Malformed)
+    );
+}
+
+/// A movie with one video track built from `children` and `extra`, its samples in `mdat`.
+fn single(children: &[u8], extra: &[u8]) -> Vec<u8> {
+    let ftyp = bx(*b"ftyp", b"isom\0\0\x02\0");
+    let dref = full(
+        *b"dref",
+        &[words(&[1]), bx(*b"url ", &[0, 0, 0, 1])].concat(),
+    );
+    let sizes: Vec<u32> = VIDEO
+        .iter()
+        .map(|sample| u32::try_from(sample.len()).unwrap())
+        .collect();
+    let build = |offset: u32| {
+        bx(
+            *b"moov",
+            &[
+                timed(*b"mvhd", 88),
+                track_built(*b"vide", offset, &sizes, &dref, children, extra),
+            ]
+            .concat(),
+        )
+    };
+    let offset = u32::try_from(ftyp.len() + build(0).len() + 8).unwrap();
+    [ftyp, build(offset), bx(*b"mdat", &VIDEO.concat())].concat()
+}
+
+#[test]
+fn the_single_track_builder_makes_a_clean_movie() {
+    let out = cleaned(&single(&default_children(), &[])).unwrap();
+    assert!(walked(&out).unwrap().clean);
+}
+
+#[test]
+fn a_second_sample_table_of_a_kind_is_refused() {
+    let hidden = full(*b"stsz", &[words(&[1, 0]), SECRET.to_vec()].concat());
+    assert_eq!(
+        cleaned(&single(&default_children(), &hidden)),
+        Err(AvError::Malformed)
+    );
+    let offsets = full(*b"co64", &[words(&[1, 0, 0])].concat());
+    assert_eq!(
+        cleaned(&single(&default_children(), &offsets)),
+        Err(AvError::Malformed)
+    );
+}
+
+#[test]
+fn a_bitrate_box_is_kept_only_at_its_own_length() {
+    let exact = [default_children(), bx(*b"btrt", &[0; 12])].concat();
+    assert!(cleaned(&single(&exact, &[])).is_ok());
+    let padded = [
+        default_children(),
+        bx(*b"btrt", &[&[0; 12][..], SECRET].concat()),
+    ]
+    .concat();
+    assert_eq!(cleaned(&single(&padded, &[])), Err(AvError::Malformed));
+}
+
+#[test]
+fn a_3gpp_codec_configuration_keeps_its_fields_and_loses_its_vendor() {
+    let children = [
+        bx(*b"d263", b"appl\x00\x0a\x00"),
+        bx(*b"damr", b"appl\x00\x81\xff\x00\x01"),
+    ]
+    .concat();
+    let out = cleaned(&single(&children, &[])).unwrap();
+    assert!(!contains(&out, b"appl"));
+    assert!(contains(&out, b"d263\0\0\0\0\x00\x0a\x00"));
+    let long = bx(*b"damr", b"appl\x00\x81\xff\x00\x01extra");
+    assert_eq!(cleaned(&single(&long, &[])), Err(AvError::Malformed));
+}
+
+#[test]
+fn a_uuid_data_reference_is_refused() {
+    let ftyp = bx(*b"ftyp", b"isom\0\0\x02\0");
+    let dref = full(
+        *b"dref",
+        &[
+            words(&[1]),
+            bx(
+                *b"uuid",
+                &[b"0123456789abcdef".as_slice(), &[0, 0, 0, 1]].concat(),
+            ),
+        ]
+        .concat(),
+    );
+    let moov = bx(
+        *b"moov",
+        &[timed(*b"mvhd", 88), track_with(*b"vide", 0, &[4], &dref)].concat(),
     );
     assert_eq!(
         cleaned(&[ftyp, moov, bx(*b"mdat", b"abcd")].concat()),

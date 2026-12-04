@@ -29,6 +29,15 @@ const SAMPLE_GROUPS: [(&[u8; 4], usize); 5] = [
     (b"tele", 1),
 ];
 
+/// Refuses a second copy of a box that must appear once.
+fn once(repeated: bool) -> Result<(), AvError> {
+    if repeated {
+        Err(AvError::Malformed)
+    } else {
+        Ok(())
+    }
+}
+
 /// What the walk found in the movie.
 pub(super) struct Movie {
     /// The kept tracks' chunks, file offsets.
@@ -126,7 +135,8 @@ impl<'a> Walk<'a, '_> {
 
     /// Zeroes a handler's `QuickTime` manufacturer, flags and name, keeping its type.
     fn handler(&mut self, header: &BoxHeader) -> Result<(), AvError> {
-        if Self::length(header) < 24 {
+        let version_and_flags = self.buffer.get(header.payload..header.payload + 4);
+        if Self::length(header) < 24 || version_and_flags != Some(&[0, 0, 0, 0]) {
             return Err(AvError::Malformed);
         }
         self.zero(header.payload + 12, header.end)
@@ -276,7 +286,8 @@ impl<'a> Walk<'a, '_> {
                 continue;
             }
             for entry in self.children(&child, 8)? {
-                if Self::length(&entry) < 4 {
+                // A `uuid` entry's user type would be kept unchecked.
+                if Self::length(&entry) < 4 || &entry.kind == b"uuid" {
                     return Err(AvError::Malformed);
                 }
                 let flags = boxes::be::<3>(self.buffer, entry.payload + 1)?;
@@ -302,11 +313,12 @@ impl<'a> Walk<'a, '_> {
             };
             match &child.kind {
                 b"stsd" => entries::descriptions(self, &child, kind)?,
-                b"stsc" => tables.to_chunk = Some(entries()?),
-                b"stsz" => tables.sizes = Some(Sizes::Plain(entries()?)),
-                b"stz2" => tables.sizes = Some(Sizes::Compact(entries()?)),
-                b"stco" => tables.offsets = Some(Offsets::Short(entries()?)),
-                b"co64" => tables.offsets = Some(Offsets::Long(entries()?)),
+                // One table of each kind: a second copy would be kept unchecked.
+                b"stsc" => once(tables.to_chunk.replace(entries()?).is_some())?,
+                b"stsz" => once(tables.sizes.replace(Sizes::Plain(entries()?)).is_some())?,
+                b"stz2" => once(tables.sizes.replace(Sizes::Compact(entries()?)).is_some())?,
+                b"stco" => once(tables.offsets.replace(Offsets::Short(entries()?)).is_some())?,
+                b"co64" => once(tables.offsets.replace(Offsets::Long(entries()?)).is_some())?,
                 b"stts" | b"ctts" => self.table(&child, 8)?,
                 b"stss" | b"stps" => self.table(&child, 4)?,
                 b"cslg" => {

@@ -10,6 +10,9 @@ use super::{AvError, stream};
 use std::io::{Read, Seek, Write};
 
 const BUFFER_BYTES: u64 = 64 * 1024;
+/// Edits one file may need, at most: a file that would need more (millions of tiny boxes or
+/// elements) is refused rather than held in memory.
+const MAX_EDITS: usize = 1 << 18;
 
 /// One change to a range of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +50,8 @@ pub(super) struct Patch {
     edits: Vec<Edit>,
     /// Bytes kept from the start; anything after goes.
     pub(super) end: u64,
+    /// More edits were asked for than `MAX_EDITS`; `seal` refuses the file.
+    overflowed: bool,
 }
 
 impl Patch {
@@ -54,11 +59,21 @@ impl Patch {
         Patch {
             edits: Vec::new(),
             end,
+            overflowed: false,
+        }
+    }
+
+    /// Records `edit`, unless the file already needs more than `MAX_EDITS`.
+    fn push(&mut self, edit: Edit) {
+        if self.edits.len() < MAX_EDITS {
+            self.edits.push(edit);
+        } else {
+            self.overflowed = true;
         }
     }
 
     pub(super) fn replace(&mut self, at: u64, bytes: &[u8]) {
-        self.edits.push(Edit {
+        self.push(Edit {
             at,
             change: Change::Replace(bytes.to_vec()),
         });
@@ -66,7 +81,7 @@ impl Patch {
 
     pub(super) fn zero(&mut self, at: u64, length: u64) {
         if length > 0 {
-            self.edits.push(Edit {
+            self.push(Edit {
                 at,
                 change: Change::Zero(length),
             });
@@ -75,6 +90,9 @@ impl Patch {
 
     /// Sorts the edits and checks that none overlaps another or passes the end.
     pub(super) fn seal(&mut self) -> Result<(), AvError> {
+        if self.overflowed {
+            return Err(AvError::Malformed);
+        }
         self.edits.sort_by_key(|edit| edit.at);
         let mut reached = 0;
         for edit in &self.edits {
@@ -175,6 +193,16 @@ mod tests {
                 .unwrap()
         );
         assert!(patch.satisfied(&mut Cursor::new(out), 12).unwrap());
+    }
+
+    #[test]
+    fn a_file_needing_too_many_edits_is_refused() {
+        let mut patch = Patch::new(u64::MAX);
+        for at in 0..=MAX_EDITS as u64 {
+            patch.zero(at * 2, 1);
+        }
+        assert_eq!(patch.edits.len(), MAX_EDITS);
+        assert_eq!(patch.seal(), Err(AvError::Malformed));
     }
 
     #[test]

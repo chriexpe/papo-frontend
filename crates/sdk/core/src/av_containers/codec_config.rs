@@ -1,5 +1,5 @@
 //! Codec configurations that can carry tags, neutralized in place at their own length: a Vorbis
-//! comment header inside Matroska's `CodecPrivate`, and FLAC metadata blocks inside Matroska's
+//! or Theora comment header inside Matroska's `CodecPrivate`, and FLAC metadata blocks inside Matroska's
 //! `CodecPrivate` or MP4's `dfLa`.
 //!
 //! Owns rewriting those two structures within the bytes a container walker found. Leaves every
@@ -8,9 +8,6 @@
 
 use super::{AvError, patch::Patch};
 
-const VORBIS_IDENT_BYTES: usize = 30;
-/// `\x03vorbis`, vendor length, comment count, framing bit: an empty comment header.
-const VORBIS_COMMENT_MIN_BYTES: usize = 7 + 4 + 4 + 1;
 const FLAC_STREAMINFO: u8 = 0;
 const FLAC_PADDING: u8 = 1;
 const FLAC_SEEKTABLE: u8 = 3;
@@ -18,9 +15,46 @@ const FLAC_LAST_BLOCK: u8 = 0x80;
 const FLAC_STREAMINFO_BYTES: usize = 34;
 const FLAC_SEEK_POINT_BYTES: usize = 18;
 
-/// Matroska `A_VORBIS`: three Xiph-laced headers. The comment header keeps its length but becomes
-/// a vendor string of zeros and no comments. `bytes` starts at file offset `base`.
-pub(super) fn vorbis(bytes: &[u8], base: u64, patch: &mut Patch) -> Result<(), AvError> {
+/// A codec whose `CodecPrivate` is its three headers, Xiph-laced: identification, comment,
+/// setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Xiph {
+    /// `A_VORBIS`.
+    Vorbis,
+    /// `V_THEORA`.
+    Theora,
+}
+
+impl Xiph {
+    /// How header `packet` (1 to 3) starts: its packet type, then the codec's name.
+    fn magic(self, packet: usize) -> Vec<u8> {
+        let (types, name): ([u8; 3], &[u8]) = match self {
+            Self::Vorbis => ([1, 3, 5], b"vorbis"),
+            Self::Theora => ([0x80, 0x81, 0x82], b"theora"),
+        };
+        [&[types[packet - 1]][..], name].concat()
+    }
+
+    fn ident_bytes(self) -> usize {
+        match self {
+            Self::Vorbis => 30,
+            Self::Theora => 42,
+        }
+    }
+
+    /// What follows an empty comment header's count: Vorbis's framing bit.
+    fn trailer(self) -> &'static [u8] {
+        match self {
+            Self::Vorbis => &[1],
+            Self::Theora => &[],
+        }
+    }
+}
+
+/// Matroska `A_VORBIS` or `V_THEORA`: three Xiph-laced headers. The comment header keeps its
+/// length but becomes a vendor string of zeros and no comments. `bytes` starts at file offset
+/// `base`.
+pub(super) fn xiph(codec: Xiph, bytes: &[u8], base: u64, patch: &mut Patch) -> Result<(), AvError> {
     if bytes.first() != Some(&2) {
         return Err(AvError::Malformed);
     }
@@ -39,20 +73,22 @@ pub(super) fn vorbis(bytes: &[u8], base: u64, patch: &mut Patch) -> Result<(), A
     let [ident, comment] = sizes;
     let comment_at = at + ident;
     let setup_at = comment_at + comment;
+    // Packet type and name, vendor length, comment count, then the trailer.
+    let empty_comment = 7 + 4 + 4 + codec.trailer().len();
     let starts = |from: usize, magic: &[u8]| {
         bytes
             .get(from..)
             .is_some_and(|rest| rest.starts_with(magic))
     };
-    if ident != VORBIS_IDENT_BYTES
-        || comment < VORBIS_COMMENT_MIN_BYTES
-        || !starts(at, b"\x01vorbis")
-        || !starts(comment_at, b"\x03vorbis")
-        || !starts(setup_at, b"\x05vorbis")
+    if ident != codec.ident_bytes()
+        || comment < empty_comment
+        || !starts(at, &codec.magic(1))
+        || !starts(comment_at, &codec.magic(2))
+        || !starts(setup_at, &codec.magic(3))
     {
         return Err(AvError::Malformed);
     }
-    let vendor = comment - VORBIS_COMMENT_MIN_BYTES;
+    let vendor = comment - empty_comment;
     let length_at = base + (comment_at + 7) as u64;
     patch.replace(
         length_at,
@@ -61,7 +97,10 @@ pub(super) fn vorbis(bytes: &[u8], base: u64, patch: &mut Patch) -> Result<(), A
             .to_le_bytes(),
     );
     patch.zero(length_at + 4, vendor as u64);
-    patch.replace(length_at + 4 + vendor as u64, &[0, 0, 0, 0, 1]);
+    patch.replace(
+        length_at + 4 + vendor as u64,
+        &[&[0, 0, 0, 0][..], codec.trailer()].concat(),
+    );
     Ok(())
 }
 
@@ -139,7 +178,9 @@ mod tests {
             setup,
         ]
         .concat();
-        let out = applied(&private, |patch| vorbis(&private, 0, patch).unwrap());
+        let out = applied(&private, |patch| {
+            xiph(Xiph::Vorbis, &private, 0, patch).unwrap();
+        });
         assert_eq!(out.len(), private.len());
         let at = 3 + 30;
         let new_comment = &out[at..at + comment.len()];
