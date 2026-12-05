@@ -20,9 +20,11 @@ struct Seen {
     bound: Vec<(String, HashMap<String, OwnedVariant>)>,
     /// `ConfigureShortcuts` was called.
     configured: bool,
-    /// Papo closed the session.
-    closed: bool,
-    /// The session the fake made.
+    /// Each session that already ran `BindShortcuts` (real portals reject a second bind on it).
+    bound_sessions: Vec<String>,
+    /// Every session closed by Papo.
+    closed_sessions: Vec<String>,
+    /// The latest session the fake made.
     session: Option<String>,
 }
 
@@ -51,13 +53,14 @@ impl FakeRegistry {
 }
 
 struct FakeSession {
+    path: String,
     seen: Shared,
 }
 
 #[zbus::interface(name = "org.freedesktop.portal.Session")]
 impl FakeSession {
     fn close(&self) {
-        lock(&self.seen).closed = true;
+        lock(&self.seen).closed_sessions.push(self.path.clone());
     }
 }
 
@@ -95,12 +98,17 @@ impl FakePortal {
             .sender()
             .map(|name| name.trim_start_matches(':').replace('.', "_"))
             .unwrap_or_default();
-        let session = format!("/org/freedesktop/portal/desktop/session/{sender}/{SESSION_TOKEN}");
+        let token = options
+            .get("session_handle_token")
+            .and_then(|value| String::try_from(value.clone()).ok())
+            .unwrap_or_else(|| SESSION_TOKEN.to_owned());
+        let session = format!("/org/freedesktop/portal/desktop/session/{sender}/{token}");
         connection
             .object_server()
             .at(
                 session.as_str(),
                 FakeSession {
+                    path: session.clone(),
                     seen: Arc::clone(&self.seen),
                 },
             )
@@ -115,12 +123,23 @@ impl FakePortal {
         &self,
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
-        _session_handle: OwnedObjectPath,
+        session_handle: OwnedObjectPath,
         shortcuts: Vec<(String, HashMap<String, OwnedVariant>)>,
         _parent_window: String,
         options: HashMap<String, OwnedVariant>,
-    ) -> OwnedObjectPath {
-        lock(&self.seen).bound.clone_from(&shortcuts);
+    ) -> zbus::fdo::Result<OwnedObjectPath> {
+        {
+            let mut seen = lock(&self.seen);
+            if seen
+                .bound_sessions
+                .iter()
+                .any(|s| s == session_handle.as_str())
+            {
+                return Err(zbus::fdo::Error::Failed("Invalid state".to_owned()));
+            }
+            seen.bound_sessions.push(session_handle.to_string());
+            seen.bound.clone_from(&shortcuts);
+        }
         let bound: Vec<(String, HashMap<String, OwnedVariant>)> = shortcuts
             .into_iter()
             .map(|(id, mut properties)| {
@@ -134,7 +153,7 @@ impl FakePortal {
             })
             .collect();
         let results = HashMap::from([("shortcuts", Variant::from(bound))]);
-        respond(&header, connection, &options, 0, results).await
+        Ok(respond(&header, connection, &options, 0, results).await)
     }
 
     fn configure_shortcuts(
@@ -211,7 +230,7 @@ fn describe(shortcut: Shortcut) -> String {
 
 async fn registered(desktop: &Desktop) -> (zbus::Connection, Registration) {
     let app = desktop.bus.connect().await;
-    let registration = register_within(&app, "io.example.Papo", describe, ANSWER_WAIT)
+    let registration = register_within(&app, "io.example.Papo", 1, describe, ANSWER_WAIT)
         .await
         .unwrap();
     (app, registration)
@@ -315,22 +334,37 @@ async fn the_desktop_closing_the_session_ends_the_registration() {
 }
 
 #[tokio::test]
-async fn the_desktop_s_dialog_opens_from_version_2_and_closing_reaches_the_portal() {
+async fn the_desktop_s_dialog_opens_from_version_2_and_version_1_replaces_the_session() {
     let desktop = Desktop::start(2, Vec::new()).await;
-    let (app, mut registration) = registered(&desktop).await;
+    let (_app, registration) = registered(&desktop).await;
     assert!(registration.configurable());
-    registration.configure(&app, describe).await;
+    registration.configure().await;
     assert!(lock(&desktop.seen).configured);
     registration.close().await;
-    assert!(lock(&desktop.seen).closed);
+    assert_eq!(lock(&desktop.seen).closed_sessions.len(), 1);
 
+    // On version 1, BindShortcuts cannot run twice on the same session: reconfiguring replaces
+    // the session cleanly with a distinct session token.
     let old = Desktop::start(1, vec![("toggle-sound", "Ctrl+Alt+H")]).await;
-    let (app, mut registration) = registered(&old).await;
+    let (app, registration) = registered(&old).await;
     assert!(!registration.configurable());
-    lock(&old.seen).bound.clear();
-    registration.configure(&app, describe).await;
+    let first_session = lock(&old.seen).session.clone().unwrap();
+    registration.configure().await;
     assert!(!lock(&old.seen).configured, "version 1 has no dialog");
-    assert_eq!(lock(&old.seen).bound.len(), 3, "it binds again instead");
+    assert_eq!(
+        lock(&old.seen).bound_sessions.len(),
+        1,
+        "configure never re-binds an already-bound v1 session"
+    );
+    registration.close().await;
+    let second = register_within(&app, "io.example.Papo", 2, describe, ANSWER_WAIT)
+        .await
+        .unwrap();
+    let second_session = lock(&old.seen).session.clone().unwrap();
+    assert_ne!(first_session, second_session);
+    assert_eq!(lock(&old.seen).closed_sessions, [first_session]);
+    assert_eq!(second.triggers().of(Shortcut::Sound), Some("Ctrl+Alt+H"));
+    second.close().await;
 }
 
 #[tokio::test]
@@ -338,7 +372,7 @@ async fn no_portal_is_said_as_such() {
     let bus = PrivateBus::start();
     let app = bus.connect().await;
     assert_eq!(available(&app).await, None);
-    let refused = register_within(&app, "io.example.Papo", describe, ANSWER_WAIT).await;
+    let refused = register_within(&app, "io.example.Papo", 1, describe, ANSWER_WAIT).await;
     assert!(
         matches!(refused, Err(Refused::NoPortal)),
         "{:?}",
@@ -360,7 +394,7 @@ async fn live_desktop_shortcuts() {
     let connection = zbus::Connection::session().await.unwrap();
     println!("portal version: {:?}", available(&connection).await);
     let start = std::time::Instant::now();
-    let mut registration = register(&connection, crate::window::APP_ID, describe)
+    let mut registration = register(&connection, crate::window::APP_ID, 1, describe)
         .await
         .unwrap();
     println!(
@@ -370,7 +404,7 @@ async fn live_desktop_shortcuts() {
     );
     // `PAPO_LIVE_DIALOG=0` registers only: whether binding again asks the person.
     if std::env::var("PAPO_LIVE_DIALOG").as_deref() != Ok("0") {
-        registration.configure(&connection, describe).await;
+        registration.configure().await;
         println!("the desktop's dialog was asked for");
     }
     let end = tokio::time::sleep(Duration::from_secs(120));

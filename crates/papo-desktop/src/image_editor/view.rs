@@ -130,6 +130,7 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
             .min_w(0.0)
     } else {
         text_input(&editor.name, look.font(TYPE_BODY))
+            .hearing_call_physical_releases()
             .key(EDITOR_NAME_KEY)
             .label(strings::editor_file_name())
             .grow(1.0)

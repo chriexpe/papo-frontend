@@ -73,6 +73,16 @@ pub(crate) fn settings_ptt_key_types() -> &'static str {
     text!("settings.ptt_key_types")
 }
 
+/// The row's line after one of Papo's own keys was pressed.
+pub(crate) fn settings_ptt_key_papos() -> &'static str {
+    text!("settings.ptt_key_papos")
+}
+
+/// The row's line after a key with no stable name was pressed.
+pub(crate) fn settings_ptt_key_unnamed() -> &'static str {
+    text!("settings.ptt_key_unnamed")
+}
+
 /// Release delay, its line, and its value in milliseconds.
 pub(crate) fn settings_release_delay() -> &'static str {
     text!("settings.release_delay")
@@ -97,7 +107,8 @@ pub(crate) fn modifier_key(modifier: Modifier) -> &'static str {
         Modifier::AltRight => text!("key.alt_right"),
         Modifier::SuperLeft => text!("key.super_left"),
         Modifier::SuperRight => text!("key.super_right"),
-        _ => text!("key.fn"),
+        Modifier::Fn => text!("key.fn"),
+        _ => "",
     }
 }
 

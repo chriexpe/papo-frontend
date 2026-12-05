@@ -8,23 +8,46 @@
 //! on the first press of a row that opens the desktop's dialog. It ends with the app, or when
 //! the desktop closes it; a row's press then starts a new one.
 
+use std::time::{Duration, Instant};
+
 use papo_sdk::InputMode;
 use rune::Tx;
 use tokio::sync::mpsc;
 
 use super::Shell;
 use crate::call::Event;
-use crate::global_shortcuts::{self, Registration, Shortcut, Signal, Triggers};
+use crate::global_shortcuts::{self, Shortcut, Signal, Triggers};
 use crate::settings::RowId;
 use crate::shortcuts_anywhere::{Does, Portal};
 
 /// A bind that took this long went through the person.
-const ASKED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+const ASKED_AFTER: Duration = Duration::from_secs(2);
+
+/// Window within which a global and a focused delivery of the same call audio shortcut are
+/// treated as one physical keypress delivered through both paths (compositors that don't swallow
+/// bound global keys from the focused window). Same-origin presses are never suppressed.
+const OVERLAP_WINDOW: Duration = Duration::from_millis(150);
+
+/// Which delivery path fired a call audio shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ToggleOrigin {
+    /// Focused window shortcut (`Ctrl+Shift+M` / `Ctrl+Shift+H`).
+    Focused,
+    /// `GlobalShortcuts` portal activation.
+    Global,
+}
+
+/// Which call audio toggle shortcut fired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AudioShortcut {
+    Microphone,
+    Sound,
+}
 
 /// What the shell asks of the running registration.
 #[derive(Debug)]
 pub(crate) enum Ask {
-    /// Open the desktop's own dialog.
+    /// Open the desktop's own dialog (portal v2+).
     Configure,
 }
 
@@ -37,6 +60,10 @@ pub(crate) struct AnywhereSide {
     asks: Option<mpsc::UnboundedSender<Ask>>,
     /// The portal was looked for.
     probing: bool,
+    /// Last microphone shortcut origin and instant, to deduplicate cross-path overlap.
+    last_mic_toggle: Option<(ToggleOrigin, Instant)>,
+    /// Last sound shortcut origin and instant, to deduplicate cross-path overlap.
+    last_sound_toggle: Option<(ToggleOrigin, Instant)>,
 }
 
 /// How the desktop's dialog lists `shortcut`.
@@ -81,14 +108,20 @@ impl Shell {
         true
     }
 
-    /// A row that opens the desktop's dialog was pressed: it opens, once a registration runs.
+    /// A row that opens the desktop's dialog was pressed: on v2+ portals it opens the dialog on
+    /// the running session; on v1 portals (where `BindShortcuts` can only run once per session)
+    /// it replaces the session cleanly so the desktop re-opens its binding dialog.
     pub(crate) fn shortcuts_anywhere_row_pressed(&mut self) {
         if self.anywhere.state.portal() != Portal::Present {
             return;
         }
         match &self.anywhere.asks {
             Some(asks) if self.anywhere.state.running() => {
-                let _ = asks.send(Ask::Configure);
+                if self.anywhere.state.configurable() {
+                    let _ = asks.send(Ask::Configure);
+                } else {
+                    self.start_shortcuts_anywhere(false);
+                }
             }
             // A registration is starting: the desktop may be asking the person already.
             Some(_) => {}
@@ -96,15 +129,46 @@ impl Shell {
         }
     }
 
-    /// Once the desktop has a key for any shortcut, Papo registers at launch from then on.
+    /// Keeps `shortcuts_set` truthful: Papo registers at launch iff the desktop currently has at
+    /// least one key bound for Papo, so clearing all keys stops unnecessary launch-time binds.
     fn remember_shortcuts_set(&mut self, tx: &mut Tx) {
         let any = Shortcut::ALL
             .into_iter()
             .any(|shortcut| self.anywhere.state.trigger(shortcut).is_some());
-        if any && !self.voice_settings().input.shortcuts_set {
+        if any != self.voice_settings().input.shortcuts_set {
             let mut next = self.voice_settings().clone();
-            next.input.shortcuts_set = true;
+            next.input.shortcuts_set = any;
             self.set_voice(next, None, tx);
+        }
+    }
+
+    /// When global push to talk is bound, cancel any active or releasing focused hold so the
+    /// two paths never overlap.
+    fn sync_global_ptt_ownership(&mut self) {
+        if self.push_to_talk_anywhere() {
+            self.call_keys.stop_listening();
+            self.call_keys_rebound();
+        }
+    }
+
+    /// Toggles the call's microphone or sound from `origin`, ignoring a duplicate arrival from
+    /// the opposite delivery path within `OVERLAP_WINDOW`.
+    pub(super) fn call_audio_shortcut(&mut self, action: AudioShortcut, origin: ToggleOrigin) {
+        let now = (self.instants)();
+        let slot = match action {
+            AudioShortcut::Microphone => &mut self.anywhere.last_mic_toggle,
+            AudioShortcut::Sound => &mut self.anywhere.last_sound_toggle,
+        };
+        if let Some((prev_origin, prev_at)) = *slot
+            && prev_origin != origin
+            && now.saturating_duration_since(prev_at) < OVERLAP_WINDOW
+        {
+            return;
+        }
+        *slot = Some((origin, now));
+        match action {
+            AudioShortcut::Microphone => self.call_mic_pressed(),
+            AudioShortcut::Sound => self.call_sound_pressed(),
         }
     }
 
@@ -118,6 +182,7 @@ impl Shell {
             self.call_press(Event::PushToTalk(lost));
         }
         let (asks, mut asked) = mpsc::unbounded_channel();
+        // Dropping any prior `asks` closes its session cleanly on its task.
         self.anywhere.asks = Some(asks);
         let updates = sdk.updates();
         sdk.run(move |_client| async move {
@@ -129,23 +194,29 @@ impl Shell {
                     return;
                 }
             };
-            let started = std::time::Instant::now();
-            let registered =
-                global_shortcuts::register(&connection, crate::window::APP_ID, describe).await;
+            let started = Instant::now();
+            let registered = global_shortcuts::register(
+                &connection,
+                crate::window::APP_ID,
+                registration,
+                describe,
+            )
+            .await;
             let Ok(mut running) = registered else {
                 updates.send(move |shell| shell.shortcuts_anywhere_refused(registration));
                 return;
             };
             let triggers = running.triggers().clone();
+            let configurable = running.configurable();
             // A desktop that asks the person as it binds (KDE does the first time) has asked
             // already: its dialog opens only after a bind that returned too soon for anyone to
             // have been asked (KDE, 2026-12-02: 4 ms without asking, ~60 s asking).
             let desktop_asked = started.elapsed() >= ASKED_AFTER;
             updates.send_tx(move |shell, tx| {
-                shell.shortcuts_anywhere_ready(registration, triggers, tx)
+                shell.shortcuts_anywhere_ready(registration, triggers, configurable, tx)
             });
-            if configure && !desktop_asked {
-                configure_shortcuts(&mut running, &connection, registration, &updates).await;
+            if configure && configurable && !desktop_asked {
+                running.configure().await;
             }
             loop {
                 tokio::select! {
@@ -160,8 +231,7 @@ impl Shell {
                     }
                     ask = asked.recv() => match ask {
                         Some(Ask::Configure) => {
-                            configure_shortcuts(&mut running, &connection, registration, &updates)
-                                .await;
+                            running.configure().await;
                         }
                         None => {
                             running.close().await;
@@ -177,10 +247,15 @@ impl Shell {
         &mut self,
         registration: u64,
         triggers: Triggers,
+        configurable: bool,
         tx: &mut Tx,
     ) -> bool {
-        let current = self.anywhere.state.ready(registration, triggers);
+        let current = self
+            .anywhere
+            .state
+            .ready(registration, triggers, configurable);
         if current {
+            self.sync_global_ptt_ownership();
             self.remember_shortcuts_set(tx);
         }
         current
@@ -204,6 +279,7 @@ impl Shell {
         let in_call = self.call.active().is_some();
         let armed = in_call && self.voice_settings().input.input.mode == InputMode::PushToTalk;
         let closed = signal == Signal::Closed;
+        let changed = matches!(signal, Signal::Changed(_));
         let does = self
             .anywhere
             .state
@@ -212,14 +288,17 @@ impl Shell {
         if closed && current {
             self.anywhere.asks = None;
         }
-        if current && !closed {
+        if current && changed {
+            self.sync_global_ptt_ownership();
             self.remember_shortcuts_set(tx);
         }
         match does {
             Does::Nothing => {}
             Does::PushToTalk(input) => self.call_press(Event::PushToTalk(input)),
-            Does::Microphone => self.call_mic_pressed(),
-            Does::Sound => self.call_sound_pressed(),
+            Does::Microphone => {
+                self.call_audio_shortcut(AudioShortcut::Microphone, ToggleOrigin::Global);
+            }
+            Does::Sound => self.call_audio_shortcut(AudioShortcut::Sound, ToggleOrigin::Global),
         }
         true
     }
@@ -261,22 +340,5 @@ impl Shell {
             }
             _ => {}
         }
-    }
-}
-
-/// Opens the desktop's dialog; a portal without one bound the shortcuts again, whose keys the
-/// shell then hears.
-async fn configure_shortcuts(
-    running: &mut Registration,
-    connection: &zbus::Connection,
-    registration: u64,
-    updates: &crate::sdk_bridge::Updates<Shell>,
-) {
-    running.configure(connection, describe).await;
-    if !running.configurable() {
-        let triggers = running.triggers().clone();
-        updates.send_tx(move |shell, tx| {
-            shell.shortcuts_anywhere_signal(registration, Signal::Changed(triggers), tx)
-        });
     }
 }

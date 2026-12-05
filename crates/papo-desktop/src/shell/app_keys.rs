@@ -157,13 +157,14 @@ impl Shell {
     /// Ctrl+⇧M and Ctrl+⇧H during a call: the microphone or the sound, on or off. Taken only in
     /// a call; otherwise the key goes on.
     fn call_audio_key(&mut self, key: &KeyEvent) -> bool {
+        use super::shortcuts_anywhere::{AudioShortcut, ToggleOrigin};
         if self.call.active().is_none() {
             return false;
         }
         if call_audio_chord(key, 'm') {
-            self.call_mic_pressed();
+            self.call_audio_shortcut(AudioShortcut::Microphone, ToggleOrigin::Focused);
         } else if call_audio_chord(key, 'h') {
-            self.call_sound_pressed();
+            self.call_audio_shortcut(AudioShortcut::Sound, ToggleOrigin::Focused);
         } else {
             return false;
         }

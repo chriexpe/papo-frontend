@@ -47,9 +47,15 @@ pub(super) fn input_rows(voice: &VoiceFacts<'_>) -> Vec<Row> {
                 strings::settings_ptt_key_listening().to_owned(),
                 strings::settings_ptt_key_listening_sub(),
             ),
-            Listening::Refused => (
+            Listening::Refused(refused) => (
                 strings::settings_ptt_key_listening().to_owned(),
-                strings::settings_ptt_key_types(),
+                match refused {
+                    crate::push_to_talk_key::Refused::Types => strings::settings_ptt_key_types(),
+                    crate::push_to_talk_key::Refused::Papos => strings::settings_ptt_key_papos(),
+                    crate::push_to_talk_key::Refused::Unnamed => {
+                        strings::settings_ptt_key_unnamed()
+                    }
+                },
             ),
         };
         rows.push(Row {

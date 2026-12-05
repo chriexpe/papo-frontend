@@ -6,7 +6,7 @@
 //! let go.
 
 use papo_sdk::InputMode;
-use rune::{El, Key, KeyEvent, Tx};
+use rune::{El, Key, KeyEvent, PhysicalInput, Tx};
 
 use super::Shell;
 use crate::call::Event;
@@ -24,15 +24,25 @@ pub(crate) fn hears_call_keys(scope: El) -> El {
         .on_key_up(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| shell.call_key_up(key, tx))
 }
 
-/// Every modal hears the call's keys: `.modal(…).hearing_call_keys()`.
+/// Every modal hears the call's keys (`.modal(…).hearing_call_keys()`) and every text input
+/// observes physical key releases before Rune's IME release suppression (`eat_ime_key_up`) can
+/// swallow a held push-to-talk key (`.hearing_call_physical_releases()`).
 pub(crate) trait HearsCallKeys {
     /// This modal hears the call's keys while it holds the keyboard.
     fn hearing_call_keys(self) -> El;
+    /// This text input observes physical releases of a held push-to-talk key before IME eating.
+    fn hearing_call_physical_releases(self) -> El;
 }
 
 impl HearsCallKeys for El {
     fn hearing_call_keys(self) -> El {
         hears_call_keys(self)
+    }
+
+    fn hearing_call_physical_releases(self) -> El {
+        self.on_physical_input(|shell: &mut Shell, event: &PhysicalInput, _tx: &mut Tx| {
+            shell.call_physical_key_up(event)
+        })
     }
 }
 
@@ -83,6 +93,26 @@ impl Shell {
                 true
             }
         }
+    }
+
+    /// Physical release observed on a focused text input before Rune's `eat_ime_key_up` runs.
+    /// Consumes only a currently held non-modifier push-to-talk key so IME composition and normal
+    /// typing are unaffected.
+    pub(crate) fn call_physical_key_up(&mut self, event: &PhysicalInput) -> bool {
+        let PhysicalInput::Key {
+            key,
+            pressed: false,
+            ..
+        } = event
+        else {
+            return false;
+        };
+        let bound = self.voice_settings().input.key.clone();
+        if let Some(input) = self.call_keys.up_physical(*key, bound.as_ref()) {
+            self.call_press(Event::PushToTalk(input));
+            return true;
+        }
+        false
     }
 
     /// The window's own key handler hears a modifier key alone: its press or release.
@@ -188,6 +218,40 @@ mod tests {
         assert!(
             missing.is_empty(),
             "modals that don't hear the call's keys: {missing:?}"
+        );
+    }
+
+    /// Each `text_input(` in the crate attaches `.hearing_call_physical_releases()`, so IME
+    /// composition in any field never eats a held push-to-talk key's release.
+    #[test]
+    fn every_text_input_hears_call_physical_releases() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = Vec::new();
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("call_keys.rs")
+                {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).unwrap();
+                for (at, _) in source.match_indices("text_input(") {
+                    let rest = &source[at..];
+                    let near = &rest[..rest.floor_char_boundary(2048)];
+                    if !near.contains(".hearing_call_physical_releases()") {
+                        missing.push(format!("{}:{at}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "text_inputs that don't hear physical call-key releases: {missing:?}"
         );
     }
 }

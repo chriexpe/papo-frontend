@@ -90,7 +90,8 @@ impl InputPrefs {
                 KEY_KEY,
                 self.key
                     .as_ref()
-                    .map_or(Value::Null, |key| json!(key.saved())),
+                    .and_then(PushToTalkKey::saved)
+                    .map_or(Value::Null, |saved| json!(saved)),
             ),
             (SHORTCUTS_SET_KEY, json!(self.shortcuts_set)),
         ]

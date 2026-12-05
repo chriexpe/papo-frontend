@@ -52,15 +52,11 @@ pub(crate) enum Refused {
 }
 
 impl PushToTalkKey {
-    /// The key a press offers while the row listens: its physical key and modifiers (or a
-    /// modifier alone, from `key`).
+    /// A non-modifier key or chord offered while the row listens: its physical key and modifiers.
     pub(crate) fn offered(
         key: &KeyEvent,
         physical: Option<PhysicalKeyCode>,
     ) -> Result<PushToTalkKey, Refused> {
-        if let Key::Modifier { modifier, .. } = key.key {
-            return Ok(PushToTalkKey::Modifier(modifier));
-        }
         let physical = physical.ok_or(Refused::Unnamed)?;
         let shortcut =
             Shortcut::from_physical_key(physical, key.mods).map_err(|_| Refused::Unnamed)?;
@@ -69,6 +65,21 @@ impl PushToTalkKey {
             return Err(Refused::Papos);
         }
         Ok(PushToTalkKey::Key(shortcut))
+    }
+
+    /// A modifier key alone, if Papo knows a stable name to save and show it under.
+    pub(crate) fn modifier(modifier: Modifier) -> Result<PushToTalkKey, Refused> {
+        modifier_name(modifier)
+            .map(|_| PushToTalkKey::Modifier(modifier))
+            .ok_or(Refused::Unnamed)
+    }
+
+    /// The physical key code for a non-modifier key or chord; `None` for a lone modifier.
+    pub(crate) fn physical_key(&self) -> Option<PhysicalKeyCode> {
+        match self {
+            PushToTalkKey::Key(shortcut) => Some(shortcut.physical_key()),
+            PushToTalkKey::Modifier(_) => None,
+        }
     }
 
     /// Whether `key` (with its physical key) is this key going down, or repeating.
@@ -96,16 +107,12 @@ impl PushToTalkKey {
         }
     }
 
-    /// How it is saved.
-    pub(crate) fn saved(&self) -> String {
+    /// How it is saved, or `None` if an unknown modifier has no stable saved form.
+    pub(crate) fn saved(&self) -> Option<String> {
         match self {
-            PushToTalkKey::Key(shortcut) => shortcut.to_string(),
+            PushToTalkKey::Key(shortcut) => Some(shortcut.to_string()),
             PushToTalkKey::Modifier(modifier) => {
-                let name = MODIFIERS
-                    .iter()
-                    .find(|(each, _)| each == modifier)
-                    .map_or("fn", |(_, name)| *name);
-                format!("{MODIFIER_PREFIX}{name}")
+                modifier_name(*modifier).map(|name| format!("{MODIFIER_PREFIX}{name}"))
             }
         }
     }
@@ -130,6 +137,14 @@ impl PushToTalkKey {
             PushToTalkKey::Modifier(modifier) => crate::strings::modifier_key(*modifier).to_owned(),
         }
     }
+}
+
+/// The stable saved name of `modifier`, or `None` for any unknown modifier variant.
+fn modifier_name(modifier: Modifier) -> Option<&'static str> {
+    MODIFIERS
+        .iter()
+        .find(|(each, _)| *each == modifier)
+        .map(|(_, name)| *name)
 }
 
 /// Whether `shortcut` is one of Papo's own keys or the editor's: a chord with Ctrl alone held
@@ -209,15 +224,8 @@ mod tests {
             PushToTalkKey::offered(&f1, Some(PhysicalKeyCode::F1)),
             Err(Refused::Papos)
         );
-        let right_ctrl = press(
-            Key::Modifier {
-                modifier: Modifier::ControlRight,
-                pressed: true,
-            },
-            ctrl(),
-        );
         assert_eq!(
-            PushToTalkKey::offered(&right_ctrl, None),
+            PushToTalkKey::modifier(Modifier::ControlRight),
             Ok(PushToTalkKey::Modifier(Modifier::ControlRight))
         );
         let pause = press(Key::Pause, Mods::default());
@@ -280,7 +288,8 @@ mod tests {
             )
             .unwrap(),
         ] {
-            assert_eq!(PushToTalkKey::of_saved(&key.saved()), Some(key));
+            let saved = key.saved().expect("known key has a saved form");
+            assert_eq!(PushToTalkKey::of_saved(&saved), Some(key));
         }
         assert_eq!(PushToTalkKey::of_saved("a"), None);
         assert_eq!(PushToTalkKey::of_saved("ctrl+c"), None, "one of Papo's own");

@@ -29,6 +29,7 @@ const VISIBLE_ROWS: f32 = 9.0;
 pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
     let jump = shell.jump.as_ref()?;
     let mut field = text_input(&jump.edit, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(JUMP_FIELD_KEY)
         .label(strings::shortcuts_jump())
         .w_full()

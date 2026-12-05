@@ -97,6 +97,10 @@ impl Shell {
     /// with the card folded changes nothing on screen.
     pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
         call::trace::changed(self.call.client(), view.as_ref());
+        let before_attempt = self
+            .call
+            .active()
+            .map(|active| (active.account, active.attempt));
         let before = self.call_drawn();
         let notice_before = self.notice.clone();
         if let Some(ClientCall::Active(active)) = &view {
@@ -112,6 +116,14 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        let after_attempt = self
+            .call
+            .active()
+            .map(|active| (active.account, active.attempt));
+        if before_attempt != after_attempt {
+            self.call_keys.call_changed();
+            self.anywhere.state.call_changed();
+        }
         // The spotlight first: the presentation asks it what is featured.
         self.spotlight_follows_call(tx);
         self.presentation_follows_call(tx);

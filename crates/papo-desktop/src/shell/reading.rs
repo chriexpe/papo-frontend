@@ -55,6 +55,8 @@ impl Shell {
             self.flush_composer();
             // The preview isn't seen: the camera closes.
             self.stop_camera_test();
+            // Hidden to tray: any focused push-to-talk hold or pending release delay ends now.
+            self.call_keys_lost();
         }
         // Video is received only while the window shows.
         self.follow_call_videos();

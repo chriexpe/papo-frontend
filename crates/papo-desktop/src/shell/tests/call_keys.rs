@@ -239,7 +239,12 @@ fn the_key_row_listens_refuses_a_key_that_types_and_binds_one_that_does_not() {
         Some('a'),
     );
     rt.frame(FRAME_S);
-    rt.update(|shell, _tx| assert_eq!(shell.push_to_talk_listening(), Listening::Refused));
+    rt.update(|shell, _tx| {
+        assert_eq!(
+            shell.push_to_talk_listening(),
+            Listening::Refused(crate::push_to_talk_key::Refused::Types)
+        );
+    });
     // The key it binds never pushes to talk as it is bound, nor as it comes up.
     f9_key(&mut rt, true, false);
     f9_key(&mut rt, false, false);
@@ -311,4 +316,96 @@ fn the_row_binds_a_modifier_alone_as_it_comes_up_and_stops_listening_with_its_mo
             "its row went"
         );
     });
+}
+
+#[test]
+fn ime_composition_in_the_composer_does_not_swallow_a_held_ptt_release() {
+    let (mut rt, mut inbox) = in_call(InputMode::PushToTalk, Some(f9()));
+    // Press PTT while focused on the composer, then start IME composition and release PTT.
+    f9_key(&mut rt, true, false);
+    rt.ime(rune::Ime::Preedit(
+        "かん".to_owned(),
+        Some((0, 6)),
+        Vec::new(),
+    ));
+    rt.frame(FRAME_S);
+    f9_key(&mut rt, false, false);
+    // Commit composition afterwards and confirm normal IME text still lands untouched.
+    rt.ime(rune::Ime::Commit("漢".to_owned()));
+    rt.frame(FRAME_S);
+    assert_eq!(
+        pushes(&mut inbox),
+        [
+            PushToTalkInput::Pressed(source(0)),
+            PushToTalkInput::Released(source(0)),
+        ]
+    );
+    // Also press and release PTT while an IME preedit is already active.
+    rt.ime(rune::Ime::Preedit(
+        "に".to_owned(),
+        Some((0, 3)),
+        Vec::new(),
+    ));
+    rt.frame(FRAME_S);
+    f9_key(&mut rt, true, false);
+    f9_key(&mut rt, false, false);
+    rt.ime(rune::Ime::Commit("二".to_owned()));
+    rt.frame(FRAME_S);
+    assert_eq!(
+        pushes(&mut inbox),
+        [
+            PushToTalkInput::Pressed(source(0)),
+            PushToTalkInput::Released(source(0)),
+        ]
+    );
+}
+
+#[test]
+fn focus_loss_and_hide_during_release_delay_cancel_focused_ptt_immediately() {
+    let (mut rt, mut inbox) = in_call(InputMode::PushToTalk, Some(f9()));
+    f9_key(&mut rt, true, false);
+    f9_key(&mut rt, false, false);
+    // Window loses focus while the SDK release delay would still be running.
+    rt.update(|shell, tx| shell.window_focus(false, tx));
+    rt.frame(FRAME_S);
+    assert_eq!(
+        pushes(&mut inbox),
+        [
+            PushToTalkInput::Pressed(source(0)),
+            PushToTalkInput::Released(source(0)),
+            PushToTalkInput::Lost(source(0)),
+        ]
+    );
+
+    // Same when hiding the window to tray during a pending release delay.
+    rt.update(|shell, tx| shell.window_focus(true, tx));
+    f9_key(&mut rt, true, false);
+    f9_key(&mut rt, false, false);
+    rt.update(|shell, tx| shell.window_visibility(false, tx));
+    rt.frame(FRAME_S);
+    assert_eq!(
+        pushes(&mut inbox),
+        [
+            PushToTalkInput::Pressed(source(0)),
+            PushToTalkInput::Released(source(0)),
+            PushToTalkInput::Lost(source(0)),
+        ]
+    );
+}
+
+#[test]
+fn shortcuts_sheet_lists_ctrl_shift_m_and_h() {
+    let (mut rt, _inbox) = in_call(InputMode::VoiceActivity, None);
+    rt.update(Shell::toggle_shortcuts);
+    rt.frame(FRAME_S);
+    let tree = super::tree(&rt);
+    assert!(tree.contains(crate::strings::shortcuts_calls()), "{tree}");
+    assert!(
+        tree.contains(crate::strings::settings_shortcut_mic()),
+        "{tree}"
+    );
+    assert!(
+        tree.contains(crate::strings::settings_shortcut_sound()),
+        "{tree}"
+    );
 }

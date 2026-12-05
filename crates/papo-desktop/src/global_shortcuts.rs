@@ -116,20 +116,24 @@ pub(crate) async fn available(connection: &zbus::Connection) -> Option<u32> {
     portal.version().await.ok()
 }
 
-/// Registers Papo's shortcuts over `connection`, named as `describe` says. Make the
-/// connection for it alone: the host app id must be its first portal call.
+/// Registers Papo's shortcuts over `connection`, named as `describe` says. `registration`
+/// numbers the session and request tokens so replacing a session never collides with an earlier
+/// one still closing. Make the connection for it alone: the host app id must be its first portal
+/// call.
 pub(crate) async fn register(
     connection: &zbus::Connection,
     app_id: &str,
+    registration: u64,
     describe: impl Fn(Shortcut) -> String,
 ) -> Result<Registration, Refused> {
-    register_within(connection, app_id, describe, ANSWER_WAIT).await
+    register_within(connection, app_id, registration, describe, ANSWER_WAIT).await
 }
 
 /// [`register`], waiting `wait` for each answer.
 async fn register_within(
     connection: &zbus::Connection,
     app_id: &str,
+    registration: u64,
     describe: impl Fn(Shortcut) -> String,
     wait: Duration,
 ) -> Result<Registration, Refused> {
@@ -146,7 +150,7 @@ async fn register_within(
         log::warn!("the GlobalShortcuts portal's signals couldn't be heard: {error}");
         Refused::Failed
     })?;
-    let handle = create_session(connection, &portal, wait)
+    let handle = create_session(connection, &portal, registration, wait)
         .await
         .map_err(|error| {
             log::warn!("the GlobalShortcuts portal made no session: {error:?}");
@@ -161,7 +165,7 @@ async fn register_within(
         .receive_closed()
         .await
         .map_err(|_| Refused::Failed)?;
-    let mut registration = Registration {
+    let mut reg = Registration {
         portal,
         session,
         handle,
@@ -170,14 +174,14 @@ async fn register_within(
         signals,
         closed,
     };
-    match registration.bind(connection, &describe, wait).await {
+    match reg.bind(connection, registration, &describe, wait).await {
         Ok(triggers) => {
-            registration.triggers = triggers;
-            Ok(registration)
+            reg.triggers = triggers;
+            Ok(reg)
         }
         Err(error) => {
             log::warn!("the GlobalShortcuts portal bound nothing: {error:?}");
-            registration.close().await;
+            reg.close().await;
             Err(Refused::Failed)
         }
     }
@@ -189,31 +193,24 @@ impl Registration {
         &self.triggers
     }
 
-    /// Whether the desktop's own dialog can open (`ConfigureShortcuts`).
+    /// Whether the desktop's own dialog can open on an existing session (`ConfigureShortcuts`,
+    /// portal version 2+). On version-1 portals `BindShortcuts` may only run once per session,
+    /// so reconfiguring replaces the session instead.
     pub(crate) fn configurable(&self) -> bool {
         self.version >= CONFIGURE_VERSION
     }
 
-    /// Opens the desktop's own dialog for Papo's shortcuts. A portal without the dialog asks
-    /// for the shortcuts again instead, which is where such a desktop lets the person set them.
-    pub(crate) async fn configure(
-        &mut self,
-        connection: &zbus::Connection,
-        describe: impl Fn(Shortcut) -> String,
-    ) {
-        if self.configurable() {
-            let configured = self
-                .portal
-                .configure_shortcuts(&self.handle, "", HashMap::new())
-                .await;
-            if let Err(error) = configured {
-                log::warn!("the desktop's shortcut dialog didn't open: {error}");
-            }
+    /// Opens the desktop's own dialog for Papo's shortcuts (portal version 2+).
+    pub(crate) async fn configure(&self) {
+        if !self.configurable() {
             return;
         }
-        match self.bind(connection, &describe, ANSWER_WAIT).await {
-            Ok(triggers) => self.triggers = triggers,
-            Err(error) => log::warn!("the shortcuts weren't bound again: {error:?}"),
+        let configured = self
+            .portal
+            .configure_shortcuts(&self.handle, "", HashMap::new())
+            .await;
+        if let Err(error) = configured {
+            log::warn!("the desktop's shortcut dialog didn't open: {error}");
         }
     }
 
@@ -278,6 +275,7 @@ impl Registration {
     async fn bind(
         &self,
         connection: &zbus::Connection,
+        registration: u64,
         describe: &impl Fn(Shortcut) -> String,
         wait: Duration,
     ) -> Result<Triggers, Unanswered> {
@@ -295,7 +293,8 @@ impl Registration {
                 )
             })
             .collect();
-        let pending = Pending::subscribe(connection, BIND_TOKEN).await?;
+        let pending =
+            Pending::subscribe(connection, format!("{BIND_TOKEN}_{registration}")).await?;
         let options = HashMap::from([("handle_token", Variant::from(pending.token()))]);
         let request = self
             .portal
@@ -346,12 +345,17 @@ async fn portal_signals(connection: &zbus::Connection) -> zbus::Result<zbus::Mes
 async fn create_session(
     connection: &zbus::Connection,
     portal: &GlobalShortcutsProxy<'_>,
+    registration: u64,
     wait: Duration,
 ) -> Result<OwnedObjectPath, Unanswered> {
-    let pending = Pending::subscribe(connection, CREATE_TOKEN).await?;
+    let pending = Pending::subscribe(connection, format!("{CREATE_TOKEN}_{registration}")).await?;
+    let session_token = format!("{SESSION_TOKEN}_{registration}");
     let options = HashMap::from([
         ("handle_token", Variant::from(pending.token())),
-        ("session_handle_token", Variant::from(SESSION_TOKEN)),
+        (
+            "session_handle_token",
+            Variant::from(session_token.as_str()),
+        ),
     ]);
     let request = portal.create_session(options).await?;
     let answer = pending.answer(connection, &request, wait).await?;

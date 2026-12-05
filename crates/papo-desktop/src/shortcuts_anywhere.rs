@@ -47,6 +47,18 @@ pub(crate) enum Does {
     Sound,
 }
 
+/// Whether push to talk's global shortcut is held or has a pending release delay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Hold {
+    /// No active hold or uncancelled release on this registration.
+    #[default]
+    Idle,
+    /// `Activated` was sent; waiting for `Deactivated`.
+    Held,
+    /// `Deactivated` was sent; the SDK's release delay may still be running.
+    Releasing,
+}
+
 /// The registration's state.
 #[derive(Debug, Default)]
 pub(crate) struct ShortcutsAnywhere {
@@ -55,9 +67,10 @@ pub(crate) struct ShortcutsAnywhere {
     registration: u64,
     /// The registration answered and runs.
     running: bool,
+    /// Whether the running portal supports `ConfigureShortcuts` (v2+).
+    configurable: bool,
     triggers: Triggers,
-    /// Push to talk's shortcut is down and its press was sent.
-    held: bool,
+    hold: Hold,
 }
 
 impl ShortcutsAnywhere {
@@ -80,17 +93,24 @@ impl ShortcutsAnywhere {
         let lost = self.lost();
         self.registration += 1;
         self.running = false;
+        self.configurable = false;
         self.triggers = Triggers::default();
         (self.registration, lost)
     }
 
     /// Registration `registration` runs, with the desktop's keys. Returns whether it is the
     /// current one.
-    pub(crate) fn ready(&mut self, registration: u64, triggers: Triggers) -> bool {
+    pub(crate) fn ready(
+        &mut self,
+        registration: u64,
+        triggers: Triggers,
+        configurable: bool,
+    ) -> bool {
         if registration != self.registration {
             return false;
         }
         self.running = true;
+        self.configurable = configurable;
         self.portal = Portal::Present;
         self.triggers = triggers;
         true
@@ -100,6 +120,7 @@ impl ShortcutsAnywhere {
     pub(crate) fn refused(&mut self, registration: u64) {
         if registration == self.registration {
             self.running = false;
+            self.configurable = false;
         }
     }
 
@@ -111,6 +132,11 @@ impl ShortcutsAnywhere {
     /// Whether a registration runs.
     pub(crate) fn running(&self) -> bool {
         self.running
+    }
+
+    /// Whether the running registration supports `ConfigureShortcuts` in place (portal v2+).
+    pub(crate) fn configurable(&self) -> bool {
+        self.running && self.configurable
     }
 
     /// The key the desktop has for `shortcut`, as it describes it.
@@ -136,12 +162,12 @@ impl ShortcutsAnywhere {
             return Does::Nothing;
         }
         match signal {
-            Signal::Activated(Shortcut::PushToTalk) if armed && !self.held => {
-                self.held = true;
+            Signal::Activated(Shortcut::PushToTalk) if armed && self.hold != Hold::Held => {
+                self.hold = Hold::Held;
                 Does::PushToTalk(PushToTalkInput::Pressed(self.source()))
             }
-            Signal::Deactivated(Shortcut::PushToTalk) if self.held => {
-                self.held = false;
+            Signal::Deactivated(Shortcut::PushToTalk) if self.hold == Hold::Held => {
+                self.hold = Hold::Releasing;
                 Does::PushToTalk(PushToTalkInput::Released(self.source()))
             }
             Signal::Activated(Shortcut::Microphone) if in_call => Does::Microphone,
@@ -150,7 +176,7 @@ impl ShortcutsAnywhere {
                 let moved =
                     triggers.of(Shortcut::PushToTalk) != self.triggers.of(Shortcut::PushToTalk);
                 self.triggers = triggers;
-                // Its key changed: a held one's release may never come.
+                // Its key changed: a held one or its release delay ends immediately.
                 match moved.then(|| self.lost()).flatten() {
                     Some(lost) => Does::PushToTalk(lost),
                     None => Does::Nothing,
@@ -158,6 +184,7 @@ impl ShortcutsAnywhere {
             }
             Signal::Closed => {
                 self.running = false;
+                self.configurable = false;
                 match self.lost() {
                     Some(lost) => Does::PushToTalk(lost),
                     None => Does::Nothing,
@@ -167,9 +194,20 @@ impl ShortcutsAnywhere {
         }
     }
 
-    /// Push to talk's shortcut is lost (the mode changed): a held one stops now.
+    /// Push to talk's shortcut is lost (the mode changed, portal closed, or session replaced):
+    /// any active hold or pending release delay ends now.
     pub(crate) fn lost(&mut self) -> Option<PushToTalkInput> {
-        std::mem::take(&mut self.held).then(|| PushToTalkInput::Lost(self.source()))
+        if self.hold == Hold::Idle {
+            return None;
+        }
+        self.hold = Hold::Idle;
+        Some(PushToTalkInput::Lost(self.source()))
+    }
+
+    /// The active call ended or switched to a new attempt: clear local hold tracking without
+    /// cancelling the new attempt.
+    pub(crate) fn call_changed(&mut self) {
+        self.hold = Hold::Idle;
     }
 
     fn source(&self) -> PushToTalkSource {
@@ -184,7 +222,7 @@ mod tests {
     fn running() -> ShortcutsAnywhere {
         let mut anywhere = ShortcutsAnywhere::default();
         let (registration, _) = anywhere.starts();
-        assert!(anywhere.ready(registration, Triggers::default()));
+        assert!(anywhere.ready(registration, Triggers::default(), true));
         anywhere
     }
 
@@ -257,16 +295,53 @@ mod tests {
         anywhere.signal(1, Signal::Activated(Shortcut::PushToTalk), true, true);
         let (second, lost) = anywhere.starts();
         assert_eq!(lost, Some(PushToTalkInput::Lost(source(1))));
-        anywhere.ready(second, Triggers::default());
+        anywhere.ready(second, Triggers::default(), true);
         assert_eq!(
             anywhere.signal(1, Signal::Deactivated(Shortcut::PushToTalk), true, true),
             Does::Nothing
         );
-        assert!(!anywhere.ready(1, Triggers::default()), "a late answer");
+        assert!(
+            !anywhere.ready(1, Triggers::default(), true),
+            "a late answer"
+        );
         assert_eq!(
             anywhere.signal(second, Signal::Activated(Shortcut::PushToTalk), true, true),
             Does::PushToTalk(PushToTalkInput::Pressed(source(2)))
         );
+    }
+
+    #[test]
+    fn portal_closure_or_reconfiguration_during_release_delay_cancels_immediately() {
+        let mut anywhere = running();
+        assert_eq!(
+            anywhere.signal(1, Signal::Activated(Shortcut::PushToTalk), true, true),
+            Does::PushToTalk(PushToTalkInput::Pressed(source(1)))
+        );
+        assert_eq!(
+            anywhere.signal(1, Signal::Deactivated(Shortcut::PushToTalk), true, true),
+            Does::PushToTalk(PushToTalkInput::Released(source(1)))
+        );
+        // Portal closes during pending release delay: must still send Lost(source(1)).
+        assert_eq!(
+            anywhere.signal(1, Signal::Closed, true, true),
+            Does::PushToTalk(PushToTalkInput::Lost(source(1)))
+        );
+
+        let mut anywhere = running();
+        anywhere.signal(1, Signal::Activated(Shortcut::PushToTalk), true, true);
+        anywhere.signal(1, Signal::Deactivated(Shortcut::PushToTalk), true, true);
+        let keys = Triggers::default().with(Shortcut::PushToTalk, "Alt+F7");
+        assert_eq!(
+            anywhere.signal(1, Signal::Changed(keys), true, true),
+            Does::PushToTalk(PushToTalkInput::Lost(source(1)))
+        );
+
+        // Session replacement during release delay also cancels immediately.
+        let mut anywhere = running();
+        anywhere.signal(1, Signal::Activated(Shortcut::PushToTalk), true, true);
+        anywhere.signal(1, Signal::Deactivated(Shortcut::PushToTalk), true, true);
+        let (_, lost) = anywhere.starts();
+        assert_eq!(lost, Some(PushToTalkInput::Lost(source(1))));
     }
 
     #[test]
