@@ -46,6 +46,8 @@ pub(crate) struct VoiceSide {
     pub(super) catalog_failed: bool,
     /// Whether `papo-call` runs noise suppression and echo cancellation here, once known.
     pub(super) processing_available: bool,
+    /// Whether this runtime has a working speech detector, once known.
+    pub(super) speech_detection_available: Option<bool>,
     /// The settings row behind the latest change, if a row asked.
     latest_row: Option<RowId>,
     /// Test microphone, while it runs.
@@ -89,6 +91,7 @@ impl Shell {
             tests_ready: self.device_tests_ready(),
             devices_unavailable: self.voice.catalog_failed,
             processing_available: self.voice.processing_available,
+            speech_detection_available: self.voice.speech_detection_available,
             meter: self
                 .voice
                 .mic_test
@@ -247,26 +250,29 @@ impl Shell {
     /// the system's devices are used, as calls do. Returns whether the view changed.
     pub(super) fn call_devices_unavailable(&mut self) -> bool {
         self.voice.catalog_failed = true;
+        self.voice.speech_detection_available = Some(false);
         self.device_menu_relisted();
         true
     }
 
-    /// The devices present now; `processing` once, with the first listing. Each listing
-    /// reaches the call under way, an open devices menu lists it, and Test microphone starts
-    /// again when the chosen microphone came or went. Returns whether the view changed.
+    /// The devices present now; `capabilities` once, with the first listing (`(processing,
+    /// speech_detection)`). Each listing reaches the call under way, an open devices menu lists
+    /// it, and Test microphone starts again when the chosen microphone came or went. Returns
+    /// whether the view changed.
     pub(crate) fn call_devices_listed(
         &mut self,
         lists: DeviceLists,
-        processing: Option<bool>,
+        capabilities: Option<(bool, bool)>,
         tx: &mut Tx,
     ) -> bool {
-        if let Some(available) = processing {
-            self.voice.processing_available = available;
+        if let Some((processing, speech_detection)) = capabilities {
+            self.voice.processing_available = processing;
+            self.voice.speech_detection_available = Some(speech_detection);
         }
         // A device came, went or changed, or the first listing came after a call had opened
         // the catalog itself: the call reopens what should change.
         self.call_step(Event::DevicesChanged, tx);
-        if self.voice.lists.as_ref() == Some(&lists) && processing.is_none() {
+        if self.voice.lists.as_ref() == Some(&lists) && capabilities.is_none() {
             return false;
         }
         let chosen = self
@@ -296,16 +302,22 @@ async fn watch_devices(devices: Arc<CallDevices>, updates: Updates<Shell>) {
     let started = tokio::task::spawn_blocking(move || {
         let selected = devices.start()?;
         // GStreamer is up once the catalog runs.
-        Some((selected, papo_call::audio_processing_available()))
+        Some((
+            selected,
+            papo_call::audio_processing_available(),
+            papo_call::speech_detection_available(),
+        ))
     })
     .await;
-    let Ok(Some((selected, processing))) = started else {
+    let Ok(Some((selected, processing, speech_detection))) = started else {
         updates.send(Shell::call_devices_unavailable);
         return;
     };
     let mut changes = call_devices::changes(&selected);
     let lists = call_devices::listed(&selected);
-    updates.send_tx(move |shell, tx| shell.call_devices_listed(lists, Some(processing), tx));
+    updates.send_tx(move |shell, tx| {
+        shell.call_devices_listed(lists, Some((processing, speech_detection)), tx)
+    });
     while changes.changed().await {
         let lists = call_devices::listed(&selected);
         updates.send_tx(move |shell, tx| shell.call_devices_listed(lists, None, tx));

@@ -32,6 +32,8 @@ pub(crate) struct VoiceFacts<'a> {
     pub(crate) devices_unavailable: bool,
     /// Whether `papo-call` can run noise suppression and echo cancellation here.
     pub(crate) processing_available: bool,
+    /// Whether this runtime's `webrtcdsp` has a working speech detector (`None` until probed).
+    pub(crate) speech_detection_available: Option<bool>,
     pub(crate) meter: Meter,
     /// Test camera, as the preview shows it.
     pub(crate) camera: CameraPreview,

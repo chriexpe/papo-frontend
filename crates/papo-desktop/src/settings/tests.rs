@@ -47,6 +47,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
             tests_ready: true,
             devices_unavailable: false,
             processing_available: false,
+            speech_detection_available: None,
             meter: super::rows::Meter::Off,
             camera: super::rows::CameraPreview::default(),
             listening: crate::call_keys::Listening::Off,

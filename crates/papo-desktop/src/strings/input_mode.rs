@@ -27,6 +27,11 @@ pub(crate) fn settings_auto_sensitivity_sub() -> &'static str {
     text!("settings.auto_sens_sub")
 }
 
+/// Automatic sensitivity's line when this system has no working speech detector.
+pub(crate) fn settings_auto_sensitivity_unavailable() -> &'static str {
+    text!("settings.auto_sens_unavailable")
+}
+
 /// Sensitivity, its line, and its value: a level in dB ("−52 dB").
 pub(crate) fn settings_sensitivity() -> &'static str {
     text!("settings.sensitivity")

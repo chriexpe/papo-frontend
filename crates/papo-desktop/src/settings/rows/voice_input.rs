@@ -82,10 +82,15 @@ pub(super) fn input_rows(voice: &VoiceFacts<'_>) -> Vec<Row> {
         });
         return rows;
     }
+    let auto_sub = if voice.speech_detection_available == Some(false) {
+        strings::settings_auto_sensitivity_unavailable()
+    } else {
+        strings::settings_auto_sensitivity_sub()
+    };
     rows.push(switch_row(
         RowId::AutoSensitivity,
         strings::settings_auto_sensitivity(),
-        Some(strings::settings_auto_sensitivity_sub()),
+        Some(auto_sub),
         input.automatic_sensitivity,
     ));
     if !input.automatic_sensitivity {
