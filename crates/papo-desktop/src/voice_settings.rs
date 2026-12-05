@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::device_settings::{SettingsFile, Stored, Write};
 use crate::input_settings::InputPrefs;
-use papo_sdk::{AudioProcessing, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
+use papo_sdk::{AudioProcessing, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, NoiseSuppressionLevel};
 
 /// "Microphone": `{ "id": …, "name": … }`, or absent for the system default.
 const MICROPHONE_KEY: &str = "call_microphone";
@@ -31,6 +31,23 @@ const OUTPUT_VOLUME_KEY: &str = "call_output_volume";
 const ECHO_KEY: &str = "call_echo_cancellation";
 /// "Noise suppression".
 const NOISE_KEY: &str = "call_noise_suppression";
+/// "Noise suppression level": `low`, `moderate`, `high` or `very_high`.
+const NOISE_LEVEL_KEY: &str = "call_noise_suppression_level";
+
+pub(crate) fn noise_level_saved(level: NoiseSuppressionLevel) -> &'static str {
+    match level {
+        NoiseSuppressionLevel::Low => "low",
+        NoiseSuppressionLevel::Moderate => "moderate",
+        NoiseSuppressionLevel::High => "high",
+        NoiseSuppressionLevel::VeryHigh => "very_high",
+    }
+}
+
+fn noise_level_of_saved(saved: &str) -> Option<NoiseSuppressionLevel> {
+    NoiseSuppressionLevel::ALL
+        .into_iter()
+        .find(|&level| noise_level_saved(level) == saved)
+}
 /// "Join with the microphone off".
 const JOIN_MIC_OFF_KEY: &str = "call_join_mic_off";
 /// "Call controls": `floating` or `above_account`.
@@ -127,6 +144,7 @@ pub(crate) struct VoiceSettings {
     pub(crate) output_percent: u16,
     pub(crate) echo_cancellation: bool,
     pub(crate) noise_suppression: bool,
+    pub(crate) noise_suppression_level: NoiseSuppressionLevel,
     /// A Join starts with the microphone off.
     pub(crate) join_mic_off: bool,
     pub(crate) controls: CallControls,
@@ -149,6 +167,7 @@ impl Default for VoiceSettings {
             output_percent: 100,
             echo_cancellation: processing.echo_cancellation,
             noise_suppression: processing.noise_suppression,
+            noise_suppression_level: processing.noise_suppression_level,
             join_mic_off: false,
             controls: CallControls::Floating,
             leaving: LeavingShows::PictureInPicture,
@@ -168,6 +187,7 @@ impl VoiceSettings {
         AudioProcessing {
             echo_cancellation: self.echo_cancellation,
             noise_suppression: self.noise_suppression,
+            noise_suppression_level: self.noise_suppression_level,
         }
     }
 }
@@ -210,6 +230,10 @@ impl VoiceStore {
             output_percent: percent(OUTPUT_VOLUME_KEY, defaults.output_percent),
             echo_cancellation: prefs.get(ECHO_KEY).unwrap_or(defaults.echo_cancellation),
             noise_suppression: prefs.get(NOISE_KEY).unwrap_or(defaults.noise_suppression),
+            noise_suppression_level: prefs
+                .get::<String>(NOISE_LEVEL_KEY)
+                .and_then(|saved| noise_level_of_saved(&saved))
+                .unwrap_or(defaults.noise_suppression_level),
             join_mic_off: prefs.get(JOIN_MIC_OFF_KEY).unwrap_or(defaults.join_mic_off),
             controls: prefs
                 .get::<String>(CONTROLS_KEY)
@@ -288,6 +312,10 @@ fn entries(settings: &VoiceSettings) -> Vec<(&'static str, Value)> {
         (OUTPUT_VOLUME_KEY, json!(settings.output_percent)),
         (ECHO_KEY, json!(settings.echo_cancellation)),
         (NOISE_KEY, json!(settings.noise_suppression)),
+        (
+            NOISE_LEVEL_KEY,
+            json!(noise_level_saved(settings.noise_suppression_level)),
+        ),
         (JOIN_MIC_OFF_KEY, json!(settings.join_mic_off)),
         (CONTROLS_KEY, json!(settings.controls.saved())),
         (LEAVING_KEY, json!(settings.leaving.saved())),
@@ -302,8 +330,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CallControls, ChosenDevice, INPUT_VOLUME_KEY, LeavingShows, MICROPHONE_KEY, VoiceSettings,
-        VoiceStore,
+        CallControls, ChosenDevice, INPUT_VOLUME_KEY, LeavingShows, MICROPHONE_KEY, NOISE_KEY,
+        NOISE_LEVEL_KEY, VoiceSettings, VoiceStore,
     };
 
     #[test]
@@ -313,6 +341,24 @@ mod tests {
         assert_eq!(store.settings().controls, CallControls::Floating);
         assert!(store.settings().echo_cancellation && store.settings().noise_suppression);
         assert!(!store.settings().join_mic_off);
+    }
+
+    #[test]
+    fn settings_saved_before_the_level_read_it_as_low() {
+        let mut prefs = Prefs::memory();
+        prefs.set(NOISE_KEY, &true).unwrap();
+        let store = VoiceStore::read(&prefs);
+        assert!(store.settings().noise_suppression);
+        assert_eq!(
+            store.settings().noise_suppression_level,
+            papo_sdk::NoiseSuppressionLevel::Low
+        );
+        // A value this version doesn't know reads as the default too.
+        prefs.set(NOISE_LEVEL_KEY, &"deafening").unwrap();
+        assert_eq!(
+            VoiceStore::read(&prefs).settings().noise_suppression_level,
+            papo_sdk::NoiseSuppressionLevel::Low
+        );
     }
 
     #[test]
@@ -331,6 +377,7 @@ mod tests {
             output_percent: 150,
             echo_cancellation: false,
             noise_suppression: true,
+            noise_suppression_level: papo_sdk::NoiseSuppressionLevel::High,
             join_mic_off: true,
             controls: CallControls::AboveAccount,
             leaving: LeavingShows::Here,

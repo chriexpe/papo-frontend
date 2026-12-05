@@ -35,6 +35,8 @@ pub(crate) enum SettingChoice {
     Device(papo_sdk::AudioDeviceKind, Option<u64>),
     /// The cameras' menu's camera (keyed as `call_camera` keys it), or the system default.
     Camera(Option<u64>),
+    /// Noise suppression level's value.
+    NoiseSuppressionLevel(papo_sdk::NoiseSuppressionLevel),
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
@@ -170,6 +172,7 @@ impl Shell {
             SettingChoice::Presence(presence) => Change::Presence(presence),
             SettingChoice::MediaSize(size) => Change::MediaSize(size),
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
+            SettingChoice::NoiseSuppressionLevel(level) => Change::NoiseSuppressionLevel(level),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
             SettingChoice::InputMode(mode) => Change::InputMode(mode),

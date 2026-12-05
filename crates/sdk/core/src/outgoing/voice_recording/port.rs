@@ -45,6 +45,8 @@ pub struct RecorderSettings {
     /// cancel, so echo cancellation never applies, and nothing gates what is recorded (no push
     /// to talk, voice activity or release delay).
     pub noise_suppression: bool,
+    /// How aggressively noise suppression runs when enabled.
+    pub noise_suppression_level: crate::NoiseSuppressionLevel,
 }
 
 /// Why a recorder couldn't start.

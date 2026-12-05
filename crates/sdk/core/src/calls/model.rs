@@ -4,7 +4,7 @@ use std::time::Duration;
 
 pub use super::input::InputSettings;
 pub use super::local_audio::LocalAudio;
-pub use super::processing::AudioProcessing;
+pub use super::processing::{AudioProcessing, NoiseSuppressionLevel};
 pub use super::volumes::{LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
 
 pub use super::snapshots::{

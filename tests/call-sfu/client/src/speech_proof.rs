@@ -12,7 +12,7 @@ use super::{
     ptt_proof::idle,
     upstream_log::{Packet, carrying_between, now_ns, upstream},
 };
-use papo_sdk::{AudioProcessing, MediaCommand, MicGate, Sends};
+use papo_sdk::{AudioProcessing, MediaCommand, MicGate, NoiseSuppressionLevel, Sends};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
 
 const SPEECH: MicGate = MicGate {
@@ -42,9 +42,13 @@ pub(super) async fn run(
     };
     let samples = wav_samples(&path).ok_or("the speech recording couldn't be read")?;
 
-    // As calls run by default: echo cancellation and noise suppression on, the call's sound on.
+    // Echo cancellation and noise suppression on, the call's sound on: as calls ran when the
+    // detector was measured, noise suppression at Moderate (calls now default to Low).
     client.lease.send(MediaCommand::SetAudioProcessing {
-        processing: AudioProcessing::default(),
+        processing: AudioProcessing {
+            noise_suppression_level: NoiseSuppressionLevel::Moderate,
+            ..AudioProcessing::default()
+        },
     })?;
     client
         .lease
