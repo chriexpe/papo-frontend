@@ -1,7 +1,9 @@
 //! Turns the graph's signals (ICE candidates, transport state, pads, bus errors, latency changes)
 //! into events queued for the engine. What each event means for the call belongs to `engine.rs`.
 
-use crate::{diagnostics, negotiation::connect_ice, pipeline::PadProbe};
+use crate::{
+    diagnostics, negotiation::connect_ice, pipeline::PadProbe, transmission_gate::TransmissionGate,
+};
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc as rtc;
@@ -62,12 +64,15 @@ fn graph_latency(graph: &gst::Pipeline) -> Option<gst::ClockTime> {
 /// Queues the graph's signals as events. A full queue cancels `overflow`: the engine fell behind
 /// and ends the call rather than lose an event. `latency_queued` is set while a
 /// `LatencyChanged` waits, so a burst of changes takes one slot; the engine clears it first.
+/// What the microphone's speech detector says goes to `gate` as it is posted, never queued: the
+/// valve must follow speech within a buffer.
 pub(crate) fn connect(
     graph: &gst::Pipeline,
     peer: &gst::Element,
     tx: mpsc::Sender<Event>,
     overflow: CancellationToken,
     latency_queued: Arc<AtomicBool>,
+    gate: TransmissionGate,
 ) -> Result<(), MediaStartError> {
     let push = move |event| {
         if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
@@ -107,6 +112,11 @@ pub(crate) fn connect(
             gst::MessageView::Error(error) => {
                 diagnostics::graph_error(error);
                 push(Event::Failure(message.src().cloned(), error.error()));
+            }
+            gst::MessageView::Element(element) => {
+                if let Some(fields) = element.structure() {
+                    gate.voice_activity(message.src(), fields);
+                }
             }
             // Posted from a streaming thread, which must not recalculate: the engine does.
             gst::MessageView::Latency(_) if !latency_queued.swap(true, Ordering::AcqRel) => {

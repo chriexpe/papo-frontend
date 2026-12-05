@@ -13,6 +13,7 @@ use super::{
         CaptureState, MediaFatalError, MediaReport, MediaReportKind, MediaTransportState,
         MediaWarning,
     },
+    mic_gate,
     model::{AudioDeviceKind, CallEndReason, CallPhase, CallWarning, FallbackReason},
 };
 
@@ -106,7 +107,7 @@ impl SessionCalls {
                 self.apply_transport_state_locked(guard, state, effects);
             }
             MediaReportKind::MicCapture(state) => {
-                active.mic_capture = state;
+                mic_gate::capture_reported_locked(guard, state, effects);
                 self.publish_active_locked(guard);
             }
             MediaReportKind::CameraCapture(state) => {
@@ -124,6 +125,9 @@ impl SessionCalls {
                 self.publish_active_locked(guard);
             }
             MediaReportKind::DeviceFallback { device, reason } => {
+                if device == AudioDeviceKind::Microphone {
+                    mic_gate::microphone_replaced_locked(guard, effects);
+                }
                 self.apply_device_fallback_locked(guard, device, reason);
             }
             MediaReportKind::RoundTrip { .. } | MediaReportKind::ConnectionMetrics(_) => {
@@ -290,6 +294,7 @@ const fn map_media_warning(warning: MediaWarning) -> CallWarning {
         MediaWarning::CodecFallback => CallWarning::CodecFallback,
         MediaWarning::IceDisconnected => CallWarning::IceDisconnected,
         MediaWarning::AudioProcessingUnavailable => CallWarning::AudioProcessingUnavailable,
+        MediaWarning::SpeechDetectionUnavailable => CallWarning::SpeechDetectionUnavailable,
     }
 }
 

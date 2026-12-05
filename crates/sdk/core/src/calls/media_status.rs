@@ -46,6 +46,9 @@ pub enum MediaWarning {
     /// Echo cancellation or noise suppression was asked for but failed; the microphone goes on
     /// without them for the rest of the call.
     AudioProcessingUnavailable,
+    /// Automatic speech detection failed and fell back to continuous transmission for the rest of
+    /// the call.
+    SpeechDetectionUnavailable,
 }
 
 /// Why the camera could not be opened, or stopped. Audio is never affected.

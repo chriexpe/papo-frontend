@@ -38,6 +38,9 @@ pub(crate) enum CallNotice {
     },
     /// Echo cancellation and noise suppression failed and stay off for the rest of the call.
     ProcessingOff,
+    /// Automatic speech detection failed; the microphone sends continuously for the rest of the
+    /// call.
+    SpeechDetectionOff,
     /// The camera couldn't be used: another app holds it (`busy`), or it couldn't start or be
     /// sent. It is off again.
     CameraFailed { busy: bool },
@@ -67,6 +70,7 @@ impl CallNotice {
             } => 2,
             CallNotice::FellBack { .. } => 3,
             CallNotice::ProcessingOff => 4,
+            CallNotice::SpeechDetectionOff => 5,
         }
     }
 
@@ -82,6 +86,7 @@ impl CallNotice {
                 reason,
             }),
             CallWarning::AudioProcessingUnavailable => Some(CallNotice::ProcessingOff),
+            CallWarning::SpeechDetectionUnavailable => Some(CallNotice::SpeechDetectionOff),
             CallWarning::CameraBusy => Some(CallNotice::CameraFailed { busy: true }),
             CallWarning::CameraUnavailable => Some(CallNotice::CameraFailed { busy: false }),
             CallWarning::ScreenShareFailed => Some(CallNotice::ShareFailed),
