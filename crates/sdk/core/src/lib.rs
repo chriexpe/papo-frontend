@@ -213,4 +213,6 @@ pub use server::{ServerAddress, ServerAddressError, ServerId};
 pub use storage_error::StorageError;
 
 #[cfg(feature = "test-support")]
+pub use av_containers::inspect_media_bytes;
+#[cfg(feature = "test-support")]
 pub use outgoing::{OutgoingDispatchPhase, OutgoingDispatchProbe};

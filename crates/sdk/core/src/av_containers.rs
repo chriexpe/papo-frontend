@@ -140,6 +140,15 @@ pub(crate) fn trim<R: BufRead + Seek>(
     trim::trim(container, src, out, range)
 }
 
+/// The inspection [`crate::OutgoingService::inspect_attachment`] gives an audio file, run on
+/// bytes in memory: for other crates' tests of the files they make (a recorder's output).
+/// # Errors
+/// The typed refusal of a recognised file that can't be walked.
+#[cfg(feature = "test-support")]
+pub fn inspect_media_bytes(bytes: &[u8]) -> Result<Option<MediaInfo>, AvError> {
+    inspect(&mut std::io::Cursor::new(bytes))
+}
+
 fn walk<R: BufRead + Seek>(container: MediaContainer, src: &mut R) -> Result<Walked, AvError> {
     stream::rewind(src)?;
     match container {
