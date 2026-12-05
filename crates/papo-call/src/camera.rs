@@ -16,16 +16,16 @@
 mod wanted;
 
 use crate::{
-    camera_capture::{CameraCapture, failure_of},
+    camera_capture::{CameraCapture, ReadyCamera, failure_of},
     cpu_video::CpuVideoDestination,
     diagnostics,
-    graph_events::Event,
+    graph_events::{Event, OpenedCamera},
     negotiation::Codec,
     pipeline::MediaResult,
     publication::{Encoder, Feed, Host, Publication, Steps},
     send_line::LineStart,
     send_rate::{FIXED_BPS, Size, VideoTarget},
-    video_encoder::VideoContent,
+    video_encoder::{VideoContent, VideoEncoder},
 };
 use gstreamer as gst;
 use gstreamer_app as app;
@@ -33,7 +33,13 @@ use papo_sdk::{
     CameraFacing, CameraFailure, CaptureState, InitialMediaSettings, MediaReportKind,
     VideoDestination,
 };
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 use tokio::sync::mpsc;
 
 pub(crate) struct Camera {
@@ -47,9 +53,20 @@ pub(crate) struct Camera {
     encoder: Encoder,
     // Before the line: a capture's send arm feeds the publication's line.
     capture: Option<OpenCapture>,
+    /// In-flight non-blocking open on a blocking worker, fenced by `serial`.
+    opening: Option<PendingOpen>,
+    open_serial: u64,
+    events: mpsc::Sender<Event>,
     publication: Publication,
     /// The capture state last reported.
     reported: CaptureState,
+}
+
+struct PendingOpen {
+    serial: u64,
+    facing: CameraFacing,
+    selection: u64,
+    cancelled: Arc<AtomicBool>,
 }
 
 struct OpenCapture {
@@ -87,7 +104,14 @@ impl Camera {
             failed: false,
             encoder: Encoder::NotYet,
             capture: None,
-            publication: Publication::new(events, Event::CameraFlowing),
+            opening: None,
+            open_serial: 0,
+            publication: Publication::new(
+                events.clone(),
+                Event::CameraFlowing,
+                Event::CameraStalled,
+            ),
+            events,
             reported: CaptureState::Inactive,
         }
     }
@@ -133,10 +157,11 @@ impl Camera {
     pub async fn reconcile(&mut self, host: &Host<'_>) -> Steps {
         let mut steps = Steps::default();
         if !self.wanted() {
+            self.cancel_opening();
             self.capture = None;
             self.report(CaptureState::Inactive, &mut steps);
         } else if !self.failed
-            && let Err(failure) = self.open(host, &mut steps).await
+            && let Err(failure) = self.open(host).await
         {
             return self.fail(failure, host.negotiated, steps);
         }
@@ -156,14 +181,15 @@ impl Camera {
         steps
     }
 
-    /// Opens the capture for the current facing and gives the preview its arm.
-    async fn open(&mut self, host: &Host<'_>, steps: &mut Steps) -> Result<(), CameraFailure> {
-        let format = match &self.encoder {
-            Encoder::Chosen { encoder, .. } => encoder.raw_format(),
+    /// Starts opening the capture off-loop when needed, and keeps the preview arm aligned once
+    /// the capture is open.
+    async fn open(&mut self, host: &Host<'_>) -> Result<(), CameraFailure> {
+        match &self.encoder {
+            Encoder::Chosen { .. } => {}
             Encoder::Missing => return Err(CameraFailure::Unavailable),
             // The capture's format comes with the codec: it waits for it.
             Encoder::NotYet => return Ok(()),
-        };
+        }
         // A new facing, or another camera chosen, is another device.
         let selection = host.devices.camera_selection();
         if self
@@ -174,16 +200,49 @@ impl Camera {
             self.capture = None;
         }
         if self.capture.is_none() {
-            let source = host
-                .devices
-                .camera(self.facing)
-                .ok_or(CameraFailure::Unavailable)?;
-            self.capture = Some(OpenCapture {
-                capture: CameraCapture::open(host.graph, source, format)?,
-                facing: self.facing,
-                selection,
+            let matching_pending = self.opening.as_ref().is_some_and(|pending| {
+                pending.facing == self.facing && pending.selection == selection
             });
-            self.report(CaptureState::Active, steps);
+            if !matching_pending {
+                self.cancel_opening();
+                let source = host
+                    .devices
+                    .camera(self.facing)
+                    .ok_or(CameraFailure::Unavailable)?;
+                self.open_serial += 1;
+                let serial = self.open_serial;
+                let facing = self.facing;
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let task_cancelled = Arc::clone(&cancelled);
+                let events = self.events.clone();
+                self.opening = Some(PendingOpen {
+                    serial,
+                    facing,
+                    selection,
+                    cancelled,
+                });
+                tokio::task::spawn_blocking(move || {
+                    let result = ReadyCamera::open(source);
+                    if task_cancelled.load(Ordering::Acquire) {
+                        if let Ok(ready) = result {
+                            ready.discard();
+                        }
+                        return;
+                    }
+                    if let Err(err) = events.try_send(Event::CameraOpened(OpenedCamera {
+                        serial,
+                        facing,
+                        selection,
+                        result,
+                    })) && let Event::CameraOpened(OpenedCamera {
+                        result: Ok(ready), ..
+                    }) = err.into_inner()
+                    {
+                        ready.discard();
+                    }
+                });
+            }
+            return Ok(());
         }
         let Some(open) = self.capture.as_mut() else {
             return Ok(());
@@ -198,6 +257,61 @@ impl Camera {
                 open.capture.stop_preview().await;
                 Ok(())
             }
+        }
+    }
+
+    /// Completes a non-blocking capture open if it still matches the current request; stale or
+    /// cancelled opens release the device off-loop without touching the graph.
+    pub fn finish_open(&mut self, opened: OpenedCamera, host: &Host<'_>) -> Steps {
+        let mut steps = Steps::default();
+        let current = self.opening.as_ref().is_some_and(|pending| {
+            pending.serial == opened.serial
+                && pending.facing == self.facing
+                && pending.selection == host.devices.camera_selection()
+        }) && self.wanted()
+            && !self.failed;
+        if !current {
+            if let Ok(ready) = opened.result {
+                tokio::task::spawn_blocking(move || ready.discard());
+            }
+            return steps;
+        }
+        self.opening = None;
+        let format = match &self.encoder {
+            Encoder::Chosen { encoder, .. } => encoder.raw_format(),
+            Encoder::Missing => {
+                if let Ok(ready) = opened.result {
+                    tokio::task::spawn_blocking(move || ready.discard());
+                }
+                return self.fail(CameraFailure::Unavailable, host.negotiated, steps);
+            }
+            Encoder::NotYet => {
+                if let Ok(ready) = opened.result {
+                    tokio::task::spawn_blocking(move || ready.discard());
+                }
+                return steps;
+            }
+        };
+        match opened.result {
+            Ok(ready) => match CameraCapture::attach_ready(host.graph, ready, format) {
+                Ok(capture) => {
+                    self.capture = Some(OpenCapture {
+                        capture,
+                        facing: opened.facing,
+                        selection: opened.selection,
+                    });
+                    self.report(CaptureState::Active, &mut steps);
+                    steps
+                }
+                Err(failure) => self.fail(failure, host.negotiated, steps),
+            },
+            Err(failure) => self.fail(failure, host.negotiated, steps),
+        }
+    }
+
+    fn cancel_opening(&mut self) {
+        if let Some(pending) = self.opening.take() {
+            pending.cancelled.store(true, Ordering::Release);
         }
     }
 
@@ -229,6 +343,48 @@ impl Camera {
         self.publication.frames_flowing(watch, wanted)
     }
 
+    /// Whether a first-frame timeout for `watch` still applies to the current active camera feed.
+    pub fn first_frame_timed_out(&self, watch: u64) -> bool {
+        let wanted = self.publish && !self.failed;
+        self.publication.first_frame_timed_out(watch, wanted)
+    }
+
+    /// An element of the capture or the send line failed, with `error` if it said why. Attempts
+    /// bounded in-line software recovery when the failure originated from the line's encoder.
+    pub async fn failed_source(
+        &mut self,
+        graph: &gst::Pipeline,
+        source: &gst::Object,
+        error: Option<&gst::glib::Error>,
+        negotiated: bool,
+    ) -> Steps {
+        if self.publication.owns_encoder(source)
+            && self.publication.can_recover_encoder()
+            && let Encoder::Chosen { codec, .. } = &self.encoder
+        {
+            let codec = *codec;
+            if let Ok(software) = VideoEncoder::software(codec) {
+                let feed = self.capture.as_mut().map(|open| &mut open.capture);
+                if self
+                    .publication
+                    .recover_encoder(graph, &software, feed)
+                    .await
+                    .is_ok()
+                {
+                    self.encoder = Encoder::Chosen {
+                        codec,
+                        encoder: software,
+                    };
+                    diagnostics::encoder_recovered("camera");
+                    return Steps::default();
+                }
+            }
+        }
+        let line_error = self.publication.owns(source);
+        let failure = error.map_or(CameraFailure::Unavailable, failure_of);
+        self.fail_with(failure, line_error, negotiated, Steps::default())
+    }
+
     /// An element of the capture or the send line failed, with `error` if it said why.
     pub fn failed(&mut self, error: Option<&gst::glib::Error>, negotiated: bool) -> Steps {
         let failure = error.map_or(CameraFailure::Unavailable, failure_of);
@@ -237,9 +393,24 @@ impl Camera {
 
     /// Closes the capture and stops publication after a failure, keeping the `steps` made so
     /// far (an offer already due stays due).
-    fn fail(&mut self, failure: CameraFailure, negotiated: bool, mut steps: Steps) -> Steps {
+    fn fail(&mut self, failure: CameraFailure, negotiated: bool, steps: Steps) -> Steps {
+        self.fail_with(failure, false, negotiated, steps)
+    }
+
+    fn fail_with(
+        &mut self,
+        failure: CameraFailure,
+        line_error: bool,
+        negotiated: bool,
+        mut steps: Steps,
+    ) -> Steps {
+        self.cancel_opening();
         self.capture = None;
-        self.publication.fail(negotiated, &mut steps);
+        if line_error {
+            self.publication.fail_line(negotiated, &mut steps);
+        } else {
+            self.publication.fail(negotiated, &mut steps);
+        }
         self.failed = true;
         self.publish = false;
         self.report(CaptureState::Unavailable, &mut steps);
@@ -266,6 +437,7 @@ impl Camera {
 
     /// The call is ending: the preview gets no more frames and the device is let go.
     pub fn release(&mut self) {
+        self.cancel_opening();
         if let Some(destination) = self.preview.take() {
             destination.revoke();
         }

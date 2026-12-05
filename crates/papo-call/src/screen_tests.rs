@@ -7,7 +7,6 @@ use crate::{
     SyntheticCamera, camera::Camera, pipeline::element, platform::MediaDevices,
     synthetic_camera::synthetic_camera,
 };
-use gst::prelude::*;
 use papo_sdk::{CameraFacing, InitialMediaSettings};
 use std::{
     any::Any,
@@ -82,6 +81,33 @@ fn sharing() -> (Screen, mpsc::Receiver<Event>) {
     (screen, flowing)
 }
 
+/// Reconciles `screen` and completes any off-loop source open it started.
+async fn reconcile_open(
+    screen: &mut Screen,
+    events: &mut mpsc::Receiver<Event>,
+    host: &Host<'_>,
+) -> Steps {
+    let mut steps = screen.reconcile(host).await;
+    while screen.opening.is_some() {
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .expect("the screen open within 3 s")
+            .expect("the events go on");
+        match event {
+            Event::ScreenOpened(opened) => {
+                let opened_steps = screen.finish_open(opened, host);
+                steps.reports.extend(opened_steps.reports);
+                steps.offer |= opened_steps.offer;
+                let after = screen.reconcile(host).await;
+                steps.reports.extend(after.reports);
+                steps.offer |= after.offer;
+            }
+            _ => panic!("expected Event::ScreenOpened while opening"),
+        }
+    }
+    steps
+}
+
 /// The next event, within 3 s: the first frame of a feed just attached.
 async fn first_frame(events: &mut mpsc::Receiver<Event>) -> Event {
     tokio::time::timeout(Duration::from_secs(3), events.recv())
@@ -99,7 +125,11 @@ async fn publish(
     request: u64,
 ) {
     screen.set_share(Some(Arc::clone(source)), request);
-    assert!(!screen.reconcile(&graph.host(true)).await.offer);
+    assert!(
+        !reconcile_open(screen, events, &graph.host(true))
+            .await
+            .offer
+    );
     let Event::ScreenFlowing(watch) = first_frame(events).await else {
         panic!("expected the screen's first frame");
     };
@@ -134,17 +164,25 @@ async fn a_share_offers_after_its_first_frame_and_stopping_lets_go_of_its_source
 #[tokio::test]
 async fn one_offer_introduces_one_new_line() {
     let graph = Graph::new();
-    let (camera_events, _camera_flowing) = mpsc::channel(8);
+    let (camera_events, mut camera_rx) = mpsc::channel(8);
     let mut camera = Camera::new(&InitialMediaSettings::default(), camera_events);
     camera.set_codec(Codec::Vp8);
-    let (mut screen, _events) = sharing();
+    let (mut screen, mut screen_rx) = sharing();
     let (source, _released) = host_screen();
 
     camera.set_publish(true, 1);
     screen.set_share(Some(Arc::clone(&source)), 1);
     let host = graph.host(true);
     camera.reconcile(&host).await;
-    screen.reconcile(&host).await;
+    if let Some(Event::CameraOpened(opened)) =
+        tokio::time::timeout(Duration::from_secs(3), camera_rx.recv())
+            .await
+            .unwrap()
+    {
+        camera.finish_open(opened, &host);
+        camera.reconcile(&host).await;
+    }
+    reconcile_open(&mut screen, &mut screen_rx, &host).await;
     // Two first frames at one unnegotiated peer: the first parks there and can hold the other
     // line's encoder, so each first attach (watch 1) is said to flow here.
     assert!(camera.frames_flowing(1));
@@ -171,7 +209,7 @@ async fn another_screen_replaces_the_share_on_its_line_without_an_offer() {
 
     let (second, second_released) = host_screen();
     screen.set_share(Some(Arc::clone(&second)), 2);
-    let steps = screen.reconcile(&graph.host(true)).await;
+    let steps = reconcile_open(&mut screen, &mut events, &graph.host(true)).await;
     assert!(!steps.offer, "the server keeps the publication");
     assert!(screen.published());
     assert!(first_released.load(Ordering::Acquire));

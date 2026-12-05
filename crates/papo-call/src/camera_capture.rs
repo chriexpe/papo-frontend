@@ -66,17 +66,48 @@ struct PreviewArm {
     destination: Arc<dyn VideoDestination>,
 }
 
+/// A camera source already opened in `Ready` with its negotiated capture size, ready to attach
+/// to the call's graph without blocking on hardware startup.
+pub(crate) struct ReadyCamera {
+    pub(crate) source: gst::Element,
+    size: Size,
+}
+
+impl ReadyCamera {
+    /// Opens `source` off the engine loop and determines its capture size.
+    pub(crate) fn open(source: gst::Element) -> Result<Self, CameraFailure> {
+        open_device(&source)?;
+        let size = capture_size(&source);
+        Ok(Self { source, size })
+    }
+
+    /// Releases the opened device without attaching it to a graph.
+    pub(crate) fn discard(self) {
+        let _ = self.source.set_state(gst::State::Null);
+    }
+}
+
 impl CameraCapture {
     /// Opens `source` and starts capturing it in `format`, at the largest size it offers up to
     /// [`LARGEST`]. A source that can't be opened fails as [`CameraFailure::Busy`] when another
     /// application holds it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn open(
         graph: &gst::Pipeline,
         source: gst::Element,
         format: &str,
     ) -> Result<Self, CameraFailure> {
-        open_device(&source)?;
-        let size = capture_size(&source);
+        let ready = ReadyCamera::open(source)?;
+        Self::attach_ready(graph, ready, format)
+    }
+
+    /// Attaches an already-opened [`ReadyCamera`] to `graph` and starts capturing it in `format`.
+    pub fn attach_ready(
+        graph: &gst::Pipeline,
+        ready: ReadyCamera,
+        format: &str,
+    ) -> Result<Self, CameraFailure> {
+        let ReadyCamera { source, size } = ready;
         let raw = raw_caps(format, size);
         let tee = element("tee").map_err(|_| CameraFailure::Unavailable)?;
         tee.set_property("allow-not-linked", true);
@@ -91,9 +122,14 @@ impl CameraCapture {
                 tee.clone(),
             ])
         };
-        let elements = chain().map_err(|_| CameraFailure::Unavailable)?;
-        let branch =
-            Branch::attach(graph, elements, None, None).map_err(|_| CameraFailure::Unavailable)?;
+        let Ok(elements) = chain() else {
+            let _ = source.set_state(gst::State::Null);
+            return Err(CameraFailure::Unavailable);
+        };
+        let Ok(branch) = Branch::attach(graph, elements, None, None) else {
+            let _ = source.set_state(gst::State::Null);
+            return Err(CameraFailure::Unavailable);
+        };
         Ok(Self {
             publish: None,
             preview: None,

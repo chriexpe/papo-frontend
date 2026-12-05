@@ -2,12 +2,18 @@
 //! into events queued for the engine. What each event means for the call belongs to `engine.rs`.
 
 use crate::{
-    diagnostics, negotiation::connect_ice, pipeline::PadProbe, transmission_gate::TransmissionGate,
+    camera_capture::ReadyCamera,
+    diagnostics,
+    negotiation::connect_ice,
+    pipeline::{MediaResult, PadProbe},
+    transmission_gate::TransmissionGate,
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc as rtc;
-use papo_sdk::{MediaReportKind, MediaStartError, MediaTransportState};
+use papo_sdk::{
+    CameraFacing, CameraFailure, MediaReportKind, MediaStartError, MediaTransportState,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -28,13 +34,35 @@ pub(crate) enum Event {
     /// The camera's encoder put out its first frame from the capture attached under this watch
     /// (`Camera::frames_flowing`).
     CameraFlowing(u64),
+    /// The camera's capture attached under this watch produced no encoded frame in time.
+    CameraStalled(u64),
+    /// Off-loop camera device open completed for this serial.
+    CameraOpened(OpenedCamera),
     /// The shared screen's encoder put out its first frame from the capture attached under this
     /// watch (`Screen::frames_flowing`).
     ScreenFlowing(u64),
+    /// The shared screen's capture attached under this watch produced no encoded frame in time.
+    ScreenStalled(u64),
+    /// Off-loop screen source open completed for this serial.
+    ScreenOpened(OpenedScreen),
     /// The source of the screen capture with this serial ended (`Screen::source_ended`).
     ScreenEnded(u64),
     /// The uplink's estimator has a newer estimate (`BandwidthEstimate::take`).
     BandwidthEstimated,
+}
+
+/// Result of opening a camera source off the engine's command loop.
+pub(crate) struct OpenedCamera {
+    pub serial: u64,
+    pub facing: CameraFacing,
+    pub selection: u64,
+    pub result: Result<ReadyCamera, CameraFailure>,
+}
+
+/// Result of opening a screen source off the engine's command loop.
+pub(crate) struct OpenedScreen {
+    pub serial: u64,
+    pub result: MediaResult<gst::Element>,
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could

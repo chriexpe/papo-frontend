@@ -38,6 +38,16 @@ pub(crate) struct ScreenCapture {
     branch: Branch,
 }
 
+/// Opens a screen source in `Ready` off the engine's command loop so a slow or hung portal
+/// PipeWire stream never blocks call commands or teardown.
+pub(crate) fn open_source(source: gst::Element) -> MediaResult<gst::Element> {
+    if source.set_state(gst::State::Ready).is_err() {
+        let _ = source.set_state(gst::State::Null);
+        return Err(papo_sdk::MediaFatalError::DeviceError);
+    }
+    Ok(source)
+}
+
 impl ScreenCapture {
     /// Starts capturing `source` in `format`. Its end is told to `events` as
     /// `Event::ScreenEnded(serial)`.

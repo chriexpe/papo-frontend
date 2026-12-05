@@ -84,6 +84,33 @@ fn camera() -> (Camera, mpsc::Receiver<Event>) {
     (camera, flowing)
 }
 
+/// Reconciles `camera` and completes any off-loop device open it started.
+async fn reconcile_open(
+    camera: &mut Camera,
+    events: &mut mpsc::Receiver<Event>,
+    host: &Host<'_>,
+) -> Steps {
+    let mut steps = camera.reconcile(host).await;
+    while camera.opening.is_some() {
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .expect("the camera open within 3 s")
+            .expect("events open");
+        match event {
+            Event::CameraOpened(opened) => {
+                let opened_steps = camera.finish_open(opened, host);
+                steps.reports.extend(opened_steps.reports);
+                steps.offer |= opened_steps.offer;
+                let after = camera.reconcile(host).await;
+                steps.reports.extend(after.reports);
+                steps.offer |= after.offer;
+            }
+            _ => panic!("expected Event::CameraOpened while opening"),
+        }
+    }
+    steps
+}
+
 /// The watch of the next capture attached to the line saw its first frame, within 3 s.
 async fn first_frame(events: &mut mpsc::Receiver<Event>) -> u64 {
     let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
@@ -107,7 +134,11 @@ async fn publication_offers_after_the_first_frame_and_not_for_a_stale_one() {
     let graph = Graph::new();
     let (mut camera, mut events) = camera();
     camera.set_publish(true, 1);
-    assert!(!camera.reconcile(&graph.host(true)).await.offer);
+    assert!(
+        !reconcile_open(&mut camera, &mut events, &graph.host(true))
+            .await
+            .offer
+    );
     assert!(publishing(&camera));
     let first = first_frame(&mut events).await;
 
@@ -117,8 +148,13 @@ async fn publication_offers_after_the_first_frame_and_not_for_a_stale_one() {
     camera.set_publish(false, 2);
     camera.reconcile(&graph.host(true)).await;
     camera.set_publish(true, 3);
-    assert!(!camera.reconcile(&graph.host(true)).await.offer);
+    assert!(
+        !reconcile_open(&mut camera, &mut events, &graph.host(true))
+            .await
+            .offer
+    );
     assert!(!camera.frames_flowing(first));
+    assert!(!camera.first_frame_timed_out(first));
     assert!(!camera.reconcile(&graph.host(true)).await.offer);
 }
 
@@ -128,7 +164,7 @@ async fn turning_off_stops_sending_at_once_and_offers_once_an_offer_is_allowed()
     let (mut camera, mut events) = camera();
     camera.set_preview(Some(shown()));
     camera.set_publish(true, 1);
-    camera.reconcile(&graph.host(true)).await;
+    reconcile_open(&mut camera, &mut events, &graph.host(true)).await;
     let watch = first_frame(&mut events).await;
     assert!(camera.frames_flowing(watch));
     assert!(camera.reconcile(&graph.host(true)).await.offer);
@@ -160,7 +196,7 @@ async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turn
     let graph = Graph::new();
     let (mut camera, mut events) = camera();
     camera.set_publish(true, 1);
-    camera.reconcile(&graph.host(true)).await;
+    reconcile_open(&mut camera, &mut events, &graph.host(true)).await;
     let watch = first_frame(&mut events).await;
     assert!(camera.frames_flowing(watch));
     assert!(camera.reconcile(&graph.host(true)).await.offer);
@@ -173,7 +209,7 @@ async fn a_camera_turned_off_while_suspended_for_bandwidth_sends_again_when_turn
     camera.set_publish(false, 2);
     camera.reconcile(&graph.host(true)).await;
     camera.set_publish(true, 3);
-    camera.reconcile(&graph.host(true)).await;
+    reconcile_open(&mut camera, &mut events, &graph.host(true)).await;
     assert!(
         !camera.suspended(),
         "the suspension was the earlier publication's"
@@ -190,7 +226,7 @@ async fn publish(
     request: u64,
 ) {
     camera.set_publish(true, request);
-    camera.reconcile(&graph.host(true)).await;
+    reconcile_open(camera, events, &graph.host(true)).await;
     let watch = first_frame(events).await;
     assert!(camera.frames_flowing(watch));
     assert!(camera.reconcile(&graph.host(true)).await.offer);
@@ -351,4 +387,81 @@ async fn an_unannounced_camera_failing_while_an_answer_is_awaited_fails_once() {
     camera.answered(answered);
     assert!(!camera.unannounced_at(answered + CONFIRM_TIMEOUT - Duration::from_millis(1)));
     assert!(camera.unannounced_at(answered + CONFIRM_TIMEOUT));
+}
+
+#[tokio::test]
+async fn cancelling_camera_before_off_loop_open_completes_discards_it_cleanly() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    camera.set_publish(true, 1);
+    // Starts the off-loop open without blocking.
+    let steps = camera.reconcile(&graph.host(true)).await;
+    assert!(!steps.offer);
+    assert!(camera.opening.is_some());
+    assert!(camera.capture.is_none());
+
+    // Turning off cancels the pending open immediately.
+    camera.set_publish(false, 2);
+    let steps = camera.reconcile(&graph.host(true)).await;
+    assert!(!steps.offer);
+    assert!(camera.opening.is_none());
+    assert!(camera.capture.is_none());
+    // Even if a stale CameraOpened raced before cancellation took effect, finish_open ignores it.
+    while let Ok(Event::CameraOpened(opened)) = events.try_recv() {
+        let late = camera.finish_open(opened, &graph.host(true));
+        assert!(!late.offer);
+        assert!(late.reports.is_empty());
+    }
+    assert!(camera.capture.is_none());
+}
+
+#[tokio::test]
+async fn encoder_runtime_failure_recovers_in_line_once_then_fails_cleanly() {
+    let graph = Graph::new();
+    let (mut camera, mut events) = camera();
+    publish(&mut camera, &mut events, &graph, 1).await;
+    camera.announced(true, Instant::now());
+
+    // Locate the encoder element on the graph that belongs to the camera's send line.
+    let encoder = graph
+        .graph
+        .iterate_elements()
+        .into_iter()
+        .flatten()
+        .find(|el| camera.publication.owns_encoder(el.upcast_ref()))
+        .expect("camera send line has an encoder");
+    let first_recovery = camera
+        .failed_source(&graph.graph, encoder.upcast_ref(), None, true)
+        .await;
+    assert!(!first_recovery.offer, "in-line recovery never renegotiates");
+    assert!(first_recovery.reports.is_empty());
+    assert!(camera.published());
+    assert!(camera.received());
+    assert!(publishing(&camera));
+
+    // A second runtime failure exhausts the bounded recovery budget and fails cleanly.
+    let recovered_encoder = graph
+        .graph
+        .iterate_elements()
+        .into_iter()
+        .flatten()
+        .find(|el| camera.publication.owns_encoder(el.upcast_ref()))
+        .expect("recovered line has a new encoder");
+    let second_failure = camera
+        .failed_source(&graph.graph, recovered_encoder.upcast_ref(), None, true)
+        .await;
+    assert!(second_failure.offer);
+    assert!(second_failure.reports.iter().any(|report| matches!(
+        report,
+        MediaReportKind::CameraFailed {
+            failure: CameraFailure::Unavailable,
+            request: 1
+        }
+    )));
+    assert!(!camera.published());
+
+    // Turning the camera back on rebuilds the broken chain on the same negotiated line.
+    camera.set_publish(true, 2);
+    reconcile_open(&mut camera, &mut events, &graph.host(true)).await;
+    assert!(publishing(&camera));
 }

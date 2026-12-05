@@ -26,9 +26,9 @@ pub use calls::{
     MediaFatalError, MediaLease, MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink,
     MediaReportSinkError, MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning,
     MicGate, MicTransmission, NoiseSuppressionLevel, ParticipantPlayback, PlaybackSettings,
-    Publishing, PushToTalkSource, RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource,
-    ScreenTransmission, SendAdaptation, Sends, SpeakingState, VideoBinding, VideoCodec,
-    VideoDestination, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding,
+    Publishing, PushToTalkSource, RoomMember, RoomsSnapshot, SCREEN_AUDIO_SLOTS, ScreenShareEnd,
+    ScreenSource, ScreenTransmission, SendAdaptation, Sends, SpeakingState, VideoBinding,
+    VideoCodec, VideoDestination, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding,
     VideoTarget, VoiceDeviceState, VoiceErrorCode, VoiceErrorDisposition, VoiceRoom,
     classify_voice_error, is_fatal_voice_code,
 };

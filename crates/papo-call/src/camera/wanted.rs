@@ -9,6 +9,7 @@ impl Camera {
     pub fn will_open(&self) -> bool {
         (self.publish || self.preview.is_some())
             && self.capture.is_none()
+            && self.opening.is_none()
             && !self.failed
             && matches!(self.encoder, Encoder::Chosen { .. })
     }

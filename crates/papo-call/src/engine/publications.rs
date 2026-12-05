@@ -7,6 +7,7 @@
 
 use super::Engine;
 use crate::{
+    graph_events::{OpenedCamera, OpenedScreen},
     negotiation::Negotiation,
     pipeline::MediaResult,
     platform::MediaDevices,
@@ -61,6 +62,58 @@ impl Engine {
         self.negotiation.offer(publishing).await
     }
 
+    /// Completes a non-blocking camera device open and reconciles publications if it attached.
+    pub(super) async fn camera_opened(
+        &mut self,
+        opened: OpenedCamera,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let host = host(
+            &self.graph,
+            &self.negotiation,
+            self.devices.as_ref(),
+            &self.seen_csrcs,
+        );
+        let steps = self.camera.finish_open(opened, &host);
+        let mut reports = Vec::new();
+        self.apply(steps, &mut reports).await?;
+        self.update_publications(&mut reports).await?;
+        Ok(reports)
+    }
+
+    /// Completes a non-blocking screen source open and reconciles publications if it attached.
+    pub(super) async fn screen_opened(
+        &mut self,
+        opened: OpenedScreen,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let host = host(
+            &self.graph,
+            &self.negotiation,
+            self.devices.as_ref(),
+            &self.seen_csrcs,
+        );
+        let steps = self.screen.finish_open(opened, &host);
+        let mut reports = Vec::new();
+        self.apply(steps, &mut reports).await?;
+        self.update_publications(&mut reports).await?;
+        Ok(reports)
+    }
+
+    /// Something the camera owns failed (`error` says why, if it did): attempts bounded in-line
+    /// encoder recovery before closing and stopping publication.
+    pub(super) async fn camera_failed_source(
+        &mut self,
+        source: &gstreamer::Object,
+        error: Option<&gstreamer::glib::Error>,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let steps = self
+            .camera
+            .failed_source(&self.graph, source, error, self.negotiable())
+            .await;
+        let mut reports = Vec::new();
+        self.apply(steps, &mut reports).await?;
+        Ok(reports)
+    }
+
     /// Something the camera owns failed (`error` says why, if it did): it closes, and its
     /// publication stops.
     pub(super) async fn camera_failed(
@@ -73,12 +126,25 @@ impl Engine {
         Ok(reports)
     }
 
-    /// Something the shared screen owns failed: the share ends.
+    /// Something the shared screen owns failed: attempts bounded in-line encoder recovery before
+    /// ending the share.
     pub(super) async fn screen_failed(
         &mut self,
         source: &gstreamer::Object,
     ) -> MediaResult<Vec<MediaReportKind>> {
-        let steps = self.screen.failed(source, self.negotiable());
+        let steps = self
+            .screen
+            .failed_source(&self.graph, source, self.negotiable())
+            .await;
+        let mut reports = Vec::new();
+        self.apply(steps, &mut reports).await?;
+        self.report_screen_transmission(&mut reports);
+        Ok(reports)
+    }
+
+    /// The shared screen's capture gave the encoder no frames in time.
+    pub(super) async fn screen_stalled(&mut self) -> MediaResult<Vec<MediaReportKind>> {
+        let steps = self.screen.unannounced(self.negotiable());
         let mut reports = Vec::new();
         self.apply(steps, &mut reports).await?;
         self.report_screen_transmission(&mut reports);

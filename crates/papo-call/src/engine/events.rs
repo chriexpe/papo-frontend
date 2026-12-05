@@ -45,12 +45,28 @@ impl Engine {
                 }
                 return Ok(reports);
             }
+            Event::CameraStalled(watch) => {
+                if self.camera.first_frame_timed_out(watch) {
+                    return self.camera_failed(None).await;
+                }
+            }
+            Event::CameraOpened(opened) => {
+                return self.camera_opened(opened).await;
+            }
             Event::ScreenFlowing(watch) => {
                 let mut reports = Vec::new();
                 if self.screen.frames_flowing(watch) {
                     self.update_publications(&mut reports).await?;
                 }
                 return Ok(reports);
+            }
+            Event::ScreenStalled(watch) => {
+                if self.screen.first_frame_timed_out(watch) {
+                    return self.screen_stalled().await;
+                }
+            }
+            Event::ScreenOpened(opened) => {
+                return self.screen_opened(opened).await;
             }
             Event::ScreenEnded(serial) => return self.screen_ended(serial).await,
             Event::BandwidthEstimated => {
@@ -96,7 +112,7 @@ impl Engine {
                 return Ok(reports);
             }
             Event::Failure(Some(source), error) if self.camera.owns(&source) => {
-                return self.camera_failed(Some(&error)).await;
+                return self.camera_failed_source(&source, Some(&error)).await;
             }
             Event::Failure(Some(source), _) if self.screen.owns(&source) => {
                 return self.screen_failed(&source).await;
