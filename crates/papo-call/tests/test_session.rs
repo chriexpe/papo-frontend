@@ -411,9 +411,11 @@ async fn microphone_test_does_not_stall_or_blink_when_live_capture_starts_after_
     let test = factory.device_tests().test_microphone(
         MicrophoneTestSettings {
             input_volume_percent: 100,
+            // The level this test's floor was measured at.
             processing: AudioProcessing {
                 echo_cancellation: false,
                 noise_suppression: papo_call::audio_processing_available(),
+                noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Moderate,
             },
         },
         move |level| kept.lock().unwrap().push(level),

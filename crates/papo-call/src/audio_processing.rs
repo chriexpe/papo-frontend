@@ -23,7 +23,7 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use papo_sdk::AudioProcessing;
+use papo_sdk::{AudioProcessing, NoiseSuppressionLevel};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -245,9 +245,13 @@ impl Processing {
         }
         processor.set_property("echo-cancel", echo_cancellation);
         processor.set_property("noise-suppression", noise_suppression);
-        // The default, chosen by measurement: stronger levels take more noise from the pauses,
-        // but what they do to speech is a matter of listening.
-        processor.set_property_from_str("noise-suppression-level", "moderate");
+        let level = match self.settings.noise_suppression_level {
+            NoiseSuppressionLevel::Low => "low",
+            NoiseSuppressionLevel::Moderate => "moderate",
+            NoiseSuppressionLevel::High => "high",
+            NoiseSuppressionLevel::VeryHigh => "very-high",
+        };
+        processor.set_property_from_str("noise-suppression-level", level);
         // On by default in `webrtcdsp`; nothing has shown they help yet.
         processor.set_property("gain-control", false);
         processor.set_property("high-pass-filter", false);

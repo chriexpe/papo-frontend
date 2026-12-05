@@ -274,7 +274,11 @@ fn voice_and_video_has_its_rows_and_the_processing_switches_only_where_they_run(
         ]
     );
     let with = voice_rows(true);
-    assert!(with.contains(&RowId::NoiseSuppression) && with.contains(&RowId::EchoCancellation));
+    assert!(
+        with.contains(&RowId::NoiseSuppression)
+            && with.contains(&RowId::NoiseSuppressionLevel)
+            && with.contains(&RowId::EchoCancellation)
+    );
     assert_eq!(
         PageId::NAV[3],
         PageId::Voice,

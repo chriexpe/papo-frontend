@@ -14,7 +14,7 @@ use super::{
     mic_gate,
     model::{
         AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings,
-        CallSnapshot, RoomsSnapshot, VideoKind, VideoTarget,
+        CallSnapshot, NoiseSuppressionLevel, RoomsSnapshot, VideoKind, VideoTarget,
     },
     push_to_talk::PushToTalkSource,
     startup::SessionIceFetcher,
@@ -242,6 +242,25 @@ impl CallHandle {
             self.attempt,
             |processing| AudioProcessing {
                 noise_suppression: on,
+                ..processing
+            },
+            &self.runtime,
+        )
+    }
+
+    /// Sets how aggressively noise suppression runs when enabled. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_noise_suppression_level(
+        &self,
+        level: NoiseSuppressionLevel,
+    ) -> Result<(), CallError> {
+        controls::set_processing(
+            &self.calls,
+            self.attempt,
+            |processing| AudioProcessing {
+                noise_suppression_level: level,
                 ..processing
             },
             &self.runtime,

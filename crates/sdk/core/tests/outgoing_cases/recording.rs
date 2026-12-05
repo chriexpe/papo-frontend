@@ -30,6 +30,7 @@ pub(super) fn request(max_bytes: u64) -> VoiceRecordingRequest {
         settings: RecorderSettings {
             input_volume_percent: 120,
             noise_suppression: true,
+            noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Low,
         },
     }
 }

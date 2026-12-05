@@ -74,6 +74,7 @@ pub(super) async fn run(address: &str) -> Result {
         processing: AudioProcessing {
             echo_cancellation: true,
             noise_suppression: false,
+            ..AudioProcessing::default()
         },
         mic_gate: CLOSED,
         ..InitialMediaSettings::default()
@@ -116,6 +117,7 @@ pub(super) async fn run(address: &str) -> Result {
             processing: AudioProcessing {
                 echo_cancellation: round % 2 == 1,
                 noise_suppression: false,
+                ..AudioProcessing::default()
             },
         })?;
         let close_ns = now_ns();

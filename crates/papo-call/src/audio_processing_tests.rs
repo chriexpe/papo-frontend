@@ -25,6 +25,7 @@ fn processing(echo_cancellation: bool, noise_suppression: bool) -> Processing {
         AudioProcessing {
             echo_cancellation,
             noise_suppression,
+            ..AudioProcessing::default()
         },
     )
 }
@@ -112,6 +113,7 @@ fn a_processor_runs_only_the_switches_that_are_on() {
         AudioProcessing {
             echo_cancellation: true,
             noise_suppression: false,
+            ..AudioProcessing::default()
         },
     );
     let processor = processing.processor().unwrap().unwrap();
@@ -163,6 +165,7 @@ fn without_a_call_only_noise_is_suppressed() {
     let both = AudioProcessing {
         echo_cancellation: true,
         noise_suppression: true,
+        ..AudioProcessing::default()
     };
     let processor = Processing::without_call(both).processor().unwrap().unwrap();
     assert!(!processor.property::<bool>("echo-cancel"));
@@ -170,6 +173,7 @@ fn without_a_call_only_noise_is_suppressed() {
     let echo_only = AudioProcessing {
         echo_cancellation: true,
         noise_suppression: false,
+        ..AudioProcessing::default()
     };
     assert!(
         Processing::without_call(echo_only)
@@ -192,5 +196,31 @@ fn only_a_different_setting_is_a_change() {
         assert!(!processing.change(AudioProcessing::default()));
         assert!(processing.change(AudioProcessing::OFF));
         assert!(processing.processor().unwrap().is_none());
+    }
+}
+
+#[test]
+fn the_processor_suppresses_noise_at_the_chosen_level() {
+    if !webrtcdsp_here() {
+        return;
+    }
+    for (level, nick) in [
+        (NoiseSuppressionLevel::Low, "low"),
+        (NoiseSuppressionLevel::Moderate, "moderate"),
+        (NoiseSuppressionLevel::High, "high"),
+        (NoiseSuppressionLevel::VeryHigh, "very-high"),
+    ] {
+        let settings = AudioProcessing {
+            echo_cancellation: false,
+            noise_suppression: true,
+            noise_suppression_level: level,
+        };
+        let processor = Processing::without_call(settings)
+            .processor()
+            .unwrap()
+            .unwrap();
+        let value = processor.property_value("noise-suppression-level");
+        let chosen = gst::glib::EnumValue::from_value(&value).map(|(_, value)| value.nick());
+        assert_eq!(chosen, Some(nick), "{level:?}");
     }
 }

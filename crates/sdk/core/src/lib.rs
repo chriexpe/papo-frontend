@@ -25,11 +25,12 @@ pub use calls::{
     MEDIA_REPORT_CHANNEL_CAPACITY, MIN_SENSITIVITY_DBOV, MediaCommand, MediaEngineFactory,
     MediaFatalError, MediaLease, MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink,
     MediaReportSinkError, MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning,
-    MicGate, MicTransmission, ParticipantPlayback, PlaybackSettings, Publishing, PushToTalkSource,
-    RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource, ScreenTransmission, SendAdaptation,
-    Sends, SpeakingState, VideoBinding, VideoCodec, VideoDestination, VideoDestinationId,
-    VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget, VoiceDeviceState, VoiceErrorCode,
-    VoiceErrorDisposition, VoiceRoom, classify_voice_error, is_fatal_voice_code,
+    MicGate, MicTransmission, NoiseSuppressionLevel, ParticipantPlayback, PlaybackSettings,
+    Publishing, PushToTalkSource, RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource,
+    ScreenTransmission, SendAdaptation, Sends, SpeakingState, VideoBinding, VideoCodec,
+    VideoDestination, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding,
+    VideoTarget, VoiceDeviceState, VoiceErrorCode, VoiceErrorDisposition, VoiceRoom,
+    classify_voice_error, is_fatal_voice_code,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use calls::{FakeMediaFactory, FakeMediaLeaseHandle, FakeStartBehavior, FakeVideoDestination};

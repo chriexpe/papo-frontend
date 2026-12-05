@@ -376,6 +376,7 @@ fn applied(
         | Change::Language(_)
         | Change::MediaSize(..)
         | Change::KeepPlaying(_)
+        | Change::NoiseSuppressionLevel(_)
         | Change::CallControls(_)
         | Change::LeavingCall(_)
         | Change::InputMode(_)

@@ -225,6 +225,8 @@ pub(crate) enum RowId {
     ShortcutsNote,
     /// Voice and video › Noise suppression.
     NoiseSuppression,
+    /// Voice and video › Noise suppression level (when Noise suppression is on).
+    NoiseSuppressionLevel,
     /// Voice and video › Echo cancellation.
     EchoCancellation,
     /// Voice and video › Speaker.
@@ -287,6 +289,8 @@ pub(crate) enum Change {
     Presence(Presence),
     /// Keep playing when hidden's menu.
     KeepPlaying(crate::keep_playing::KeepPlaying),
+    /// Noise suppression level's menu.
+    NoiseSuppressionLevel(papo_sdk::NoiseSuppressionLevel),
     /// Call controls' menu.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
@@ -307,6 +311,7 @@ impl Change {
             Change::MediaSize(size) => size.media().row(),
             Change::Presence(_) => RowId::Presence,
             Change::KeepPlaying(_) => RowId::KeepPlaying,
+            Change::NoiseSuppressionLevel(_) => RowId::NoiseSuppressionLevel,
             Change::CallControls(_) => RowId::CallControls,
             Change::LeavingCall(_) => RowId::LeavingCall,
             Change::InputMode(_) => RowId::InputMode,

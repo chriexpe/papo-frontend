@@ -116,6 +116,7 @@ impl RecordingGraph {
         let processing = Processing::without_call(AudioProcessing {
             echo_cancellation: false,
             noise_suppression: settings.noise_suppression,
+            noise_suppression_level: settings.noise_suppression_level,
         });
         // A processor that fails is left out: the microphone matters more.
         let mut processor_failed = false;

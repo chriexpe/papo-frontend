@@ -365,7 +365,11 @@ impl NegotiatedCall {
         .with_local_playback(local.clone());
         let (sink, mut reports) = MediaReportSink::channel(256);
         let settings = InitialMediaSettings {
-            processing: AudioProcessing::default(),
+            // The level these proofs were measured at.
+            processing: AudioProcessing {
+                noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Moderate,
+                ..AudioProcessing::default()
+            },
             ..InitialMediaSettings::default()
         };
         let lease = factory

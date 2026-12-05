@@ -51,7 +51,7 @@ pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;
 pub(crate) use voice::{
     AnywhereFacts, CameraPreview, Meter, VoiceFacts, call_controls_name, device_kind, device_name,
-    leaving_name, voice_summary, volume_percent,
+    leaving_name, noise_level_name, voice_summary, volume_percent,
 };
 pub(crate) use voice_input::{input_mode_name, release_delay_ms, sensitivity_dbov};
 

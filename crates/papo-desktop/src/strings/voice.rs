@@ -57,6 +57,26 @@ pub(crate) fn settings_noise() -> &'static str {
     text!("settings.noise")
 }
 
+pub(crate) fn settings_noise_level() -> &'static str {
+    text!("settings.noise_level")
+}
+
+pub(crate) fn settings_noise_level_low() -> &'static str {
+    text!("settings.noise_level_low")
+}
+
+pub(crate) fn settings_noise_level_moderate() -> &'static str {
+    text!("settings.noise_level_moderate")
+}
+
+pub(crate) fn settings_noise_level_high() -> &'static str {
+    text!("settings.noise_level_high")
+}
+
+pub(crate) fn settings_noise_level_very_high() -> &'static str {
+    text!("settings.noise_level_very_high")
+}
+
 pub(crate) fn settings_echo() -> &'static str {
     text!("settings.echo")
 }
