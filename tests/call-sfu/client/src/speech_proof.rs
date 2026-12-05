@@ -46,7 +46,9 @@ pub(super) async fn run(
     client.lease.send(MediaCommand::SetAudioProcessing {
         processing: AudioProcessing::default(),
     })?;
-    client.lease.send(MediaCommand::SetSoundOff { off: false })?;
+    client
+        .lease
+        .send(MediaCommand::SetSoundOff { off: false })?;
     // Steady noise alone, at about −45 dBov.
     mic.wave("pink-noise");
     mic.loudness(0.03);

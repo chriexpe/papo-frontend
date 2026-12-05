@@ -117,6 +117,13 @@ fn reductions(raw: f64, processed: &Levels, windows: &[(u64, u64)]) -> String {
 }
 
 pub(super) async fn run(address: &str) -> Result {
+    if !fixture_far_speech(address)? {
+        return Err(
+            "the echo proof needs broadband speech, not a periodic sine tone: start the fixture \
+             with `tests/call-sfu/run.sh -far-speech`"
+                .into(),
+        );
+    }
     papo_call::init_gstreamer()?;
     if !papo_call::audio_processing_available() {
         return Err("webrtcdsp is not installed: echo cancellation can't be measured".into());
@@ -253,4 +260,17 @@ pub(super) async fn run(address: &str) -> Result {
         );
     }
     Ok(())
+}
+
+fn fixture_far_speech(address: &str) -> Result<bool> {
+    use std::io::{Read, Write};
+    let host = address.trim_start_matches("http://").trim_end_matches('/');
+    let mut stream = std::net::TcpStream::connect(host)?;
+    write!(
+        stream,
+        "GET /stats HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut body = String::new();
+    stream.read_to_string(&mut body)?;
+    Ok(body.contains("\"far_speech\":true"))
 }

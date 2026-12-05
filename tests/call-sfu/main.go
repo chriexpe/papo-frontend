@@ -514,6 +514,7 @@ func httpAPI(w http.ResponseWriter, r *http.Request) {
 		value = map[string]any{
 			"audio":          packetsAudio.Load(),
 			"audio_level":    upstreamLevel.Load(),
+			"far_speech":     *farSpeech,
 			"video":          packetsVideo.Load(),
 			"joins":          joined.Load(),
 			"leaves":         left.Load(),
