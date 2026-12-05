@@ -211,6 +211,7 @@ impl Shell {
             self.write_call_layouts(write, tx);
         }
         self.follow_call_videos();
+        self.schedule_call_wake(tx);
     }
 
     fn write_call_layouts(&mut self, write: crate::device_settings::Write, tx: &mut Tx) {
