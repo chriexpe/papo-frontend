@@ -40,6 +40,8 @@ pub(crate) struct Mic {
     processing: Processing,
     /// Processing failed and the microphone went on without it; reported once.
     processing_lost: bool,
+    /// Speech detection failed and voice activity fell back to sending everything; reported once.
+    speech_detection_lost: bool,
     /// The peer takes the line's sound: the transport connected. Before then the line holds the
     /// capture's sound in place, so its processor can't be swapped.
     line_flowing: bool,
@@ -106,6 +108,7 @@ impl Mic {
             input_volume,
             processing,
             processing_lost: false,
+            speech_detection_lost: false,
             line_flowing: false,
             route: DeviceRoute::new(AudioDeviceKind::Microphone),
             gate: gate.clone(),
@@ -247,11 +250,18 @@ impl Mic {
         self.line_flowing = true;
     }
 
-    /// The call goes on without processing; the next report says so.
+    /// The call goes on without the processor; the next report says what was actually lost.
     fn lose_processing(&mut self) {
         diagnostics::processing_failed();
+        let lost_processing = self.processing.runs_processing();
+        let lost_detection = self.processing.wants_speech_detection();
         self.processing.give_up();
-        self.processing_lost = true;
+        if lost_processing {
+            self.processing_lost = true;
+        }
+        if lost_detection {
+            self.speech_detection_lost = true;
+        }
     }
 
     fn reopen(&mut self, graph: &gst::Pipeline, devices: &dyn MediaDevices) {
@@ -293,6 +303,11 @@ impl Mic {
         if std::mem::take(&mut self.processing_lost) {
             reports.push(MediaReportKind::Warning(
                 MediaWarning::AudioProcessingUnavailable,
+            ));
+        }
+        if std::mem::take(&mut self.speech_detection_lost) {
+            reports.push(MediaReportKind::Warning(
+                MediaWarning::SpeechDetectionUnavailable,
             ));
         }
         if state == CaptureState::Unavailable {

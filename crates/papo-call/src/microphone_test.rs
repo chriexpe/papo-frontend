@@ -179,8 +179,8 @@ impl OwnCapture {
         held: OwnCaptureHeld,
     ) -> Option<Self> {
         let graph = gst::Pipeline::new();
-        let mixer = element("audiomixer").ok()?;
-        mixer.set_property("ignore-inactive-pads", true);
+        let format = filter(&pcm_caps()).ok()?;
+        let line_in = pad(&format, "sink").ok()?;
         let input_volume = element("volume").ok()?;
         input_volume.set_property("volume", gain(settings.input_volume_percent));
         let level_out = level_writer().ok()?;
@@ -188,25 +188,25 @@ impl OwnCapture {
         let sink = element("fakesink").ok()?;
         sink.set_property("sync", false);
         sink.set_property("async", false);
+        // No `audiomixer` here: Test microphone has a single input and no permanent RTP line.
+        // A single-input `audiomixer` with `ignore-inactive-pads=true` hits EOS on startup when
+        // a live PipeWire source takes >10 ms for its first quantum, and emits synthetic GAP
+        // silence buffers when live quanta arrive later than its 10 ms output period.
         let line = Branch::attach(
             &graph,
-            vec![
-                mixer.clone(),
-                filter(&pcm_caps()).ok()?,
-                input_volume.clone(),
-                level_out,
-                sink,
-            ],
+            vec![format, input_volume.clone(), level_out, sink],
             None,
             None,
         )
         .ok()?;
         let processing = Processing::without_call(settings.processing);
         let mut processor_failed = false;
-        let capture = DeviceRoute::new(AudioDeviceKind::Microphone)
-            .open(session.devices.as_ref(), |source| {
-                Capture::open(&graph, &mixer, source, &processing, &mut processor_failed)
-            })?;
+        let capture = DeviceRoute::new(AudioDeviceKind::Microphone).open(
+            session.devices.as_ref(),
+            |source| {
+                Capture::open_into_pad(&graph, &line_in, source, &processing, &mut processor_failed)
+            },
+        )?;
         graph.set_state(gst::State::Playing).ok()?;
         Some(Self {
             graph,

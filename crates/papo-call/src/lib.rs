@@ -58,7 +58,7 @@ mod video_pixels;
 mod video_route;
 mod voice_recorder;
 
-pub use audio_processing::audio_processing_available;
+pub use audio_processing::{audio_processing_available, speech_detection_available};
 pub use camera_test::{CameraTest, CameraTestEnd};
 pub use cpu_video::{ArrivalClock, CpuVideoDestination, CpuVideoFrame, CpuVideoFrameLease};
 pub use device_catalog::{

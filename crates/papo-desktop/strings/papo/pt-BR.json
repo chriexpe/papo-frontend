@@ -915,6 +915,7 @@
   "call.device_gone": "{{device}} foi desconectado.",
   "call.device_missing": "{{device}} não está conectado. Usando o padrão do sistema.",
   "call.processing_off": "A supressão de ruído e o cancelamento de eco foram desligados nesta chamada.",
+  "call.speech_detection_off": "A detecção automática de fala falhou; seu microfone está transmitindo continuamente.",
   "settings.devices_unavailable": "O Papo não consegue listar os microfones e alto-falantes deste aparelho. As chamadas usam os do sistema.",
   "call.quit_title": "Sair da chamada e fechar o Papo?",
   "call.quit_body": "Você está em {{channel}} no {{server}}.",
