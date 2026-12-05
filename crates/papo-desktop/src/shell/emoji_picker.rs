@@ -196,6 +196,7 @@ impl Shell {
         if let Some(row) = picker.chosen_row_path() {
             tx.scroll_into_view(row);
         }
+        self.emoji_pointer_moved();
         true
     }
 
@@ -208,6 +209,7 @@ impl Shell {
                 picker.hovered = None;
             }
         }
+        self.emoji_pointer_moved();
     }
 
     /// A press on cell `at`; Shift held (`keep`) keeps the picker open.
@@ -291,7 +293,7 @@ pub(super) fn view(shell: &Shell, picker: &EmojiPicker, look: &Look, cx: &Cx<She
     let conversation_height_pt = shell.conversation_rect[3];
     let given = PickerLook {
         look,
-        emoji: shell.emoji_images.looks(),
+        emoji: shell.emoji_looks(),
         account,
         server,
         anchor: &anchor,

@@ -54,7 +54,7 @@ for name, fields in structs.items():
 for name in ['VoiceJoined', 'VoiceAnswer', 'VoiceOffer', 'VoiceICECandidate', 'VoiceStateUpdate',
              'VoiceLeave', 'ActiveSpeakerUpdate', 'VoiceAudioRoutes', 'VoiceVideoRoutes']:
     manifest[names[name]] = {'name': name + 'Event', 'fields': structs[name]}
-for name in ['PresenceMember', 'VoiceState', 'VoiceAudioRoute', 'VoiceVideoRoute']:
+for name in ['PresenceMember', 'VoiceState', 'VoiceAudioRoute', 'VoiceVideoRoute', 'EmojiSummary']:
     manifest['_' + name] = {'name': name, 'fields': structs[name]}
 # VoiceError shares the "error" discriminator with ErrorOutbound and adds optional voice scope fields.
 existing_error_fields = {field for field, _, _ in manifest['error']['fields']}
@@ -63,14 +63,15 @@ for field, typ, opts in structs['VoiceError']:
         opt_typ = typ if typ.startswith('*') else '*' + typ
         manifest['error']['fields'].append([field, opt_typ, opts])
 
-scalar = {'string': 'String', 'int': 'i64', 'uint8': 'u8', 'uint16': 'u16', 'uint64': 'u64',
+scalar = {'string': 'String', 'int': 'i64', 'uint8': 'u8', 'uint16': 'u16', 'uint32': 'u32', 'uint64': 'u64',
           'bool': 'bool', 'time.Time': 'String',
           'models.MessageAttachment': 'crate::wire::Attachment',
           'models.ExternalAuthor': 'crate::wire::ExternalAuthor',
           'models.Embed': 'crate::wire::Embed',
           'models.DirectConversation': 'crate::wire::DirectConversation',
           'models.VoiceState': 'VoiceState', 'PresenceMember': 'PresenceMember',
-          'VoiceAudioRoute': 'VoiceAudioRoute', 'VoiceVideoRoute': 'VoiceVideoRoute'}
+          'VoiceAudioRoute': 'VoiceAudioRoute', 'VoiceVideoRoute': 'VoiceVideoRoute',
+          'EmojiSummary': 'EmojiSummary'}
 
 def rust_type(typ):
     if typ.startswith('*'):
@@ -89,7 +90,7 @@ for kind, record in manifest.items():
         group = 'messages'
     elif kind.startswith('channel_'):
         group = 'channels'
-    elif kind in ['user_join', 'role_add', 'role_remove']:
+    elif kind in ['user_join', 'role_add', 'role_remove', 'emoji_created', '_EmojiSummary']:
         group = 'membership'
     elif kind == 'dm_update':
         group = 'direct_messages'
@@ -113,7 +114,7 @@ for name, records in groups.items():
             text += f'    /// Backend `{field}` field.\n'
             if typ.startswith('[]'):
                 text += '    #[serde(default, deserialize_with = "crate::gateway::nullable_list")]\n'
-            elif kind == '_VoiceVideoRoute' and field in ('rtp_route_id', 'rtp_route_ext_id'):
+            elif kind == '_VoiceVideoRoute' and field == 'rtp_route_id':
                 # Malformed fence fields disarm the route without discarding its snapshot.
                 typ = '*' + typ
                 text += ('    #[serde(default, deserialize_with = "crate::gateway::optional_route_number", '
@@ -144,7 +145,7 @@ files[API / 'src/gateway/known.rs'] = text
 failed = False
 for path, text in files.items():
     # Records only need imports for cross-record references.
-    imports = [name for name in ['PresenceMember', 'VoiceState', 'VoiceAudioRoute', 'VoiceVideoRoute'] if f'Vec<{name}>' in text and f'pub struct {name} ' not in text]
+    imports = [name for name in ['PresenceMember', 'VoiceState', 'VoiceAudioRoute', 'VoiceVideoRoute', 'EmojiSummary'] if f'Vec<{name}>' in text and f'pub struct {name} ' not in text]
     text = text.replace('use super::*;\n', ('use super::{' + ', '.join(imports) + '};\n') if imports else '')
     text = subprocess.run(['rustfmt', '--edition', '2024', '--emit', 'stdout'], input=text,
                           text=True, capture_output=True, check=True).stdout

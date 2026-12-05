@@ -40,7 +40,7 @@ use super::row_media::{
     Body, ReceivedSignature, glides, media_of, previews_grow, previews_of, received_of, signature,
     unsent_of,
 };
-use super::row_parts::{AuthorKind, Highlight, Origin, Parts, RowMessage, parts};
+use super::row_parts::{AuthorKind, Highlight, Origin, Parts, RowMessage, parts, row_emoji};
 use super::rows::{author_key, avatar_key, echo_key, message_key, message_part_key};
 use super::send_mark::send_mark;
 use super::view::{Style, TimelineHost};
@@ -65,7 +65,9 @@ pub(super) fn message_row<S: TimelineHost>(
     let id = row_message.id;
     let layout = style.layout;
     let history = matches!(row_message.origin, Origin::History(_));
-    let (parts, content) = parts(open, row_message, previous, style);
+    // Its own looks: a message pointed at plays its emoji when the others' are still.
+    let looks = row_emoji(style, id);
+    let (parts, content) = parts(open, row_message, previous, style, &looks);
     // A GIF-only message shows only its GIF (§16, "A GIF-only message hides its link"); Copy
     // text still copies the link, read from the message.
     let text_hidden = papo_sdk_ui::hides_text(row_message.message);
@@ -116,7 +118,7 @@ pub(super) fn message_row<S: TimelineHost>(
                 hint: edited_hint(at, &style.time),
             }),
             standalone: false,
-            emoji: &style.emoji,
+            emoji: &looks,
         };
         let body = body_of::<S>(
             &doc,
@@ -147,32 +149,8 @@ pub(super) fn message_row<S: TimelineHost>(
             if !history {
                 return message;
             }
-            message
-                // The pointer on the row, or the keyboard on it, shows its bar.
-                .hover_group()
-                .children(bar)
-                .on_secondary_press(move |host: &mut S, press, tx| {
-                    host.message_menu_requested(key, id, Some([press.x, press.y]), tx);
-                })
-                .on_layout_tx(move |host: &mut S, rect, tx| {
-                    host.row_moved(key, id, [rect[1], rect[1] + rect[3]], tx);
-                    tx.live_only();
-                })
-                // Ctrl+A selects the message under the pointer.
-                .on_hover_change(move |host: &mut S, hovered, tx| {
-                    if !host.message_hovered(key, id, hovered) {
-                        tx.live_only();
-                    }
-                })
-                // A press anywhere on the message that nothing in it took
-                // (text, a link, the bar): the conversation was pressed.
-                // The row stays a list item, and still takes the keyboard.
-                .on_background_press_tx(move |host: &mut S, _tx| host.message_pressed(key))
-                .focusable(true)
-                // Only the keyboard focuses a message (Christian,
-                // 2026-11-22): a click leaves the keyboard where it was.
-                .preserve_focus_on_press(true)
-                .on_key(move |host: &mut S, event, tx| host.message_key(key, id, event, tx))
+            // The pointer on the row, or the keyboard on it, shows its bar.
+            super::row_handlers::history_handlers::<S>(message.hover_group().children(bar), key, id)
         });
         glides(built, grows)
     })

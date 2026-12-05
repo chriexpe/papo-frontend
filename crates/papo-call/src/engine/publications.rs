@@ -24,7 +24,12 @@ impl Engine {
         reports: &mut Vec<MediaReportKind>,
     ) -> MediaResult<()> {
         self.yield_test_camera().await;
-        let host = host(&self.graph, &self.negotiation, self.devices.as_ref());
+        let host = host(
+            &self.graph,
+            &self.negotiation,
+            self.devices.as_ref(),
+            &self.seen_csrcs,
+        );
         let mut steps = self.camera.reconcile(&host).await;
         let screen = self.screen.reconcile(&host).await;
         steps.reports.extend(screen.reports);
@@ -162,6 +167,7 @@ pub(super) fn host<'a>(
     graph: &'a gstreamer::Pipeline,
     negotiation: &'a Negotiation,
     devices: &'a dyn MediaDevices,
+    avoid_ssrcs: &'a [u32],
 ) -> Host<'a> {
     Host {
         graph,
@@ -169,6 +175,7 @@ pub(super) fn host<'a>(
         devices,
         negotiated: negotiable(negotiation),
         introduction: Cell::new(true),
+        avoid_ssrcs,
     }
 }
 

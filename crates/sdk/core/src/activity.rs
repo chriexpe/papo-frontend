@@ -68,6 +68,9 @@ pub struct ActivitySnapshot {
     pub generation: Generation,
     /// Last live presence by backend user identity.
     pub presence: BTreeMap<Uuid, Presence>,
+    /// Whether this connection's `presence_sync` arrived, so `presence` is everyone connected
+    /// and someone missing from it is offline. Before it, a missing person is unknown.
+    pub presence_synced: bool,
     /// Active typing keyed by channel and user; at most 1024 entries.
     pub typing: BTreeMap<(Uuid, Uuid), Typing>,
 }
@@ -77,6 +80,7 @@ impl ActivitySnapshot {
             version: 0,
             generation,
             presence: BTreeMap::new(),
+            presence_synced: false,
             typing: BTreeMap::new(),
         }
     }
@@ -105,6 +109,7 @@ impl ActivitySnapshot {
                         ))
                     })
                     .collect();
+                self.presence_synced = true;
             }
             KnownEvent::PresenceUpdate(event) => {
                 let Ok(user) = event.user_id.parse() else {

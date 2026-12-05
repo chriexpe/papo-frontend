@@ -44,7 +44,6 @@ struct Port {
     branch: Option<Branch>,
     output: RequestedPad,
     _inlet: Branch,
-    route_extension: Option<u8>,
 }
 
 impl ReceiveVideo {
@@ -54,14 +53,13 @@ impl ReceiveVideo {
         pad: &gst::Pad,
         track: String,
         codec: Codec,
-        route_extension: Option<u8>,
     ) -> MediaResult<()> {
         let binding = self.plan.get(&track);
         let tee = element("tee")?;
         tee.set_property("allow-not-linked", true);
         let inlet = Branch::attach(graph, vec![tee.clone()], Some(pad), None)?;
         let output = RequestedPad::new(&tee, "src_%u")?;
-        let branch = branch(graph, &output.pad, codec, binding, route_extension)?;
+        let branch = branch(graph, &output.pad, codec, binding)?;
         self.ports.insert(
             pad.clone(),
             Port {
@@ -70,7 +68,6 @@ impl ReceiveVideo {
                 branch,
                 output,
                 _inlet: inlet,
-                route_extension,
             },
         );
         Ok(())
@@ -109,7 +106,7 @@ impl ReceiveVideo {
             }
             let _idle = PadProbe::idle(source).await?;
             port.branch = None;
-            port.branch = branch(graph, &port.output.pad, codec, next, port.route_extension)?;
+            port.branch = branch(graph, &port.output.pad, codec, next)?;
             port.binding = next.cloned();
         }
         Ok(())
@@ -204,12 +201,9 @@ fn branch(
     source: &gst::Pad,
     codec: Codec,
     binding: Option<&VideoSlotBinding>,
-    route_extension: Option<u8>,
 ) -> MediaResult<Option<Branch>> {
     let destination = binding.and_then(|route| {
-        let fence = route.fence.filter(|fence| {
-            fence.assignment_id != 0 && Some(fence.extension_id) == route_extension
-        })?;
+        let fence = route.fence.filter(|fence| fence.assignment_id != 0)?;
         let destination = route.destination.as_ref()?;
         let cpu = cpu_destination(destination.as_ref())?;
         if !cpu.matches(route) {
@@ -324,10 +318,7 @@ mod tests {
             track_id: "video-0".into(),
             participant: target.participant,
             kind: target.kind,
-            fence: Some(VideoRouteFence {
-                extension_id: 14,
-                assignment_id: 1,
-            }),
+            fence: Some(VideoRouteFence { assignment_id: 1 }),
             destination: Some(Arc::new(CpuVideoDestination::new(
                 VideoDestinationId::from_raw(1),
                 target,

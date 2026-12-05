@@ -76,6 +76,12 @@ impl Shell {
         refused: Option<Refused>,
         tx: &mut Tx,
     ) -> bool {
+        // Files read before a recording began there (a chooser's late answer, a paste) wait for
+        // it like any other: dropped here, their copies stop.
+        if self.records_in(key) {
+            self.refuse_closed(Closed::Recording, tx);
+            return true;
+        }
         let (held, held_bytes) = self.composer.tray_load(key);
         let offered: Vec<Offered> = started
             .iter()
@@ -133,11 +139,10 @@ impl Shell {
                 }
             }
             // An edit began while the files were read: nothing is taken.
-            Err(Closed::Editing) => {
-                self.refuse(Refusal::FinishEdit, tx);
+            Err(closed) => {
+                self.refuse_closed(closed, tx);
                 return true;
             }
-            Err(Closed::NoDraft) => return true,
         }
         if let Some(refused) = refused {
             self.refuse(Refusal::Attach(refused), tx);
@@ -259,5 +264,14 @@ impl Shell {
         let shown = self.composer.shown().map(|(_, draft)| draft.tray.ids());
         self.tray_ui.retain(&shown.unwrap_or_default());
         next
+    }
+}
+
+#[cfg(test)]
+impl Shell {
+    /// Copies joining `key`'s tray as a chooser's late answer would, with no files: what the
+    /// gate in front of the tray does.
+    pub(crate) fn copies_started_for_test(&mut self, key: TimelineKey, tx: &mut Tx) -> bool {
+        self.copies_started(key, Vec::new(), None, tx)
     }
 }

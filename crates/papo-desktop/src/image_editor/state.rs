@@ -33,6 +33,12 @@ pub(crate) enum Use {
     Avatar,
     /// The profile banner: 3 : 1.
     Banner,
+    /// The server's image: the rail tile's rounded square, 1 : 1.
+    ServerImage,
+    /// A custom emoji: a square, 1 : 1, saved at 320 × 320.
+    Emoji,
+    /// A webhook's image: a circle, 1 : 1, as a photo.
+    WebhookImage,
 }
 
 impl Use {
@@ -40,7 +46,7 @@ impl Use {
     pub(crate) fn fixed_shape(self) -> Option<f32> {
         match self {
             Use::Attachment => None,
-            Use::Avatar => Some(1.0),
+            Use::Avatar | Use::ServerImage | Use::Emoji | Use::WebhookImage => Some(1.0),
             Use::Banner => Some(3.0),
         }
     }

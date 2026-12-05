@@ -339,6 +339,18 @@ impl Shell {
                     staged,
                     edit: open.editor.saved().edit,
                 };
+                if picture.use_ == Use::Emoji {
+                    // An emoji's picture waits in Add emoji's slot, shown as the editor drew it.
+                    let preview = open.picture.clone();
+                    let size_px = open
+                        .editor
+                        .facts
+                        .as_ref()
+                        .map_or((0, 0), |facts| (facts.width, facts.height));
+                    self.editor = None;
+                    self.emoji_picture_edited(picture, preview, size_px);
+                    return;
+                }
                 self.save_profile_picture(picture);
             }
         }

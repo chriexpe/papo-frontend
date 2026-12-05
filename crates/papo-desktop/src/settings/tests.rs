@@ -50,6 +50,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
             meter: super::rows::Meter::Off,
             camera: super::rows::CameraPreview::default(),
         },
+        server: None,
     }
 }
 

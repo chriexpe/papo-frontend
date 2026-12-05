@@ -24,7 +24,7 @@ use super::replies::original_text;
 use super::reply_line::ReplyLine;
 use super::view::Style;
 use crate::avatar_photos::AvatarPhoto;
-use crate::emoji_images::EmojiLook;
+use crate::emoji_images::{EmojiLook, EmojiLooks};
 use crate::strings;
 
 /// A row's background (§4, Highlights: one per row, the strongest reason).
@@ -130,6 +130,7 @@ pub(super) fn parts<'a>(
     row_message: &RowMessage<'a>,
     previous: Option<&Message>,
     style: &Style,
+    looks: &EmojiLooks,
 ) -> (Parts<'a>, &'a MessageContent) {
     let RowMessage {
         id,
@@ -174,7 +175,7 @@ pub(super) fn parts<'a>(
                 _ => None,
             },
             emoji: match &text {
-                OriginalText::Message { emoji, .. } => style.emoji.of(open.key.account, emoji),
+                OriginalText::Message { emoji, .. } => looks.of(open.key.account, emoji),
                 _ => Vec::new(),
             },
             pinged: author.is_none_or(|author| !text.by(author)),
@@ -215,7 +216,7 @@ pub(super) fn parts<'a>(
             |(text, _)| text.as_str(),
         ),
         mentions: mention_names(content, open.resources.as_deref()),
-        emoji: style.emoji.of_content(open.key.account, content),
+        emoji: looks.of_content(open.key.account, content),
         continued,
         show_time,
         highlight,
@@ -225,10 +226,12 @@ pub(super) fn parts<'a>(
         reply: line,
         change: change.map(|change| (change.local, change.state)),
         bar: match origin {
-            Origin::History(pending) => Some(bar(open, id, message, pending, &reactions, style)),
+            Origin::History(pending) => {
+                Some(bar(open, id, message, pending, &reactions, style, looks))
+            }
             Origin::Echo(_) => None,
         },
-        chips: chips(open, id, &reactions, style),
+        chips: chips(open, id, &reactions, style, looks),
         add_chip: false,
     };
     // The add chip is offered where the bar offers reacting.
@@ -247,6 +250,7 @@ fn bar(
     pending: Option<&Operation>,
     chips: &[ReactionChip],
     style: &Style,
+    looks: &EmojiLooks,
 ) -> Bar {
     let reacting = &style.reacting;
     let actions = message_actions(
@@ -273,7 +277,7 @@ fn bar(
             .take(shown)
             .filter_map(|emoji| {
                 let mine = chips.iter().any(|chip| chip.mine && chip.emoji == *emoji);
-                Some((reacting.shown(emoji)?, mine))
+                Some((reacting.shown(emoji)?.drawn(open.key.account, looks), mine))
             })
             .collect()
     } else {
@@ -289,13 +293,19 @@ fn bar(
 
 /// Message `id`'s reaction chips, whether this account may toggle each
 /// now, and who reacted with each, once read.
-fn chips(open: &OpenTimeline, id: Uuid, chips: &[ReactionChip], style: &Style) -> Vec<Chip> {
+fn chips(
+    open: &OpenTimeline,
+    id: Uuid,
+    chips: &[ReactionChip],
+    style: &Style,
+    looks: &EmojiLooks,
+) -> Vec<Chip> {
     let reacting = &style.reacting;
     let list = open.reactors.get(id, chips).filter(|list| list.started);
     chips
         .iter()
         .filter_map(|chip| {
-            let shown = reacting.shown(&chip.emoji)?;
+            let shown = reacting.shown(&chip.emoji)?.drawn(open.key.account, looks);
             Some(Chip {
                 toggles: chip.can_toggle(reacting.capabilities),
                 who: list.map(|list| who(open, list, chip, &shown.name)),
@@ -325,4 +335,10 @@ fn who(open: &OpenTimeline, list: &ReactorList, chip: &ReactionChip, emoji: &str
         .collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     strings::reaction_who(&names, chip.count, emoji)
+}
+
+/// What message `id`'s custom emoji draw as: moving where all do, or where it is pointed at.
+pub(super) fn row_emoji(style: &Style, id: Uuid) -> EmojiLooks {
+    let pointed = style.pointed.contains(&Some(id));
+    style.emoji.moving(style.emoji.is_moving() || pointed)
 }

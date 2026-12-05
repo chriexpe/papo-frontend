@@ -13,11 +13,12 @@ use std::time::Duration;
 use papo_sdk::{MessageTarget, OutgoingError, OutgoingMessage, Session, Uuid};
 use papo_sdk_ui::display_name;
 use papo_sdk_ui::message_content::{DecodedComposerMentions, decode_composer_mentions};
-use rune::Tx;
+use rune::{Cx, Tx};
 
 use super::Shell;
 use super::draft_writes::{DraftWrites, Stored, queue_message, save_draft, save_effect};
 use super::staged_files::{restored_files, staged_reads};
+use crate::composer::recorder_view::RECORDER_BARS_KEY;
 use crate::composer::tray::Tile;
 use crate::composer::{Effect, Sent};
 use crate::sdk_bridge::{Sdk, Updates};
@@ -84,6 +85,8 @@ impl Shell {
         }
         let effects = self.composer.show(shown);
         self.run_composer(effects, None);
+        // A recording stays with its own conversation.
+        self.recording_follows_view();
         // What was drawn of another channel's tray means nothing here.
         let ids = self
             .composer
@@ -113,7 +116,9 @@ impl Shell {
         &'a self,
         placeholder: &'a str,
         original: Option<&'a crate::timeline::replies::OriginalText>,
+        cx: &Cx<Shell>,
     ) -> crate::composer::PillContext<'a> {
+        let recorder_bars_pt = cx.layout_size(RECORDER_BARS_KEY).map(|[width, _]| width);
         crate::composer::PillContext {
             placeholder,
             enter_sends: self.conversations.settings().enter_sends,
@@ -123,9 +128,10 @@ impl Shell {
                 .shown()
                 .map_or(Uuid::nil(), |(key, _)| key.account.user()),
             tray_ui: &self.tray_ui,
-            emoji: self.emoji_images.looks(),
+            emoji: self.emoji_looks(),
             emoji_open: self.emoji_open_for_field(),
             gif_open: self.gif_open(),
+            recorder: self.recorder_look(recorder_bars_pt),
         }
     }
 

@@ -4,14 +4,14 @@
 //! anonymized), and each picture tile's thumbnail, decoded by Rune at tile
 //! size. All of it off the UI thread.
 //!
-//! Owns reading through `open_staged` and `inspect_image`; the tiles are
+//! Owns reading through `open_staged` and `inspect_attachment`; the tiles are
 //! the composer's.
 
 use std::io::Read;
 
 use papo_sdk::{
-    AttachmentEdit, ImageError, ImageInfo, OutgoingAttachment, OutgoingError, Session,
-    StagedAttachment,
+    AttachmentEdit, AttachmentInspection, AvError, ImageError, OutgoingAttachment, OutgoingError,
+    Session, StagedAttachment,
 };
 
 use super::Shell;
@@ -67,7 +67,7 @@ impl Shell {
                 let Ok(session) = client.session(key.account) else {
                     return;
                 };
-                let inspected = session.outgoing().inspect_image(&file.staged).await;
+                let inspected = session.outgoing().inspect_attachment(&file.staged).await;
                 let inspection = inspection_of(&inspected);
                 let thumbnail = if file.thumbnail {
                     read_staged(&session, &file.staged, THUMBNAIL_SOURCE_MAX_BYTES)
@@ -145,17 +145,20 @@ pub(super) struct StagedRead {
 /// What an inspection's outcome says of the file. A failure that is not
 /// the file's (storage, the account) says nothing: the SDK decides at
 /// Send.
-fn inspection_of(inspected: &Result<ImageInfo, OutgoingError>) -> Inspection {
+fn inspection_of(inspected: &Result<AttachmentInspection, OutgoingError>) -> Inspection {
     match inspected {
-        Ok(info) => Inspection::Cleanable {
+        Ok(AttachmentInspection::Image(info)) => Inspection::Cleanable {
             width: info.width,
             height: info.height,
             animated: info.animated,
         },
-        Err(OutgoingError::Image(ImageError::NotAnImage)) => Inspection::NotAnImage,
+        Ok(AttachmentInspection::Media(_)) => Inspection::CleanableMedia,
         // Reading the file failed: that says nothing of the file.
-        Err(OutgoingError::Image(ImageError::Source(_))) => Inspection::Pending,
-        Err(OutgoingError::Image(_)) => Inspection::Uncleanable,
+        Err(
+            OutgoingError::Image(ImageError::Source(_)) | OutgoingError::Media(AvError::Source(_)),
+        ) => Inspection::Pending,
+        Err(OutgoingError::Image(_) | OutgoingError::Media(_)) => Inspection::Uncleanable,
+        Ok(_) => Inspection::Other,
         Err(_) => Inspection::Pending,
     }
 }

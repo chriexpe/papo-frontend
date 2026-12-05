@@ -42,7 +42,11 @@ impl Shell {
         if self.composer_hidden() {
             return Err(Closed::NoDraft);
         }
-        self.composer.attach_target()
+        let key = self.composer.attach_target()?;
+        if self.records_in(key) {
+            return Err(Closed::Recording);
+        }
+        Ok(key)
     }
 
     /// The paperclip, or Ctrl+O: the system's file chooser, several files
@@ -66,15 +70,31 @@ impl Shell {
                     },
                 );
             }
-            Err(Closed::Editing) => self.refuse(Refusal::FinishEdit, tx),
-            Err(Closed::NoDraft) => {}
+            Err(closed) => self.refuse_closed(closed, tx),
+        }
+    }
+
+    /// Says why files can't be added now, if there is anything to say.
+    pub(super) fn refuse_closed(&mut self, closed: Closed, tx: &mut Tx) {
+        match closed {
+            Closed::Editing => self.refuse(Refusal::FinishEdit, tx),
+            Closed::Recording => {
+                self.refuse(
+                    Refusal::Recording(strings::record_finish_first().into()),
+                    tx,
+                );
+            }
+            Closed::NoDraft => {}
         }
     }
 
     /// Whether a file drag over the window is taken: a field shows, or a
     /// message is being edited (the card then says the edit must end).
     pub(crate) fn takes_drags(&self) -> bool {
-        matches!(self.attach_target(), Ok(_) | Err(Closed::Editing))
+        matches!(
+            self.attach_target(),
+            Ok(_) | Err(Closed::Editing | Closed::Recording)
+        )
     }
 
     /// Files dropped anywhere in the window (§14.1): they go to the shown
@@ -103,6 +123,7 @@ impl Shell {
                 self.title().name(),
             )),
             Err(Closed::Editing) => Some(crate::drop_card::DropTarget::Editing),
+            Err(Closed::Recording) => Some(crate::drop_card::DropTarget::Recording),
             Err(Closed::NoDraft) => None,
         }
     }
@@ -118,11 +139,10 @@ impl Shell {
         }
         let key = match self.attach_target() {
             Ok(key) => key,
-            Err(Closed::Editing) => {
-                self.refuse(Refusal::FinishEdit, tx);
+            Err(closed) => {
+                self.refuse_closed(closed, tx);
                 return true;
             }
-            Err(Closed::NoDraft) => return true,
         };
         if has_files {
             self.offer_paths(key, content.files().to_vec());

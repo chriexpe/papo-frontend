@@ -1,12 +1,11 @@
 # Outgoing protocol inventory
 
-Reviewed against papo-backend at the revision in `backend-commit`: PR #48
-(voice peer identity and video routes) merged with upstream main, which brings
-screen-share audio (#49) and push apps (#50, #51), plus the fork's republish
-fix (chriexpe/papo-backend#21: a camera, screen or screen audio turned on again
-on the same m-line is announced from its fresh RTP; no wire change). The
-OpenAPI and gateway drift checks enforce that same revision. It does not
-include unmerged plugin/app work.
+Reviewed against `Papo-Chat/papo-backend` at the revision in `backend-commit`
+(`main`, including screen-share audio #49, push apps #50/#51, `emoji_created`
+#56, CSRC video routes and `peer_id` #57, same-MID republication from fresh RTP
+#58, self-`voice_leave` delivery #59, active-speaker SSRC ownership #60, and
+push author metadata #62). The OpenAPI and gateway drift checks enforce that
+same revision. It does not include unmerged plugin/app work.
 
 | Concern | Production contract | SDK consequence |
 | --- | --- | --- |
@@ -20,14 +19,16 @@ include unmerged plugin/app work.
 | Response additions | Nullable attachment video/thumbnail dimensions; search/notification external authors | Preserve metadata; unknown dimensions remain unknown |
 | Channel additions | `parent_id` in REST and create/update events; atomic `access_roles` on creation and initial role `users` | Regenerate the complete contract; fixture emits category-only changes too |
 | Voice peer identity and codec | `voice_joined` carries opaque `peer_id` and `video_codec`; owner-scoped events (`voice_answer`, `voice_offer`, `voice_ice_candidate`, `voice_audio_routes`, `voice_video_routes`, async `error`) and `voice_leave` carry `peer_id`; `error` also carries optional `channel_id` | Drop owner-scoped events and self-`voice_leave` whose `peer_id` differs from the current peer; leave and rejoin back-to-back on the same socket without a barrier timer |
-| Voice video routes | `voice_video_routes` mirrors `voice_audio_routes` with `peer_id`, per-peer `revision` and `routes: { track_id, user_id, kind, first_seq?, rtp_route_id?, rtp_route_ext_id? }[]`; `revision` is compared per event type (audio vs video) | Drive video slot bindings directly from `voice_video_routes` without client-side slot prediction; drop stale revisions per route event kind. Route fences require both a nonzero `u64` assignment ID and an extension ID in `1..=14`; missing or invalid pairs leave the route without a video destination. `first_seq` is legacy metadata only |
+| Voice video routes | `voice_video_routes` mirrors `voice_audio_routes` with `peer_id`, per-peer `revision` and `routes: { track_id, user_id, kind, rtp_route_id }[]`; `revision` is compared per event type (audio vs video) | Drive video slot bindings directly from `voice_video_routes` without client-side slot prediction; drop stale revisions per route event kind. Route fences require a nonzero `u32` `rtp_route_id` carried as the single RFC 3550 CSRC (`CC=1`); missing or zero IDs leave the route without a video destination |
 | Voice screen audio | `voice_audio_routes` routes carry `kind`: `audio` (`papo-audio-N`, microphones) or `screen_audio` (`papo-screen-audio-N`); members in `voice_joined` and `voice_state_update` carry `screen_audio`; `track_subscribe`/`track_unsubscribe` accept `kind: "screen_audio"`, forwarded only on subscription and refused while the publisher has none | Routes, playback settings and the media port are keyed by user and source, so a microphone's gain or mute never reaches a share's audio; an unknown route kind is dropped, never guessed. papo-call offers the eight microphone and two screen-audio receive lines (`ReceiveSlots`) in the first offer; `CallHandle::set_screen_audio_interest` subscribes at most two publishers that send `screen_audio`, apart from video interest, and only the routes of shares it asked for reach the engine, so any other screen-audio slot stays silent |
 | Push device | `PUT /users/me/push-device` requires `app_id` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`; on FCM the Firebase project ID). Missing or malformed: 400 `invalid-param`. An app this server holds no credential for, or push off: 400 `push-app-unsupported`, whose `detail` is free text. `DELETE` ignores `app_id`; an unknown token is 404 | Validate `app_id` before dispatch; `push-app-unsupported` is a definite outcome that registers nothing (`PushRegistration::AppUnsupported`), and its `detail` is never parsed |
 | Voice leave audience | `voice_leave` reaches users with `connect_voice` and always reaches the departing owner connection even after permission revocation | Cold `presence_sync.user_voice` is still unfiltered on the backend and is filtered by admitted voice permission in the SDK |
 
-A video slot keeps its assignment ID until reused or rebound. The negotiated
-`urn:papo:rtp-hdrext:video-route-v1` extension carries the ID as eight big-endian
-bytes in an RFC 8285 one-byte header extension.
+A video slot keeps its `rtp_route_id` (`u32`, nonzero, unique per PeerConnection
+and disjoint from session SSRCs) until reused, rebound, or rotated on remote
+SSRC collision. The SFU stamps it as the single RFC 3550 CSRC (`CC=1`,
+RFC 7667 §3.6.2) on every outgoing video RTP packet, requiring zero SDP header
+extension negotiation.
 
 The transport performs one attempt and disables redirects and request retries.
 A decoded successful message response supplies the authoritative message ID;

@@ -156,9 +156,6 @@ func (p *peer) join(channel string) error {
 			return err
 		}
 	}
-	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: videoRouteURI}, webrtc.RTPCodecTypeVideo); err != nil {
-		return err
-	}
 	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: audioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {
 		return err
 	}

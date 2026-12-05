@@ -90,6 +90,24 @@ impl Branch {
         Ok(branch)
     }
 
+    /// Like [`Branch::attach`], linking the last element's `src` into an existing static sink pad
+    /// instead of requesting one from a mixer.
+    pub fn attach_to_pad(
+        graph: &gst::Pipeline,
+        elements: Vec<gst::Element>,
+        source: Option<&gst::Pad>,
+        target: &gst::Pad,
+    ) -> MediaResult<Self> {
+        let mut branch = Self::assemble(graph, elements, source, None)?;
+        if let Some(last) = branch.elements.last() {
+            let src = pad(last, "src")?;
+            src.link(target).map_err(|_| MediaFatalError::DeviceError)?;
+            branch.outlet = Some((src, target.clone()));
+        }
+        branch.start()?;
+        Ok(branch)
+    }
+
     /// Like [`Branch::attach`], but leaves the elements stopped until [`Branch::start`]: a live
     /// source must not push before what it feeds is linked.
     pub fn assemble(

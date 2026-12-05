@@ -21,3 +21,23 @@ pub struct RoleRemoveEvent {
     /// Backend `role_id` field.
     pub role_id: String,
 }
+/// Backend `emoji_created` payload; contains no client state.
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+pub struct EmojiCreatedEvent {
+    /// Backend `emoji` field.
+    pub emoji: EmojiSummary,
+}
+/// Backend `_EmojiSummary` payload; contains no client state.
+#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+pub struct EmojiSummary {
+    /// Backend `id` field.
+    pub id: String,
+    /// Backend `name` field.
+    pub name: String,
+    /// Backend `format` field.
+    pub format: String,
+    /// Backend `created_by` field.
+    pub created_by: Option<String>,
+    /// Backend `created_at` field.
+    pub created_at: String,
+}

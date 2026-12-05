@@ -135,7 +135,6 @@ fn emit_video_routes(presence: &Presence, channel_id: &str, sub: &mut VoicePeer)
                 "user_id": pub_id,
                 "kind": kind,
                 "rtp_route_id": assignment_id,
-                "rtp_route_ext_id": 14,
             }))
         })
         .collect();

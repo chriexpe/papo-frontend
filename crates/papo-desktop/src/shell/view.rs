@@ -23,8 +23,10 @@ use crate::{
 pub(super) const ROOT_KEY: &str = "shell-root";
 
 /// Draws the shell. Pure: it reads state and the system's light or dark
-/// preference, and changes nothing.
+/// preference, and changes nothing but the system's reduced-motion
+/// preference the shell remembers (`Shell::system_reduced_motion`).
 pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
+    shell.system_reduced_motion.set(cx.system_reduced_motion());
     let look = shell.look(cx.system_dark());
     let grain = shell.grain.as_ref().and_then(|tiles| {
         crate::grain::overlay(
@@ -41,6 +43,12 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         .key(ROOT_KEY)
         .w_full()
         .h_full()
+        // Whether the members pane docks follows the window's width (§3).
+        .on_layout_tx(|shell: &mut Shell, rect, tx| {
+            if !shell.window_measured(rect[2]) {
+                tx.live_only();
+            }
+        })
         .child(body(shell, &look, cx))
         .children(grain)
 }
@@ -136,7 +144,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                         && menu.description.is_none()
                         && menu.call_person.is_none();
                     if body.is_some() || bodiless {
-                        let images = shell.emoji_images.looks();
+                        let images = shell.emoji_looks();
                         app = app.child(menu::view(menu, body, &images, &look, cx));
                     }
                 }
@@ -248,6 +256,8 @@ fn settings_panel(
     reduced_motion: bool,
 ) -> Option<El> {
     let panel = shell.settings.as_ref()?;
+    let server = shell.server_facts();
+    let server_pictures = shell.server_settings_pictures();
     let diagnostics = shell.diagnostics_facts();
     let account = shell.account_facts();
     let preview = account
@@ -270,15 +280,18 @@ fn settings_panel(
             .grain
             .as_ref()
             .map(|tiles| tiles.pixels(look.theme().is_dark())),
-        pictures: shell
-            .subject_account()
-            .and_then(|account| shell.profile_pictures.get(account, account.user())),
+        pictures: server_pictures.as_ref().or_else(|| {
+            shell
+                .subject_account()
+                .and_then(|account| shell.profile_pictures.get(account, account.user()))
+        }),
         system: crate::settings::rows::SystemFacts {
             tray_shown: shell.tray_shown(),
             start_at_login: shell.start_at_login(),
             at_login_note: shell.start_at_login_note(),
         },
         voice: shell.voice_facts(),
+        server: server.as_ref(),
     };
     Some(crate::settings::view(&view, preview, look))
 }
@@ -310,7 +323,8 @@ fn timeline_style(
             .pill()
             .filter(|_| shell.viewer.is_none())
             .map(|pill| pill.name.clone()),
-        emoji: shell.emoji_images.looks(),
+        emoji: shell.emoji_looks(),
+        pointed: shell.pointed_messages(),
         avatars: shell.avatar_photos(),
     }
 }
@@ -346,7 +360,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         let reply = draft.mode.reply()?;
         timeline::replies::reply_text(open, reply.id, reply.original.as_ref())
     });
-    let context = shell.pill_context(&placeholder, original.as_ref());
+    let context = shell.pill_context(&placeholder, original.as_ref(), cx);
     let state = shell.picked_dm_access().zip(shell.nav.picked_dm());
     let composer = match (state, &title) {
         (Some((access, picked)), super::title::Title::Direct { name, .. }) => {
@@ -361,8 +375,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         cx.system_reduced_motion(),
     );
     let header = super::header::header(shell, &title, look, cx);
-    let panel = super::pins_panel::panel(shell, &style, cx)
-        .or_else(|| super::search_panel::panel(shell, &title, &style, cx));
+    let panel = header_panel(shell, &title, &style, cx);
     // The rows fill the conversation and scroll under the header pills and
     // the composer, which float over them (`docs/design.md` §5, Glass).
     let foot = col()
@@ -444,12 +457,34 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         .child(side_pane(shell, look))
         .child(edge())
         .child(conversation)
-        // A DM's profile pane, past the same hairline as the channel pane.
         .children(
-            super::profile_pane::pane(shell, look)
+            end_pane(shell, look)
                 .into_iter()
                 .flat_map(|pane| [edge(), pane]),
         )
+}
+
+/// The pane after the conversation, past the same hairline as the channel pane: a DM's
+/// profile pane, or a channel's members pane.
+fn end_pane(shell: &Shell, look: &Look) -> Option<El> {
+    super::profile_pane::pane(shell, look)
+        .or_else(|| crate::members_pane::view::docked(shell, look))
+}
+
+/// What grows from the actions pill over the conversation: the pins panel, the search, or
+/// the members sheet on a narrower window.
+fn header_panel(
+    shell: &Shell,
+    title: &super::title::Title<'_>,
+    style: &timeline::Style,
+    cx: &Cx<Shell>,
+) -> Option<El> {
+    super::pins_panel::panel(shell, style, cx)
+        .or_else(|| super::search_panel::panel(shell, title, style, cx))
+        .or_else(|| {
+            let height_pt = cx.layout_size("conversation").map_or(0.0, |size| size[1]);
+            crate::members_pane::view::sheet(shell, height_pt, &style.look)
+        })
 }
 
 /// The pane beside the rail: Direct's list, or the selected server's channels.

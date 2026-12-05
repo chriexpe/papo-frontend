@@ -2,8 +2,8 @@
 //! Enter on a tile opens it, the keyboard alone renames and saves
 //! (Ctrl+Enter) or cancels (Escape); a tile shows and says the marks of
 //! what it goes as; an image the SDK can't clean is refused while
-//! Anonymize is on; and "Anonymize new attachments" sets what a new file
-//! starts with.
+//! Anonymize is on; an audio file the SDK cleans offers Anonymize; and
+//! "Anonymize new attachments" sets what a new file starts with.
 
 use papo_sdk::{Anonymize, AttachmentEdit};
 use rune::{Key, Mods, Runtime};
@@ -108,7 +108,7 @@ fn a_device_default_marks_only_what_the_sdk_cleans() {
         }
         let _ = shell
             .composer
-            .tile_inspected(key, ids[2], Inspection::NotAnImage);
+            .tile_inspected(key, ids[2], Inspection::Other);
     });
     rt.frame(FRAME_S);
     let tile = rt
@@ -174,4 +174,33 @@ fn the_device_setting_sets_what_a_new_file_starts_with() {
         starts.push(shell.new_attachment_edit().anonymize);
     });
     assert_eq!(starts, [Anonymize::Off, Anonymize::WhereSupported]);
+}
+
+#[test]
+fn an_audio_file_the_sdk_cleans_offers_anonymize_and_goes_anonymized_by_default() {
+    let mut rt = super::composer::writing("");
+    rt.update(|shell, tx| {
+        let key = shown(shell);
+        let mut audio = tile(shell, "audio_20261203_141502.ogg", TileKind::Audio);
+        audio.edit.anonymize = Anonymize::WhereSupported;
+        let id = audio.id;
+        let _ = shell.composer.attach(key, vec![audio]);
+        shell.tile_read(key, id, Inspection::CleanableMedia, None, tx);
+    });
+    rt.frame(FRAME_S);
+    assert_eq!(names(&rt), ["audio_20261203_141502.ogg"]);
+    let tile = rt
+        .state
+        .composer
+        .shown()
+        .and_then(|(_, draft)| draft.tray.tiles().first().cloned())
+        .expect("the recording");
+    assert!(tile.anonymized() && tile.renamed());
+    shift_tab(&mut rt);
+    key_with(&mut rt, Key::Enter, Mods::default());
+    let tree = tree(&rt);
+    assert!(
+        tree.contains("Only the sound, under a random name"),
+        "{tree}"
+    );
 }

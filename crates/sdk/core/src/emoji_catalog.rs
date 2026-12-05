@@ -7,12 +7,13 @@
 //! Matching message text against the catalog is `papo-sdk-ui`'s.
 //!
 //! The backend sends no event when an emoji is created or deleted, so a change made elsewhere
-//! shows at the next connection.
+//! shows at the next connection; one made through this session's operations lists again at once
+//! (`Operations::create_emoji`, `delete_emoji`).
 //!
 //! [`MediaService::emojis`]: crate::MediaService::emojis
 
 mod persistence;
-mod refresh;
+pub(crate) mod refresh;
 
 use crate::{ClientError, MediaSource, Session, StorageError, Uuid};
 use std::sync::Arc;

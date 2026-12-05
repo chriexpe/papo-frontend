@@ -76,6 +76,9 @@ pub enum KnownEvent {
     /// Backend `role_remove` event.
     #[serde(rename = "role_remove")]
     RoleRemove(Box<RoleRemoveEvent>),
+    /// Backend `emoji_created` event.
+    #[serde(rename = "emoji_created")]
+    EmojiCreated(Box<EmojiCreatedEvent>),
     /// Backend `dm_update` event.
     #[serde(rename = "dm_update")]
     DMUpdate(Box<DMUpdateEvent>),
@@ -140,6 +143,7 @@ impl KnownEvent {
             Self::UserJoin(_) => "user_join",
             Self::RoleAdd(_) => "role_add",
             Self::RoleRemove(_) => "role_remove",
+            Self::EmojiCreated(_) => "emoji_created",
             Self::DMUpdate(_) => "dm_update",
             Self::PresenceSync(_) => "presence_sync",
             Self::HeartbeatAck(_) => "heartbeat_ack",
@@ -177,6 +181,7 @@ impl KnownEvent {
                 | "user_join"
                 | "role_add"
                 | "role_remove"
+                | "emoji_created"
                 | "dm_update"
                 | "presence_sync"
                 | "heartbeat_ack"
@@ -217,6 +222,7 @@ mod tests {
             KnownEvent::UserJoin(Box::default()),
             KnownEvent::RoleAdd(Box::default()),
             KnownEvent::RoleRemove(Box::default()),
+            KnownEvent::EmojiCreated(Box::default()),
             KnownEvent::DMUpdate(Box::default()),
             KnownEvent::PresenceSync(Box::default()),
             KnownEvent::HeartbeatAck(Box::default()),

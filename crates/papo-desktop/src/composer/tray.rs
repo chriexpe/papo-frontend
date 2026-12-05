@@ -49,7 +49,7 @@ pub(crate) struct LocalVideo {
     pub(crate) size_px: Option<[u32; 2]>,
 }
 
-/// What the SDK's inspection (`inspect_image`) said of a tile's file.
+/// What the SDK's inspection (`inspect_attachment`) said of a tile's file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Inspection {
     /// Not yet: the file still copies, or the inspection runs.
@@ -61,10 +61,14 @@ pub(crate) enum Inspection {
         height: u32,
         animated: bool,
     },
-    /// Not an image: it goes as it is, and Anonymize is not offered.
-    NotAnImage,
-    /// An image the SDK cannot clean (HEIC, TIFF, RAW) or a damaged one:
-    /// refused while Anonymize is on.
+    /// An audio file the SDK cleans (its container's keep-list).
+    CleanableMedia,
+    /// A file the SDK has nothing to clean in (a document, a video until
+    /// its cleaning exists): it goes as it is, and Anonymize is not
+    /// offered.
+    Other,
+    /// A picture or recording the SDK recognises but cannot clean (HEIC,
+    /// TIFF, RAW, AIFF) or a damaged one: refused while Anonymize is on.
     Uncleanable,
 }
 
@@ -146,7 +150,10 @@ impl Tile {
     pub(crate) fn size_px(&self) -> Option<(u32, u32)> {
         match self.inspection {
             Inspection::Cleanable { width, height, .. } => Some((width, height)),
-            Inspection::Pending | Inspection::NotAnImage | Inspection::Uncleanable => None,
+            Inspection::Pending
+            | Inspection::CleanableMedia
+            | Inspection::Other
+            | Inspection::Uncleanable => None,
         }
     }
 
@@ -166,9 +173,13 @@ impl Tile {
         }
     }
 
-    /// Whether the SDK cleans this file: a picture it can rewrite.
+    /// Whether the SDK cleans this file: a picture or an audio file it can
+    /// rewrite.
     pub(crate) fn cleanable(&self) -> bool {
-        matches!(self.inspection, Inspection::Cleanable { .. })
+        matches!(
+            self.inspection,
+            Inspection::Cleanable { .. } | Inspection::CleanableMedia
+        )
     }
 
     /// Whether it goes anonymized: Anonymize on, and a file the SDK cleans
@@ -183,8 +194,8 @@ impl Tile {
         self.anonymized() || self.edit.random_name
     }
 
-    /// Whether the SDK would refuse it at Send: Anonymize on, and an image
-    /// it cannot clean.
+    /// Whether the SDK would refuse it at Send: Anonymize on, and a file it
+    /// recognises but cannot clean.
     pub(crate) fn refused_anonymized(&self) -> bool {
         self.edit.anonymize.is_on() && self.inspection == Inspection::Uncleanable
     }

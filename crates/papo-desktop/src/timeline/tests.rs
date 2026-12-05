@@ -197,6 +197,10 @@ impl TimelineHost for Host {
         false
     }
 
+    fn message_focused(&mut self, _key: TimelineKey, _message: Uuid, _focused: bool) -> bool {
+        false
+    }
+
     fn author_pressed(&mut self, _key: TimelineKey, _user: Uuid, _anchor: String, _tx: &mut Tx) {}
 
     fn message_pressed(&mut self, _key: TimelineKey) {
@@ -344,6 +348,7 @@ fn host_view(host: &Host, _cx: &mut Cx<Host>) -> El {
         media: host.media.clone(),
         saved_pill: None,
         emoji: crate::emoji_images::EmojiLooks::default(),
+        pointed: [None; 2],
         avatars: host.avatars.clone(),
     };
     col().w_full().h_full().child(view(host, style))

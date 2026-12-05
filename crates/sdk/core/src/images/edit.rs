@@ -22,8 +22,8 @@ pub struct CropRect {
 /// The default changes nothing: the bytes go as staged, byte for byte.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentEdit {
-    /// Whether to send only what shows the picture (see the image path's keep-list), under a
-    /// random name.
+    /// Whether to send only what shows the picture or plays the sound (see the image path's and
+    /// `av_containers`' keep-lists), under a random name.
     pub anonymize: Anonymize,
     /// Send under a random 15-character name (extension kept), whatever the file is. The bytes
     /// are not touched; anonymizing implies it.
@@ -54,13 +54,14 @@ pub enum Anonymize {
     Off,
     /// Cleaned; any file the SDK cannot clean is refused, never sent as it is.
     Required,
-    /// Cleaned when the SDK can clean its kind of file, told by its magic bytes only. An image
-    /// it recognises but cannot clean (HEIC and other HEIF, AVIF, TIFF, camera RAW, JPEG 2000,
-    /// JPEG XL, BMP, ICO, PSD, QOI) or a damaged one is refused, as with [`Self::Required`]. Any
-    /// other file (video, audio, documents, text) goes unchanged under its own name, its
-    /// metadata included, until the SDK can clean its kind. This is what a "new attachments are
-    /// anonymized" default asks for, decided only at enqueue, so a file still copying needs no
-    /// inspection first.
+    /// Cleaned when the SDK can clean its kind of file, told by its magic bytes only: pictures
+    /// (JPEG, PNG, GIF, WebP) and audio (Ogg, WAV, FLAC, MP3). A picture or recording it
+    /// recognises but cannot clean (HEIC and other HEIF, AVIF, TIFF, camera RAW, JPEG 2000, JPEG
+    /// XL, BMP, ICO, PSD, QOI; AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64) or a damaged one is
+    /// refused, as with [`Self::Required`]. Any other file (documents, text, and MP4 or `WebM`
+    /// until their cleaning exists) goes unchanged under its own name, its metadata included.
+    /// This is what a "new attachments are anonymized" default asks for, decided only at
+    /// enqueue, so a file still copying needs no inspection first.
     WhereSupported,
 }
 
@@ -128,6 +129,12 @@ pub enum FixedImage {
     Avatar,
     /// Profile banner: 1500 × 500 (3 : 1 until the backend states its ratio), at most two MiB.
     Banner,
+    /// Server image: 512 × 512, at most two MiB (the backend's limits for a server icon).
+    ServerIcon,
+    /// Custom emoji: 320 × 320 PNG, at most 256 KiB (the backend's emoji cap). A GIF the
+    /// backend takes as it is (no turn or crop, at most 512 px and 256 KiB once cleaned) goes
+    /// unchanged, its animation kept.
+    Emoji,
 }
 
 impl FixedImage {
@@ -135,16 +142,23 @@ impl FixedImage {
     #[must_use]
     pub const fn size(self) -> (u32, u32) {
         match self {
-            Self::Avatar => (512, 512),
+            Self::Avatar | Self::ServerIcon => (512, 512),
             Self::Banner => (1500, 500),
+            Self::Emoji => (320, 320),
         }
     }
 
     /// The backend's cap on the encoded bytes.
     #[must_use]
     pub const fn max_bytes(self) -> usize {
-        2 * 1024 * 1024
+        match self {
+            Self::Emoji => 256 * 1024,
+            Self::Avatar | Self::Banner | Self::ServerIcon => 2 * 1024 * 1024,
+        }
     }
+
+    /// The largest side a picture sent unchanged may have (an emoji's GIF), in pixels.
+    pub(crate) const UNCHANGED_SIDE_MOST: u32 = 512;
 }
 
 /// Raster formats the image path reads and writes.

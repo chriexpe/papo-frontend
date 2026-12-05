@@ -1,7 +1,9 @@
 //! The shell's side of custom emoji (`docs/design.md` §9, Emoji): each account's catalog as
 //! content resolves against it, the emoji the shown views name (the conversation's rows near
-//! the view and their replies, the open pins, the search results on screen, the field), their
-//! images fetched through the SDK's media store and decoded off the UI thread.
+//! the view and their replies, the open pins, the search results on screen, the field), which
+//! of them move (all with Animate GIFs and emoji on, §14.4; with it off, those of the message
+//! pointed at, the picker's cell and the suggestion chosen), and their images fetched through
+//! the SDK's media store and decoded off the UI thread (`emoji_decode`).
 //!
 //! What is kept and asked for is `emoji_images`'; the catalog and the image bytes are the SDK's.
 
@@ -12,15 +14,27 @@ use papo_sdk::OutgoingSnapshot;
 use papo_sdk::{AccountId, CustomEmoji, EmojiCatalog, Uuid};
 use papo_sdk_ui::message_content::CustomEmojis;
 use papo_sdk_ui::operations::ReactionEmoji;
-use papo_sdk_ui::{TimelineItem, reaction_chips};
-use rune::Pixels;
+use papo_sdk_ui::{EmojiSuggestion, TimelineItem, reaction_chips};
 
 use super::Shell;
-use crate::emoji_images::{DECODE_MAX_PX, EmojiFailure, EmojiJob};
+use super::emoji_decode;
+use crate::composer::picker::Choice;
+use crate::emoji_images::{EmojiFailure, EmojiFetch, EmojiJob, EmojiLooks};
 use crate::timeline::content::custom_emoji_ids;
+use crate::timeline::{OpenTimeline, TimelineKey};
 
 /// Rows past the visible ones whose emoji are fetched too, so a short scroll finds them drawn.
 const NEAR_ROWS: usize = 12;
+
+/// The custom emoji the views of an account name, those only in rows just off screen (fetched
+/// so a short scroll finds them drawn, but not moving), and those drawn moving whatever Animate
+/// GIFs and emoji says (pointed at).
+#[derive(Default)]
+struct Shown {
+    ids: BTreeSet<Uuid>,
+    off_screen: BTreeSet<Uuid>,
+    pointed: BTreeSet<Uuid>,
+}
 
 impl Shell {
     /// Account `account`'s custom emoji as content resolves against them; none before its
@@ -35,6 +49,20 @@ impl Shell {
     /// Account `account`'s catalog, when posted.
     pub(super) fn catalog(&self, account: AccountId) -> Option<&Arc<EmojiCatalog>> {
         self.activity.get(&account)?.emojis.as_ref()
+    }
+
+    /// Whether animated emoji move wherever they show: Animate GIFs and emoji, which follows
+    /// the system's reduced motion until set.
+    pub(crate) fn emoji_moving(&self) -> bool {
+        self.conversations
+            .settings()
+            .animates_gifs(self.system_reduced_motion.get())
+    }
+
+    /// What every emoji draws as now: animated ones moving when [`Self::emoji_moving`]. A view
+    /// that plays what is pointed at makes its own [`EmojiLooks::moving`].
+    pub(crate) fn emoji_looks(&self) -> EmojiLooks {
+        self.emoji_images.looks().moving(self.emoji_moving())
     }
 
     /// Account `account`'s catalog changed: its open timelines, the search over it and the
@@ -73,66 +101,126 @@ impl Shell {
         }
     }
 
-    /// Asks for the images of the custom emoji the shown views name. Returns whether a view
-    /// draws something else now (an emoji its catalog no longer has shows its name).
+    /// Message `message` of timeline `key` was pointed at or let go: with Animate GIFs and
+    /// emoji off, its animated emoji start or stop. Returns whether the view changes (it names
+    /// a custom emoji).
+    pub(super) fn pointed_emoji_changed(&mut self, key: TimelineKey, message: Uuid) -> bool {
+        if self.emoji_moving() {
+            return false;
+        }
+        let Some(open) = self.tabs.shown().filter(|open| open.key == key) else {
+            return false;
+        };
+        let outgoing = self.outgoing(key.account);
+        let mut ids = BTreeSet::new();
+        for (item, _) in near_items(open) {
+            if item_id(item) == Some(message) {
+                item_emoji(open, item, &outgoing, &mut ids);
+            }
+        }
+        // Its hover bar's quick reactions too.
+        ids.extend(self.quick_custom(key.account));
+        let animated = ids.iter().any(|id| {
+            self.emoji_images
+                .is_animated(crate::emoji_images::EmojiKey {
+                    account: key.account,
+                    id: *id,
+                })
+        });
+        if !animated {
+            return false;
+        }
+        self.want_emoji();
+        true
+    }
+
+    /// The pointer or the keyboard moved in the picker or the suggestions: with Animate GIFs
+    /// and emoji off, what it is on plays, so its animation is asked for.
+    pub(super) fn emoji_pointer_moved(&mut self) {
+        if !self.emoji_moving() {
+            self.want_emoji();
+        }
+    }
+
+    /// The custom emoji among account `account`'s quick reactions.
+    fn quick_custom(&self, account: AccountId) -> Vec<Uuid> {
+        self.quick_reactions(account)
+            .iter()
+            .filter_map(|emoji| match emoji {
+                ReactionEmoji::Custom(id) => Some(*id),
+                ReactionEmoji::Unicode(_) => None,
+            })
+            .collect()
+    }
+
+    /// Asks for the images of the custom emoji the shown views name, and the animations of
+    /// those drawn moving. Returns whether a view draws something else now (an emoji its
+    /// catalog no longer has shows its name).
     pub(super) fn want_emoji(&mut self) -> bool {
         // Without the SDK nothing could be fetched: nothing is asked, so nothing waits.
         if self.sdk.is_none() {
             return false;
         }
-        let Some(account) = self.tabs.shown().map(|open| open.key.account) else {
-            return false;
-        };
-        let ids = self.shown_emoji(account);
+        let shown = self.tabs.shown().map(|open| open.key.account);
+        // One pass for every account shown, so none lets go of what another's views want.
+        self.emoji_images.begin_pass();
+        let mut changed = false;
+        if let Some(account) = shown {
+            let wanted = self.shown_emoji(account);
+            changed |= self.want_emoji_of(account, &wanted);
+        }
+        // Server settings' Emoji page for another account than the conversation's.
+        if let Some(account) = self
+            .server_emoji_account()
+            .filter(|account| Some(*account) != shown)
+        {
+            let wanted = Shown {
+                ids: self.server_emoji_shown(account),
+                ..Shown::default()
+            };
+            changed |= self.want_emoji_of(account, &wanted);
+        }
+        changed
+    }
+
+    /// Asks for the images of `account`'s emoji `shown`; returns whether a view draws
+    /// something else now.
+    fn want_emoji_of(&mut self, account: AccountId, shown: &Shown) -> bool {
         let Some(catalog) = self.catalog(account).cloned() else {
             return false;
         };
         let (known, unknown): (Vec<Uuid>, Vec<Uuid>) =
-            ids.into_iter().partition(|id| catalog.get(*id).is_some());
+            shown.ids.iter().partition(|id| catalog.get(**id).is_some());
         let changed = self.emoji_images.unknown(account, unknown);
         let wanted: Vec<&CustomEmoji> = known.iter().filter_map(|id| catalog.get(*id)).collect();
-        let jobs = self.emoji_images.want(account, wanted);
+        let all_moving = self.emoji_moving();
+        let jobs = self.emoji_images.want(account, wanted, |id| {
+            shown.pointed.contains(&id) || (all_moving && !shown.off_screen.contains(&id))
+        });
         self.run_emoji_jobs(jobs);
         changed
     }
 
     /// The custom emoji the views of `account` name now.
-    fn shown_emoji(&self, account: AccountId) -> BTreeSet<Uuid> {
-        let mut ids = BTreeSet::new();
+    fn shown_emoji(&self, account: AccountId) -> Shown {
+        let mut shown = Shown::default();
         if let Some(open) = self.tabs.shown() {
             let outgoing = self.outgoing(account);
-            let visible = super::received_media::visible_span(open);
-            let from = visible.start.saturating_sub(NEAR_ROWS);
-            let to = (visible.end + NEAR_ROWS).min(open.items.len());
-            for item in open.items.iter().skip(from).take(to.saturating_sub(from)) {
-                match item.as_ref() {
-                    TimelineItem::Message {
-                        id,
-                        message,
-                        content,
-                        reply,
-                        ..
-                    } => {
-                        // Its reaction chips draw custom emoji too.
-                        ids.extend(custom_reactions(message, &outgoing));
-                        // An edit in flight shows its own text.
-                        let shown = open
-                            .changes
-                            .get(*id)
-                            .and_then(|change| change.edit.as_ref())
-                            .map_or(content, |(_, parsed)| parsed);
-                        ids.extend(custom_emoji_ids(shown));
-                        if let Some(papo_sdk_ui::ReplyOriginal::Held { content, .. }) = reply {
-                            ids.extend(custom_emoji_ids(content));
-                        }
-                    }
-                    TimelineItem::LocalEcho { id, .. } => {
-                        if let Some(echo) = open.echoes.get(*id) {
-                            ids.extend(custom_emoji_ids(&echo.content));
-                        }
-                    }
-                    _ => {}
+            let pointed: Vec<Uuid> = self.content.pointed(open.key).collect();
+            for (item, on_screen) in near_items(open) {
+                if item_id(item).is_some_and(|id| pointed.contains(&id)) {
+                    item_emoji(open, item, &outgoing, &mut shown.pointed);
                 }
+                let into = if on_screen {
+                    &mut shown.ids
+                } else {
+                    &mut shown.off_screen
+                };
+                item_emoji(open, item, &outgoing, into);
+            }
+            // The hover bar of a message pointed at plays its quick reactions.
+            if !pointed.is_empty() {
+                shown.pointed.extend(self.quick_custom(account));
             }
             let pins_open = self
                 .pins_panel
@@ -140,7 +228,7 @@ impl Shell {
                 .is_some_and(|panel| panel.key == open.key);
             if pins_open && let Some(pins) = open.pins.list() {
                 for pin in pins {
-                    ids.extend(custom_emoji_ids(&pin.content));
+                    shown.ids.extend(custom_emoji_ids(&pin.content));
                 }
             }
         }
@@ -152,32 +240,36 @@ impl Shell {
         {
             let range = search.hydrated.visible();
             for item in results.items().iter().skip(range.start).take(range.len()) {
-                ids.extend(custom_emoji_ids(&item.content));
+                shown.ids.extend(custom_emoji_ids(&item.content));
             }
         }
-        // The `:` suggestions' rows.
+        // The `:` suggestions' rows; the chosen one plays.
         if let Some(picker) = self.composer.picker() {
-            ids.extend(picker.custom_emoji());
+            shown.ids.extend(picker.custom_emoji());
+            if let Some(Choice::Emoji(EmojiSuggestion::Custom(emoji))) = picker.chosen() {
+                shown.pointed.insert(emoji.id);
+            }
         }
-        // The picker's cells on screen.
+        // The picker's cells on screen; the one under the pointer or the keyboard plays.
         if let Some(picker) = self
             .emoji_picker()
             .filter(|picker| picker.target.key().account == account)
         {
-            ids.extend(picker.shown_custom());
+            shown.ids.extend(picker.shown_custom());
+            shown.pointed.extend(picker.previewed_custom());
         }
         // The hover bar's, the strip's and the menu's quick reactions.
-        ids.extend(
-            self.quick_reactions(account)
-                .iter()
-                .filter_map(|emoji| match emoji {
-                    ReactionEmoji::Custom(id) => Some(*id),
-                    ReactionEmoji::Unicode(_) => None,
-                }),
-        );
-        ids.extend(self.composer.emoji_ids());
-        ids.extend(self.composer_reply_emoji());
-        ids
+        shown.ids.extend(self.quick_custom(account));
+        shown.ids.extend(self.composer.emoji_ids());
+        shown.ids.extend(self.composer_reply_emoji());
+        // Server settings' Emoji page.
+        shown.ids.extend(self.server_emoji_shown(account));
+        // What is pointed at is shown: its images are asked for with the rest. An emoji also
+        // on screen elsewhere is not off screen.
+        shown.ids.extend(shown.pointed.iter().copied());
+        shown.off_screen.retain(|id| !shown.ids.contains(id));
+        shown.ids.extend(shown.off_screen.iter().copied());
+        shown
     }
 
     /// The custom emoji of the original the composer's reply bar names.
@@ -198,7 +290,8 @@ impl Shell {
     }
 
     /// Starts `jobs`: each reads the emoji's image through the SDK's media store and decodes
-    /// it off the UI thread, then lands in the store.
+    /// it off the UI thread, its first frame or its animation, then lands in the store. A first
+    /// frame that shows more frames follow asks again, for the animation if it is wanted moving.
     fn run_emoji_jobs(&mut self, jobs: Vec<EmojiJob>) {
         if jobs.is_empty() {
             return;
@@ -206,27 +299,108 @@ impl Shell {
         let Some(sdk) = self.sdk.clone() else {
             return;
         };
+        let (images, scale) = (self.images.clone(), self.scale);
         for job in jobs {
             let updates = sdk.updates();
+            let images = images.clone();
             sdk.run(move |client| async move {
                 let fetched = match client.session(job.key.account) {
                     Ok(session) => session.media().fetch(job.source.clone()).await.ok(),
                     Err(_) => None,
                 };
-                let image = match fetched {
-                    Some(data) => {
-                        let bytes = data.value.bytes;
-                        tokio::task::spawn_blocking(move || decode(&bytes))
-                            .await
-                            .ok()
-                            .flatten()
-                            .ok_or(EmojiFailure::Decode)
+                let bytes = fetched.map(|data| data.value.bytes);
+                match job.fetch {
+                    EmojiFetch::Still => {
+                        let still = match bytes {
+                            Some(bytes) => {
+                                tokio::task::spawn_blocking(move || emoji_decode::still(&bytes))
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .ok_or(EmojiFailure::Decode)
+                            }
+                            None => Err(EmojiFailure::Fetch),
+                        };
+                        updates.send(move |shell| {
+                            let changed = shell.emoji_images.landed(&job, still);
+                            if shell.emoji_images.wants_animation(job.key) {
+                                shell.want_emoji();
+                            }
+                            changed
+                        });
                     }
-                    None => Err(EmojiFailure::Fetch),
-                };
-                updates.send(move |shell| shell.emoji_images.landed(&job, image));
+                    EmojiFetch::Moving => {
+                        let moving = match (bytes, images) {
+                            (Some(bytes), Some(images)) => {
+                                emoji_decode::moving(&images, bytes, scale)
+                                    .await
+                                    .ok_or(EmojiFailure::Decode)
+                            }
+                            _ => Err(EmojiFailure::Fetch),
+                        };
+                        updates.send(move |shell| shell.emoji_images.moved(&job, moving));
+                    }
+                }
             });
         }
+    }
+}
+
+/// Timeline `open`'s items on screen and [`NEAR_ROWS`] each side, each with whether it is on
+/// screen.
+fn near_items(open: &OpenTimeline) -> impl Iterator<Item = (&TimelineItem, bool)> {
+    let visible = super::received_media::visible_span(open);
+    let from = visible.start.saturating_sub(NEAR_ROWS);
+    let to = (visible.end + NEAR_ROWS).min(open.items.len());
+    open.items
+        .iter()
+        .enumerate()
+        .skip(from)
+        .take(to.saturating_sub(from))
+        .map(move |(at, item)| (item.as_ref(), visible.contains(&at)))
+}
+
+/// The message `item` draws: a received one's id, or an unsent one's.
+fn item_id(item: &TimelineItem) -> Option<Uuid> {
+    match item {
+        TimelineItem::Message { id, .. } | TimelineItem::LocalEcho { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+/// The custom emoji row `item` of `open` draws, into `ids`: its text (an edit in flight's own),
+/// the original it replies to, and its reaction chips.
+fn item_emoji(
+    open: &OpenTimeline,
+    item: &TimelineItem,
+    outgoing: &OutgoingSnapshot,
+    ids: &mut BTreeSet<Uuid>,
+) {
+    match item {
+        TimelineItem::Message {
+            id,
+            message,
+            content,
+            reply,
+            ..
+        } => {
+            ids.extend(custom_reactions(message, outgoing));
+            let shown = open
+                .changes
+                .get(*id)
+                .and_then(|change| change.edit.as_ref())
+                .map_or(content, |(_, parsed)| parsed);
+            ids.extend(custom_emoji_ids(shown));
+            if let Some(papo_sdk_ui::ReplyOriginal::Held { content, .. }) = reply {
+                ids.extend(custom_emoji_ids(content));
+            }
+        }
+        TimelineItem::LocalEcho { id, .. } => {
+            if let Some(echo) = open.echoes.get(*id) {
+                ids.extend(custom_emoji_ids(&echo.content));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -239,72 +413,4 @@ fn custom_reactions(message: &papo_sdk::Message, outgoing: &OutgoingSnapshot) ->
             ReactionEmoji::Unicode(_) => None,
         })
         .collect()
-}
-
-/// The largest emoji image decoded, in pixels a side: the server's emoji are at most 256 KiB,
-/// so anything larger is not one to draw.
-const DECODE_LIMIT_PX: u32 = 4096;
-
-/// An emoji's image decoded: its first frame (animated emoji are not in D11, §16), fitted
-/// within [`DECODE_MAX_PX`] square, and its aspect. None when it doesn't decode or is larger
-/// than [`DECODE_LIMIT_PX`].
-fn decode(bytes: &[u8]) -> Option<(Pixels, f32)> {
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(DECODE_LIMIT_PX);
-    limits.max_image_height = Some(DECODE_LIMIT_PX);
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    reader.limits(limits);
-    let image = reader.decode().ok()?;
-    let (width, height) = (image.width(), image.height());
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let image = if width > DECODE_MAX_PX || height > DECODE_MAX_PX {
-        image.resize(
-            DECODE_MAX_PX,
-            DECODE_MAX_PX,
-            image::imageops::FilterType::Lanczos3,
-        )
-    } else {
-        image
-    };
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let pixels = Pixels::new();
-    pixels.set(width, height, rgba.into_raw());
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "image sides are at most DECODE_MAX_PX"
-    )]
-    let aspect = width as f32 / height as f32;
-    Some((pixels, aspect))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{DECODE_LIMIT_PX, decode};
-
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
-        bytes.into_inner()
-    }
-
-    #[test]
-    fn an_image_past_the_limit_is_not_decoded() {
-        assert!(decode(&png(DECODE_LIMIT_PX + 1, 1)).is_none());
-    }
-
-    #[test]
-    fn an_emoji_decodes_within_the_largest_box_keeping_its_shape() {
-        let (pixels, aspect) = decode(&png(400, 200)).unwrap();
-        assert_eq!(pixels.size(), (160, 80));
-        assert!((aspect - 2.0).abs() < 1e-3);
-        let (small, _) = decode(&png(32, 32)).unwrap();
-        assert_eq!(small.size(), (32, 32), "a small one keeps its size");
-        assert!(decode(b"not an image").is_none());
-    }
 }

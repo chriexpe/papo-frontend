@@ -1,5 +1,5 @@
-//! Public account media isolation, provider credential separation, avatars and the server icon,
-//! relayed embed pictures and saving attachments over loopback.
+//! Public account media isolation, provider credential separation, avatars, webhook images and
+//! the server icon, relayed embed pictures and saving attachments over loopback.
 
 #![cfg(feature = "test-support")]
 #[path = "media_cases/avatars.rs"]
@@ -19,6 +19,8 @@ mod save;
 mod server_icon;
 #[path = "media_cases/stream.rs"]
 mod stream;
+#[path = "media_cases/webhook_image.rs"]
+mod webhook_image;
 use fixture::{Fixture, Result, login, register};
 use papo_sdk::{MediaError, MediaSource, Session, UnixMicros, Uuid};
 use papo_test_server::{Config, EncodedMedia};

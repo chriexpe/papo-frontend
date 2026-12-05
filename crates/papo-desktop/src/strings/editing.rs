@@ -99,6 +99,11 @@ pub(crate) fn editor_anonymize_sub() -> &'static str {
     text!("editor.anonymize_sub")
 }
 
+/// What Anonymize keeps of an audio file.
+pub(crate) fn editor_anonymize_sub_audio() -> &'static str {
+    text!("editor.anonymize_sub_audio")
+}
+
 /// The foot note of an untouched picture: "3151 × 2102 · JPEG · 1.8 MB".
 pub(crate) fn editor_note(width: u32, height: u32, format: &str, size: &str) -> String {
     let (w, h) = (pixels(width), pixels(height));

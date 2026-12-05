@@ -338,9 +338,7 @@ async fn a_refused_share_is_asked_again_while_a_routed_picture_stays() {
             track_id: "papo-video-0".into(),
             user_id: ana.to_string(),
             kind: "video".into(),
-            first_seq: None,
             rtp_route_id: Some(1),
-            rtp_route_ext_id: Some(14),
         }],
         &call.rt,
     );

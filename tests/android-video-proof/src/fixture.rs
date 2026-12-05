@@ -55,7 +55,7 @@ struct TileSlot {
     expected: ExpectedColor,
     dest: Arc<CpuVideoDestination>,
     writer: Arc<TileWriter<CpuVideoFrameLease>>,
-    active_route: Option<(String, u64)>,
+    active_route: Option<(String, u32)>,
 }
 
 pub(crate) async fn run(
@@ -221,29 +221,22 @@ async fn drive_session(
                         if peer_id.as_deref() == Some(e.peer_id.as_str()) && e.revision > revision =>
                     {
                         revision = e.revision;
-                        let mut assigned: Vec<Option<(String, u64, u8)>> = vec![None; tiles.len()];
+                        let mut assigned: Vec<Option<(String, u32)>> = vec![None; tiles.len()];
                         for route in e.routes {
                             if VideoKind::from_wire(&route.kind) != Some(VideoKind::Camera) {
                                 continue;
                             }
-                            let (Some(extension_id @ 1..=14), Some(assignment_id @ 1..)) =
-                                (route.rtp_route_ext_id, route.rtp_route_id)
-                            else {
+                            let Some(assignment_id @ 1..) = route.rtp_route_id else {
                                 continue;
                             };
                             if let Some(idx) = tiles.iter().position(|t| t.user_str == route.user_id)
                             {
-                                assigned[idx] =
-                                    Some((route.track_id, assignment_id, extension_id));
+                                assigned[idx] = Some((route.track_id, assignment_id));
                             }
                         }
                         let mut slots = Vec::new();
                         for (tile, next_route) in tiles.iter_mut().zip(assigned) {
-                            let next_key = next_route
-                                .as_ref()
-                                .map(|(track_id, assignment_id, _)| {
-                                    (track_id.clone(), *assignment_id)
-                                });
+                            let next_key = next_route.clone();
                             if next_key != tile.active_route {
                                 // Revoke old leases before replacing the destination so in-flight frames drop cleanly.
                                 tile.dest.revoke();
@@ -260,15 +253,12 @@ async fn drive_session(
                                     tile.writer.mark_unrouted();
                                 }
                             }
-                            if let Some((track_id, assignment_id, extension_id)) = next_route {
+                            if let Some((track_id, assignment_id)) = next_route {
                                 slots.push(VideoSlotBinding {
                                     track_id,
                                     participant: tile.participant,
                                     kind: VideoKind::Camera,
-                                    fence: Some(VideoRouteFence {
-                                        extension_id,
-                                        assignment_id,
-                                    }),
+                                    fence: Some(VideoRouteFence { assignment_id }),
                                     destination: Some(tile.dest.clone()),
                                 });
                             }
@@ -296,7 +286,7 @@ async fn drive_session(
                             lease,
                             bgra,
                             track_id,
-                            assignment_id,
+                            assignment_id: u64::from(assignment_id),
                             expected: tile.expected,
                         });
                         first_frame_offered = true;

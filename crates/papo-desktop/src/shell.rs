@@ -33,6 +33,9 @@ pub(crate) struct Shell {
     pub(crate) composer: Composer,
     /// Custom emoji images, decoded as content draws them.
     pub(crate) emoji_images: crate::emoji_images::EmojiImages,
+    /// Whether the system asks for reduced motion, as the last view read it: Rune tells only
+    /// the view (a change re-runs it), and Animate GIFs and emoji follows it unless set.
+    pub(crate) system_reduced_motion: std::cell::Cell<bool>,
     /// Each channel's lane of draft writes, shared with the bridge's jobs.
     draft_writes: draft_writes::DraftWrites,
     /// A new message's local identity: random in the app, fixed in tests.
@@ -131,6 +134,12 @@ pub(crate) struct Shell {
     awaited_dm: Option<papo_sdk_ui::DirectMessageId>,
     /// Whether a DM shows its profile pane, remembered across launches.
     layout: crate::layout_prefs::LayoutPrefs,
+    /// The members pane: shown or not for this window, its sheet, its watch and folds.
+    members: crate::members_pane::MembersPane,
+    /// Server settings' watch of the account's resources, while they show.
+    server_admin: Option<server_settings::AdminWatch>,
+    /// The last ticket handed to that watch.
+    admin_tickets: u64,
     /// The people this run has seen a conversation with, by account: an
     /// unblock reopens it (`set_blocked`).
     dm_peers: std::collections::BTreeSet<(AccountId, papo_sdk::Uuid)>,
@@ -151,6 +160,8 @@ pub(crate) struct Shell {
     conversation_rect: [f32; 4],
     /// The watch on each tray tile still copying into staging.
     copy_watches: copies::CopyWatches,
+    /// The voice recording under way, and the conversation it belongs to.
+    recorder: recording::Recorder,
     /// The shown tray's keyboard and drag state.
     pub(crate) tray_ui: crate::composer::tray_ui::TrayUi,
     /// How your unsent messages' attachments are drawn, and what was read
@@ -298,6 +309,7 @@ impl Default for Shell {
         Shell {
             composer: Composer::default(),
             emoji_images: crate::emoji_images::EmojiImages::default(),
+            system_reduced_motion: std::cell::Cell::new(false),
             draft_writes: draft_writes::DraftWrites::default(),
             local_ids: papo_sdk::Uuid::new_v4,
             conversations: crate::conversation_settings::ConversationStore::default(),
@@ -358,6 +370,7 @@ impl Default for Shell {
             drop_hover: false,
             conversation_rect: [0.0; 4],
             copy_watches: copies::CopyWatches::default(),
+            recorder: recording::Recorder::default(),
             tray_ui: crate::composer::tray_ui::TrayUi::default(),
             unsent: crate::unsent_media::UnsentMedia::default(),
             unsent_reads: unsent::UnsentReads::default(),
@@ -375,6 +388,9 @@ impl Default for Shell {
             gif: gif_picker::GifSide::new(crate::has_giphy_key()),
             openings: 0,
             pins_panel: None,
+            members: crate::members_pane::MembersPane::default(),
+            server_admin: None,
+            admin_tickets: 0,
             shortcuts_open: false,
             jump: None,
             jump_asks: 0,
@@ -480,6 +496,7 @@ impl Shell {
         let prefs = crate::device_settings::SettingsFile::read();
         self.content.trusted = crate::trusted_domains::Trusted::read(&prefs);
         self.layout = crate::layout_prefs::LayoutPrefs::read(&prefs);
+        self.members.folds = crate::member_folds::MemberFolds::read(&prefs);
         self.window_size = crate::window_size::WindowSize::read(&prefs);
         self.recent_jumps = crate::recent_jumps::RecentJumps::read(&prefs);
         self.conversations = crate::conversation_settings::ConversationStore::read(&prefs);
@@ -571,12 +588,13 @@ pub(crate) mod device_menu;
 pub(crate) mod direct;
 mod draft_writes;
 mod editing;
+mod emoji_decode;
 mod emoji_images;
 mod emoji_picker;
 mod gif_favorites;
 mod gif_picker;
 mod gif_tiles;
-mod header;
+pub(crate) mod header;
 mod hover_bar;
 mod jump;
 mod jump_view;
@@ -587,6 +605,7 @@ mod media_jobs;
 mod media_menu;
 mod media_presses;
 mod media_reads;
+mod members_pane;
 mod message_keys;
 mod message_menu;
 mod message_open;
@@ -614,6 +633,8 @@ mod reactions_list;
 mod reactors;
 mod reading;
 mod received_media;
+mod recording;
+mod recording_results;
 mod replies;
 mod search;
 mod search_field;
@@ -625,6 +646,17 @@ mod search_open;
 mod search_panel;
 mod search_run;
 mod server_card;
+mod server_settings;
+mod server_settings_audit;
+mod server_settings_audit_view;
+mod server_settings_choices;
+mod server_settings_emoji;
+mod server_settings_facts;
+mod server_settings_roles;
+mod server_settings_rows;
+mod server_settings_send;
+mod server_settings_webhook_reads;
+mod server_settings_webhooks;
 mod settings;
 mod settings_account;
 mod settings_choices;

@@ -1,15 +1,17 @@
-//! Owns the fixture server's custom emoji roster and its pages; leaves authorization and the
-//! SDK's catalog semantics outside.
+//! Owns the fixture server's custom emoji roster, its pages and the `emoji_created` it
+//! broadcasts after a creation, as the backend does (without the image); leaves authorization
+//! and the SDK's catalog semantics outside.
 
 use std::collections::BTreeMap;
 
-use papo_api::wire::{Emoji, EmojiListResponse};
+use papo_api::wire::{CreateEmojiRequest, Emoji, EmojiListResponse};
 use serde_json::json;
 
 use base64::Engine;
 
 use crate::{
     TestServer,
+    presence::Presence,
     resources::Resources,
     response::{Reply, problem},
 };
@@ -33,8 +35,9 @@ pub struct ServerEmoji {
 }
 
 impl TestServer {
-    /// Replaces the server's custom emoji. The pinned backend has no emoji event, so clients
-    /// see the change only when they list again.
+    /// Replaces the server's custom emoji, announcing nothing: clients see the change when they
+    /// list again, or on an `emoji_created` a test emits (`emit_event`). The backend sends no
+    /// event for a deletion.
     pub async fn set_emojis(&self, emojis: Vec<ServerEmoji>) {
         self.state.lock().await.resources.emojis = emojis
             .into_iter()
@@ -56,6 +59,45 @@ impl TestServer {
 }
 
 impl Resources {
+    /// `POST /emojis`: adds the emoji after every other one in the list's order, with an id and
+    /// a time that follow from how many were added (no clock, no randomness).
+    pub(crate) fn create_emoji(&mut self, body: &[u8], user_id: &str) -> Reply {
+        let Ok(request) = serde_json::from_slice::<CreateEmojiRequest>(body) else {
+            return problem(400, "invalid-param", "/emojis");
+        };
+        if self
+            .emojis
+            .iter()
+            .any(|emoji| emoji.name.as_deref() == Some(request.name.as_str()))
+        {
+            return problem(409, "conflict", "/emojis");
+        }
+        self.emojis_created = self.emojis_created.saturating_add(1);
+        let emoji = Emoji {
+            id: Some(
+                papo_api::Uuid::from_u128(0xE_C000 + u128::from(self.emojis_created)).to_string(),
+            ),
+            name: Some(request.name),
+            format: Some(request.format),
+            image_blob: Some(request.image_blob),
+            created_by: Some(user_id.to_owned()),
+            created_at: Some(format!("2099-01-01T00:00:{:02}Z", self.emojis_created % 60)),
+        };
+        self.emojis.push(emoji.clone());
+        Reply::json(201, json!(emoji))
+    }
+
+    /// `DELETE /emojis/{id}`: removes it, or 404.
+    pub(crate) fn delete_emoji(&mut self, path: &str) -> Reply {
+        let id = path.strip_prefix("/emojis/").unwrap_or_default();
+        let before = self.emojis.len();
+        self.emojis.retain(|emoji| emoji.id.as_deref() != Some(id));
+        if self.emojis.len() == before {
+            return problem(404, "not-found", path);
+        }
+        Reply::empty()
+    }
+
     /// One page of the roster in `(created_at, id)` order after the `since` / `last_id` cursor,
     /// as the backend pages it.
     pub(crate) fn emoji_page(&mut self, query: &str) -> Reply {
@@ -96,4 +138,28 @@ impl Resources {
             }),
         )
     }
+}
+
+/// Broadcasts `emoji_created` to every connected client after `POST /emojis` answered `reply`
+/// with a new emoji, as the backend does: the emoji's fields without its image.
+pub(crate) fn announce_created(presence: &Presence, method: &str, path: &str, reply: &Reply) {
+    if method != "POST" || path != "/emojis" || reply.status != 201 {
+        return;
+    }
+    let Some(emoji) = reply.body.as_ref() else {
+        return;
+    };
+    presence.emit(
+        None,
+        json!({
+            "type": "emoji_created",
+            "emoji": {
+                "id": emoji["id"],
+                "name": emoji["name"],
+                "format": emoji["format"],
+                "created_by": emoji["created_by"],
+                "created_at": emoji["created_at"],
+            },
+        }),
+    );
 }

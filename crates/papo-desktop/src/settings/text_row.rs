@@ -37,6 +37,9 @@ pub(super) struct TextRow<'a> {
     pub(super) editing: Option<&'a TextEdit>,
     /// Its save is in flight.
     pub(super) waiting: bool,
+    /// Why the field's text can't be saved as it is (a colour code that isn't one, an emoji
+    /// name with a space or one already taken); none when it can.
+    pub(super) refused: Option<&'static str>,
 }
 
 pub(super) fn view(row_of: TextRow<'_>, look: &Look) -> El {
@@ -63,19 +66,28 @@ fn resting(row_of: TextRow<'_>, look: &Look) -> El {
     } else {
         look.palette.text_muted
     };
+    // Every line wraps at the row's width, a word too long for it too, so no value runs out of
+    // its tile (a channel's topic is up to 512 characters).
     let mut words = col().grow(1.0).min_w(0.0).child(
         text(title.clone())
             .font(look.font(TYPE_BODY_MEDIUM))
-            .color(look.palette.text_primary),
+            .color(look.palette.text_primary)
+            .wrap_anywhere(),
     );
     if let Some(sub) = &sub {
         words = words.child(
             text(sub.clone())
                 .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_muted),
+                .color(look.palette.text_muted)
+                .wrap_anywhere(),
         );
     }
-    words = words.child(text(shown.clone()).font(look.font(TYPE_BODY)).color(ink));
+    words = words.child(
+        text(shown.clone())
+            .font(look.font(TYPE_BODY))
+            .color(ink)
+            .wrap_anywhere(),
+    );
     let line = row()
         .key(id.key())
         .w_full()
@@ -96,20 +108,30 @@ fn resting(row_of: TextRow<'_>, look: &Look) -> El {
         .child(icon(&EDIT, ROW_ICON_PT).color(look.palette.text_muted))
 }
 
+/// Past this many characters a field wraps instead of scrolling on one line.
+const LONG_FIELD_MOST: usize = 64;
+
 fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let id = row_of.id;
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
-    let field = text_input(edit, look.font(TYPE_BODY))
-        .key(field_key(id))
-        .single_line()
+    let refused = row_of.refused;
+    let field = text_input(edit, look.font(TYPE_BODY)).key(field_key(id));
+    // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
+    // either way.
+    let field = if row_of.most > LONG_FIELD_MOST {
+        field.wrap_anywhere()
+    } else {
+        field.single_line()
+    };
+    let field = field
         .grow(1.0)
         .min_w(0.0)
         .color(look.palette.text_primary)
         .placeholder(row_of.placeholder.clone(), look.palette.text_muted)
         .caret(look.palette.accent, look.palette.text_selection)
         .label(row_of.title.clone())
-        .invalid(too_long)
+        .invalid(too_long || refused.is_some())
         .autofocus()
         .on_edit(Shell::settings_text_mut)
         .on_input_key(|shell: &mut Shell, key: &KeyEvent, tx| match key.key {
@@ -123,11 +145,16 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
             }
             _ => false,
         });
-    let count_ink = if too_long {
+    let count_ink = if too_long || refused.is_some() {
         look.palette.danger
     } else {
         look.palette.text_muted
     };
+    // A refused entry says why where the count is; the count otherwise.
+    let note = refused.map_or_else(
+        || strings::settings_char_count(count, row_of.most),
+        str::to_owned,
+    );
     col()
         .key(id.key())
         .w_full()
@@ -146,10 +173,12 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
                 .gap(look.space(SPACE_MD))
                 .center_y()
                 .child(
-                    text(strings::settings_char_count(count, row_of.most))
+                    text(note)
                         .grow(1.0)
                         .font(look.font(TYPE_CAPTION))
-                        .color(count_ink),
+                        .color(count_ink)
+                        .role(if refused.is_some() { "alert" } else { "note" })
+                        .wrap_anywhere(),
                 )
                 .child(chip(
                     format!("{}-cancel", id.key()),

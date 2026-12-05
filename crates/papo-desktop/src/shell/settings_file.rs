@@ -57,6 +57,7 @@ impl Shell {
             self.general.pending_write(),
             self.content.trusted.pending_write(),
             self.layout.pending_write(),
+            self.member_folds_pending(),
             self.window_size.pending_write(),
             self.recent_jumps.pending_write(),
             self.videos.volume.pending_write(),

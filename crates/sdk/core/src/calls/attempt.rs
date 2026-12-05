@@ -234,7 +234,6 @@ impl ActiveAttempt {
                 track_id: route.track_id.clone(),
                 participant: route.participant,
                 kind: route.kind,
-                first_seq: route.first_seq,
                 destination_id: self.visible_video_destination(route).map(|dest| dest.id()),
             })
             .collect();

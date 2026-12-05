@@ -214,7 +214,6 @@ fn project(
                     .map(|binding| ParticipantVideoBinding {
                         track_id: binding.track_id.clone(),
                         kind: binding.kind,
-                        first_seq: binding.first_seq,
                         destination_id: binding.destination_id,
                     })
                     .collect();

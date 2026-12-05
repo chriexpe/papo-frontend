@@ -40,6 +40,10 @@ pub(crate) enum SettingChoice {
     LeavingCall(crate::voice_settings::LeavingShows),
     /// The stage's devices menu: Voice and video settings.
     VoiceSettings,
+    /// A server settings menu's pick.
+    Server(super::server_settings_choices::ServerChoice),
+    /// The server image row's Remove.
+    RemoveServerImage,
 }
 
 impl Shell {
@@ -52,6 +56,15 @@ impl Shell {
         }
         if row == RowId::Camera {
             self.open_camera_menu(row.key(), tx);
+            return;
+        }
+        let server_items = if row == RowId::ServerImage {
+            Some(super::server_settings_choices::image_items(self))
+        } else {
+            self.server_choice_items(row)
+        };
+        if let Some(items) = server_items {
+            self.open_choice_menu(row, items, tx);
             return;
         }
         let appearance = self.shown_appearance();
@@ -136,6 +149,11 @@ impl Shell {
             }
             _ => return,
         };
+        self.open_choice_menu(row, items, tx);
+    }
+
+    /// `row`'s menu of `items`, under it.
+    fn open_choice_menu(&mut self, row: RowId, items: Vec<MenuItem>, tx: &mut Tx) {
         self.nav.menu = Some(OpenMenu::new(
             Placement::BelowEnd(row.key()),
             row.key(),
@@ -160,6 +178,13 @@ impl Shell {
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
             SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),
+            SettingChoice::Server(choice) => return self.server_chosen(choice, tx),
+            SettingChoice::RemoveServerImage => {
+                return self.server_send(
+                    RowId::ServerImage,
+                    crate::settings::ServerTarget::RemoveImage,
+                );
+            }
         };
         self.settings_change(change, tx);
     }
@@ -168,6 +193,7 @@ impl Shell {
     pub(super) fn open_voice_settings(&mut self, tx: &mut Tx) {
         if self.settings.is_none() {
             self.settings = Some(SettingsPanel::new());
+            self.recording_follows_view();
         }
         self.settings_page(PageId::Voice, tx);
         tx.focus(SEARCH_KEY, true);
