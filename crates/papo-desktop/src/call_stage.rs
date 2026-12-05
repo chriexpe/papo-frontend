@@ -132,7 +132,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
     if let Stage::Inside {
         people,
         problem,
-        audio,
+        mic,
         camera,
         ..
     } = shown.stage
@@ -152,7 +152,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
                     .child(strip_row(shown, people, None, None, &ink, look));
             }
             (false, true) => {
-                return video::stage(shown, people, *problem, *audio, *camera, &ink, look);
+                return video::stage(shown, people, *problem, *mic, *camera, &ink, look);
             }
             (false, false) => {}
         }
@@ -189,7 +189,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         Stage::Inside {
             people,
             problem,
-            audio,
+            mic,
             camera,
             ..
         } => {
@@ -198,7 +198,7 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
                 .center_y()
                 .children(problem.map(|problem| status(problem, look)))
                 .child(call_controls(
-                    *audio,
+                    *mic,
                     *camera,
                     crate::call::shown::you_share(people),
                     ControlsExtra {

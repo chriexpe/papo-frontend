@@ -22,6 +22,7 @@ mod call_arrangement;
 mod call_card;
 mod call_devices;
 mod call_engine;
+mod call_keys;
 mod call_layout;
 mod call_layouts;
 mod call_pill;
@@ -55,9 +56,11 @@ mod general_settings;
 mod gif_picker;
 mod gif_star;
 mod glass;
+mod global_shortcuts;
 mod grain;
 mod icons;
 mod image_editor;
+mod input_settings;
 mod keep_playing;
 mod keyring;
 mod layout_prefs;
@@ -84,6 +87,7 @@ mod private_bus;
 mod profile_dir;
 mod progress_ring;
 mod provider_players;
+mod push_to_talk_key;
 mod quick_strip;
 mod quit_ask;
 mod rail;
@@ -101,6 +105,7 @@ mod server_list;
 mod session_tasks;
 mod settings;
 mod shell;
+mod shortcuts_anywhere;
 mod shortcuts_sheet;
 mod sign_in;
 mod strings;
@@ -182,6 +187,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .on_visibility(Shell::window_visibility)
         // The channel shown while the window has the keyboard notifies not.
         .on_focus(Shell::window_focus)
+        // A modifier key alone can be the push-to-talk key (`call_keys`); only the shell's own
+        // `on_key` hears them, and it passes every other on.
+        .modifier_keys()
         // Warm optional effect pipelines (isolated layers, backdrop blur) off
         // the UI thread once the first frame rests so opening Settings or media
         // controls never stalls on shader compilation.

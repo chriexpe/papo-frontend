@@ -38,6 +38,8 @@ pub(crate) enum SettingChoice {
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
+    /// Input mode's value.
+    InputMode(papo_sdk::InputMode),
     /// The stage's devices menu: Voice and video settings.
     VoiceSettings,
     /// A server settings menu's pick.
@@ -58,12 +60,13 @@ impl Shell {
             self.open_camera_menu(row.key(), tx);
             return;
         }
-        let server_items = if row == RowId::ServerImage {
+        let own_menu = if row == RowId::ServerImage {
             Some(super::server_settings_choices::image_items(self))
         } else {
             self.server_choice_items(row)
+                .or_else(|| super::settings_voice::voice_choice_items(self.voice_settings(), row))
         };
-        if let Some(items) = server_items {
+        if let Some(items) = own_menu {
             self.open_choice_menu(row, items, tx);
             return;
         }
@@ -141,12 +144,6 @@ impl Shell {
                 self.conversations.settings().embed_size,
             )),
             RowId::KeepPlaying => keep_playing_items(self.conversations.settings().keep_playing),
-            RowId::CallControls => {
-                super::settings_voice::call_controls_items(self.voice_settings().controls)
-            }
-            RowId::LeavingCall => {
-                super::settings_voice::leaving_items(self.voice_settings().leaving)
-            }
             _ => return,
         };
         self.open_choice_menu(row, items, tx);
@@ -175,6 +172,7 @@ impl Shell {
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
+            SettingChoice::InputMode(mode) => Change::InputMode(mode),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
             SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),

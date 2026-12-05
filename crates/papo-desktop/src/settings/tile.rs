@@ -53,7 +53,7 @@ pub(super) fn tile(setting: Row, first: bool, last: bool, cx: &Ctx<'_>) -> El {
     let refused = matches!(setting.kind, Kind::DomainField) && cx.domain_refused;
     let body = match setting.kind {
         Kind::Slider(slider) => super::slider::view(&setting, slider, cx),
-        Kind::Meter(meter) => super::meter::view(&setting, meter, look),
+        Kind::Meter(meter, mark) => super::meter::view(&setting, meter, mark, look),
         Kind::CameraPreview(ref preview) => super::camera_preview::view(&setting, preview, look),
         Kind::ColourField => colour_field::view(cx.appearance, cx.colour, look),
         Kind::Directions(current) => directions(&setting, current, look),

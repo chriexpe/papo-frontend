@@ -23,7 +23,7 @@ pub(super) fn stage(
     shown: &Shown<'_>,
     people: &[Person],
     problem: Option<Problem>,
-    audio: papo_sdk::LocalAudio,
+    mic: crate::call::shown::YourMic,
     camera: YourCamera,
     ink: &StageInk,
     look: &Look,
@@ -39,7 +39,7 @@ pub(super) fn stage(
         .center_y()
         .children(problem.map(|problem| status(problem, look)))
         .child(call_controls(
-            audio,
+            mic,
             camera,
             crate::call::shown::you_share(people),
             ControlsExtra {

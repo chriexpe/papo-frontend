@@ -20,7 +20,7 @@ fn matches(page: PageId, query: &str, cx: &Context<'_>) -> Vec<Row> {
         .filter(|row| {
             !matches!(
                 row.kind,
-                rows::Kind::Meter(_) | rows::Kind::CameraPreview(_)
+                rows::Kind::Meter(..) | rows::Kind::CameraPreview(_)
             )
         })
         .filter(|row| {

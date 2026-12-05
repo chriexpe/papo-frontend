@@ -9,8 +9,7 @@
 //! doesn't change with it.
 
 use papo_sdk::{
-    AccountId, CallAttemptId, CallPhase, CallWarning, ConnectionQuality, LocalAudio,
-    MediaTransportState, Uuid,
+    AccountId, CallAttemptId, CallPhase, CallWarning, ConnectionQuality, MediaTransportState, Uuid,
 };
 use papo_sdk_ui::{ActiveCallView, VoiceCapability};
 
@@ -52,8 +51,8 @@ pub(crate) struct PillCall {
     pub(crate) ringed: bool,
     /// What replaces the talkers and the name, if anything.
     pub(crate) problem: Option<Problem>,
-    /// Your microphone and sound, as you asked for them.
-    pub(crate) audio: LocalAudio,
+    /// Your microphone and sound, as you asked for them, and whether push to talk sends now.
+    pub(crate) mic: super::shown::YourMic,
     /// Your camera is on.
     pub(crate) camera_on: bool,
     /// Someone else has a camera or a share on: the pill offers Video (§17.3).
@@ -149,7 +148,7 @@ impl CallState {
                 talkers,
                 ringed: people.iter().any(|person| person.talking && !person.you),
                 problem,
-                audio: active.settings.audio,
+                mic: super::shown::YourMic::of(active),
                 camera_on: active.settings.camera_on,
                 video_available: people
                     .iter()

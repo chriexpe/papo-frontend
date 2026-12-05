@@ -88,14 +88,36 @@ pub(crate) enum Stage {
         /// What is wrong with the call, as the pill says it: Connecting and Reconnecting with
         /// the ring, Weak connection without.
         problem: Option<Problem>,
-        /// Your microphone and sound, as you asked for them.
-        audio: LocalAudio,
+        /// Your microphone and sound, as you asked for them, and whether push to talk sends now.
+        mic: YourMic,
         /// Your camera.
         camera: YourCamera,
         /// Your screen, while you share it: starting (the server hasn't received it yet), sent,
         /// or paused for the connection.
         share: Option<ScreenTransmission>,
     },
+}
+
+/// Your microphone in the call you are in, as its controls show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct YourMic {
+    /// Your microphone and sound, as you asked for them.
+    pub(crate) audio: LocalAudio,
+    /// Push to talk sends it now (its key held, or its release delay running): the button
+    /// wears the speaking ring (Christian, 2026-12-02). Never in voice activity, which sends
+    /// whenever the microphone is on.
+    pub(crate) pushing: bool,
+}
+
+impl YourMic {
+    /// `active`'s microphone.
+    pub(crate) fn of(active: &ActiveCallView) -> YourMic {
+        YourMic {
+            audio: active.settings.audio,
+            pushing: active.settings.input.mode == papo_sdk::InputMode::PushToTalk
+                && active.mic_transmission == papo_sdk::MicTransmission::Sending,
+        }
+    }
 }
 
 /// Your camera in the call you are in.
@@ -153,7 +175,7 @@ impl CallState {
             return Stage::Inside {
                 people: self.people(account, channel),
                 problem: Problem::of(active),
-                audio: active.settings.audio,
+                mic: YourMic::of(active),
                 camera: YourCamera {
                     on: active.settings.camera_on,
                     transmission: active.camera_transmission,
@@ -310,5 +332,38 @@ impl CallState {
         self.shown_ending()
             .filter(|ending| ending.account == account && ending.channel == channel)
             .and_then(|ending| Setback::of_ending(ending.reason))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use papo_sdk::{CallPhase, InputMode, LocalAudio, MicTransmission};
+    use papo_sdk_ui::ClientCall;
+
+    use super::YourMic;
+    use crate::call::fixtures::{active, channel, me};
+
+    #[test]
+    fn the_microphone_wears_the_ring_only_while_push_to_talk_sends_it() {
+        let ClientCall::Active(mut call) = active(
+            me(),
+            1,
+            channel(1),
+            CallPhase::Connected,
+            LocalAudio::Live,
+            &[2],
+            &[],
+        ) else {
+            panic!("an active call");
+        };
+        call.mic_transmission = MicTransmission::Sending;
+        assert!(
+            !YourMic::of(&call).pushing,
+            "voice activity sends whenever it's on"
+        );
+        call.settings.input.mode = InputMode::PushToTalk;
+        assert!(YourMic::of(&call).pushing);
+        call.mic_transmission = MicTransmission::Waiting;
+        assert!(!YourMic::of(&call).pushing);
     }
 }

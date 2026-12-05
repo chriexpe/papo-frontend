@@ -17,6 +17,7 @@ use crate::design::{
     SPACE_SM, SPACE_XXL, Surfaces, TYPE_BODY, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::person_avatar::person_avatar;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The card's width, in points.
@@ -28,6 +29,7 @@ const VISIBLE_ROWS: f32 = 9.0;
 pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
     let jump = shell.jump.as_ref()?;
     let mut field = text_input(&jump.edit, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(JUMP_FIELD_KEY)
         .label(strings::shortcuts_jump())
         .w_full()
@@ -104,6 +106,7 @@ pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .transition(Transition::identity())
             .modal(false, Shell::close_jump)
+            .hearing_call_keys()
             .on_press(Shell::close_jump)
             .on_wheel(|shell: &mut Shell, _wheel, _tx| {
                 shell.close_jump();

@@ -6,7 +6,9 @@
 //! Ctrl+W closes the window, Ctrl+Q quits, F11 toggles full screen; Ctrl+/,
 //! F1 or Ctrl+? opens the keyboard shortcuts sheet (`shortcuts_sheet`); Ctrl+K
 //! opens the jump field (`jump`), from any focus, typing included; Ctrl+=,
-//! Ctrl+- and Ctrl+0 make the text larger, smaller or the default size.
+//! Ctrl+- and Ctrl+0 make the text larger, smaller or the default size;
+//! during a call, Ctrl+⇧M turns the microphone on or off and Ctrl+⇧H the
+//! sound (§17.10), from anywhere in Papo, as the call's own buttons do.
 //!
 //! Owns which key does what. Where the moves go is `navigation`'s; a popup
 //! or an open overlay keeps these keys for itself.
@@ -61,6 +63,12 @@ fn text_size_key(key: &KeyEvent) -> Option<TextSizeStep> {
     }
 }
 
+/// Ctrl+⇧M or Ctrl+⇧H (⌘⇧ on macOS), by the letter typed.
+fn call_audio_chord(key: &KeyEvent, letter: char) -> bool {
+    let mods = key.mods;
+    (mods.cmd || mods.ctrl) && mods.shift && !mods.alt && !mods.logo && key.is_command(letter)
+}
+
 /// Ctrl (⌘ on macOS) alone.
 fn primary_only(mods: Mods) -> bool {
     (mods.cmd || mods.ctrl) && !mods.alt && !mods.shift && !mods.logo
@@ -82,6 +90,10 @@ impl Shell {
             .is_some_and(|(_, draft)| draft.edit.is_composing());
         if !running || composing {
             return false;
+        }
+        // Anywhere in Papo during a call, the viewer and dialogs included.
+        if self.call_audio_key(key) {
+            return true;
         }
         // The viewer keeps the keyboard: the app's keys wait until it closes.
         if self.viewer.is_some() || self.calls.presentation.viewer().is_some() {
@@ -140,6 +152,23 @@ impl Shell {
             || self.server_step_key(key, tx)
             || self.unread_step_key(key, tx)
             || self.history_key(key, tx)
+    }
+
+    /// Ctrl+⇧M and Ctrl+⇧H during a call: the microphone or the sound, on or off. Taken only in
+    /// a call; otherwise the key goes on.
+    fn call_audio_key(&mut self, key: &KeyEvent) -> bool {
+        use super::shortcuts_anywhere::{AudioShortcut, ToggleOrigin};
+        if self.call.active().is_none() {
+            return false;
+        }
+        if call_audio_chord(key, 'm') {
+            self.call_audio_shortcut(AudioShortcut::Microphone, ToggleOrigin::Focused);
+        } else if call_audio_chord(key, 'h') {
+            self.call_audio_shortcut(AudioShortcut::Sound, ToggleOrigin::Focused);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// The shortcuts sheet opens over everything, or closes.

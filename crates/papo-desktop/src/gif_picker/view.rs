@@ -17,6 +17,7 @@ use crate::icons::{SEARCH, STAR, TRENDING, X};
 use crate::media_store::{MediaKey, MediaView};
 use crate::picker::Frame;
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the GIF tab's search field.
@@ -95,6 +96,7 @@ fn search(picker: &GifPicker, look: &Look, padding: f32) -> El {
         );
     }
     let mut field = text_input(&picker.search, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(GIF_SEARCH_KEY)
         .label(strings::picker_search_gifs())
         .grow(1.0)

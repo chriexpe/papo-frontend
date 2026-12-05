@@ -47,8 +47,11 @@ fn context(appearance: &Appearance) -> Context<'_> {
             tests_ready: true,
             devices_unavailable: false,
             processing_available: false,
+            speech_detection_available: None,
             meter: super::rows::Meter::Off,
             camera: super::rows::CameraPreview::default(),
+            listening: crate::call_keys::Listening::Off,
+            anywhere: super::rows::AnywhereFacts::default(),
         },
         server: None,
     }
@@ -259,6 +262,8 @@ fn voice_and_video_has_its_rows_and_the_processing_switches_only_where_they_run(
             RowId::Microphone,
             RowId::InputVolume,
             RowId::MicLevel,
+            RowId::InputMode,
+            RowId::AutoSensitivity,
             RowId::Speaker,
             RowId::OutputVolume,
             RowId::TestSound,
@@ -274,6 +279,66 @@ fn voice_and_video_has_its_rows_and_the_processing_switches_only_where_they_run(
         PageId::NAV[3],
         PageId::Voice,
         "between Notifications and General"
+    );
+}
+
+#[test]
+fn input_mode_shows_its_own_rows_and_a_sensitivity_set_by_hand_marks_the_level() {
+    use crate::voice_settings::VoiceSettings;
+    use papo_sdk::InputMode;
+    let appearance = Appearance::default();
+    let base = context(&appearance);
+    let rows = |settings: &VoiceSettings| -> Vec<(RowId, Option<i8>)> {
+        let cx = Context {
+            voice: super::rows::VoiceFacts {
+                settings,
+                ..base.voice.clone()
+            },
+            ..context(&appearance)
+        };
+        page(PageId::Voice, &cx)
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .filter_map(|row| match row.kind {
+                Kind::Meter(_, mark) => Some((row.id, mark)),
+                _ if matches!(
+                    row.id,
+                    RowId::InputMode
+                        | RowId::AutoSensitivity
+                        | RowId::Sensitivity
+                        | RowId::PushToTalkKey
+                        | RowId::ReleaseDelay
+                ) =>
+                {
+                    Some((row.id, None))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut manual = VoiceSettings::default();
+    manual.input.input.automatic_sensitivity = false;
+    manual.input.input.sensitivity_dbov = -40;
+    assert_eq!(
+        rows(&manual),
+        [
+            (RowId::MicLevel, Some(-40)),
+            (RowId::InputMode, None),
+            (RowId::AutoSensitivity, None),
+            (RowId::Sensitivity, None),
+        ]
+    );
+    let mut push = manual.clone();
+    push.input.input.mode = InputMode::PushToTalk;
+    assert_eq!(
+        rows(&push),
+        [
+            (RowId::MicLevel, None),
+            (RowId::InputMode, None),
+            (RowId::PushToTalkKey, None),
+            (RowId::ReleaseDelay, None),
+        ],
+        "push to talk's own rows, and no mark: nothing is held back by level"
     );
 }
 
