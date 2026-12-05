@@ -322,8 +322,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CallControls, ChosenDevice, INPUT_VOLUME_KEY, LeavingShows, MICROPHONE_KEY, VoiceSettings,
-        VoiceStore,
+        CallControls, ChosenDevice, INPUT_VOLUME_KEY, LeavingShows, MICROPHONE_KEY, NOISE_KEY,
+        NOISE_LEVEL_KEY, VoiceSettings, VoiceStore,
     };
 
     #[test]
@@ -333,6 +333,24 @@ mod tests {
         assert_eq!(store.settings().controls, CallControls::Floating);
         assert!(store.settings().echo_cancellation && store.settings().noise_suppression);
         assert!(!store.settings().join_mic_off);
+    }
+
+    #[test]
+    fn settings_saved_before_the_level_read_it_as_low() {
+        let mut prefs = Prefs::memory();
+        prefs.set(NOISE_KEY, &true);
+        let store = VoiceStore::read(&prefs);
+        assert!(store.settings().noise_suppression);
+        assert_eq!(
+            store.settings().noise_suppression_level,
+            papo_sdk::NoiseSuppressionLevel::Low
+        );
+        // A value this version doesn't know reads as the default too.
+        prefs.set(NOISE_LEVEL_KEY, &"deafening");
+        assert_eq!(
+            VoiceStore::read(&prefs).settings().noise_suppression_level,
+            papo_sdk::NoiseSuppressionLevel::Low
+        );
     }
 
     #[test]

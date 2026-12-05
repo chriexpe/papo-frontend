@@ -343,6 +343,32 @@ mod tests {
     }
 
     #[test]
+    fn the_processor_suppresses_noise_at_the_chosen_level() {
+        if !webrtcdsp_here() {
+            return;
+        }
+        for (level, nick) in [
+            (NoiseSuppressionLevel::Low, "low"),
+            (NoiseSuppressionLevel::Moderate, "moderate"),
+            (NoiseSuppressionLevel::High, "high"),
+            (NoiseSuppressionLevel::VeryHigh, "very-high"),
+        ] {
+            let settings = AudioProcessing {
+                echo_cancellation: false,
+                noise_suppression: true,
+                noise_suppression_level: level,
+            };
+            let processor = Processing::without_call(settings)
+                .processor()
+                .unwrap()
+                .unwrap();
+            let value = processor.property_value("noise-suppression-level");
+            let chosen = gst::glib::EnumValue::from_value(&value).map(|(_, value)| value.nick());
+            assert_eq!(chosen, Some(nick), "{level:?}");
+        }
+    }
+
+    #[test]
     fn without_a_call_only_noise_is_suppressed() {
         if !webrtcdsp_here() {
             return;
