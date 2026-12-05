@@ -58,6 +58,12 @@ pub struct OutgoingAttachment {
     /// What the sender chose to do to the file at send time; the staged bytes stay the original.
     #[serde(default, skip_serializing_if = "AttachmentEdit::is_identity")]
     edit: AttachmentEdit,
+    /// The edit whose bytes the content already holds ([`Self::from_prepared`]): an enqueue
+    /// only renames it, and refuses an edit since changed to write other bytes (the original is
+    /// not at hand to write them from). Never stored: a preparation does not outlive the
+    /// process.
+    #[serde(skip)]
+    prepared: Option<AttachmentEdit>,
 }
 
 impl OutgoingAttachment {
@@ -71,6 +77,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Bytes(bytes),
             edit: AttachmentEdit::default(),
+            prepared: None,
         }
     }
 
@@ -81,6 +88,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Staged(staged),
             edit: AttachmentEdit::default(),
+            prepared: None,
         }
     }
 
@@ -92,7 +100,26 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Pending(pending),
             edit: AttachmentEdit::default(),
+            prepared: None,
         }
+    }
+
+    /// Creates an attachment from a preparation of `edit` ([`super::PreparedAttachment`]), or
+    /// `None` when the preparation writes other bytes than `edit` does (it is stale: prepare
+    /// again). The message waits as Preparing until the preparation ends, and its enqueue applies
+    /// only the edit's name.
+    #[must_use]
+    pub fn from_prepared(
+        filename: impl Into<String>,
+        prepared: &super::PreparedAttachment,
+        edit: AttachmentEdit,
+    ) -> Option<Self> {
+        prepared.edit().writes_same_bytes(&edit).then(|| Self {
+            filename: filename.into(),
+            content: OutgoingAttachmentContent::Pending(prepared.output().clone()),
+            edit,
+            prepared: Some(edit),
+        })
     }
 
     /// The copy in progress, when constructed with [`Self::from_pending`].
@@ -116,6 +143,11 @@ impl OutgoingAttachment {
     pub const fn with_edit(mut self, edit: AttachmentEdit) -> Self {
         self.edit = edit;
         self
+    }
+
+    /// The edit whose bytes the content already holds ([`Self::from_prepared`]).
+    pub(super) const fn prepared_edit(&self) -> Option<&AttachmentEdit> {
+        self.prepared.as_ref()
     }
 
     pub(super) fn take_edit(&mut self) -> AttachmentEdit {

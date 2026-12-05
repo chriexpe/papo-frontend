@@ -5,6 +5,8 @@
 //! carry nothing. RF64/BW64 is refused at recognition; a form or `data` chunk that claims more
 //! bytes than the file holds is malformed (an unfinished recording is not guessed at).
 
+pub(super) mod trim;
+
 use super::{AvError, Walked, stream};
 use crate::riff::{self, Chunk, RiffError};
 use std::io::{BufRead, Seek, Write};
@@ -29,6 +31,10 @@ struct Layout {
     format: Chunk,
     fact: Option<Chunk>,
     data: Chunk,
+    /// Every chunk of the form, in order.
+    chunks: Vec<Chunk>,
+    /// Where the RIFF form ends.
+    form_end: u64,
     clean: bool,
 }
 
@@ -95,6 +101,8 @@ fn layout<R: BufRead + Seek>(src: &mut R) -> Result<Layout, AvError> {
         format,
         fact,
         data,
+        chunks,
+        form_end: end,
         clean,
     })
 }

@@ -11,7 +11,7 @@ use std::{
     },
 };
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
 
 /// Why a background staging copy ended without a staged file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,9 @@ pub enum StagingFailure {
     Cancelled,
     /// Staging storage failed.
     Storage,
+    /// A preparation's edit cannot be applied to this file: one the SDK cannot trim or clean,
+    /// or a damaged one ([`OutgoingService::prepare_attachment`]).
+    Refused,
 }
 
 static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
@@ -70,6 +73,19 @@ impl PendingAttachment {
         self.outcome.borrow().clone()
     }
 
+    /// Resolves once the copy has ended (or was abandoned), without keeping it alive: a client
+    /// redraws on it while only its tile holds the handle.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut outcome = self.outcome.clone();
+        async move {
+            while outcome.borrow_and_update().is_none() {
+                if outcome.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Waits for the copy to end.
     /// # Errors
     /// Returns the typed reason the copy produced no staged file.
@@ -108,7 +124,12 @@ fn failure(error: &OutgoingError, abandoned: bool) -> StagingFailure {
     }
     match error {
         OutgoingError::InvalidInput => StagingFailure::TooLarge,
-        OutgoingError::Source(kind) => StagingFailure::Unreadable(*kind),
+        OutgoingError::Source(kind)
+        | OutgoingError::Media(crate::AvError::Source(kind))
+        | OutgoingError::Image(crate::ImageError::Source(kind)) => {
+            StagingFailure::Unreadable(*kind)
+        }
+        OutgoingError::Media(_) | OutgoingError::Image(_) => StagingFailure::Refused,
         OutgoingError::Session(_) => StagingFailure::Cancelled,
         _ => StagingFailure::Storage,
     }
@@ -132,35 +153,45 @@ impl OutgoingService {
         if session.is_closed() {
             return Err(ClientError::Closed.into());
         }
-        let id = Uuid::from_u64_pair(0, NEXT_PENDING.fetch_add(1, Ordering::Relaxed));
-        let (sender, outcome) = watch::channel(None);
         let stop = CancellationToken::new();
         let reader = Cancellable {
             reader,
             token: stop.clone(),
         };
         let service = self.clone();
+        Ok(self.spawn_pending(token, stop, move |id| async move {
+            service.ensure().await?;
+            let registry = &service.session.client.inner.registry;
+            registry.stage_reader(&service.session, reader, id).await
+        }))
+    }
+
+    /// Runs `work` (given the handle's identity) in the background behind a new handle; `stop`
+    /// is cancelled once every handle is dropped, and `work` should stop early when it is. Its
+    /// error becomes the handle's [`StagingFailure`].
+    pub(super) fn spawn_pending<F>(
+        &self,
+        token: TaskTrackerToken,
+        stop: CancellationToken,
+        work: impl FnOnce(Uuid) -> F,
+    ) -> PendingAttachment
+    where
+        F: Future<Output = Result<StagedAttachment, OutgoingError>> + Send + 'static,
+    {
+        let id = Uuid::from_u64_pair(0, NEXT_PENDING.fetch_add(1, Ordering::Relaxed));
+        let (sender, outcome) = watch::channel(None);
         let copy_stop = stop.clone();
-        session.client.inner.runtime.spawn(async move {
+        let work = work(id);
+        self.session.client.inner.runtime.spawn(async move {
             let _token = token;
-            let result = async {
-                service.ensure().await?;
-                service
-                    .session
-                    .client
-                    .inner
-                    .registry
-                    .stage_reader(&service.session, reader, id)
-                    .await
-            }
-            .await;
+            let result = work.await;
             let result = result.map_err(|error| failure(&error, copy_stop.is_cancelled()));
             let _ = sender.send(Some(result));
         });
-        Ok(PendingAttachment {
+        PendingAttachment {
             id,
             outcome,
             _guard: Arc::new(CopyGuard(stop)),
-        })
+        }
     }
 }

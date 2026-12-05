@@ -76,7 +76,9 @@ mod observable;
 pub mod operations;
 pub use operations::{OperationError, OperationReceipt, Operations, RefreshFault, RefreshStatus};
 mod outgoing;
-pub use av_containers::{AvError, MediaContainer, MediaInfo, UnsupportedMedia};
+pub use av_containers::{
+    AvError, MediaContainer, MediaInfo, TrimGrid, TrimRange, UnsupportedMedia,
+};
 pub use images::{
     Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
     NAME_LENGTH, UnsupportedFormat, random_attachment_name,
@@ -86,7 +88,7 @@ pub use outgoing::{
     AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
     OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
     OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
+    PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
@@ -212,5 +214,7 @@ pub use registry_record::{SavedAccount, SavedServer, UnixMicros};
 pub use server::{ServerAddress, ServerAddressError, ServerId};
 pub use storage_error::StorageError;
 
+#[cfg(feature = "test-support")]
+pub use av_containers::inspect_media_bytes;
 #[cfg(feature = "test-support")]
 pub use outgoing::{OutgoingDispatchPhase, OutgoingDispatchProbe};

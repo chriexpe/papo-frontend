@@ -207,7 +207,7 @@ impl OutgoingService {
             };
             match staged {
                 Ok(staged) => files.push(staged),
-                Err(StagingFailure::TooLarge) => {
+                Err(StagingFailure::TooLarge | StagingFailure::Refused) => {
                     return Some(Err(OperationFailure::AttachmentRefused));
                 }
                 Err(_) => return Some(Err(OperationFailure::AttachmentLost)),
