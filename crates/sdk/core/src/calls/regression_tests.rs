@@ -871,9 +871,7 @@ async fn unsubscribe_race_with_stale_video_routes_never_sticks_target_requested(
         track_id: "papo-video-0".into(),
         user_id: alice.to_string(),
         kind: "video".into(),
-        first_seq: None,
         rtp_route_id: Some(1),
-        rtp_route_ext_id: Some(14),
     };
     deliver_video_routes(&calls, gen1, ch, "p1", 1, vec![route.clone()], &rt);
     let plan = |commands: Vec<MediaCommand>| {

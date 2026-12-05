@@ -23,7 +23,15 @@ pub(crate) const NEW_PASSWORD_KEY: &str = "settings-new-password";
 pub(crate) const REPEAT_PASSWORD_KEY: &str = "settings-repeat-password";
 
 /// The form, on its tile; `note` is the row's summary.
-pub(super) fn view(form: &PasswordForm, note: Option<String>, waiting: bool, look: &Look) -> El {
+/// `stay` shows "Stay signed in on this device", which an account's password has (this device
+/// signs in again with it) and the server's hasn't.
+pub(super) fn view(
+    form: &PasswordForm,
+    note: Option<String>,
+    waiting: bool,
+    stay: bool,
+    look: &Look,
+) -> El {
     let (hint, hint_ink) = match form.problem {
         Some(PasswordProblem::Mismatch) => {
             (strings::settings_password_mismatch(), look.palette.danger)
@@ -47,13 +55,15 @@ pub(super) fn view(form: &PasswordForm, note: Option<String>, waiting: bool, loo
                 "note"
             },
         ));
-    body = body.child(crate::checkbox::checkbox(
-        "settings-password-stay",
-        strings::settings_stay_signed_in().to_owned(),
-        form.stay,
-        Shell::settings_password_stay,
-        look,
-    ));
+    if stay {
+        body = body.child(crate::checkbox::checkbox(
+            "settings-password-stay",
+            strings::settings_stay_signed_in().to_owned(),
+            form.stay,
+            Shell::settings_password_stay,
+            look,
+        ));
+    }
     if let Some(note) = note {
         body = body.child(
             text(note)

@@ -23,6 +23,8 @@ pub(crate) enum DropTarget {
     Conversation(String),
     /// A message is being edited: nothing is taken.
     Editing,
+    /// A voice message is recording there: nothing is taken.
+    Recording,
 }
 
 /// The dimmed window, over everything.
@@ -71,9 +73,13 @@ pub(crate) fn card(target: &DropTarget, area: [f32; 4], look: &Look) -> El {
                         .color(look.palette.text_muted),
                 );
         }
-        DropTarget::Editing => {
-            card = card.label(strings::drop_editing()).child(
-                text(strings::drop_editing())
+        DropTarget::Editing | DropTarget::Recording => {
+            let words = match target {
+                DropTarget::Recording => strings::record_finish_first(),
+                _ => strings::drop_editing(),
+            };
+            card = card.label(words).child(
+                text(words)
                     .font(look.font(TYPE_BODY_STRONG))
                     .color(look.palette.text_primary),
             );

@@ -93,6 +93,7 @@ pub(crate) fn view(
         icons.get(&server.id),
         grown_into,
         accounts_badge(nav, server),
+        card.settings_allowed,
         look,
     )
     .key(SERVER_CARD_KEY);

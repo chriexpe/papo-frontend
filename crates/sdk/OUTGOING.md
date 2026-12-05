@@ -83,20 +83,31 @@ until Send. It is applied when the message is enqueued: the original is streamed
 SDK's image path into a second staged blob (same bounded slots, digest and fsync), the
 operation commits that blob's size and digest, and the original is released with the draft.
 With no edit the bytes pass through untouched. Anonymizing keeps only what shows the picture
-(pixels with orientation applied, colour profile, animation frames), renames the file to 15
-random letters and digits with its extension, and refuses anything that is not a JPEG, PNG,
-GIF or WebP it can rewrite (HEIC, TIFF, RAW, video, documents) with a typed `ImageError`
-before anything is queued. That is `Anonymize::Required`. `Anonymize::WhereSupported`, what
-a client's "anonymize new attachments" default sets, decides at enqueue from the staged file's
-magic bytes: a kind the image path cleans is cleaned and renamed, an image it recognises but
-cannot clean is refused the same way, and a file it does not recognise as an image (video,
-audio, documents) goes unchanged under its own name, until their cleaning exists. So a file
-still copying needs no inspection before Send. Drafts that stored the earlier boolean read as
-`Off` or `Required`. JPEG, PNG, GIF and WebP are rewritten at the container level (keep-list,
-no recompression, animations intact); orientation that is not upright, a turn or
-a crop re-encodes from pixels under a 64-megapixel limit, and animations are refused there.
-`OutgoingService::inspect_image` reports a staged file's format, displayed size and animation,
-or why it cannot be anonymized. Profile photo and banner use the same pixel route
+(pixels with orientation applied, colour profile, animation frames) or plays the sound, renames
+the file to 15 random letters and digits with its extension, and refuses anything it cannot
+clean with a typed `ImageError` or `AvError` before anything is queued. That is
+`Anonymize::Required`. `Anonymize::WhereSupported`, what a client's "anonymize new attachments"
+default sets, decides at enqueue from the staged file's magic bytes: a kind the SDK cleans is
+cleaned and renamed, a picture or recording it recognises but cannot clean (HEIC, TIFF, RAW;
+AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64) is refused the same way, and any other file (documents,
+and MP4 or WebM until their cleaning exists) goes unchanged under its own name. So a file still
+copying needs no inspection before Send. Drafts that stored the earlier boolean read as `Off` or
+`Required`. JPEG, PNG, GIF and WebP are rewritten at the container level (keep-list, no
+recompression, animations intact); orientation that is not upright, a turn or a crop re-encodes
+from pixels under a 64-megapixel limit, and animations are refused there.
+
+Audio is cleaned at the container level too (`av_containers`), its encoded media copied
+unchanged: Ogg (Opus, Vorbis, FLAC) keeps its identification and codec headers with an empty
+comment header (no vendor, no comments), pages renumbered with new CRCs; WAV keeps `fmt `,
+`fact` and `data`; FLAC keeps `STREAMINFO` and `SEEKTABLE`; MP3 keeps its frames, without
+`ID3v1`/`ID3v2`, `APEv2` or `Lyrics3` tags. Chained or multiplexed Ogg, other Ogg codecs and
+anything a walker does not understand are refused. The cleaned blob is read back from staging and
+verified before it is used: the verifier accounts for every byte as kept structure, media data or
+zero padding and proves the keep-list would remove nothing more. MP3's Xing/Info frame, an
+ordinary frame of the stream, keeps the encoder name its LAME extension carries.
+`OutgoingService::inspect_attachment` says what a staged file is (a picture with its format,
+displayed size and animation; an audio file the SDK cleans; another file) or why anonymizing would
+refuse it; `inspect_image` reports a picture's facts only. Profile photo and banner use the same pixel route
 (`update_avatar_from_image`, `update_banner_from_image`: 512 × 512 and 1500 × 500, JPEG or PNG
 under the backend's two MiB).
 
@@ -159,6 +170,36 @@ Validation is part of the SDK, not deferred native UI work:
   against the pinned production handlers for multipart create, reply, edit and
   delete. The test-support credential host is in memory; no real secrets or
   message content are logged. Tests establish process-crash behavior, not power loss.
+
+## Voice recordings
+
+`OutgoingService::record_voice(channel, request)` records a voice message for
+that channel's draft and returns a `VoiceRecording` at once; the microphone
+opens only on this call. Capture and encoding belong to the platform's
+`VoiceRecorder` (`ClientConfig::voice_recorder`; `papo-call` on the desktop),
+which delivers Ogg Opus through a `RecordingSink`. The SDK streams it straight
+into the account's staging on the same path as `stage_attachment`, without a
+copy slot, so a recording has no file of its own: staging's temporary file,
+ceiling, removal on failure and restart collection cover it.
+
+- One recording per client. None starts while a call is under way or its media
+  still holds the devices (`InCall`); a call that starts ends the recording,
+  kept (`RecordingEnd::MicrophoneTaken`).
+- `request.max_bytes` is what the draft's message has left; the recording
+  stops, kept, while a margin for the recorder's last bytes remains
+  (`LimitReached`). Too little room refuses it (`NoRoom`).
+- States: `Starting`, `Recording` (length from the encoded media, the latest
+  600 levels), `Finishing`, then one of `Completed`, `Discarded` (cancelled,
+  every handle dropped, empty, or its account or client closed) and `Failed`.
+  The recorder's lease is dropped, closing the microphone, and the client's
+  slot is free before the ending is published.
+- Every state belongs to the recording's `RecordingId`, account and channel.
+  `Completed` carries a `StagedAttachment` like any staged file: pinned while a
+  handle lives, kept by putting it in the draft (`from_staged`), collected
+  otherwise. Its name is `audio_{date}_{time}.ogg` in the client's local time,
+  as the web client names its recordings, so every client draws it as audio
+  although the backend labels Ogg `application/ogg`. The backend has no
+  voice-message marker or stored peaks, so it is sent as an ordinary audio file.
 
 Desktop composer widgets remain separate until the framework choice; Android
 bindings/client wiring follow their planned milestones. Those deferrals do not

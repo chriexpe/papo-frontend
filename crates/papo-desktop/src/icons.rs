@@ -95,6 +95,11 @@ line_icon!(
     "shuffle"
 );
 line_icon!(
+    /// Members (the actions pill).
+    MEMBERS,
+    "members"
+);
+line_icon!(
     /// A sub-page row's end; the next presets.
     CHEVRON_RIGHT,
     "chevron-right"

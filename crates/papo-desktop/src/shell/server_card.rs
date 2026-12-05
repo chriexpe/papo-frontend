@@ -68,6 +68,7 @@ impl Shell {
             address_copied: self.card.copied_until_s.is_some(),
             waiting: self.card.call.waiting(server.id).cloned(),
             failed: self.card.call.failed(server.id).cloned(),
+            settings_allowed: self.server_settings_allowed(),
         }
     }
 

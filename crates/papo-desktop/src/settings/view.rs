@@ -11,10 +11,11 @@ use std::collections::BTreeSet;
 
 use rune::{El, ScrollSpec, Transition, col, el, icon, row, text};
 
-use super::controls::{self, Ctx};
+use super::controls::Ctx;
 use super::rows::account::AccountFacts;
 use super::rows::{self, Context, DiagnosticsFacts, page_title};
 use super::search::results;
+use super::tile;
 use super::{PageId, SETTINGS_KEY, SettingsPanel};
 use crate::appearance::Appearance;
 use crate::conversation_settings::ConversationSettings;
@@ -58,6 +59,8 @@ pub(crate) struct PanelView<'a> {
     pub(crate) system: rows::SystemFacts,
     /// Voice and video's settings and facts.
     pub(crate) voice: rows::VoiceFacts<'a>,
+    /// Server settings' server, while the panel shows server settings.
+    pub(crate) server: Option<&'a rows::server::ServerFacts>,
 }
 
 /// The panel over the app, with `preview` over the Profile page's rows
@@ -80,11 +83,23 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         pictures: panel.pictures,
         system: panel.system,
         voice: panel.voice.clone(),
+        server: panel.server,
     };
     // One margin from the window on three sides, the pill's own inset; the
-    // bottom edge one gap above the account pill.
+    // edge facing its pill one gap from it: above the account pill, or under
+    // the server pill for server settings.
     let margin = RAIL_WIDTH_PT + look.space(SPACE_MD);
-    let bottom = look.space(SPACE_MD) * 2.0 + look.space(PANE_PILL_HEIGHT);
+    let pill_side = look.space(SPACE_MD) * 2.0 + look.space(PANE_PILL_HEIGHT);
+    let (top, bottom) = if panel.server.is_some() {
+        (pill_side, margin)
+    } else {
+        (margin, pill_side)
+    };
+    let label = if panel.server.is_some() {
+        strings::server_settings_title()
+    } else {
+        strings::settings_title()
+    };
     let body = main(panel.panel, &context, panel.grain, preview, look);
     let frame = row()
         .key(SETTINGS_KEY)
@@ -94,7 +109,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         .radius(look.radius(PANEL_RADIUS))
         .panel_surface(look)
         .role("dialog")
-        .label(strings::settings_title())
+        .label(label)
         .modal_tx(true, Shell::dismiss_settings)
         .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &rune::KeyEvent, tx| shell.settings_key(key, tx))
@@ -105,7 +120,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
     // out of the default opacity transition so it never isolates the glass
     // panel inside it into an offscreen layer.
     row()
-        .pin(Some(margin), Some(margin), Some(margin), Some(bottom))
+        .pin(Some(margin), Some(top), Some(margin), Some(bottom))
         .justify_center()
         .transition(Transition::identity())
         .child(frame)
@@ -132,6 +147,9 @@ fn main(
         password: &panel.password,
         pictures: context.pictures,
         at_login_note: context.system.at_login_note,
+        server: context.server.is_some(),
+        list_search: &panel.list_search,
+        emoji_draft: &panel.emoji_draft,
     };
     let query = panel.query();
     let (title, scope, back, blocks) = if query.is_empty() {
@@ -142,14 +160,18 @@ fn main(
             .chain(
                 rows::page(page, context)
                     .into_iter()
-                    .map(|group| controls::group(group, &cx)),
+                    .map(|group| tile::group(group, &cx)),
             )
             .collect();
-        let scope = match context.account {
-            Some(account) if page.of_account() => strings::settings_scope_account(&account.server),
+        let scope = match (context.account, context.server) {
+            (_, Some(server)) => server.name.clone(),
+            (Some(account), None) if page.of_account() => {
+                strings::settings_scope_account(&account.server)
+            }
             _ => strings::settings_scope_device().to_owned(),
         };
-        (page_title(page).to_owned(), scope, page.parent(), blocks)
+        let title = page_name(page, context.server);
+        (title, scope, page.parent(), blocks)
     } else {
         (
             strings::settings_search().to_owned(),
@@ -202,7 +224,8 @@ fn search_blocks(query: &str, context: &Context<'_>, cx: &Ctx<'_>) -> Vec<El> {
         .into_iter()
         .flat_map(|(page, rows)| {
             rows.into_iter().map(move |row| {
-                let path = strings::settings_result_path(page_title(page), &row.title);
+                let path =
+                    strings::settings_result_path(&page_name(page, context.server), &row.title);
                 col()
                     .w_full()
                     .gap(look.space(SPACE_SM))
@@ -213,10 +236,24 @@ fn search_blocks(query: &str, context: &Context<'_>, cx: &Ctx<'_>) -> Vec<El> {
                                 .color(look.palette.text_secondary),
                         ),
                     )
-                    .child(controls::tile(row, true, true, cx))
+                    .child(tile::tile(row, true, true, cx))
             })
         })
         .collect()
+}
+
+/// What a page is called: a channel's, role's or webhook's page by its name, others by their
+/// title.
+fn page_name(page: PageId, server: Option<&rows::server::ServerFacts>) -> String {
+    let named = server.and_then(|server| match page {
+        PageId::ServerChannel(id) => server.channel(id).map(|channel| channel.name.clone()),
+        PageId::ServerRole(id) => server.role(id).map(|role| role.name.clone()),
+        PageId::ServerWebhook(id) => server
+            .webhook(id)
+            .map(|webhook| webhook.shown_name().to_owned()),
+        _ => None,
+    });
+    named.unwrap_or_else(|| page_title(page).to_owned())
 }
 
 /// A page's head: ← on a sub-page, its title and scope, ✕.
@@ -272,6 +309,9 @@ fn head(title: &str, scope: &str, back: Option<PageId>, look: &Look) -> El {
     .child(
         button("settings-close", &X, strings::settings_close()).on_press_tx(
             |shell: &mut Shell, tx| {
+                if shell.settings_held() {
+                    return;
+                }
                 shell.close_settings();
                 tx.instant();
             },

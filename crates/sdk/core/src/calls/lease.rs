@@ -164,6 +164,16 @@ impl ClientCallLease {
         }
     }
 
+    /// Whether a call may hold the devices: one is under way, or an ended one's media is still
+    /// draining or overdue to release them.
+    pub(crate) fn holds_devices(&self) -> bool {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !matches!(*guard, LeaseState::Free)
+    }
+
     /// Returns true if a previous attempt's media release timed out and is still pending.
     pub(crate) fn is_release_pending(&self) -> bool {
         let guard = self

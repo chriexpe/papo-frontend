@@ -74,6 +74,8 @@ pub(crate) trait TimelineHost: crate::message_media::received::MediaHost {
     /// The pointer entered or left message `message`. Returns whether the
     /// view changed.
     fn message_hovered(&mut self, key: TimelineKey, message: Uuid, hovered: bool) -> bool;
+    /// The keyboard came to (or left) message `message`. Returns whether the view changed.
+    fn message_focused(&mut self, key: TimelineKey, message: Uuid, focused: bool) -> bool;
     /// ⌛ was pressed.
     fn hourglass_pressed(&mut self, key: TimelineKey);
     /// ↓ was pressed.
@@ -178,6 +180,9 @@ pub(crate) struct Style {
     pub(crate) saved_pill: Option<String>,
     /// What custom emoji draw as.
     pub(crate) emoji: crate::emoji_images::EmojiLooks,
+    /// The messages pointed at (under the pointer, the keyboard's): their animated emoji move
+    /// even when the others' don't (Animate GIFs and emoji off).
+    pub(crate) pointed: [Option<Uuid>; 2],
     /// The photos people's avatars show.
     pub(crate) avatars: crate::avatar_photos::AvatarPhotos,
 }

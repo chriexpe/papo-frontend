@@ -1,13 +1,14 @@
 //! Durable account-owned operations and drafts; transport is API work, timeline projection belongs to UI.
 
 mod attachment_service;
+pub use attachment_service::AttachmentInspection;
+mod attachment_edit;
 mod content;
 pub(crate) mod dispatch;
 mod drafts;
 mod enqueue;
 mod file_io;
 pub(crate) mod files;
-mod image_edit;
 mod pending;
 mod persistence;
 mod preparing;
@@ -19,6 +20,7 @@ mod service;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod voice_recording;
 
 use crate::{AccountId, ClientError, Message, StorageError, Uuid};
 pub use content::{
@@ -34,6 +36,17 @@ pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;
 use std::sync::{Arc, atomic::AtomicBool};
 use tokio::sync::{Mutex, Notify};
+pub(crate) use voice_recording::RecordingSlot;
+pub use voice_recording::{
+    CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
+    RecorderLease, RecorderRefusal, RecorderSettings, RecordingAbandoned, RecordingEnd,
+    RecordingError, RecordingFailure, RecordingId, RecordingSink, RecordingState, VoiceRecorder,
+    VoiceRecording, VoiceRecordingRequest,
+};
+#[cfg(feature = "test-support")]
+pub use voice_recording::{
+    FakeRecording, FakeVoiceRecorder, SinkEnding, SinkProbe, StartGate, recording_sink,
+};
 
 /// Persisted dispatch phase. Only Queued is eligible for automatic dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -201,6 +214,10 @@ pub enum OutgoingError {
     /// An attachment's anonymizing, crop or turn could not be applied; nothing was sent.
     #[error(transparent)]
     Image(#[from] crate::ImageError),
+    /// An audio or video attachment could not be cleaned, or its cleaned copy failed
+    /// verification; nothing was sent.
+    #[error(transparent)]
+    Media(#[from] crate::AvError),
     /// Durable storage could not acknowledge success.
     #[error(transparent)]
     Storage(#[from] StorageError),

@@ -208,8 +208,6 @@ pub struct VideoBinding {
     pub participant: Uuid,
     /// Source kind (`Camera` or `Screen`).
     pub kind: VideoKind,
-    /// Legacy translated RTP sequence hint; not an assignment fence.
-    pub first_seq: Option<u16>,
     /// Host video destination identity, if attached and the route has a valid fence.
     pub destination_id: Option<VideoDestinationId>,
 }

@@ -54,6 +54,10 @@ pub(crate) const QUEUE_CAPACITY: usize = 128;
 /// the test looks every 50 ms.
 const TEST_YIELD: std::time::Duration = std::time::Duration::from_millis(200);
 
+/// Bounded FIFO window of signalled CSRC IDs remembered for best-effort SSRC avoidance when
+/// creating camera or screen video send lines.
+const MAX_SEEN_CSRCS: usize = 64;
+
 pub(crate) struct Engine {
     graph: gst::Pipeline,
     negotiation: Negotiation,
@@ -96,6 +100,10 @@ pub(crate) struct Engine {
     transport_metrics: TransportMetrics,
     /// The microphone line offered to the device tests, with whether its microphone is open.
     test_line: Option<CallLineRegistration>,
+    /// Bounded recent RFC 3550 CSRC assignment IDs learned from `SetVideoSlotPlan`. Best-effort
+    /// avoidance: pre-snapshot RTP or SDK-filtered routes can still enter GStreamer's `rtpsession`
+    /// unobserved before a send line is created.
+    seen_csrcs: Vec<u32>,
 }
 
 impl Engine {
@@ -200,6 +208,7 @@ impl Engine {
             round_trip: RoundTrip::default(),
             transport_metrics: TransportMetrics::default(),
             test_line,
+            seen_csrcs: Vec::new(),
         };
         ensure_start_active(stop)?;
         if engine.graph.set_state(gst::State::Playing).is_err() {
@@ -321,4 +330,31 @@ fn send_reports(
             .map_err(|_| MediaFatalError::Internal)?;
     }
     Ok(())
+}
+
+fn record_seen_csrc(seen: &mut Vec<u32>, csrc: u32) {
+    if seen.contains(&csrc) {
+        return;
+    }
+    if seen.len() == MAX_SEEN_CSRCS {
+        seen.remove(0);
+    }
+    seen.push(csrc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seen_csrc_window_deduplicates_and_stays_bounded() {
+        let mut seen = Vec::new();
+        for id in 1..=(MAX_SEEN_CSRCS as u32 + 20) {
+            record_seen_csrc(&mut seen, id);
+            record_seen_csrc(&mut seen, id);
+        }
+        assert_eq!(seen.len(), MAX_SEEN_CSRCS);
+        assert_eq!(seen[0], 21);
+        assert_eq!(*seen.last().unwrap(), MAX_SEEN_CSRCS as u32 + 20);
+    }
 }

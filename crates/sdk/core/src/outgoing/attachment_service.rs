@@ -2,18 +2,30 @@
 //! message's upload. Staging itself is `file_io` and `pending`; dispatch stops uploads.
 
 use super::{OperationState, OutgoingError, OutgoingService, StagedAttachment, Uuid};
+use crate::{ImageInfo, MediaInfo};
+
+/// What [`OutgoingService::inspect_attachment`] found a staged file to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AttachmentInspection {
+    /// A picture the image path cleans and edits.
+    Image(ImageInfo),
+    /// An audio file the SDK cleans (its container keep-list).
+    Media(MediaInfo),
+    /// Any other file: it goes as it is, and has nothing to anonymize that the SDK can clean.
+    Other,
+}
 
 impl OutgoingService {
-    /// Reads a staged file's format, displayed size and whether it is animated, without decoding
-    /// its pixels. A file that fails here (HEIC, TIFF, RAW, a video, a damaged image) is one that
-    /// anonymizing would refuse, so a client can say so when the switch is flipped; the same check
-    /// still runs at enqueue.
+    /// Reads a staged picture's format, displayed size and whether it is animated, without
+    /// decoding its pixels. For anything that is not a picture the image path cleans, use
+    /// [`Self::inspect_attachment`].
     /// # Errors
     /// Returns [`OutgoingError::Image`] with the typed reason, or account/storage failures.
     pub async fn inspect_image(
         &self,
         staged: &StagedAttachment,
-    ) -> Result<crate::ImageInfo, OutgoingError> {
+    ) -> Result<ImageInfo, OutgoingError> {
         let staged = staged.clone();
         self.run(move |this| async move {
             this.ensure().await?;
@@ -22,6 +34,32 @@ impl OutgoingService {
                 .inner
                 .registry
                 .outgoing_inspect_image(&this.session, &staged)
+                .await
+        })
+        .await
+    }
+
+    /// Says what a staged file is, as far as editing and anonymizing go, walking its structure
+    /// without decoding: a picture (format, displayed size, animation), an audio file the SDK
+    /// cleans, or another file (a document, or a video until its cleaning exists), which goes as
+    /// it is. A recognised file that anonymizing would refuse (HEIC, TIFF, RAW, AIFF, a damaged
+    /// picture or recording) fails here with its typed reason, so a client can say so when the
+    /// switch is flipped; the same check still runs at enqueue.
+    /// # Errors
+    /// Returns [`OutgoingError::Image`] or [`OutgoingError::Media`] with the typed reason, or
+    /// account/storage failures.
+    pub async fn inspect_attachment(
+        &self,
+        staged: &StagedAttachment,
+    ) -> Result<AttachmentInspection, OutgoingError> {
+        let staged = staged.clone();
+        self.run(move |this| async move {
+            this.ensure().await?;
+            this.session
+                .client
+                .inner
+                .registry
+                .outgoing_inspect_attachment(&this.session, &staged)
                 .await
         })
         .await

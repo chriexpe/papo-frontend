@@ -121,7 +121,13 @@ impl TimelineHost for Shell {
 
     fn message_hovered(&mut self, key: TimelineKey, message: Uuid, hovered: bool) -> bool {
         self.message_hovered_in(key, message, hovered);
-        hovered && self.fold_strip_for(key, message)
+        let plays = self.pointed_emoji_changed(key, message);
+        (hovered && self.fold_strip_for(key, message)) || plays
+    }
+
+    fn message_focused(&mut self, key: TimelineKey, message: Uuid, focused: bool) -> bool {
+        self.message_focused_in(key, message, focused);
+        self.pointed_emoji_changed(key, message)
     }
 
     fn hourglass_pressed(&mut self, key: TimelineKey) {

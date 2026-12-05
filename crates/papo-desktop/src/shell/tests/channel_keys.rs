@@ -3,7 +3,7 @@
 
 use rune::accesskit::Action;
 
-use super::navigation::{click, focused, with_servers};
+use super::navigation::{focused, open_server_menu, with_servers};
 use super::*;
 
 fn alt(rt: &mut Runtime<Shell>, key: Key, shift: bool) {
@@ -77,7 +77,7 @@ fn alt_shift_arrows_and_an_open_menu_leave_the_channel_alone() {
     let mut rt = with_servers();
     alt(&mut rt, Key::Down, true);
     assert_eq!(channel(&rt), Some("Lumen-general"), "Alt+⇧ is another key");
-    click(&mut rt, "server-options");
+    open_server_menu(&mut rt);
     alt(&mut rt, Key::Down, false);
     assert_eq!(channel(&rt), Some("Lumen-general"), "behind the menu");
 }

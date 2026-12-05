@@ -156,9 +156,6 @@ func (p *peer) join(channel string) error {
 			return err
 		}
 	}
-	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: videoRouteURI}, webrtc.RTPCodecTypeVideo); err != nil {
-		return err
-	}
 	if err := engine.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: audioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {
 		return err
 	}
@@ -517,6 +514,7 @@ func httpAPI(w http.ResponseWriter, r *http.Request) {
 		value = map[string]any{
 			"audio":          packetsAudio.Load(),
 			"audio_level":    upstreamLevel.Load(),
+			"far_speech":     *farSpeech,
 			"video":          packetsVideo.Load(),
 			"joins":          joined.Load(),
 			"leaves":         left.Load(),

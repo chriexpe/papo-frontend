@@ -54,6 +54,7 @@ impl Graph {
             devices: &Synthetic,
             negotiated,
             introduction: std::cell::Cell::new(true),
+            avoid_ssrcs: &[],
         }
     }
 }

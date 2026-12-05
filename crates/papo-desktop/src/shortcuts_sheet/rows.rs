@@ -115,7 +115,7 @@ fn panels() -> Group {
         rows: vec![
             row_of(strings::search_title(), &[], &[&["Ctrl", "F"]]),
             row_of(strings::pins_title(), &[&["Ctrl", "P"]], &[]),
-            row_of(strings::shortcuts_dm_profile(), &[&["Ctrl", "U"]], &[]),
+            row_of(strings::shortcuts_members(), &[&["Ctrl", "U"]], &[]),
             row_of(strings::shortcuts_close_top(), &[], &[&["Esc"]]),
         ],
     }

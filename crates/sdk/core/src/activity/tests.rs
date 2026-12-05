@@ -1,6 +1,6 @@
 //! Pure monotonic activity transitions use an injected paused Tokio clock; no sockets or wall clock.
 use super::*;
-use papo_api::gateway::{PresenceUpdateEvent, TypingEvent};
+use papo_api::gateway::{PresenceMember, PresenceSyncEvent, PresenceUpdateEvent, TypingEvent};
 fn event(typing: bool) -> Event {
     Event::Known(KnownEvent::Typing(Box::new(TypingEvent {
         channel_id: Uuid::from_u128(1).to_string(),
@@ -21,6 +21,42 @@ async fn typing_expires_at_ten_seconds_and_refresh_and_stop_are_exact() {
     state.apply(&event(true), now);
     state.apply(&event(false), now);
     assert!(state.typing.is_empty());
+}
+#[tokio::test(start_paused = true)]
+async fn presence_is_complete_only_once_this_connections_sync_arrived() {
+    let now = Instant::now();
+    let mut state = ActivitySnapshot::empty(Generation(1));
+    state.apply(
+        &Event::Known(KnownEvent::PresenceUpdate(Box::new(PresenceUpdateEvent {
+            user_id: Uuid::from_u128(2).to_string(),
+            status: "online".into(),
+            ..PresenceUpdateEvent::default()
+        }))),
+        now,
+    );
+    assert!(
+        !state.presence_synced,
+        "an update alone says nothing about the others"
+    );
+    state.apply(
+        &Event::Known(KnownEvent::PresenceSync(Box::new(PresenceSyncEvent {
+            members: vec![PresenceMember {
+                user_id: Uuid::from_u128(3).to_string(),
+                status: "busy".into(),
+                ..PresenceMember::default()
+            }],
+        }))),
+        now,
+    );
+    assert!(state.presence_synced);
+    assert_eq!(
+        state.presence.keys().copied().collect::<Vec<_>>(),
+        [Uuid::from_u128(3)]
+    );
+    assert!(
+        !ActivitySnapshot::empty(Generation(2)).presence_synced,
+        "a new connection waits for its own sync"
+    );
 }
 #[tokio::test(start_paused = true)]
 async fn offline_presence_retires_typing_and_entry_capacity_is_bounded() {

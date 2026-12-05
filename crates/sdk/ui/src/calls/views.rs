@@ -30,8 +30,6 @@ pub struct ParticipantVideoBinding {
     pub track_id: String,
     /// Camera or screen share.
     pub kind: VideoKind,
-    /// First RTP sequence number for this occupant when the slot was reused.
-    pub first_seq: Option<u16>,
     /// Currently attached host video destination identity, if bound.
     pub destination_id: Option<VideoDestinationId>,
 }

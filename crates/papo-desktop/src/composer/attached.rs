@@ -17,6 +17,9 @@ pub(crate) enum Closed {
     /// A message is being edited: attachments are never edited (§11), so
     /// the edit must end first (§14.1).
     Editing,
+    /// A voice message is recording or finishing there: files wait for it, so they never take
+    /// the room its result lands in (§14.11). Only the shell knows; the composer never says it.
+    Recording,
 }
 
 impl Composer {

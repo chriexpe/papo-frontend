@@ -28,6 +28,9 @@ pub(crate) struct SendLevel {
     probe: Option<gst::PadProbeId>,
     /// The last buffer's level, in dB below the overload point; `NOTHING_YET` before the first.
     latest_db_below: Arc<AtomicU8>,
+    /// The loudest (minimum dB below overload) buffer seen since the last [`SendLevel::dbov`]
+    /// read, so a 50 ms meter poll doesn't blink to empty if a single 10 ms slice dipped.
+    period_min_db_below: Arc<AtomicU8>,
     /// How many buffers carried a level so far.
     renewals: Arc<AtomicU64>,
     /// The renewals seen at the last read, and when they last moved.
@@ -38,14 +41,21 @@ impl SendLevel {
     /// Watches the levels on buffers passing `pad`, downstream of a `level` that writes them.
     pub fn watch(pad: &gst::Pad) -> Self {
         let latest_db_below = Arc::new(AtomicU8::new(NOTHING_YET));
+        let period_min_db_below = Arc::new(AtomicU8::new(NOTHING_YET));
         let renewals = Arc::new(AtomicU64::new(0));
-        let (written, renewed) = (Arc::clone(&latest_db_below), Arc::clone(&renewals));
+        let (written, peak, renewed) = (
+            Arc::clone(&latest_db_below),
+            Arc::clone(&period_min_db_below),
+            Arc::clone(&renewals),
+        );
         let probe = pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
             if let Some(level) = info
                 .buffer()
                 .and_then(|buffer| buffer.meta::<AudioLevelMeta>())
             {
-                written.store(level.level(), Ordering::Relaxed);
+                let below = level.level().min(127);
+                written.store(below, Ordering::Relaxed);
+                peak.fetch_min(below, Ordering::Relaxed);
                 renewed.fetch_add(1, Ordering::Release);
             }
             gst::PadProbeReturn::Ok
@@ -54,13 +64,14 @@ impl SendLevel {
             pad: pad.clone(),
             probe,
             latest_db_below,
+            period_min_db_below,
             renewals,
             seen: (0, Instant::now()),
         }
     }
 
-    /// The latest level in dBov (0 at the overload point, −127 for silence); none before any
-    /// sound passed, or once no buffer renewed it for `STALE_AFTER`.
+    /// The peak level in dBov (0 at the overload point, −127 for silence) since the previous read;
+    /// none before any sound passed, or once no buffer renewed it for `STALE_AFTER`.
     pub fn dbov(&mut self) -> Option<i8> {
         let renewals = self.renewals.load(Ordering::Acquire);
         if renewals != self.seen.0 {
@@ -69,7 +80,12 @@ impl SendLevel {
         if renewals == 0 || self.seen.1.elapsed() > STALE_AFTER {
             return None;
         }
-        let below = self.latest_db_below.load(Ordering::Relaxed);
+        let period = self.period_min_db_below.swap(NOTHING_YET, Ordering::AcqRel);
+        let below = if period == NOTHING_YET {
+            self.latest_db_below.load(Ordering::Relaxed)
+        } else {
+            period
+        };
         Some(-i8::try_from(below.min(127)).unwrap_or(i8::MAX))
     }
 }
@@ -129,5 +145,28 @@ mod tests {
         assert!((-10..=-7).contains(&half), "{half}");
         let quarter = tone_dbov(0.25).unwrap();
         assert!((5..=7).contains(&(half - quarter)), "{half} then {quarter}");
+    }
+
+    #[test]
+    fn peak_within_a_read_window_does_not_blink_on_a_single_quiet_slice_and_clears_on_silence() {
+        gst::init().unwrap();
+        let pad = gst::Pad::builder(gst::PadDirection::Src).build();
+        let mut watched = SendLevel::watch(&pad);
+        // Simulate 4 loud 10 ms buffers and 1 quiet/gap buffer arriving between 50 ms polls.
+        watched.latest_db_below.store(127, Ordering::Relaxed);
+        watched.period_min_db_below.fetch_min(18, Ordering::Relaxed);
+        watched
+            .period_min_db_below
+            .fetch_min(127, Ordering::Relaxed);
+        watched.renewals.fetch_add(5, Ordering::Release);
+        assert_eq!(watched.dbov(), Some(-18), "keeps the window peak");
+
+        // Next window carries only silence: drops immediately without stale hold.
+        watched.latest_db_below.store(127, Ordering::Relaxed);
+        watched
+            .period_min_db_below
+            .fetch_min(127, Ordering::Relaxed);
+        watched.renewals.fetch_add(5, Ordering::Release);
+        assert_eq!(watched.dbov(), Some(-127), "silence reads quiet at once");
     }
 }

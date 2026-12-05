@@ -86,6 +86,13 @@ impl Shell {
 
     /// The panel's account, once one is signed in.
     pub(super) fn subject_account(&self) -> Option<AccountId> {
+        if let Some(account) = self
+            .settings
+            .as_ref()
+            .and_then(|panel| panel.scope().server_account())
+        {
+            return Some(account);
+        }
         self.settings_subject().map(|(_, account)| account.id)
     }
 
@@ -108,6 +115,9 @@ impl Shell {
 
     /// A text row's ✎: it turns into its field, holding the saved value.
     pub(crate) fn settings_edit(&mut self, row: RowId, tx: &mut Tx) {
+        if self.server_edit(row, tx) {
+            return;
+        }
         let own = self
             .account_facts()
             .map(|facts| facts.own)
@@ -166,6 +176,10 @@ impl Shell {
             return;
         };
         let (row, text) = (*row, edit.text.trim().to_owned());
+        if self.server_text_value(row).is_some() {
+            self.server_text_saved(row, text, tx);
+            return;
+        }
         let most = match row {
             RowId::Nickname => crate::settings::rows::account::NICKNAME_MOST,
             RowId::Status => crate::settings::rows::account::STATUS_MOST,
@@ -263,6 +277,8 @@ impl Shell {
             return;
         }
         panel.waiting = Some(row);
+        // The answer lands only on the panel it was sent from (not one opened since).
+        let serial = panel.serial();
         let updates = sdk.updates();
         sdk.run(move |client| async move {
             let done = work(client).await;
@@ -270,7 +286,11 @@ impl Shell {
                 log::warn!("an account setting was not saved: {error}");
             }
             updates.send(move |shell| {
-                let Some(panel) = shell.settings.as_mut() else {
+                let Some(panel) = shell
+                    .settings
+                    .as_mut()
+                    .filter(|panel| panel.serial() == serial)
+                else {
                     return false;
                 };
                 panel.waiting = None;

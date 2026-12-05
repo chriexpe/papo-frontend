@@ -189,6 +189,9 @@ pub enum CallWarning {
     /// Echo cancellation or noise suppression failed; the microphone goes on without them for
     /// the rest of the call.
     AudioProcessingUnavailable,
+    /// Automatic speech detection failed; the microphone sends continuously for the rest of the
+    /// call.
+    SpeechDetectionUnavailable,
     /// The camera could not be opened or stopped, and was turned off; audio continues
     /// unaffected. Cleared once the camera captures again.
     CameraUnavailable,

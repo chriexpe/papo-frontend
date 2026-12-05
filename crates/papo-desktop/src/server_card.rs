@@ -62,6 +62,8 @@ pub(crate) struct CardFacts {
     pub(crate) waiting: Option<CardRow>,
     /// The row whose call failed, with its danger line.
     pub(crate) failed: Option<CardRow>,
+    /// The account may use a server settings page: the pill's ⚙ shows.
+    pub(crate) settings_allowed: bool,
 }
 
 /// The mode All channels shows: the channels' one mode, else none (they

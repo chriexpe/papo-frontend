@@ -55,6 +55,9 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         Use::Attachment => strings::editor_attachment(),
         Use::Avatar => strings::editor_avatar(),
         Use::Banner => strings::editor_banner(),
+        Use::ServerImage => strings::editor_server_image(),
+        Use::Emoji => strings::editor_emoji(),
+        Use::WebhookImage => strings::editor_webhook_image(),
     };
     let (drop, blur) = POPUP_SHADOW_PT;
     let body = match stage(editor, shown.picture, look) {
@@ -75,7 +78,7 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)
-        .children(options(editor, look))
+        .children(options(editor, &shown.kind, look))
         .child(foot(shown, look));
     // Keep the centering wrapper out of the default opacity transition so the
     // glass dialog samples the real backdrop on frame 1; the scrim fades as
@@ -226,7 +229,7 @@ fn preview(shown: &Shown<'_>, look: &Look) -> El {
 }
 
 /// Anonymize, where the SDK cleans the file.
-fn options(editor: &Editor, look: &Look) -> Option<El> {
+fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
     if editor.use_ != Use::Attachment {
         return None;
     }
@@ -244,7 +247,11 @@ fn options(editor: &Editor, look: &Look) -> Option<El> {
         key: "editor-anonymize",
         shape: &ANONYMOUS,
         title: strings::editor_anonymize(),
-        sub: strings::editor_anonymize_sub(),
+        sub: if matches!(kind, TileKind::Audio) {
+            strings::editor_anonymize_sub_audio()
+        } else {
+            strings::editor_anonymize_sub()
+        },
         on: editor.anonymized(),
         disabled: false,
         pressed: Shell::editor_toggle_anonymize,
@@ -363,7 +370,8 @@ fn note(shown: &Shown<'_>) -> String {
         return String::new();
     };
     match editor.use_ {
-        Use::Avatar => strings::editor_note_fixed(512, 512),
+        Use::Avatar | Use::ServerImage | Use::WebhookImage => strings::editor_note_fixed(512, 512),
+        Use::Emoji => strings::editor_note_fixed(320, 320),
         Use::Banner => strings::editor_note_fixed(1500, 500),
         Use::Attachment => {
             let size = strings::size(facts.size_bytes);

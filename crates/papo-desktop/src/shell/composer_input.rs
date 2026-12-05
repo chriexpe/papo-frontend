@@ -126,7 +126,7 @@ impl Shell {
     /// one the shown field writes as, and the language names are spoken in.
     pub(super) fn suggestion_rows(&self, account: AccountId) -> EmojiRows<'_> {
         EmojiRows {
-            images: self.emoji_images.looks(),
+            images: self.emoji_looks(),
             account,
             server: self.server_name(account),
             language: crate::strings::emoji_language(),
@@ -166,6 +166,7 @@ impl Shell {
                 if let Some(row) = self.composer.picker().and_then(Picker::chosen_key) {
                     tx.scroll_into_view(row);
                 }
+                self.emoji_pointer_moved();
                 true
             }
             Key::Enter | Key::Tab => {

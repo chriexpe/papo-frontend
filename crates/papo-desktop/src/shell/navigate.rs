@@ -9,7 +9,7 @@ use papo_sdk::ServerId;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
 
 use super::Shell;
-use crate::channel_pane::{SERVER_CARD_KEY, SERVER_OPTIONS_KEY, channel_key};
+use crate::channel_pane::{SERVER_OPTIONS_KEY, channel_key};
 use crate::composer::COMPOSER_KEY;
 use crate::menu::{MenuAction, MenuItem, MessageAction, OpenMenu, PersonAction, Placement};
 use crate::rail::tile_key;
@@ -187,18 +187,22 @@ impl Shell {
         true
     }
 
-    /// Ctrl+U in a DM: its profile pane (in a channel, the members pane's
-    /// key, which comes with the roles session).
+    /// Ctrl+U: in a DM its profile pane, in a server's channel the members
+    /// pane (or its sheet on a narrower window).
     fn profile_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         let mods = key.mods;
         if !key.is_command('u') || mods.shift || mods.alt || self.popup_shown() {
             return false;
         }
-        if self.nav.picked_dm().is_none() {
-            return false;
+        if self.nav.picked_dm().is_some() {
+            self.toggle_dm_profile(tx);
+            return true;
         }
-        self.toggle_dm_profile(tx);
-        true
+        if self.members_server().is_some() {
+            self.toggle_members(tx);
+            return true;
+        }
+        false
     }
 
     /// Alt+↑ or Alt+↓ (Alt alone: Alt+⇧ is the unread channels'; macOS's
@@ -303,17 +307,6 @@ impl Shell {
                 true
             }
             None => false,
-        }
-    }
-
-    /// The server card's ⚙: the menu grows from the card. ⚙ takes the
-    /// keyboard: pressed on the grown pill, the accounts closing would
-    /// otherwise hand it to ⇄, and the menu would give it back there.
-    pub(crate) fn open_server_menu(&mut self, tx: &mut Tx) {
-        if let Some(server) = self.nav.selected().map(|server| server.id) {
-            let trigger = SERVER_OPTIONS_KEY.to_owned();
-            self.open_menu(Placement::GrowFrom(SERVER_CARD_KEY), trigger, server);
-            tx.focus(SERVER_OPTIONS_KEY, false);
         }
     }
 

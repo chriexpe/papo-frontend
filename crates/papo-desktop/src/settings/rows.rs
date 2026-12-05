@@ -14,7 +14,6 @@ use crate::appearance::Appearance;
 use crate::appearance::presets::Direction;
 use crate::conversation_settings::ConversationSettings;
 use crate::design::Accent;
-use crate::diagnostics::Link;
 use crate::general_settings::GeneralSettings;
 use crate::strings;
 use account::AccountFacts;
@@ -26,7 +25,19 @@ mod appearance;
 mod conversations;
 mod diagnostics;
 mod general;
+mod machine_facts;
+pub(crate) use machine_facts::{AtLoginNote, DiagnosticsFacts, SystemFacts};
 mod notifications;
+mod people_list;
+pub(crate) mod server;
+pub(crate) mod server_channels;
+pub(crate) mod server_emoji;
+pub(crate) use server_emoji::{EmojiCell, EmojiForm, FormNote};
+pub(crate) mod server_audit;
+pub(crate) mod server_pages;
+pub(crate) mod server_people;
+pub(crate) mod server_roles;
+pub(crate) mod server_webhooks;
 mod voice;
 mod voice_input;
 
@@ -100,6 +111,14 @@ pub(crate) enum Kind {
     PasswordForm,
     /// Facts with no control: the title and summary say it all.
     Info,
+    /// A list item that opens `page` (a channel), its value before ›, and ↑ ↓ among its
+    /// siblings where it can move.
+    Ordered {
+        page: PageId,
+        value: String,
+        up: bool,
+        down: bool,
+    },
     /// A value shown at the row's end, with no control.
     Value(String),
     /// Runs at once.
@@ -128,6 +147,52 @@ pub(crate) enum Kind {
         asking: bool,
         busy: bool,
     },
+    /// A role in the Roles list: its colour's dot and its count before ›, which opens it.
+    RoleItem {
+        page: PageId,
+        colour: Option<String>,
+        count: String,
+    },
+    /// A role's colour: the swatches.
+    RoleColour {
+        role: papo_sdk::Uuid,
+        colour: Option<String>,
+        /// The swatches can be pressed: the role can change and no call runs.
+        usable: bool,
+    },
+    /// A role's colour on its disc.
+    RoleColourDisc {
+        role: papo_sdk::Uuid,
+        colour: crate::design::BackgroundColour,
+    },
+    /// A person, by name and @username, with a button.
+    Person(PersonButton),
+    /// Add emoji's form: the picture slot, the name field (the panel's) and Add.
+    EmojiForm(EmojiForm),
+    /// The Audit log's filter chips, and whether a person is searched for.
+    AuditChips(server_audit::AuditChips),
+    /// One Audit log entry: its family's icon, its sentence and its time.
+    AuditLine(server_audit::AuditLine),
+    /// The server's custom emoji as tiles, each with its image and name, and a × that asks.
+    EmojiGrid(Vec<EmojiCell>),
+    /// The people search: its placeholder.
+    Search(String),
+    /// A value to copy (a webhook's address or token), shown whole, with Copy.
+    Copyable(server_webhooks::CopyValue),
+}
+
+/// A person row's button: its label and what a screen reader hears; a ban asks inside the row
+/// first (`asking`), then waits while it runs (`busy`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PersonButton {
+    pub(crate) label: String,
+    pub(crate) spoken: String,
+    /// The question the row asks first, for an action that signs someone out.
+    pub(crate) question: Option<String>,
+    pub(crate) asking: bool,
+    pub(crate) busy: bool,
+    /// It can be pressed: no other call runs.
+    pub(crate) usable: bool,
 }
 
 /// A player site's row (Embedded players): whose, and which of its buttons show.
@@ -190,41 +255,8 @@ pub(crate) struct Context<'a> {
     pub(crate) system: SystemFacts,
     /// Voice and video's settings and facts.
     pub(crate) voice: VoiceFacts<'a>,
-}
-
-/// What General › System shows that the settings files don't hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SystemFacts {
-    /// A system tray shows the app's icon now (Close to tray needs one).
-    pub(crate) tray_shown: bool,
-    /// Whether Papo starts at login, or the value a change on its way asked
-    /// for; none where it can't be set.
-    pub(crate) start_at_login: Option<bool>,
-    /// The line under Start at login while the system asks, or after the
-    /// person said no.
-    pub(crate) at_login_note: Option<AtLoginNote>,
-}
-
-/// What the line under Start at login says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AtLoginNote {
-    /// The system is asking the person to allow it.
-    Waiting,
-    /// The person did not allow it.
-    Declined,
-}
-
-/// What Diagnostics shows: the panel's account's server and connection,
-/// and the media cache.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DiagnosticsFacts {
-    /// The server's name; none when no account is signed in.
-    pub(crate) server: Option<String>,
-    /// Its account's connection, once the SDK said.
-    pub(crate) link: Option<Link>,
-    pub(crate) cache_bytes: Option<u64>,
-    pub(crate) clearing: bool,
-    pub(crate) asking: Option<RowId>,
+    /// Server settings' server, while the panel shows server settings.
+    pub(crate) server: Option<&'a server::ServerFacts>,
 }
 
 /// The groups of `page`.
@@ -244,6 +276,21 @@ pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
         PageId::Trusted => general::trusted(cx),
         PageId::Players => general::players(cx),
         PageId::Diagnostics => diagnostics::diagnostics(cx),
+        PageId::ServerOverview
+        | PageId::ServerPassword
+        | PageId::ServerChannels
+        | PageId::ServerNewChannel
+        | PageId::ServerChannel(_)
+        | PageId::ServerRoles
+        | PageId::ServerRole(_)
+        | PageId::ServerRolePeople(_)
+        | PageId::ServerRoleColour(_)
+        | PageId::ServerPeople
+        | PageId::ServerEmoji
+        | PageId::ServerWebhooks
+        | PageId::ServerNewWebhook
+        | PageId::ServerWebhook(_)
+        | PageId::ServerAudit => server::of(page, cx),
     }
 }
 
@@ -265,6 +312,21 @@ pub(crate) fn page_title(page: PageId) -> &'static str {
         PageId::Trusted => strings::settings_trusted(),
         PageId::Players => strings::settings_players(),
         PageId::Diagnostics => strings::settings_diagnostics(),
+        PageId::ServerOverview => strings::server_overview(),
+        PageId::ServerPassword => strings::server_settings_password(),
+        PageId::ServerChannels => strings::server_channels(),
+        PageId::ServerNewChannel => strings::server_new_channel(),
+        PageId::ServerChannel(_) => strings::server_channel(),
+        PageId::ServerRoles => strings::server_roles(),
+        PageId::ServerRole(_) => strings::server_role(),
+        PageId::ServerRolePeople(_) => strings::server_role_people(),
+        PageId::ServerRoleColour(_) => strings::server_colour_custom(),
+        PageId::ServerPeople => strings::server_people_page(),
+        PageId::ServerEmoji => strings::server_emoji(),
+        PageId::ServerWebhooks => strings::server_webhooks(),
+        PageId::ServerNewWebhook => strings::server_new_webhook(),
+        PageId::ServerWebhook(_) => strings::server_webhook(),
+        PageId::ServerAudit => strings::server_audit(),
     }
 }
 
@@ -276,6 +338,7 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         Kind::Choice(value)
         | Kind::SubPage(_, value)
         | Kind::Value(value)
+        | Kind::Ordered { value, .. }
         | Kind::Key { value, .. } => {
             words.push(value.clone());
         }
@@ -301,7 +364,20 @@ pub(crate) fn searchable(row: &Row) -> Vec<String> {
         | Kind::Opens
         | Kind::Folder
         | Kind::Picture(_)
-        | Kind::Destructive { .. } => {}
+        | Kind::Destructive { .. }
+        | Kind::RoleColourDisc { .. }
+        | Kind::Person(_)
+        | Kind::EmojiForm(_)
+        | Kind::Copyable(_)
+        | Kind::AuditChips(_)
+        | Kind::AuditLine(_)
+        | Kind::Search(_) => {}
+        // The grid is found by the emoji's names.
+        Kind::EmojiGrid(cells) => words.extend(cells.iter().map(|cell| cell.name.clone())),
+        Kind::RoleItem { count, .. } => words.push(count.clone()),
+        Kind::RoleColour { colour, .. } => {
+            words.push(super::role_colour::colour_name(colour.as_deref()));
+        }
     }
     words
 }

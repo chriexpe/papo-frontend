@@ -82,6 +82,9 @@ impl Shell {
 
     /// An action row, or a destructive row's confirmation.
     pub(crate) fn settings_action(&mut self, row: RowId, tx: &mut Tx) {
+        if self.server_action(row, tx) {
+            return;
+        }
         match row {
             RowId::Reconnect => {
                 let (Some(sdk), Some((_, account))) = (self.sdk.clone(), self.settings_subject())

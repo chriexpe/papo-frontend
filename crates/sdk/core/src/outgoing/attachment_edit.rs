@@ -1,15 +1,22 @@
 //! Applies an attachment's anonymize, turn and crop when its message is enqueued, inspects staged
-//! images and prepares fixed-size pictures. The bytes are read from the staged original and the
+//! files and prepares fixed-size pictures. The bytes are read from the staged original and the
 //! result is staged beside it, through the same bounded slots, digest and fsync as any copy.
+//!
+//! Each file goes by its magic bytes: a picture through the image path (`images`), audio through
+//! the container keep-lists (`av_containers`, its result verified once staged), anything else as
+//! it is when anonymizing is only "where supported", and a recognised file that cannot be cleaned
+//! is a typed refusal.
 
 use super::{
-    ClientError, OutgoingAttachment, OutgoingAttachmentContent, OutgoingError, OutgoingMessage,
-    StagedAttachment, Uuid,
+    AttachmentInspection, ClientError, OutgoingAttachment, OutgoingAttachmentContent,
+    OutgoingError, OutgoingMessage, StagedAttachment, Uuid,
     files::{self, Reference},
     persistence::data_root,
 };
 use crate::{
-    Anonymize, AttachmentEdit, CropRect, FixedImage, ImageFormat, ImageInfo, Registry, Session,
+    Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
+    MediaContainer, Registry, Session,
+    av_containers::{self, Check},
     images::{self, FixedUpload},
     random_attachment_name,
 };
@@ -40,15 +47,18 @@ impl Registry {
                 let original = self
                     .staged_original(session, &mut message.attachments[index], identity)
                     .await?;
-                edit.anonymize = self
-                    .settle_anonymize(session, &original, edit.anonymize)
-                    .await?;
-                if edit.rewrites_bytes() {
-                    let (edited, format) = self.transform_staged(session, &original, edit).await?;
-                    message.attachments[index].set_staged(edited);
-                    written = Some(format);
-                } else {
-                    message.attachments[index].set_staged(original);
+                match self.route(session, &original, edit).await? {
+                    Route::AsIs => {
+                        edit.anonymize = Anonymize::Off;
+                        message.attachments[index].set_staged(original);
+                    }
+                    route => {
+                        let (edited, format) = self
+                            .transform_staged(session, &original, edit, route)
+                            .await?;
+                        message.attachments[index].set_staged(edited);
+                        written = format;
+                    }
                 }
             }
             let previous = message.attachments[index].filename.clone();
@@ -59,31 +69,31 @@ impl Registry {
         Ok(())
     }
 
-    /// What [`Anonymize::WhereSupported`] means for this file: [`Anonymize::Required`] when the
-    /// image path cleans its kind, [`Anonymize::Off`] when it is no image at all (a video, audio
-    /// file or document goes unchanged), and the typed refusal of an image it cannot clean.
-    /// Any other choice is kept as it is.
-    async fn settle_anonymize(
+    /// How an edit that may rewrite bytes treats this file, from its magic bytes: the image path
+    /// for a picture it cleans, a keep-list for audio it cleans, unchanged for any other file
+    /// when anonymizing is only "where supported" and no pixels change, and otherwise the typed
+    /// refusal (a recognised file it cannot clean, or a file that is not positively one it
+    /// cleans).
+    async fn route(
         &self,
         session: &Session,
         original: &StagedAttachment,
-        anonymize: Anonymize,
-    ) -> Result<Anonymize, OutgoingError> {
-        if anonymize != Anonymize::WhereSupported {
-            return Ok(anonymize);
-        }
+        edit: AttachmentEdit,
+    ) -> Result<Route, OutgoingError> {
         let source = Reference {
             digest: *original.digest(),
             size_bytes: original.size_bytes(),
         };
-        let cleans = self
-            .read_staged(session, source, images::cleans_kind)
-            .await?;
-        Ok(if cleans {
-            Anonymize::Required
-        } else {
-            Anonymize::Off
-        })
+        let kind = self.read_staged(session, source, kind_of).await?;
+        match kind {
+            Kind::Image => Ok(Route::Image),
+            Kind::Media(_) | Kind::Other if edit.changes_pixels() => {
+                Err(ImageError::NotAnImage.into())
+            }
+            Kind::Media(container) => Ok(Route::Media(container)),
+            Kind::Other if edit.anonymize == Anonymize::WhereSupported => Ok(Route::AsIs),
+            Kind::Other => Err(ImageError::NotAnImage.into()),
+        }
     }
 
     /// The attachment's bytes as a staged blob, staging inline bytes first.
@@ -110,13 +120,16 @@ impl Registry {
         }
     }
 
-    /// Streams the staged original through the image path into a new staged blob.
+    /// Streams the staged original through its route into a new staged blob, returning the image
+    /// format written when the image path wrote it. A cleaned audio file is read back from
+    /// staging and verified against the keep-list before it is used.
     async fn transform_staged(
         &self,
         session: &Session,
         original: &StagedAttachment,
         edit: AttachmentEdit,
-    ) -> Result<(StagedAttachment, ImageFormat), OutgoingError> {
+        route: Route,
+    ) -> Result<(StagedAttachment, Option<ImageFormat>), OutgoingError> {
         let guard = self
             .copy_guard(session, Some(session.client.inner.outgoing_files.clone()))
             .await?;
@@ -136,25 +149,56 @@ impl Registry {
             let (_guard, _token, _lease) = (guard, token, lease);
             let mut reader = BufReader::new(files::open_for_upload(&root, account, source)?);
             let mut written = None;
-            let (reference, (_serial, pin)) = files::stage_stream(
+            let (reference, (serial, pin)) = files::stage_stream(
                 &root,
                 account,
                 || session.is_closed(),
                 || {},
                 |sink| {
-                    written = Some(images::apply(&mut reader, sink, &edit)?);
+                    match route {
+                        Route::Image => written = Some(images::apply(&mut reader, sink, &edit)?),
+                        Route::Media(container) => {
+                            av_containers::clean(container, &mut reader, sink)?;
+                        }
+                        Route::AsIs => return Err(OutgoingError::InvalidState),
+                    }
                     Ok(())
                 },
                 |name| super::file_io::publish_pinned(&session, name),
             )?;
-            let format = written.ok_or(OutgoingError::InvalidState)?;
+            // The staging lock is held only while the blob is published; the pin keeps it from
+            // collection while it is read back.
+            drop(serial);
+            if let Route::Media(container) = route {
+                let mut cleaned =
+                    BufReader::new(files::open_for_upload(&root, account, reference)?);
+                av_containers::verify(container, &mut cleaned, Check::Privacy)?;
+            }
             Ok((
                 StagedAttachment::with_pin(account, reference.digest, reference.size_bytes, pin),
-                format,
+                written,
             ))
         })
         .await
         .map_err(|_| OutgoingError::InvalidData)?
+    }
+
+    /// What a staged file is, as far as editing and anonymizing go: a picture with its displayed
+    /// size and animation, an audio file the SDK cleans, or another file; each walked through
+    /// without decoding.
+    pub(super) async fn outgoing_inspect_attachment(
+        &self,
+        session: &Session,
+        staged: &StagedAttachment,
+    ) -> Result<AttachmentInspection, OutgoingError> {
+        if staged.account() != session.account() {
+            return Err(OutgoingError::NotFound);
+        }
+        let source = Reference {
+            digest: *staged.digest(),
+            size_bytes: staged.size_bytes(),
+        };
+        self.read_staged(session, source, inspect).await
     }
 
     /// Reads a staged file's format, displayed size and animation without decoding its pixels.
@@ -170,7 +214,10 @@ impl Registry {
             digest: *staged.digest(),
             size_bytes: staged.size_bytes(),
         };
-        self.read_staged(session, source, images::inspect).await
+        self.read_staged(session, source, |reader| {
+            images::inspect(reader).map_err(OutgoingError::Image)
+        })
+        .await
     }
 
     /// Re-encodes a staged picture for a fixed-size upload (profile photo or banner).
@@ -190,7 +237,7 @@ impl Registry {
             size_bytes: staged.size_bytes(),
         };
         self.read_staged(session, source, move |reader| {
-            images::fixed(reader, target, quarter_turns, crop)
+            images::fixed(reader, target, quarter_turns, crop).map_err(OutgoingError::Image)
         })
         .await
     }
@@ -200,9 +247,7 @@ impl Registry {
         &self,
         session: &Session,
         source: Reference,
-        work: impl FnOnce(&mut BufReader<std::fs::File>) -> Result<T, crate::ImageError>
-        + Send
-        + 'static,
+        work: impl FnOnce(&mut BufReader<std::fs::File>) -> Result<T, OutgoingError> + Send + 'static,
     ) -> Result<T, OutgoingError> {
         let guard = self
             .copy_guard(session, Some(session.client.inner.outgoing_files.clone()))
@@ -221,11 +266,51 @@ impl Registry {
                 return Err(OutgoingError::Session(ClientError::Closed));
             }
             let mut reader = BufReader::new(files::open_for_upload(&root, account, source)?);
-            work(&mut reader).map_err(OutgoingError::Image)
+            work(&mut reader)
         })
         .await
         .map_err(|_| OutgoingError::InvalidData)?
     }
+}
+
+/// What the magic bytes say a file is, for routing an edit.
+enum Kind {
+    Image,
+    Media(MediaContainer),
+    Other,
+}
+
+/// How an edit's bytes are written.
+#[derive(Clone, Copy)]
+enum Route {
+    /// Unchanged, under its own name unless renamed.
+    AsIs,
+    Image,
+    Media(MediaContainer),
+}
+
+/// A picture the image path cleans, an audio file a keep-list cleans, or another file; the
+/// typed refusal of a recognised file neither can clean.
+fn kind_of(reader: &mut BufReader<std::fs::File>) -> Result<Kind, OutgoingError> {
+    if images::cleans_kind(reader)? {
+        return Ok(Kind::Image);
+    }
+    Ok(match av_containers::recognise(reader)? {
+        Some(container) => Kind::Media(container),
+        None => Kind::Other,
+    })
+}
+
+fn inspect(reader: &mut BufReader<std::fs::File>) -> Result<AttachmentInspection, OutgoingError> {
+    match images::inspect(reader) {
+        Ok(info) => return Ok(AttachmentInspection::Image(info)),
+        Err(ImageError::NotAnImage) => {}
+        Err(refusal) => return Err(refusal.into()),
+    }
+    Ok(match av_containers::inspect(reader)? {
+        Some(info) => AttachmentInspection::Media(info),
+        None => AttachmentInspection::Other,
+    })
 }
 
 /// The name the edited file goes out under: random when asked (or anonymizing), with the

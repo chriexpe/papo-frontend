@@ -36,11 +36,12 @@ pub fn audio_processing_available() -> bool {
         .all(|name| gst::ElementFactory::find(name).is_some())
 }
 
-/// Whether this `webrtcdsp` has a speech detector. One built against webrtc-audio-processing 2
-/// (GStreamer prefers it when both are installed) keeps the `voice-detection` switch but turns
-/// it into a no-op that reads back off, and would never say it hears speech.
+/// Whether this `webrtcdsp` has a working speech detector. One built against
+/// webrtc-audio-processing 2 (GStreamer prefers it when both are installed) keeps the
+/// `voice-detection` switch but turns it into a no-op that reads back off, and would never say
+/// it hears speech. Call after [`crate::init_gstreamer`].
 #[must_use]
-pub(crate) fn speech_detection_available() -> bool {
+pub fn speech_detection_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
         let Ok(processor) = gst::ElementFactory::make("webrtcdsp").build() else {
@@ -208,6 +209,16 @@ impl Processing {
     /// Whether a capture's processor cancels echo.
     pub fn cancels_echo(&self) -> bool {
         self.available && self.reference.is_some() && self.settings.echo_cancellation
+    }
+
+    /// Whether a capture's processor runs echo cancellation or noise suppression.
+    pub fn runs_processing(&self) -> bool {
+        self.available && (self.cancels_echo() || self.settings.noise_suppression)
+    }
+
+    /// Whether a capture's processor is wanted for automatic speech detection.
+    pub fn wants_speech_detection(&self) -> bool {
+        self.available && self.detects_speech && speech_detection_available()
     }
 
     /// Stops processing for the rest of the call, after it failed: the microphone matters more.

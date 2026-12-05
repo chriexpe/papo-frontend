@@ -2,7 +2,8 @@
 
 use super::{OperationError, OperationReceipt, Operations, Refresh};
 use crate::Generated;
-use crate::{MessageTarget, OutgoingMessage, Uuid};
+use crate::{CropRect, FixedImage, MessageTarget, OutgoingMessage, StagedAttachment, Uuid};
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 pub use papo_api::{
     administration::CreatedWebhook,
     wire::{
@@ -127,9 +128,48 @@ impl Operations {
         webhook: Uuid,
         request: UpdateWebhookIdentityRequest,
     ) -> Result<OperationReceipt<Webhook>, OperationError> {
-        self.mutate(
-            move |rest| async move { rest.update_webhook(webhook, &request).await },
-            Refresh::None,
+        let changes_image = request.avatar.is_some();
+        let receipt = self
+            .mutate(
+                move |rest| async move { rest.update_webhook(webhook, &request).await },
+                Refresh::None,
+            )
+            .await?;
+        // The backend announces no change to a webhook's image: the held one goes here, so
+        // whoever shows it reads the new one (or learns it has none).
+        if changes_image {
+            let media = &self.session.client.inner.media;
+            let avatar = crate::MediaSource::WebhookAvatar { webhook };
+            if let Err(error) = media.invalidate_avatar(&self.session, avatar).await {
+                crate::media::report_disk_fault(&self.session.client, &error);
+            }
+        }
+        Ok(receipt)
+    }
+
+    /// Sets a webhook's image from a picked picture: turned and cropped as asked and saved at
+    /// the backend's avatar limits ([`FixedImage::Avatar`]: 512 × 512, two MiB). The backend
+    /// announces no change to a webhook's image; this session lets the held one go, so a
+    /// fetch of [`crate::MediaSource::WebhookAvatar`] reads the new one.
+    /// # Errors
+    /// Returns a picture that can't be prepared, else as [`Self::update_webhook`].
+    pub async fn update_webhook_image_from_image(
+        &self,
+        webhook: Uuid,
+        source: &StagedAttachment,
+        quarter_turns: u8,
+        crop: Option<CropRect>,
+    ) -> Result<OperationReceipt<Webhook>, OperationError> {
+        let upload = self
+            .fixed_image(source, FixedImage::Avatar, quarter_turns, crop)
+            .await?;
+        self.update_webhook(
+            webhook,
+            UpdateWebhookIdentityRequest {
+                display_name: None,
+                avatar: Some(BASE64.encode(&upload.bytes)),
+                avatar_format: Some(upload.format.label().to_owned()),
+            },
         )
         .await
     }

@@ -41,7 +41,6 @@ fn late_receive_pads_resolve_by_ssrc_when_transceiver_falls_back_to_bundle_head(
         "a=recvonly\r\n",
         "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
         "a=mid:video1\r\n",
-        "a=extmap:14 urn:papo:rtp-hdrext:video-route-v1\r\n",
         "a=msid:papo-video papo-video-0\r\n",
         "a=ssrc:4273990922 msid:papo-video papo-video-0\r\n",
         "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
@@ -60,10 +59,7 @@ fn late_receive_pads_resolve_by_ssrc_when_transceiver_falls_back_to_bundle_head(
     // After sender-timeout, webrtcbin reports mline 0 (the sendonly mic) for late pads.
     assert!(matches!(
         resolve_track(&sdp, Some(4273990922), Some("video"), Some(0)),
-        Some(ReceiveTrack::Video {
-            ref id,
-            route_extension: Some(14),
-        }) if id == "papo-video-0"
+        Some(ReceiveTrack::Video(ref id)) if id == "papo-video-0"
     ));
     assert!(matches!(
         resolve_track(&sdp, Some(1755995719), Some("audio"), Some(0)),

@@ -29,11 +29,6 @@ pub(crate) fn channels_group() -> &'static str {
     text!("channels.group")
 }
 
-/// What assistive technology announces for the server card's ⚙.
-pub(crate) fn server_options() -> &'static str {
-    text!("server_card.options")
-}
-
 /// The server pill's ⇄, which opens the accounts on the server.
 pub(crate) fn switch_account() -> &'static str {
     text!("server_card.switch_account")

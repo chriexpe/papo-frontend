@@ -74,6 +74,8 @@ impl Shell {
         posted: Posted,
         tx: &mut Tx,
     ) -> bool {
+        // A members watch that ended for this account may start again (`members_pane`).
+        self.members.account_moved(account);
         match posted {
             Posted::People(people) => {
                 self.activity.entry(account).or_default().people = Some(people);
@@ -204,7 +206,7 @@ impl Shell {
         crate::reaction_emoji::ReactionEmojiLook {
             account,
             names: self.custom_emojis(account),
-            images: self.emoji_images.looks(),
+            images: self.emoji_looks(),
         }
     }
 

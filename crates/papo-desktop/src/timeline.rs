@@ -31,6 +31,7 @@ pub(crate) mod reading;
 pub(crate) mod replies;
 pub(crate) mod reply_line;
 pub(crate) mod reports;
+mod row_handlers;
 mod row_media;
 mod row_parts;
 pub(crate) mod rows;

@@ -59,6 +59,7 @@ pub use media::{
     EmojiMetadata, EmojiPage, MediaData, MediaError, MediaRange, MediaSave, MediaService,
     MediaSource, MediaStream, SaveFailure, SaveProgress, SaveState, SaveTarget,
 };
+mod av_containers;
 mod history;
 mod images;
 pub use history::{
@@ -74,16 +75,27 @@ mod observable;
 pub mod operations;
 pub use operations::{OperationError, OperationReceipt, Operations, RefreshFault, RefreshStatus};
 mod outgoing;
+pub use av_containers::{AvError, MediaContainer, MediaInfo, UnsupportedMedia};
 pub use images::{
     Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
     NAME_LENGTH, UnsupportedFormat, random_attachment_name,
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{
-    AttachmentProgress, Draft, DraftBody, MessageTarget, Operation, OperationFailure,
-    OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent, OutgoingError,
-    OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment, RetryDecision,
-    StagedAttachment, StagingFailure, UploadProgress,
+    AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
+    OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
+    OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
+    RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
+};
+pub use outgoing::{
+    CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
+    RecorderLease, RecorderRefusal, RecorderSettings, RecordingAbandoned, RecordingEnd,
+    RecordingError, RecordingFailure, RecordingId, RecordingSink, RecordingState, VoiceRecorder,
+    VoiceRecording, VoiceRecordingRequest,
+};
+#[cfg(feature = "test-support")]
+pub use outgoing::{
+    FakeRecording, FakeVoiceRecorder, SinkEnding, SinkProbe, StartGate, recording_sink,
 };
 pub use outgoing::{
     MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EMOJI_PER_MESSAGE,
@@ -109,6 +121,7 @@ pub use inline_avatar::{InlineAvatarError, inline_avatar};
 mod profiles;
 mod read_points;
 mod reading;
+mod riff;
 pub use catch_up::{
     CatchUpSnapshot, CatchUpView, ReadingPosition, ReadingPositionsSnapshot, VisibilityContinuity,
 };

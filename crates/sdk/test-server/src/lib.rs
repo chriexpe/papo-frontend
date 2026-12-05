@@ -66,6 +66,7 @@ mod server;
 mod voice;
 mod voice_ws;
 mod voice_ws_slots;
+mod webhooks;
 
 pub use config::{Config, Failure, GatewayStep, RestStep};
 pub use history_seed::HistorySeed;

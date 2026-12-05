@@ -131,6 +131,11 @@ impl Shell {
     /// Opens the edit of message `id` with its text `wire` (canonical
     /// mention tokens), named from the conversation's people.
     fn start_edit(&mut self, key: TimelineKey, id: Uuid, wire: &str, tx: &mut Tx) -> bool {
+        // A recording that ends here would have nowhere to land while a message is edited
+        // (§11: attachments are never edited), so the edit waits for it.
+        if self.records_in(key) {
+            return false;
+        }
         let resources = self
             .tabs
             .shown()

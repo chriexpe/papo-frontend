@@ -99,10 +99,14 @@ fn the_rail_names_each_server_in_order_and_ends_with_add() {
     let lumen = tree.find("\"Lumen\"").unwrap();
     let mirante = tree.find("\"Mirante\"").unwrap();
     assert!(lumen < mirante, "saved order: {tree}");
-    for name in ["Servers", "Add server", "Channels", "Server options"] {
+    for name in ["Servers", "Add server", "Channels"] {
         assert!(tree.contains(&format!("\"{name}\"")), "{name}: {tree}");
     }
     assert!(rt.find(ADD_KEY).is_some());
+    assert!(
+        rt.find("server-options").is_none(),
+        "no server settings page is allowed: no ⚙"
+    );
 }
 
 #[test]
@@ -149,8 +153,8 @@ fn tab_goes_rail_then_add_then_the_server_pill_then_channels() {
             ADD_KEY.to_owned(),
             "server-body".to_owned(),
             "switch-account".to_owned(),
-            "server-options".to_owned(),
             "channel-Lumen-general".to_owned(),
+            "account-settings".to_owned(),
         ]
     );
 }
@@ -180,7 +184,7 @@ fn arrows_move_between_servers_selecting_each_and_between_channels() {
 #[test]
 fn the_server_menu_asks_before_removing() {
     let mut rt = with_servers();
-    click(&mut rt, "server-options");
+    open_server_menu(&mut rt);
     assert!(tree(&rt).contains("\"Remove server\""), "{}", tree(&rt));
     click(&mut rt, "menu-remove-server");
     assert!(rt.find("menu").is_none(), "the menu closes on a pick");
@@ -288,7 +292,7 @@ fn alt_down_moves_the_focused_server_instead_of_the_focus() {
 #[test]
 fn a_sign_in_screen_closes_the_menu_and_the_confirmation_behind_it() {
     let mut rt = with_servers();
-    click(&mut rt, "server-options");
+    open_server_menu(&mut rt);
     assert!(rt.find("menu").is_some());
     rt.update(|shell, _tx| shell.add_server());
     rt.frame(FRAME_S);
@@ -299,17 +303,23 @@ fn a_sign_in_screen_closes_the_menu_and_the_confirmation_behind_it() {
 #[test]
 fn return_in_the_removal_confirmation_keeps_the_server() {
     let mut rt = with_servers();
-    click(&mut rt, "server-options");
+    open_server_menu(&mut rt);
     click(&mut rt, "menu-remove-server");
     assert_eq!(focused(&rt).as_deref(), Some("remove-cancel"));
     press(&mut rt, Key::Enter);
     assert!(rt.find("remove-server").is_none());
     assert_eq!(rt.state.nav.servers().servers.len(), 2);
     assert_eq!(
-        focused(&rt).as_deref(),
-        Some("server-options"),
+        focused(&rt),
+        Some(tile_key(named("Lumen"))),
         "back to its opener"
     );
+}
+
+/// Lumen's tile's menu (secondary click or the menu key), which holds Remove server.
+pub(super) fn open_server_menu(rt: &mut Runtime<Shell>) {
+    rt.update(|shell, _tx| shell.open_server_menu_beside(named("Lumen")));
+    rt.frame(FRAME_S);
 }
 
 /// The app with Lumen carrying 120 mentions, its "media" channel 3 or more,

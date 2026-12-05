@@ -461,6 +461,20 @@ fn a_banner_is_three_to_one() {
 }
 
 #[test]
+fn a_server_image_is_square_at_the_backend_icon_limit() {
+    let upload = fixed(
+        &mut Cursor::new(png(900, 300, None)),
+        FixedImage::ServerIcon,
+        0,
+        None,
+    )
+    .unwrap();
+    assert!(upload.bytes.len() <= FixedImage::ServerIcon.max_bytes());
+    let picture = decode(&upload.bytes);
+    assert_eq!((picture.width(), picture.height()), (512, 512));
+}
+
+#[test]
 fn an_animated_picture_cannot_become_a_fixed_upload() {
     assert_eq!(
         fixed(&mut Cursor::new(gif(2)), FixedImage::Avatar, 0, None).map(|_| ()),
@@ -478,5 +492,65 @@ fn only_a_cleanable_image_reads_as_one_to_clean_and_a_known_other_image_is_refus
     assert_eq!(
         cleans_kind(&mut heic),
         Err(ImageError::Unsupported(UnsupportedFormat::Heic))
+    );
+}
+
+/// An animated GIF of two `side` × `side` frames.
+fn wide_gif(side: u32) -> Vec<u8> {
+    let mut file = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut file);
+        for _ in 0..2 {
+            let frame = image::Frame::new(DynamicImage::ImageRgb8(gradient(side, side)).to_rgba8());
+            encoder.encode_frame(frame).unwrap();
+        }
+    }
+    file
+}
+
+#[test]
+fn an_emoji_from_a_photo_is_a_320_px_png_under_the_emoji_cap() {
+    let upload = fixed(
+        &mut Cursor::new(jpeg(900, 600, None, None)),
+        FixedImage::Emoji,
+        0,
+        None,
+    )
+    .unwrap();
+    assert_eq!(upload.format, ImageFormat::Png);
+    assert!(upload.bytes.len() <= FixedImage::Emoji.max_bytes());
+    let picture = decode(&upload.bytes);
+    assert_eq!((picture.width(), picture.height()), (320, 320));
+}
+
+#[test]
+fn an_emoji_gif_that_fits_goes_unchanged_with_its_animation_and_without_its_comments() {
+    let source = gif(3);
+    let upload = fixed(&mut Cursor::new(source.clone()), FixedImage::Emoji, 0, None).unwrap();
+    assert_eq!(upload.format, ImageFormat::Gif);
+    assert!(
+        !contains(&upload.bytes, SECRET),
+        "the comment is cleaned away"
+    );
+    let frames = {
+        use image::AnimationDecoder;
+        image::codecs::gif::GifDecoder::new(Cursor::new(upload.bytes.clone()))
+            .unwrap()
+            .into_frames()
+            .count()
+    };
+    assert_eq!(frames, 3, "every frame kept");
+    // Turned or cropped, a GIF can't stay as it is: it is a still picture's edit then.
+    assert_eq!(
+        fixed(&mut Cursor::new(source), FixedImage::Emoji, 1, None).map(|_| ()),
+        Err(ImageError::Animated)
+    );
+}
+
+#[test]
+fn an_animated_emoji_gif_past_the_backends_limits_is_refused() {
+    assert_eq!(
+        fixed(&mut Cursor::new(wide_gif(600)), FixedImage::Emoji, 0, None).map(|_| ()),
+        Err(ImageError::TooLarge)
     );
 }

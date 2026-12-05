@@ -52,6 +52,7 @@ fn context(appearance: &Appearance) -> Context<'_> {
             listening: crate::call_keys::Listening::Off,
             anywhere: super::rows::AnywhereFacts::default(),
         },
+        server: None,
     }
 }
 

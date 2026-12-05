@@ -29,6 +29,9 @@ const PICKABLE: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 pub(super) fn row_of(use_: Use) -> RowId {
     match use_ {
         Use::Banner => RowId::Banner,
+        Use::ServerImage => RowId::ServerImage,
+        Use::Emoji => RowId::CreateEmoji,
+        Use::WebhookImage => RowId::WebhookImage,
         Use::Avatar | Use::Attachment => RowId::Photo,
     }
 }
@@ -69,6 +72,9 @@ impl Shell {
         };
         let title = match use_ {
             Use::Banner => strings::editor_banner(),
+            Use::ServerImage => strings::editor_server_image(),
+            Use::Emoji => strings::editor_emoji(),
+            Use::WebhookImage => strings::editor_webhook_image(),
             Use::Avatar | Use::Attachment => strings::editor_avatar(),
         };
         let options = FileDialogOptions {
@@ -111,10 +117,21 @@ impl Shell {
         });
     }
 
+    /// Whether a pick for `account`'s `use_` still belongs to the open panel: the same account,
+    /// and server settings for the server's image, the app's settings for a photo or banner.
+    fn pick_lands(&self, account: AccountId, use_: Use) -> bool {
+        let server_scope = self
+            .settings
+            .as_ref()
+            .is_some_and(|panel| panel.scope().server_account().is_some());
+        let for_server = matches!(use_, Use::ServerImage | Use::Emoji | Use::WebhookImage);
+        self.subject_account() == Some(account) && server_scope == for_server
+    }
+
     /// The picture was staged: the editor opens on it, unless the panel
     /// closed or moved to another account meanwhile.
-    fn picked(&mut self, account: AccountId, use_: Use, staged: StagedAttachment) {
-        if self.subject_account() != Some(account) {
+    pub(super) fn picked(&mut self, account: AccountId, use_: Use, staged: StagedAttachment) {
+        if !self.pick_lands(account, use_) {
             return;
         }
         self.edit_profile_picture(account, use_, staged);
@@ -123,7 +140,7 @@ impl Shell {
     /// A pick can't be used: the row says so, and Try again opens the
     /// chooser again.
     pub(super) fn picture_unusable(&mut self, account: AccountId, use_: Use) {
-        if self.subject_account() != Some(account) {
+        if !self.pick_lands(account, use_) {
             return;
         }
         if let Some(panel) = self.settings.as_mut() {
@@ -149,6 +166,17 @@ impl Shell {
             return;
         }
         self.editor = None;
+        if picture.use_ == Use::ServerImage {
+            self.server_send(
+                RowId::ServerImage,
+                crate::settings::ServerTarget::Image(picture),
+            );
+            return;
+        }
+        if picture.use_ == Use::WebhookImage {
+            self.webhook_picture_ready(picture);
+            return;
+        }
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
@@ -169,6 +197,8 @@ impl Shell {
                             .update_avatar_from_image(&work.staged, turns, crop)
                             .await?;
                     }
+                    // Sent by server settings above, never as the account's photo.
+                    Use::ServerImage | Use::Emoji | Use::WebhookImage => {}
                 }
                 if let Some(read) = read {
                     read.run(&session).await;
@@ -205,7 +235,7 @@ impl Shell {
 
 /// Opens `path` on a blocking worker and stages it; none when it can't be
 /// read or staged.
-async fn stage(session: &papo_sdk::Session, path: PathBuf) -> Option<StagedAttachment> {
+pub(super) async fn stage(session: &papo_sdk::Session, path: PathBuf) -> Option<StagedAttachment> {
     let opened = tokio::task::spawn_blocking(move || std::fs::File::open(path)).await;
     let Ok(Ok(file)) = opened else {
         log::warn!("a picture for the profile could not be read");

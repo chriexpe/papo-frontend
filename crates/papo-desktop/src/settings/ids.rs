@@ -15,6 +15,90 @@ use crate::general_settings::Language;
 /// One row, by what it sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RowId {
+    /// Server settings › Overview's rows.
+    ServerName,
+    ServerImage,
+    ServerAccess,
+    ServerPassword,
+    /// Going public, which signs everyone out: it asks first.
+    ServerMakePublic,
+    /// Channels' rows.
+    CreateChannel,
+    CreateCategory,
+    /// A channel or category in the list, by id.
+    ServerChannel(Uuid),
+    NewChannelName,
+    NewChannelType,
+    NewChannelCategory,
+    NewChannelCreate,
+    ChannelName(Uuid),
+    ChannelTopic(Uuid),
+    ChannelType(Uuid),
+    ChannelCategory(Uuid),
+    /// "Everyone can read, write and join" on an open channel.
+    ChannelOpen(Uuid),
+    /// Limit to roles…, or Add a role…: the roles not listed yet.
+    ChannelAddRole(Uuid),
+    /// A listed role's switch on a channel.
+    ChannelAccess(Uuid, Uuid, super::scope::AccessBit),
+    /// A listed role taken off a channel.
+    ChannelRemoveRole(Uuid, Uuid),
+    DeleteChannel(Uuid),
+    /// Roles' rows: Create role's field, then each role in the list.
+    CreateRole,
+    ServerRoleItem(Uuid),
+    RoleName(Uuid),
+    /// The colour's swatches, and on the custom colour's page its field.
+    RoleColour(Uuid),
+    RoleColourDisc(Uuid),
+    RoleColourHex(Uuid),
+    RolePermission(Uuid, super::scope::RolePerm),
+    RolePeople(Uuid),
+    DeleteRole(Uuid),
+    /// Someone the search found, given the role; someone who has it, losing it.
+    RoleAdd(Uuid, Uuid),
+    RoleRemove(Uuid, Uuid),
+    /// The people search, and the lines a list of people ends with.
+    ListSearch,
+    PeopleNone(super::scope::PeopleList),
+    PeopleMore(super::scope::PeopleList),
+    /// A person with no button here: the owner, or the account itself.
+    Person(Uuid),
+    /// A role whose permissions the backend's record leaves incomplete: it can't be changed.
+    RoleLocked(Uuid),
+    /// A member who can be banned; a banned person who can be let back.
+    Ban(Uuid),
+    Unban(Uuid),
+    /// Emoji's rows: Add emoji's name field, then each emoji with Delete.
+    CreateEmoji,
+    /// The grid of the server's emoji.
+    EmojiGrid,
+    /// Audit log: the chips row, one chip, an entry, the line instead of entries, Load more.
+    AuditChips,
+    AuditChip(super::audit_filter::AuditChip),
+    AuditEntry(Uuid),
+    AuditState,
+    AuditMore,
+    ServerEmojiItem(Uuid),
+    /// The lines the emoji list ends with: none match, or how many more.
+    EmojiNone,
+    EmojiMore,
+    /// Webhooks' rows: Create webhook, each webhook, and the list's state when not shown.
+    CreateWebhook,
+    ServerWebhookItem(Uuid),
+    WebhooksState,
+    NewWebhookName,
+    NewWebhookChannel,
+    NewWebhookCreate,
+    WebhookDisplayName(Uuid),
+    WebhookName(Uuid),
+    WebhookChannel(Uuid),
+    /// The open webhook's image.
+    WebhookImage,
+    /// Right after it is made: where to post, and its token, each with Copy.
+    WebhookUrl(Uuid),
+    WebhookToken(Uuid),
+    RevokeWebhook(Uuid),
     /// The profile photo.
     Photo,
     /// The profile banner.

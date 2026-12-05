@@ -1,7 +1,6 @@
 //! Draws the conversation's header (`docs/design.md` §3): the title pill on
-//! the left and the actions pill on the right (🔍, 📌 and, in a DM, the
-//! person button; members come with their slice), floating over the
-//! timeline's top.
+//! the left and the actions pill on the right (🔍, 📌 and 👥 for the members
+//! pane, or in a DM the person button), floating over the timeline's top.
 //!
 //! While you are in a call, the call pill sits one gap after the title
 //! pill (§17.3), in every conversation but the call's own channel.
@@ -25,6 +24,8 @@ use crate::strings;
 pub(super) const HEADER_PILLS_KEY: &str = "header-pills";
 /// The element key of the actions pill.
 pub(super) const ACTIONS_PILL_KEY: &str = "actions-pill";
+/// The element key of 👥, which the members sheet grows from.
+pub(crate) const MEMBERS_BUTTON_KEY: &str = "members-button";
 
 /// The header over the conversation: the title pill, the call pill and the
 /// actions pill, and under them a call channel's stage (§17.2), which the
@@ -55,7 +56,12 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shel
     let title_pill = super::title::pill(title, strip, topic.is_some(), look);
     // An open panel takes the actions pill's place.
     let panel_open = shell.shown_pins_panel().is_some() || shell.shown_search().is_some();
-    let actions = (!panel_open).then(|| actions_pill(false, dm_profile(shell, title), look));
+    let people = match dm_profile(shell, title) {
+        Some(shown) => People::Profile(shown),
+        None if shell.members_server().is_some() => People::Members(shell.members_shown()),
+        None => People::None,
+    };
+    let actions = (!panel_open).then(|| actions_pill(false, people, look));
     // The call pill follows the title pill; the title shrinks before it does.
     let left = match call {
         Some(call) => row()
@@ -103,9 +109,18 @@ fn dm_profile(shell: &Shell, title: &Title<'_>) -> Option<bool> {
     matches!(title, Title::Direct { .. }).then_some(shell.layout.dm_profile())
 }
 
-/// The actions pill: 🔍, 📌 (in the accent while its panel is open) and,
-/// in a DM, the person button.
-fn actions_pill(open: bool, profile: Option<bool>, look: &Look) -> El {
+/// The actions pill's last button: 👥 in a server's channel, the person
+/// button in a DM, each with whether what it shows is shown.
+#[derive(Clone, Copy)]
+enum People {
+    Members(bool),
+    Profile(bool),
+    None,
+}
+
+/// The actions pill: 🔍, 📌 (in the accent while its panel is open) and 👥,
+/// or in a DM the person button.
+fn actions_pill(open: bool, people: People, look: &Look) -> El {
     row()
         .key(ACTIONS_PILL_KEY)
         .h(look.space(HEADER_PILL_HEIGHT))
@@ -117,7 +132,35 @@ fn actions_pill(open: bool, profile: Option<bool>, look: &Look) -> El {
         .label(strings::header_actions())
         .child(super::search_panel::search_button(false, look))
         .child(pins_button(open, look))
-        .children(profile.map(|shown| super::profile_pane::button(shown, look)))
+        .children(match people {
+            People::Members(shown) => Some(members_button(shown, look)),
+            People::Profile(shown) => Some(super::profile_pane::button(shown, look)),
+            People::None => None,
+        })
+}
+
+/// 👥, in the accent while the members pane or its sheet shows.
+fn members_button(shown: bool, look: &Look) -> El {
+    let tone = if shown {
+        look.palette.accent
+    } else {
+        look.palette.text_secondary
+    };
+    row()
+        .key(MEMBERS_BUTTON_KEY)
+        .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
+        .center()
+        .radius(header_button_radius(look))
+        .role("button")
+        .label(strings::members_title())
+        .help(strings::members_title())
+        .help_keys([strings::shortcut_profile()])
+        .expanded(shown)
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+        .hover(look.on_pill(look.palette.surface_pill_hover))
+        .on_press_tx(Shell::toggle_members)
+        .child(icon(&crate::icons::MEMBERS, PILL_ICON_PT).color(tone))
 }
 
 /// The corner radius of a button on the actions pill or a panel's head

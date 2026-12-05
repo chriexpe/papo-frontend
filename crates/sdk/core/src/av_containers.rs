@@ -1,0 +1,132 @@
+//! Audio and video containers: recognising them, cleaning them to a keep-list, and verifying a
+//! prepared file. The SDK's Stage 2 of anonymizing, beside the image path (`images`).
+//!
+//! Owns the container walkers, their keep-lists and the verifier. Leaves staging, drafts and
+//! dispatch to `outgoing`, and images to `images`.
+//!
+//! One contract: *the sent file plays the media and carries nothing else*. A cleaner copies the
+//! media's own bytes unchanged (no decoding, no re-encoding) and rewrites only container
+//! structure. The verifier walks a finished file and accounts for every byte as kept structure,
+//! media data or zero padding; at [`Check::Privacy`] it also proves that the keep-list would
+//! remove nothing more (the file is a fixed point of its cleaner). Anything a walker does not
+//! understand is [`AvError::Malformed`] or a typed [`AvError::Unsupported`], never copied
+//! through.
+//!
+//! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3. MP4/MOV and Matroska/WebM are not
+//! recognised yet, so they still pass through unchanged where anonymizing is only "where
+//! supported".
+
+mod crc;
+mod error;
+mod flac;
+mod mp3;
+mod ogg;
+mod sniff;
+mod stream;
+mod tags;
+mod wav;
+
+pub use error::{AvError, UnsupportedMedia};
+
+use std::io::{BufRead, Read, Seek, Write};
+
+/// An audio or video container the SDK cleans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MediaContainer {
+    /// Ogg carrying Opus, Vorbis or FLAC.
+    Ogg,
+    /// RIFF/WAVE.
+    Wav,
+    /// Native FLAC.
+    Flac,
+    /// MPEG audio (MP3, and layers I and II).
+    Mp3,
+}
+
+/// What the SDK can tell a client about an audio or video file before it is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MediaInfo {
+    /// The container.
+    pub container: MediaContainer,
+}
+
+/// How much a prepared file must prove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Check {
+    /// It is a well-formed file of its container, every byte accounted for, with media in it.
+    Structure,
+    /// [`Self::Structure`], and nothing in it is outside the keep-list.
+    Privacy,
+}
+
+/// What a walk learned about a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Walked {
+    /// Nothing outside the keep-list: cleaning would write the file unchanged.
+    pub(crate) clean: bool,
+}
+
+/// Whether this file is an audio or video file the SDK cleans, from its first bytes (and, for a
+/// file behind an `ID3v2` tag, the bytes after it): `Ok(Some(_))` for one it cleans, `Ok(None)`
+/// for a file it does not recognise as audio or video, and the typed refusal of one it
+/// recognises but cannot clean.
+pub(crate) fn recognise<R: Read + Seek>(src: &mut R) -> Result<Option<MediaContainer>, AvError> {
+    stream::rewind(src)?;
+    let found = sniff::sniff(src);
+    stream::rewind(src)?;
+    found
+}
+
+/// Streams `src` through its container's keep-list into `out`.
+pub(crate) fn clean<R: BufRead + Seek>(
+    container: MediaContainer,
+    src: &mut R,
+    out: &mut dyn Write,
+) -> Result<(), AvError> {
+    stream::rewind(src)?;
+    match container {
+        MediaContainer::Ogg => ogg::clean(src, out),
+        MediaContainer::Wav => wav::clean(src, out),
+        MediaContainer::Flac => flac::clean(src, out),
+        MediaContainer::Mp3 => mp3::clean(src, out),
+    }
+}
+
+/// Walks a prepared file of `container` and proves what `check` asks.
+pub(crate) fn verify<R: BufRead + Seek>(
+    container: MediaContainer,
+    src: &mut R,
+    check: Check,
+) -> Result<(), AvError> {
+    let walked = walk(container, src)?;
+    if check == Check::Privacy && !walked.clean {
+        return Err(AvError::NotClean);
+    }
+    Ok(())
+}
+
+/// Recognises and walks a staged file: the inspection a client shows before Send. A file that
+/// fails here cannot be anonymized.
+pub(crate) fn inspect<R: BufRead + Seek>(src: &mut R) -> Result<Option<MediaInfo>, AvError> {
+    let Some(container) = recognise(src)? else {
+        return Ok(None);
+    };
+    verify(container, src, Check::Structure)?;
+    stream::rewind(src)?;
+    Ok(Some(MediaInfo { container }))
+}
+
+fn walk<R: BufRead + Seek>(container: MediaContainer, src: &mut R) -> Result<Walked, AvError> {
+    stream::rewind(src)?;
+    match container {
+        MediaContainer::Ogg => ogg::walk(src),
+        MediaContainer::Wav => wav::walk(src),
+        MediaContainer::Flac => flac::walk(src),
+        MediaContainer::Mp3 => mp3::walk(src),
+    }
+}
+
+#[cfg(test)]
+mod tests;
