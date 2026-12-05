@@ -34,6 +34,7 @@ mod publication;
 mod receive_audio;
 mod receive_video;
 mod recording_graph;
+mod recording_source;
 mod round_trip;
 mod screen;
 mod screen_capture;

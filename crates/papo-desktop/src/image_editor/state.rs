@@ -6,21 +6,16 @@
 //! Pure: no SDK call, no I/O. The picture's facts arrive from the shell
 //! once the SDK inspected the staged file.
 
-use papo_sdk::{Anonymize, AttachmentEdit, CropRect};
-use rune::{Key, KeyEvent, TextEdit};
+use papo_sdk::{Anonymize, AttachmentEdit, CropRect, TrimGrid, TrimRange};
+use rune::TextEdit;
 
 use super::crop::{Corner, Crop, Rect};
+use super::trim::{Trim, TrimEdit};
 
 /// The stage's height, in points; its width is the dialog's.
 pub(crate) const STAGE_HEIGHT_PT: f32 = 320.0;
 /// The dialog's width, in points.
 pub(crate) const DIALOG_WIDTH_PT: f32 = 600.0;
-/// A wheel notch or + / − zooms by this much.
-const ZOOM_STEP: f32 = 1.1;
-/// How far a precise wheel (a trackpad) moves for one zoom step, in points.
-const WHEEL_STEP_PT: f32 = 40.0;
-/// An arrow moves the picture this far, in points; with ⇧, 1.
-const ARROW_STEP_PT: (f32, f32) = (10.0, 1.0);
 /// Characters a file name may not hold.
 const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
@@ -116,6 +111,12 @@ pub(crate) struct Editor {
     pub(crate) crop: Option<Crop>,
     pub(crate) facts: Option<Facts>,
     pub(crate) gesture: Gesture,
+    /// A recording's trim, once the SDK said where it can be cut; none for
+    /// any other file.
+    pub(crate) trim: Option<TrimEdit>,
+    /// The trim it was opened with: what Save keeps while there is no
+    /// timeline.
+    opened_trim: Option<TrimRange>,
 }
 
 impl Editor {
@@ -141,6 +142,48 @@ impl Editor {
             crop: None,
             facts: None,
             gesture: Gesture::Idle,
+            trim: None,
+            opened_trim: edit.trim,
+        }
+    }
+
+    /// The recording can be cut on `grid`: the timeline shows, its handles
+    /// where the tile's trim left them.
+    pub(crate) fn set_trimming(&mut self, grid: TrimGrid) {
+        self.trim = Some(TrimEdit::new(Trim::new(grid, self.opened_trim)));
+    }
+
+    /// The tile's inspection landed while the editor was open: a file the SDK cleans gets its
+    /// Anonymize switch, and a recording it can cut gets its handles. Nothing the person set
+    /// changes: a listening timeline keeps its playhead and play state, one with handles is
+    /// left as it is.
+    pub(crate) fn media_inspected(&mut self, cleanable: bool, trimming: Option<TrimGrid>) {
+        if self.use_ == Use::Attachment && cleanable && self.anonymize.is_none() {
+            self.anonymize = Some(self.kept_anonymize);
+            if self.kept_anonymize.is_on() {
+                self.random_name = true;
+            }
+        }
+        let Some(grid) = trimming else {
+            return;
+        };
+        match self.trim.take() {
+            Some(edit) if edit.adjustable => self.trim = Some(edit),
+            listening => {
+                let mut edit = TrimEdit::new(Trim::new(grid, self.opened_trim));
+                if let Some(listening) = listening {
+                    edit.trim.seek(listening.trim.playhead_us);
+                    edit.playing = listening.playing;
+                }
+                self.trim = Some(edit);
+            }
+        }
+    }
+
+    /// A recording the SDK can't cut was read, `duration_ms` long: it can be listened to.
+    pub(crate) fn set_listening(&mut self, duration_ms: u64) {
+        if self.trim.is_none() {
+            self.trim = TrimEdit::listening(duration_ms);
         }
     }
 
@@ -159,6 +202,8 @@ impl Editor {
             crop: None,
             facts: None,
             gesture: Gesture::Idle,
+            trim: None,
+            opened_trim: None,
         }
     }
 
@@ -270,90 +315,6 @@ impl Editor {
         }
     }
 
-    /// A key on the stage. Returns whether it was taken.
-    pub(crate) fn stage_key(&mut self, key: &KeyEvent) -> bool {
-        // Shortcuts with Ctrl, Alt or the logo key are the app's.
-        if key.mods.ctrl || key.mods.alt || key.mods.logo {
-            return false;
-        }
-        let Some(crop) = &mut self.crop else {
-            return false;
-        };
-        let step = if key.mods.shift {
-            ARROW_STEP_PT.1
-        } else {
-            ARROW_STEP_PT.0
-        };
-        match &key.key {
-            Key::Left => crop.pan(-step, 0.0),
-            Key::Right => crop.pan(step, 0.0),
-            Key::Up => crop.pan(0.0, -step),
-            Key::Down => crop.pan(0.0, step),
-            Key::Text(text) => match text.as_str() {
-                "+" | "=" => crop.set_zoom(crop.zoom * ZOOM_STEP),
-                "-" => crop.set_zoom(crop.zoom / ZOOM_STEP),
-                "0" => crop.reset(),
-                "r" | "R" => crop.rotate(),
-                _ => return false,
-            },
-            _ => return false,
-        }
-        true
-    }
-
-    /// A press on the stage at `at` (stage points), on `corner` when it hit
-    /// a Free frame's handle.
-    pub(crate) fn press(&mut self, at: (f32, f32), corner: Option<Corner>) {
-        let Some(crop) = &self.crop else {
-            return;
-        };
-        self.gesture = match corner {
-            Some(corner) => Gesture::Resizing {
-                corner,
-                start: crop.frame(),
-            },
-            None => Gesture::Panning { last: at },
-        };
-    }
-
-    /// The pointer moved to `at`, `moved` from where the press began.
-    pub(crate) fn drag(&mut self, at: (f32, f32), moved: (f32, f32)) {
-        let Some(crop) = &mut self.crop else {
-            return;
-        };
-        match self.gesture {
-            Gesture::Idle => {}
-            Gesture::Panning { last } => {
-                crop.pan(at.0 - last.0, at.1 - last.1);
-                self.gesture = Gesture::Panning { last: at };
-            }
-            Gesture::Resizing { corner, start } => crop.resize(corner, start, moved.0, moved.1),
-        }
-    }
-
-    /// The press ended.
-    pub(crate) fn release(&mut self) {
-        self.gesture = Gesture::Idle;
-    }
-
-    /// The wheel over the stage: up zooms in.
-    /// `dy` points of wheel over the stage (positive zooms in): a notch is
-    /// one step; a `precise` stream (a trackpad) zooms by how far it moved.
-    pub(crate) fn wheel(&mut self, dy: f32, precise: bool) {
-        let Some(crop) = &mut self.crop else {
-            return;
-        };
-        if dy == 0.0 || !dy.is_finite() {
-            return;
-        }
-        let steps = if precise {
-            dy / WHEEL_STEP_PT
-        } else {
-            dy.signum()
-        };
-        crop.set_zoom(crop.zoom * ZOOM_STEP.powf(steps));
-    }
-
     /// What Save keeps for an attachment: the name (stem and extension),
     /// Random name, Anonymize, the turns and the crop.
     pub(crate) fn saved(&self) -> Saved {
@@ -377,7 +338,11 @@ impl Editor {
                 random_name_chosen: self.random_name && self.drawn,
                 quarter_turns,
                 crop,
-                trim: None,
+                trim: self
+                    .trim
+                    .as_ref()
+                    .filter(|edit| edit.adjustable)
+                    .map_or(self.opened_trim, |edit| edit.trim.saved()),
             },
         }
     }
@@ -400,6 +365,8 @@ fn split_name(name: &str) -> (String, String) {
         _ => (name.to_owned(), String::new()),
     }
 }
+
+mod gestures;
 
 #[cfg(test)]
 mod tests;

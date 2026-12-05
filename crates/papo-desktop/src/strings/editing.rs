@@ -210,3 +210,44 @@ pub(crate) fn settings_pictures() -> &'static str {
 fn pixels(count: u32) -> String {
     count.to_string()
 }
+
+/// The trim's Start field and handle.
+pub(crate) fn editor_trim_start() -> &'static str {
+    text!("editor.trim_start")
+}
+
+/// The trim's End field and handle.
+pub(crate) fn editor_trim_end() -> &'static str {
+    text!("editor.trim_end")
+}
+
+/// The trim's Reset: the whole recording kept again.
+pub(crate) fn editor_trim_reset() -> &'static str {
+    text!("editor.trim_reset")
+}
+
+/// What assistive technology hears for the trim's stage.
+pub(crate) fn editor_trim_area() -> &'static str {
+    text!("editor.trim_area")
+}
+
+/// A handle as assistive technology hears it: "Start, 0:01.2".
+pub(crate) fn editor_trim_handle(handle: &str, time: &str) -> String {
+    template!("editor.trim_handle", "handle" => handle, "time" => time)
+}
+
+/// The foot note of a trimmed recording: "Ogg Opus · 0:09.4 → 0:06.6 · 27 KB".
+pub(crate) fn editor_note_trimmed(format: &str, total: &str, kept: &str, size: &str) -> String {
+    template!(
+        "editor.note_trimmed",
+        "format" => format,
+        "total" => total,
+        "kept" => kept,
+        "size" => size
+    )
+}
+
+/// What assistive technology hears for a recording's stage when it can't be cut.
+pub(crate) fn editor_listen_area() -> &'static str {
+    text!("editor.listen_area")
+}

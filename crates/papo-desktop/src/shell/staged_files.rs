@@ -15,6 +15,7 @@ use papo_sdk::{
 };
 
 use super::Shell;
+use super::editing::{Target, draw_if_needed};
 use crate::attaching::{self, HEAD_BYTES, Refused, THUMBNAIL_SOURCE_MAX_BYTES};
 use crate::composer::tray::{Inspection, Tile, TileId, TileKind, TileSource};
 use crate::notice::Refusal;
@@ -46,6 +47,7 @@ impl Shell {
             inspection: Inspection::Pending,
             edit: file.edit,
             typed_name: None,
+            prepared: None,
         }
     }
 
@@ -83,6 +85,14 @@ impl Shell {
                     None
                 };
                 updates.send_tx(move |shell, tx| {
+                    // Read from this file: the tile must still hold it.
+                    let same_file = shell
+                        .composer
+                        .tile(key, file.id)
+                        .is_some_and(|tile| tile.staged() == Some(&file.staged));
+                    if !same_file {
+                        return false;
+                    }
                     if let Some(video) = video {
                         shell.composer.tile_video(key, file.id, video);
                     }
@@ -113,8 +123,31 @@ impl Shell {
             let name = tile.name.clone();
             self.take_tile_out(key, id, tx);
             self.refuse(Refusal::Attach(Refused::CannotAnonymize { name }), tx);
+            return true;
         }
+        // An editor already open on this tile learns what the file is.
+        self.editor_inspected_media(key, id);
+        // A restored draft's trim is written again, as at its Save.
+        self.prepare_tile(key, id);
         true
+    }
+
+    /// Tile `id` of `key`'s tray was inspected: an editor open on it is told.
+    pub(super) fn editor_inspected_media(&mut self, key: TimelineKey, id: TileId) {
+        let Some(tile) = self.composer.tile(key, id) else {
+            return;
+        };
+        let (cleanable, trimming) = (tile.cleanable(), tile.trimming());
+        let audio = tile.kind == TileKind::Audio;
+        let Some(open) = self.editor.as_mut().filter(|open| {
+            matches!(open.target, Target::Tile { key: open_key, id: open_id }
+                if open_key == key && open_id == id)
+        }) else {
+            return;
+        };
+        open.editor
+            .media_inspected(cleanable, trimming.filter(|_| audio));
+        draw_if_needed(&mut open.editor);
     }
 
     /// A pasted picture's bytes, already in memory: decoded at tile size
@@ -152,7 +185,9 @@ fn inspection_of(inspected: &Result<AttachmentInspection, OutgoingError>) -> Ins
             height: info.height,
             animated: info.animated,
         },
-        Ok(AttachmentInspection::Media(_)) => Inspection::CleanableMedia,
+        Ok(AttachmentInspection::Media(info)) => Inspection::CleanableMedia {
+            trimming: info.trimming,
+        },
         // Reading the file failed: that says nothing of the file.
         Err(
             OutgoingError::Image(ImageError::Source(_)) | OutgoingError::Media(AvError::Source(_)),

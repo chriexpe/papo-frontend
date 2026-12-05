@@ -255,3 +255,149 @@ fn a_microphone_test_waits_for_a_recording_to_let_the_device_go() {
     assert_eq!(host.open_microphones().len(), 1);
     drop(test);
 }
+
+/// Parses an Ogg Opus file's pages: `(pre_skip, audio_pages)` where each audio page is
+/// `(sequence, completed_packets, granule)`.
+fn ogg_audio_pages(bytes: &[u8]) -> (u16, Vec<(u32, u64, u64)>) {
+    let mut pos = 0;
+    let mut pre_skip = 0_u16;
+    let mut page_index = 0_usize;
+    let mut total_packets = 0_u64;
+    let mut audio_pages = Vec::new();
+    while pos < bytes.len() {
+        assert_eq!(&bytes[pos..pos + 4], b"OggS", "valid Ogg page magic");
+        let granule = u64::from_le_bytes(bytes[pos + 6..pos + 14].try_into().unwrap());
+        let sequence = u32::from_le_bytes(bytes[pos + 18..pos + 22].try_into().unwrap());
+        let segments = usize::from(bytes[pos + 26]);
+        let lacing = &bytes[pos + 27..pos + 27 + segments];
+        let body_start = pos + 27 + segments;
+        let body_len: usize = lacing.iter().map(|&v| usize::from(v)).sum();
+        let body = &bytes[body_start..body_start + body_len];
+        if page_index == 0 {
+            assert!(body.starts_with(b"OpusHead"));
+            pre_skip = u16::from_le_bytes(body[10..12].try_into().unwrap());
+        } else if page_index >= 2 {
+            let completed = lacing.iter().filter(|&&v| v < 255).count() as u64;
+            total_packets += completed;
+            if completed > 0 {
+                audio_pages.push((sequence, total_packets, granule));
+            }
+        }
+        page_index += 1;
+        pos = body_start + body_len;
+    }
+    (pre_skip, audio_pages)
+}
+
+/// A live microphone whose buffers arrive with large (>40 ms) timestamp jumps and `DISCONT`
+/// flags, reproducing the condition that makes `opusenc ! oggmux` jump Ogg granules.
+struct JitterHost;
+
+impl papo_call::MediaDevices for JitterHost {
+    fn microphone(&self) -> Option<gst::Element> {
+        let tone = gst::ElementFactory::make("audiotestsrc")
+            .property("is-live", true)
+            .property("volume", 0.5f64)
+            .build()
+            .ok()?;
+        let src = tone.static_pad("src")?;
+        let count = std::sync::atomic::AtomicU64::new(0);
+        src.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // Every 3rd buffer, shift PTS forward by an extra 100 ms (> 40 ms tolerance).
+            let extra_ns = (n / 3) * 100_000_000;
+            if let Some(buffer) = info.buffer_mut() {
+                let writable = buffer.make_mut();
+                if let Some(pts) = writable.pts() {
+                    writable.set_pts(pts + gst::ClockTime::from_nseconds(extra_ns));
+                }
+                if n > 0 && n.is_multiple_of(3) {
+                    writable.set_flags(gst::BufferFlags::DISCONT);
+                }
+            }
+            gst::PadProbeReturn::Ok
+        });
+        Some(tone)
+    }
+
+    fn speaker(&self) -> Option<gst::Element> {
+        gst::ElementFactory::make("fakesink")
+            .property("sync", true)
+            .build()
+            .ok()
+    }
+}
+
+#[test]
+fn large_upstream_timestamp_gaps_keep_contiguous_ogg_granules_and_matching_duration() {
+    papo_call::init_gstreamer().unwrap();
+    let factory = papo_call::GstreamerMediaFactory::new(
+        Arc::new(JitterHost),
+        papo_call::ReceiveSlots::default(),
+    );
+    let (lease, mut probe) = start(&factory);
+    let reader = std::thread::spawn(move || probe.read_to_end());
+    std::thread::sleep(Duration::from_millis(1_200));
+    lease.stop();
+    let (bytes, ending) = reader.join().unwrap();
+    let Some(SinkEnding::Finished { recorded_ms, end }) = ending else {
+        panic!("kept: {ending:?}");
+    };
+    assert_eq!(end, RecorderEnd::Stopped);
+    assert!(recorded_ms >= 800, "recorded {recorded_ms} ms");
+
+    let (decoded_ms, _rms) = decode(&bytes);
+    let (pre_skip, pages) = ogg_audio_pages(&bytes);
+    assert!(pages.len() >= 2, "expected multiple Ogg audio pages");
+
+    // No skipped page sequence numbers from spurious DISCONT flushes.
+    for (index, &(seq, _, _)) in pages.iter().enumerate() {
+        assert_eq!(seq, u32::try_from(index + 2).unwrap(), "contiguous seq");
+    }
+    // Every non-final page matches exact 20 ms (960-sample) packet counts from origin 0.
+    for &(seq, cum_packets, granule) in &pages[..pages.len() - 1] {
+        assert_eq!(
+            granule,
+            cum_packets * 960,
+            "page {seq} granule must match encoded packets"
+        );
+    }
+    // Final page trims less than one page of padding, and container duration matches decoded.
+    let &(last_seq, total_packets, final_granule) = pages.last().unwrap();
+    let prev_packets = pages[pages.len() - 2].1;
+    let on_last_page = (total_packets - prev_packets) * 960;
+    let end_trim = (total_packets * 960)
+        .checked_sub(final_granule)
+        .expect("final granule never exceeds encoded packets");
+    assert!(
+        end_trim < on_last_page,
+        "page {last_seq} end trim {end_trim} >= {on_last_page}"
+    );
+    let container_ms = (final_granule - u64::from(pre_skip)) * 1_000 / 48_000;
+    assert!(
+        container_ms.abs_diff(decoded_ms) <= 40,
+        "container {container_ms} ms vs decoded {decoded_ms} ms"
+    );
+    assert!(
+        decoded_ms.abs_diff(recorded_ms) <= 40,
+        "decoded {decoded_ms} ms vs recorded {recorded_ms} ms"
+    );
+    // And the SDK's own inspection, the one a client's editor reads, can cut it, on the same
+    // timeline the file plays.
+    let info = papo_sdk::inspect_media_bytes(&bytes)
+        .expect("the SDK reads the recording")
+        .expect("the SDK recognises it as audio");
+    let trimming = info
+        .trimming
+        .expect("the SDK can trim the jittered recording");
+    assert_eq!(
+        trimming.start_us(),
+        0,
+        "a recording starts its timeline at zero"
+    );
+    assert!(
+        (trimming.duration_us() / 1_000).abs_diff(decoded_ms) <= 1,
+        "SDK grid {} ms vs decoded {decoded_ms} ms",
+        trimming.duration_us() / 1_000
+    );
+}
