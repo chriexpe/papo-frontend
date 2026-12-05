@@ -219,8 +219,8 @@ fn a_live_recording_with_a_positive_origin_is_cut_on_its_own_timeline() {
 
 #[test]
 fn a_recording_with_audio_missing_is_not_cut() {
-    // The same chain with a stalled consumer and the call's leaky 80 ms capture queue: pages
-    // skip ahead where buffers were dropped, as in a recording that failed to trim.
+    // `opusenc ! oggmux` fed by a live source with buffers dropped before the encoder: pages
+    // skip ahead where audio is missing, as in a recording that failed to trim.
     let source = fixture("gaps-opus.ogg");
     let info = inspect(&mut Cursor::new(source.clone())).unwrap().unwrap();
     assert_eq!(
