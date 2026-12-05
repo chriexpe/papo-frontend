@@ -1,0 +1,313 @@
+//! Push to talk and voice activity's sensitivity on the negotiated microphone line:
+//! papo-call's real send line against the loopback fixture, which logs every upstream packet
+//! as it arrives (`/upstream`: arrival time, sequence number, timestamp, RFC 6464 level). The
+//! microphone is a synthetic tone whose loudness the proof sets; nothing physical is opened.
+//!
+//! Measures, from the command reaching the lease to the fixture: a press to the first packet
+//! carrying the microphone, a release to the first silent packet, the same release while the
+//! engine is busy renewing the microphone's processing, and what is still sent after a close
+//! (in flight, versus leaked). Checks the stream never breaks (sequence numbers and 20 ms
+//! timestamps across every press), that the device opened once for all of it, and, for comparison, how long a hard mute's reopen takes to reach the fixture. Then the sensitivity:
+//! quiet sound under the mark never opens it, a loud onset opens it, and it closes after the
+//! hold. The SDK's own timing (the release delay, its fences) is proven on its paused clock.
+//!
+//! Run the fixture (`tests/call-sfu/run.sh`), then
+//! `PAPO_CALL_PROOF_PTT=1 PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:18765 cargo run -p
+//! papo-call-proof`.
+
+use super::{
+    FIXTURE_CHANNEL, Result,
+    devices_proof::until,
+    endpoint::Endpoint,
+    login,
+    proof_mic::ProofMic,
+    speech_proof,
+    upstream_log::{Packet, carrying_between, first_after, now_ns, summary, upstream},
+};
+use papo_sdk::{AudioProcessing, InitialMediaSettings, MediaCommand, MicGate, Sends};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+
+const CLOSED: MicGate = MicGate {
+    open: false,
+    sends: Sends::Everything,
+};
+/// The tone's loudness while "speaking", and while "quiet" (−13 and about −53 dBov).
+const LOUD: f64 = 0.3;
+const QUIET: f64 = 0.003;
+const PRESSES: usize = 20;
+/// The loud tone's level arrives at about 13 dB below the overload point.
+const LOUD_LEVEL: i64 = 20;
+
+/// Keeps the call going (its reports and events handled) for `span`.
+pub(super) async fn idle(client: &mut Endpoint, span: Duration) -> Result {
+    let end = tokio::time::Instant::now() + span;
+    while tokio::time::Instant::now() < end {
+        tokio::select! {
+            result = client.step() => result?,
+            () = tokio::time::sleep_until(end) => {}
+        }
+    }
+    Ok(())
+}
+
+/// What arrived between a press at `press_ns` and its release at `release_ns`, until `end_ns`.
+struct Cycle {
+    press_ns: i64,
+    release_ns: i64,
+    end_ns: i64,
+}
+
+pub(super) async fn run(address: &str) -> Result {
+    papo_call::init_gstreamer()?;
+    let mic = Arc::new(ProofMic::new());
+    let rest = login(address, "fixture", "", false).await?;
+    let gateway = papo_api::gateway::Gateway::connect(&rest).await?;
+    // Joined in push to talk with the microphone on: the device opens, nothing is sent. Echo
+    // cancellation runs (nothing to cancel); noise suppression would take the steady tone for
+    // noise.
+    let settings = InitialMediaSettings {
+        muted: false,
+        sound_off: true,
+        processing: AudioProcessing {
+            echo_cancellation: true,
+            noise_suppression: false,
+        },
+        mic_gate: CLOSED,
+        ..InitialMediaSettings::default()
+    };
+    let mut client = Endpoint::rejoin_with(gateway, FIXTURE_CHANNEL, mic.clone(), settings).await?;
+    until(&mut client, "the call", |client| Ok(client.connected)).await?;
+    idle(&mut client, Duration::from_secs(2)).await?;
+    let joined_ns = now_ns();
+    idle(&mut client, Duration::from_secs(2)).await?;
+    let packets = upstream(address)?;
+    let closed = carrying_between(&packets, joined_ns, now_ns());
+    if closed != 0 {
+        return Err(format!("{closed} packets carried the microphone with the gate closed").into());
+    }
+    println!("Closed for 2 s after joining: every packet silent (127), device open");
+
+    // Presses and releases.
+    let mut cycles = Vec::new();
+    for _ in 0..PRESSES {
+        let press_ns = now_ns();
+        client.lease.send(MediaCommand::SetMicGate(MicGate::OPEN))?;
+        idle(&mut client, Duration::from_millis(400)).await?;
+        let release_ns = now_ns();
+        client.lease.send(MediaCommand::SetMicGate(CLOSED))?;
+        idle(&mut client, Duration::from_millis(400)).await?;
+        cycles.push(Cycle {
+            press_ns,
+            release_ns,
+            end_ns: now_ns(),
+        });
+    }
+
+    // Releases while the engine is busy: a processing change renews the microphone's processor
+    // (it waits on the line), and the close is sent right behind it.
+    let mut busy_closes = Vec::new();
+    for round in 0..5 {
+        client.lease.send(MediaCommand::SetMicGate(MicGate::OPEN))?;
+        idle(&mut client, Duration::from_millis(300)).await?;
+        client.lease.send(MediaCommand::SetAudioProcessing {
+            processing: AudioProcessing {
+                echo_cancellation: round % 2 == 1,
+                noise_suppression: false,
+            },
+        })?;
+        let close_ns = now_ns();
+        client.lease.send(MediaCommand::SetMicGate(CLOSED))?;
+        idle(&mut client, Duration::from_millis(400)).await?;
+        busy_closes.push(close_ns);
+    }
+    let opened_while_gating = mic.opened.load(Ordering::Relaxed);
+
+    // For comparison: a hard mute and unmute reopens the device and its processing.
+    let mut reopens = Vec::new();
+    for _ in 0..5 {
+        client.lease.send(MediaCommand::SetMuted { muted: true })?;
+        idle(&mut client, Duration::from_millis(400)).await?;
+        let unmute_ns = now_ns();
+        client.lease.send(MediaCommand::SetMicGate(MicGate::OPEN))?;
+        client.lease.send(MediaCommand::SetMuted { muted: false })?;
+        idle(&mut client, Duration::from_millis(600)).await?;
+        client.lease.send(MediaCommand::SetMicGate(CLOSED))?;
+        idle(&mut client, Duration::from_millis(200)).await?;
+        reopens.push(unmute_ns);
+    }
+
+    // The capture's own delay, for comparison: the same quiet-to-loud step with everything
+    // sent, so the sensitivity's onset below is only what the mark adds.
+    mic.loudness(QUIET);
+    client.lease.send(MediaCommand::SetMicGate(MicGate::OPEN))?;
+    idle(&mut client, Duration::from_millis(500)).await?;
+    let mut baseline_steps = Vec::new();
+    for _ in 0..5 {
+        let loud_ns = now_ns();
+        mic.loudness(LOUD);
+        idle(&mut client, Duration::from_millis(300)).await?;
+        mic.loudness(QUIET);
+        idle(&mut client, Duration::from_millis(300)).await?;
+        baseline_steps.push(loud_ns);
+    }
+
+    // Voice activity with a manual sensitivity at −30 dBov.
+    let mark = MicGate {
+        open: true,
+        sends: Sends::LouderThan { dbov: -30 },
+    };
+    mic.loudness(QUIET);
+    idle(&mut client, Duration::from_millis(300)).await?;
+    let quiet_ns = now_ns();
+    client.lease.send(MediaCommand::SetMicGate(mark))?;
+    idle(&mut client, Duration::from_secs(2)).await?;
+    let mut onsets = Vec::new();
+    for _ in 0..5 {
+        let loud_ns = now_ns();
+        mic.loudness(LOUD);
+        idle(&mut client, Duration::from_millis(500)).await?;
+        let quiet_again_ns = now_ns();
+        mic.loudness(QUIET);
+        idle(&mut client, Duration::from_millis(900)).await?;
+        onsets.push((loud_ns, quiet_again_ns));
+    }
+    client.lease.send(MediaCommand::SetMicGate(CLOSED))?;
+    idle(&mut client, Duration::from_millis(300)).await?;
+    let opened_total = mic.opened.load(Ordering::Relaxed);
+    let packets = upstream(address)?;
+    let automatic = speech_proof::run(&mut client, &mic, address).await?;
+    client.leave().await?;
+
+    // Presses: when the microphone arrived, and when silence did.
+    let (mut press, mut release, mut in_flight) = (Vec::new(), Vec::new(), Vec::new());
+    for cycle in &cycles {
+        press.push(
+            first_after(&packets, cycle.press_ns, Packet::carries)
+                .ok_or("a press never arrived")?,
+        );
+        release.push(
+            first_after(&packets, cycle.release_ns, |packet| packet.level == 127)
+                .ok_or("a release never arrived")?,
+        );
+        let silent_from = packets
+            .iter()
+            .find(|packet| packet.arrived_ns >= cycle.release_ns && packet.level == 127)
+            .map_or(cycle.end_ns, |packet| packet.arrived_ns);
+        in_flight.push(carrying_between(&packets, cycle.release_ns, silent_from) as f64);
+        let leaked = carrying_between(&packets, silent_from, cycle.end_ns);
+        if leaked != 0 {
+            return Err(format!("{leaked} packets carried the microphone after a close").into());
+        }
+    }
+    let mut busy = busy_closes
+        .iter()
+        .map(|&at| first_after(&packets, at, |packet| packet.level == 127))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a busy close never arrived")?;
+    let mut reopened = reopens
+        .iter()
+        .map(|&at| first_after(&packets, at, Packet::carries))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("an unmute never arrived")?;
+
+    // The sensitivity: nothing under the mark, the onset at once, the close after the hold.
+    let first_onset = onsets.first().map_or(now_ns(), |&(loud_ns, _)| loud_ns);
+    // What was already past the valve when the mark came is in flight, as after a release.
+    let marked_from = packets
+        .iter()
+        .find(|packet| packet.arrived_ns >= quiet_ns && packet.level == 127)
+        .map_or(first_onset, |packet| packet.arrived_ns);
+    let false_opens = carrying_between(&packets, marked_from, first_onset);
+    if false_opens != 0 {
+        return Err(format!("{false_opens} quiet packets were sent under the mark").into());
+    }
+    let mut baseline = baseline_steps
+        .iter()
+        .map(|&at| first_after(&packets, at, |packet| packet.level <= LOUD_LEVEL))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a loud step never arrived")?;
+    let mut onset = Vec::new();
+    let mut hold = Vec::new();
+    for &(loud_ns, quiet_again_ns) in &onsets {
+        onset.push(
+            first_after(&packets, loud_ns, |packet| packet.level <= LOUD_LEVEL)
+                .ok_or("an onset never arrived")?,
+        );
+        hold.push(
+            first_after(&packets, quiet_again_ns, |packet| packet.level == 127)
+                .ok_or("the hold never ended")?,
+        );
+    }
+
+    // The stream from joining to leaving: no lost, repeated or shifted packet.
+    let stream: Vec<&Packet> = packets
+        .iter()
+        .filter(|packet| packet.arrived_ns >= joined_ns)
+        .collect();
+    for pair in stream.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if b.seq != a.seq.wrapping_add(1) || b.timestamp != a.timestamp.wrapping_add(960) {
+            return Err(format!("the stream broke between {a:?} and {b:?}").into());
+        }
+    }
+    if opened_while_gating != 1 {
+        return Err(
+            format!("the microphone opened {opened_while_gating} times while gating").into(),
+        );
+    }
+
+    println!(
+        "Stream unbroken: {} packets, every sequence number and 20 ms timestamp in order",
+        stream.len()
+    );
+    println!(
+        "Device opened once for {PRESSES} presses and 5 busy releases; \
+         {opened_total} opens with the 5 hard-mute reopens"
+    );
+    println!(
+        "{}",
+        summary("press -> microphone at the fixture", &mut press)
+    );
+    println!(
+        "{}",
+        summary("release -> silence at the fixture", &mut release)
+    );
+    println!(
+        "{}",
+        summary("packets in flight after a release", &mut in_flight)
+    );
+    println!(
+        "{}",
+        summary("release behind a processing renewal -> silence", &mut busy)
+    );
+    println!(
+        "{}",
+        summary(
+            "hard-mute reopen -> microphone at the fixture",
+            &mut reopened
+        )
+    );
+    println!("Sensitivity at -30 dBov: no packet sent from the quiet tone for 2 s");
+    println!(
+        "{}",
+        summary(
+            "loud step, everything sent -> at the fixture",
+            &mut baseline
+        )
+    );
+    println!(
+        "{}",
+        summary("loud onset under the mark -> at the fixture", &mut onset)
+    );
+    println!(
+        "{}",
+        summary("quiet again -> silence (hold 400 ms)", &mut hold)
+    );
+    for line in automatic {
+        println!("{line}");
+    }
+    Ok(())
+}

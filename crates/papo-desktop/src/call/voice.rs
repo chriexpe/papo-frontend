@@ -1,5 +1,5 @@
 //! The person's own call audio (`docs/design.md` §17.9) as [`CallState`] applies it: the input
-//! and output volume and the processing a Join carries and a call under way is brought to, the
+//! and output volume, the processing and the input mode a Join carries and a call under way is brought to, the
 //! microphone a Join starts with, a device choice passed on to the call, and the notices a call's
 //! warnings call for (§17.6).
 //!
@@ -9,7 +9,9 @@
 //! mute and unmute that changes nothing says nothing again, and a device lost a second time is
 //! said again.
 
-use papo_sdk::{AudioDeviceKind, AudioProcessing, CallWarning, FallbackReason, LocalVolumes};
+use papo_sdk::{
+    AudioDeviceKind, AudioProcessing, CallWarning, FallbackReason, InputSettings, LocalVolumes,
+};
 use papo_sdk_ui::ActiveCallView;
 use rune::machine::Effects;
 
@@ -21,6 +23,8 @@ use super::{CallState, Control, Effect};
 pub(crate) struct VoicePrefs {
     pub(crate) volumes: LocalVolumes,
     pub(crate) processing: AudioProcessing,
+    /// Input mode and its settings.
+    pub(crate) input: InputSettings,
     /// Each Join starts with the microphone off.
     pub(crate) join_mic_off: bool,
 }
@@ -38,6 +42,9 @@ pub(crate) enum CallNotice {
     },
     /// Echo cancellation and noise suppression failed and stay off for the rest of the call.
     ProcessingOff,
+    /// Automatic speech detection failed; the microphone sends continuously for the rest of the
+    /// call.
+    SpeechDetectionOff,
     /// The camera couldn't be used: another app holds it (`busy`), or it couldn't start or be
     /// sent. It is off again.
     CameraFailed { busy: bool },
@@ -67,6 +74,7 @@ impl CallNotice {
             } => 2,
             CallNotice::FellBack { .. } => 3,
             CallNotice::ProcessingOff => 4,
+            CallNotice::SpeechDetectionOff => 5,
         }
     }
 
@@ -82,6 +90,7 @@ impl CallNotice {
                 reason,
             }),
             CallWarning::AudioProcessingUnavailable => Some(CallNotice::ProcessingOff),
+            CallWarning::SpeechDetectionUnavailable => Some(CallNotice::SpeechDetectionOff),
             CallWarning::CameraBusy => Some(CallNotice::CameraFailed { busy: true }),
             CallWarning::CameraUnavailable => Some(CallNotice::CameraFailed { busy: false }),
             CallWarning::ScreenShareFailed => Some(CallNotice::ShareFailed),
@@ -123,6 +132,9 @@ impl CallState {
         }
         if runs.processing != wanted.processing {
             controls.push(Control::Processing(wanted.processing));
+        }
+        if runs.input != wanted.input {
+            controls.push(Control::Input(wanted.input));
         }
         let mut effects = Effects::none();
         effects.extend(controls.into_iter().map(|control| Effect::Control {

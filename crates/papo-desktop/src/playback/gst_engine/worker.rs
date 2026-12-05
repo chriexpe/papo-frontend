@@ -9,7 +9,7 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 
 use super::super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
-use super::super::sound_output::{SoundOutput, SoundOutputs};
+use super::super::sound_output::SoundOutputs;
 use super::super::source::ByteSource;
 use super::super::{
     Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, SeekMode, fitted_frame,
@@ -271,28 +271,55 @@ impl Worker {
         let muted = steering.muted;
         let mut sound = graph.sound.lock().unwrap_or_else(PoisonError::into_inner);
         steering.reroute = sound.is_empty();
-        let misplaced =
-            |output: &SoundOutput| output.route != self.outputs.route_from(output.route, muted);
-        if !sound.iter().any(misplaced) {
+        let indices: Vec<usize> = sound
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| (o.route != self.outputs.route_from(o.route, muted)).then_some(i))
+            .collect();
+        if indices.is_empty() {
             return true;
         }
-        // Where it is heard: the sound past it, still in the old sink, is let go.
-        let position_ms = graph
-            .pipeline
-            .query_position::<gst::ClockTime>()
-            .map_or(self.lock().position_ms, gst::ClockTime::mseconds);
-        let moved = sound
-            .iter_mut()
-            .filter(|output| misplaced(output))
-            .try_for_each(|output| {
-                let (route, sink) = self.outputs.sink(muted)?;
-                output.replace(&graph.pipeline, route, sink)
+        // Build replacements before querying position and stopping the old sink.
+        let Ok(replacements) = (0..indices.len())
+            .map(|_| self.outputs.sink(muted))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            drop(sound);
+            log::info!("A media player lost its sound output");
+            self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
+            return false;
+        };
+        // Sample exact nanosecond position before stopping the old sink and advance by the
+        // elapsed clock time until the old sink reached Null while playing.
+        let playing = graph.pipeline.current_state() == gst::State::Playing;
+        let position = graph.pipeline.query_position::<gst::ClockTime>();
+        let before_stop = gst::SystemClock::obtain().time();
+        let mut stopped_at = before_stop;
+        let moved: Result<(), PlaybackFailure> = indices
+            .into_iter()
+            .zip(replacements)
+            .try_for_each(|(i, (route, sink))| {
+                let at = sound[i].replace(&graph.pipeline, route, sink)?;
+                stopped_at = stopped_at.max(at);
+                Ok(())
             });
         drop(sound);
+        if moved.is_err() {
+            log::info!("A media player lost its sound output");
+            self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
+            return false;
+        }
+        let fallback = gst::ClockTime::from_mseconds(self.lock().position_ms);
+        let mut cut = position.unwrap_or(fallback);
+        if playing && position.is_some() {
+            cut += stopped_at.saturating_sub(before_stop);
+            if let Some(duration) = graph.pipeline.query_duration::<gst::ClockTime>() {
+                cut = cut.min(duration);
+            }
+        }
         // The old sink's stop left the sound's branch stopped; a seek starts it again. At its
         // end, the next play seeks to the start anyway.
-        let restarted = steering.ended || seek(graph, position_ms, SeekMode::Accurate);
-        if moved.is_err() || !restarted {
+        if !(steering.ended || seek_time(graph, cut, SeekMode::Accurate)) {
             log::info!("A media player lost its sound output");
             self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
             return false;
@@ -334,16 +361,18 @@ impl Worker {
 
 /// Moves `graph` to `position_ms`; false when the pipeline refused.
 fn seek(graph: &Graph, position_ms: u64, mode: SeekMode) -> bool {
+    seek_time(graph, gst::ClockTime::from_mseconds(position_ms), mode)
+}
+
+/// Moves `graph` to exact `position`; false when the pipeline refused.
+fn seek_time(graph: &Graph, position: gst::ClockTime, mode: SeekMode) -> bool {
     let flags = match mode {
         SeekMode::Accurate => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
         SeekMode::Keyframe => {
             gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT | gst::SeekFlags::SNAP_NEAREST
         }
     };
-    graph
-        .pipeline
-        .seek_simple(flags, gst::ClockTime::from_mseconds(position_ms))
-        .is_ok()
+    graph.pipeline.seek_simple(flags, position).is_ok()
 }
 
 /// The sound as `steering` says.

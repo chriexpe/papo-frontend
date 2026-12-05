@@ -16,6 +16,7 @@ use crate::design::{
     TYPE_SMALL_MEDIUM,
 };
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The fields' element keys.
@@ -124,6 +125,7 @@ fn field(form: &PasswordForm, which: Which, waiting: bool, look: &Look) -> El {
         ),
     };
     let input = text_input(edit, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(key)
         .single_line()
         .secure()

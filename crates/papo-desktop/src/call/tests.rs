@@ -327,10 +327,11 @@ fn controls_act_on_the_attempt_on_screen_with_the_sound_off_rule_left_to_the_sdk
     );
     // Sound off: the mic shows off, and pressing it asks for it on (the SDK brings sound back).
     state.step(call(LocalAudio::SoundOff { mic_was_off: false }), t0);
-    let Stage::Inside { people, audio, .. } = state.stage(me(), channel(1)) else {
+    let Stage::Inside { people, mic, .. } = state.stage(me(), channel(1)) else {
         panic!("not inside");
     };
-    assert!(audio.mic_muted() && audio.sound_off());
+    assert!(mic.audio.mic_muted() && mic.audio.sound_off());
+    assert!(!mic.pushing, "voice activity never wears the ring");
     let you = people.iter().find(|person| person.you).unwrap();
     assert_eq!(you.audio, PersonAudio::SoundOff);
     assert_eq!(

@@ -24,6 +24,7 @@ use crate::design::{
 use crate::emoji_images::{EmojiKey, EmojiLooks, EmojiPlace, inline_image};
 use crate::icons::{CHECK, GIF, SEND, SMILE};
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 use crate::timeline::replies::OriginalText;
 
@@ -201,6 +202,7 @@ fn field(
     let (chip, ink) = (look.palette.accent_soft, look.palette.link);
     let plain = look.palette.text_primary;
     let mut field = text_input(edit, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(COMPOSER_KEY)
         .label(strings::composer_label())
         // A long link or word breaks at the field's edge instead of running

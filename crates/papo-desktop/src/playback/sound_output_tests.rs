@@ -246,16 +246,17 @@ async fn a_player_s_sound_moves_into_a_call_and_back_never_heard_twice() {
     let after: Vec<_> = own.iter().filter(|(at, _)| at > &last_in_call.0).collect();
     assert_eq!(before.len() + after.len(), own.len(), "both played at once");
     assert!(!before.is_empty() && !after.is_empty());
-    let order: Vec<u64> = before
-        .iter()
-        .copied()
-        .chain(in_call.iter())
-        .chain(after.iter().copied())
-        .map(|(_, n)| *n)
-        .collect();
-    let moves = moves(&order);
-    assert_eq!(moves.len(), 2, "moves: {moves:?}");
-    assert_moves_clean(&moves);
+    let before_frames: Vec<u64> = before.iter().map(|(_, n)| *n).collect();
+    let in_call_frames: Vec<u64> = in_call.iter().map(|(_, n)| *n).collect();
+    let after_frames: Vec<u64> = after.iter().map(|(_, n)| *n).collect();
+    assert_eq!(moves(&before_frames), [], "discontinuity before call");
+    assert_eq!(moves(&in_call_frames), [], "discontinuity in call");
+    assert_eq!(moves(&after_frames), [], "discontinuity after call");
+    let handovers = [
+        (*before_frames.last().unwrap(), in_call_frames[0]),
+        (*in_call_frames.last().unwrap(), after_frames[0]),
+    ];
+    assert_moves_clean(&handovers);
 }
 
 #[tokio::test]

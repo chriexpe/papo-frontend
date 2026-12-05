@@ -7,7 +7,7 @@ use crate::{
     negotiation::{Candidate, Codec, opus_receive_caps, wait_for_rtp},
     pipeline::MediaResult,
 };
-use papo_sdk::{MediaCommand, MediaFatalError, MediaReportKind, SendAdaptation};
+use papo_sdk::{MediaCommand, MediaFatalError, MediaReportKind, SendAdaptation, Sends};
 use std::sync::atomic::Ordering;
 
 impl Engine {
@@ -75,6 +75,14 @@ impl Engine {
             MediaCommand::SetVolumes { volumes } => {
                 self.mic.set_input_volume(volumes.input_percent);
                 self.audio.set_output_volume(volumes.output_percent);
+            }
+            // The lease sets the valve itself, at once (`transmission_gate.rs`), and passes the
+            // gate on only when speech detection became wanted or unwanted.
+            MediaCommand::SetMicGate(gate) => {
+                let wanted = gate.sends == Sends::Speech;
+                self.mic
+                    .detect_speech(&self.graph, self.devices.as_ref(), wanted, &mut reports)
+                    .await;
             }
             MediaCommand::SetAudioProcessing { processing } => {
                 let devices = self.devices.as_ref();

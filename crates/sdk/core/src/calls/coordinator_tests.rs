@@ -1191,9 +1191,13 @@ async fn deferred_video_unbind_cannot_send_to_replacement_lease() {
     destination.resume.wait();
     worker.join().unwrap().unwrap();
 
+    // The gate opens with the microphone (`mic_gate.rs`), then the device.
     assert!(matches!(
         lease.commands().as_slice(),
-        [MediaCommand::SetMuted { muted: false }]
+        [
+            MediaCommand::SetMicGate(super::input::MicGate { open: true, .. }),
+            MediaCommand::SetMuted { muted: false }
+        ]
     ));
     assert!(
         h.calls.active_cell.borrow().as_ref().is_some_and(|snap| {

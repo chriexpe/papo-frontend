@@ -106,10 +106,12 @@ pub(super) struct SoundOutput {
 }
 
 impl SoundOutput {
-    /// Puts `sink` in place of the sink, in `pipeline`, for `route`. The old sink stops before
-    /// the new one is linked, so the two never play at once, and the sound is held before them
-    /// meanwhile, so none reaches an unlinked pad (an error that would end the player). The
-    /// sound's branch is left stopped by the old sink's stop: a flushing seek starts it again.
+    /// Puts `sink` in place of the sink, in `pipeline`, for `route`, returning the system-clock
+    /// time right after the old sink reached `Null` (no further audio can render from it). The old
+    /// sink stops before the new one is linked, so the two never play at once, and the sound is
+    /// held before them meanwhile, so none reaches an unlinked pad (an error that would end the
+    /// player). The sound's branch is left stopped by the old sink's stop: a flushing seek starts
+    /// it again.
     ///
     /// # Errors
     /// The new sink can't be linked or started.
@@ -118,7 +120,7 @@ impl SoundOutput {
         pipeline: &gst::Pipeline,
         route: PlaybackRoute,
         sink: gst::Element,
-    ) -> Result<(), PlaybackFailure> {
+    ) -> Result<gst::ClockTime, PlaybackFailure> {
         let held_pad = self
             .feed
             .static_pad("src")
@@ -138,12 +140,13 @@ impl SoundOutput {
         pipeline: &gst::Pipeline,
         route: PlaybackRoute,
         sink: gst::Element,
-    ) -> Result<(), PlaybackFailure> {
+    ) -> Result<gst::ClockTime, PlaybackFailure> {
         let old = std::mem::replace(&mut self.sink, sink);
         self.route = route;
         // Locked first, so the pipeline's own state changes leave it stopped until it is gone.
         old.set_locked_state(true);
         let _ = old.set_state(gst::State::Null);
+        let stopped_at = gst::SystemClock::obtain().time();
         self.feed.unlink(&old);
         let _ = pipeline.remove(&old);
         let new = &self.sink;
@@ -155,6 +158,6 @@ impl SoundOutput {
             .map_err(|_| PlaybackFailure::Unavailable)?;
         new.sync_state_with_parent()
             .map_err(|_| PlaybackFailure::Unavailable)?;
-        Ok(())
+        Ok(stopped_at)
     }
 }

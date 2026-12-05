@@ -16,6 +16,7 @@ use crate::design::{
     TYPE_BODY, TYPE_BODY_STRONG, TYPE_DISPLAY, TYPE_SMALL,
 };
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 
 /// What a confirmation asks, and its buttons' keys and words.
 pub(crate) struct Question<'a> {
@@ -73,6 +74,7 @@ pub(crate) fn confirm(
         .role("alertdialog")
         .label(question.title)
         .modal(false, cancel)
+        .hearing_call_keys()
         .child(
             text(question.title)
                 .font(look.font(TYPE_DISPLAY))
