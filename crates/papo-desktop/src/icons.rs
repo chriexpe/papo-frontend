@@ -460,6 +460,11 @@ line_icon!(
     "renamed"
 );
 line_icon!(
+    /// A tray tile whose recording goes trimmed.
+    CUT,
+    "cut"
+);
+line_icon!(
     /// The image editor's Rotate.
     ROTATE,
     "rotate"

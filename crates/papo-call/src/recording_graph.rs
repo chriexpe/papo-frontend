@@ -1,5 +1,6 @@
-//! A voice recording's graph, a graph of its own, never a call's: the chosen microphone through
-//! the capture Test microphone uses (conversion, then noise suppression when on;
+//! A voice recording's graph, a graph of its own, never a call's: the chosen microphone (on
+//! Linux read through `pulsesrc` where it can be, `recording_source.rs`) through the capture
+//! Test microphone uses (conversion, then noise suppression when on;
 //! `capture.rs`), then the person's input volume, its level for the live display, and Opus in Ogg
 //! into an app sink the recorder's thread reads (`voice_recorder.rs`).
 //!
@@ -17,6 +18,7 @@ use crate::{
     device_route::DeviceRoute,
     mic::{gain, pcm_caps},
     pipeline::{Branch, MediaResult, element, filter, pad},
+    recording_source,
     send_level::{SendLevel, level_writer},
     test_session::OwnCaptureHeld,
 };
@@ -116,10 +118,12 @@ impl RecordingGraph {
         let processing = Processing::without_call(AudioProcessing {
             echo_cancellation: false,
             noise_suppression: settings.noise_suppression,
+            noise_suppression_level: settings.noise_suppression_level,
         });
         // A processor that fails is left out: the microphone matters more.
         let mut processor_failed = false;
         let capture = DeviceRoute::new(AudioDeviceKind::Microphone).open(devices, |source| {
+            let source = recording_source::for_recording(source);
             Capture::open_into_pad(&graph, &line_in, source, &processing, &mut processor_failed)
         })?;
         if graph.set_state(gst::State::Playing).is_err() {
@@ -229,6 +233,9 @@ fn encoder() -> MediaResult<gst::Element> {
     encoder.set_property("bitrate", BITRATE_BPS);
     encoder.set_property_from_str("audio-type", "voice");
     encoder.set_property_from_str("bitrate-type", "vbr");
+    // Keep encoded packets on exact sample boundaries alongside the sample-clock
+    // re-stamping on `encoder`'s sink pad.
+    encoder.set_property("perfect-timestamp", true);
     // Nothing upstream (a device's name, a source's tags) reaches the file's comments.
     if let Ok(sink) = pad(&encoder, "sink") {
         sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, |_, info| {
@@ -241,13 +248,25 @@ fn encoder() -> MediaResult<gst::Element> {
     Ok(encoder)
 }
 
-/// Counts the mono 16-bit frames passing `pad`.
+/// Counts the mono 16-bit frames passing `pad` and stamps each buffer on a contiguous
+/// sample clock starting at zero, so upstream arrival jitter or timestamp gaps never cause
+/// `opusenc` or `oggmux` to jump Ogg granule positions or flag spurious discontinuities.
 fn count_frames(pad: &gst::Pad) -> Arc<AtomicU64> {
     let frames = Arc::new(AtomicU64::new(0));
     let counted = Arc::clone(&frames);
+    let ns_per_sec = u128::from(gst::ClockTime::SECOND.nseconds());
+    let rate = u128::from(RATE_HZ);
     pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-        if let Some(buffer) = info.buffer() {
-            counted.fetch_add(buffer.size() as u64 / 2, Ordering::Relaxed);
+        if let Some(buffer) = info.buffer_mut() {
+            let samples = buffer.size() as u64 / 2;
+            let start = counted.fetch_add(samples, Ordering::Relaxed);
+            let pts_ns = u64::try_from(u128::from(start) * ns_per_sec / rate).unwrap_or(u64::MAX);
+            let dur_ns = u64::try_from(u128::from(samples) * ns_per_sec / rate).unwrap_or(0);
+            let writable = buffer.make_mut();
+            writable.set_pts(gst::ClockTime::from_nseconds(pts_ns));
+            writable.set_dts(gst::ClockTime::NONE);
+            writable.set_duration(gst::ClockTime::from_nseconds(dur_ns));
+            writable.unset_flags(gst::BufferFlags::DISCONT);
         }
         gst::PadProbeReturn::Ok
     });

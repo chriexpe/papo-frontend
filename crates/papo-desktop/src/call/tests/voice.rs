@@ -20,8 +20,10 @@ fn prefs() -> VoicePrefs {
         processing: AudioProcessing {
             echo_cancellation: false,
             noise_suppression: true,
+            ..AudioProcessing::default()
         },
         join_mic_off: true,
+        input: papo_sdk::InputSettings::default(),
     }
 }
 

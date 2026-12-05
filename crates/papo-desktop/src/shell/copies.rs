@@ -122,6 +122,7 @@ impl Shell {
                 inspection: Inspection::Pending,
                 edit: self.new_attachment_edit(),
                 typed_name: None,
+                prepared: None,
             });
         }
         let copying: Vec<(TileId, PendingAttachment)> = tiles

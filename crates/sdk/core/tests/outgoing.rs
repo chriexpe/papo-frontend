@@ -28,6 +28,8 @@ mod staging;
 mod streaming;
 #[path = "outgoing_cases/streaming_fences.rs"]
 mod streaming_fences;
+#[path = "outgoing_cases/trim_audio.rs"]
+mod trim_audio;
 use fixture::{Fixture, Result, login, register};
 use papo_sdk::{
     DraftBody, MessageTarget, OperationKind, OperationState, OutgoingAttachment, OutgoingError,

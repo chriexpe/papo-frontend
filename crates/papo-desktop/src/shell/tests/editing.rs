@@ -185,7 +185,13 @@ fn an_audio_file_the_sdk_cleans_offers_anonymize_and_goes_anonymized_by_default(
         audio.edit.anonymize = Anonymize::WhereSupported;
         let id = audio.id;
         let _ = shell.composer.attach(key, vec![audio]);
-        shell.tile_read(key, id, Inspection::CleanableMedia, None, tx);
+        shell.tile_read(
+            key,
+            id,
+            Inspection::CleanableMedia { trimming: None },
+            None,
+            tx,
+        );
     });
     rt.frame(FRAME_S);
     assert_eq!(names(&rt), ["audio_20261203_141502.ogg"]);
@@ -213,7 +219,13 @@ fn a_video_the_sdk_cleans_offers_anonymize_with_its_own_words() {
         let video = tile(shell, "trip.mp4", TileKind::Video);
         let id = video.id;
         let _ = shell.composer.attach(key, vec![video]);
-        shell.tile_read(key, id, Inspection::CleanableMedia, None, tx);
+        shell.tile_read(
+            key,
+            id,
+            Inspection::CleanableMedia { trimming: None },
+            None,
+            tx,
+        );
     });
     rt.frame(FRAME_S);
     shift_tab(&mut rt);

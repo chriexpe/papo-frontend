@@ -14,6 +14,7 @@ use crate::design::{
 };
 use crate::icons::SPINNER;
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 use super::{Line, LineAction, Tone};
@@ -105,6 +106,7 @@ pub(crate) fn password_field(
 
 fn input(field: &Field, look: &Look) -> El {
     let input = text_input(field.edit, look.font(TYPE_BODY))
+        .hearing_call_physical_releases()
         .key(field.key)
         .label(field.label)
         .single_line()

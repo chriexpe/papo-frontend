@@ -39,7 +39,9 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
     });
     // The grain lies over everything (`docs/design.md` §4), taking no
     // input.
-    col()
+    // The call's keys (push to talk) are heard from anywhere outside a modal; each modal hears
+    // them too (`shell/call_keys.rs`).
+    super::call_keys::hears_call_keys(col())
         .key(ROOT_KEY)
         .w_full()
         .h_full()
@@ -208,6 +210,7 @@ fn with_dialogs(
             name: &open.name,
             held: shell.editor_held(),
             size_bytes: open.size_bytes,
+            waveform: open.audio.waveform.as_ref(),
         };
         app = app.child(crate::image_editor::view::dialog(&shown, &look));
     }

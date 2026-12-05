@@ -24,6 +24,7 @@ use crate::design::{
 use crate::icons::{CHECK, PLUS};
 use crate::server_list::{AccountEntry, ServerEntry, ServerList};
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the grown pill.
@@ -86,6 +87,7 @@ pub(crate) fn grown(server: &ServerEntry, pill_row: El, photos: &AvatarPhotos, l
         .role("dialog")
         .label(strings::switch_account())
         .modal(true, Shell::close_accounts)
+        .hearing_call_keys()
         .child(pill_row)
         .child(divider(look))
         .child(section(look).child(caption).child(accounts))
@@ -261,6 +263,7 @@ pub(crate) fn direct_grown(servers: &ServerList, photos: &AvatarPhotos, look: &L
         .role("dialog")
         .label(strings::direct_accounts())
         .modal(true, Shell::close_accounts)
+        .hearing_call_keys()
         .child(
             col()
                 .w_full()

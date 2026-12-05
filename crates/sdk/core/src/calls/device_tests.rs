@@ -200,6 +200,7 @@ async fn processing_joins_with_the_call_and_changes_only_locally() {
     let without_echo = AudioProcessing {
         echo_cancellation: false,
         noise_suppression: true,
+        ..AudioProcessing::default()
     };
     let arriving = CallSettings {
         processing: without_echo,
@@ -220,6 +221,7 @@ async fn processing_joins_with_the_call_and_changes_only_locally() {
     let echo_only = AudioProcessing {
         echo_cancellation: true,
         noise_suppression: false,
+        ..AudioProcessing::default()
     };
     assert_eq!(
         processing_commands(&lease.commands()),
@@ -255,6 +257,7 @@ async fn processing_changed_while_media_starts_reaches_the_lease() {
         [AudioProcessing {
             echo_cancellation: true,
             noise_suppression: false,
+            ..AudioProcessing::default()
         }]
     );
 }

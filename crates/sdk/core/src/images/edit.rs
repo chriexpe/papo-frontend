@@ -1,6 +1,7 @@
 //! The edit a client records on one attachment, and the fixed-size targets of uploads that
 //! always re-encode.
 
+use crate::TrimRange;
 use serde::{Deserialize, Serialize};
 
 /// A rectangle of pixels, `x` and `y` from the top-left.
@@ -40,6 +41,11 @@ pub struct AttachmentEdit {
     pub quarter_turns: u8,
     /// The part kept, in the picture as it looks after orientation and `quarter_turns`.
     pub crop: Option<CropRect>,
+    /// The part of an audio file kept, as asked; the cut lands between the file's codec frames
+    /// ([`TrimGrid::snap`](crate::TrimGrid::snap)) and keeps the file's own metadata unless
+    /// anonymizing. Only for a file whose inspection reports a grid; any other is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<TrimRange>,
 }
 
 /// Whether an attachment is anonymized, and what happens to a file the SDK cannot clean.
@@ -104,14 +110,25 @@ impl AttachmentEdit {
             && !self.random_name
             && self.quarter_turns.is_multiple_of(4)
             && self.crop.is_none()
+            && self.trim.is_none()
     }
 
-    /// True when the staged bytes may be rewritten (anonymizing, a turn or a crop). With
-    /// [`Anonymize::WhereSupported`] and no pixel change, a file the SDK does not clean is left
-    /// as it is.
+    /// True when the staged bytes may be rewritten (anonymizing, a turn, a crop or a trim). With
+    /// [`Anonymize::WhereSupported`] and nothing else, a file the SDK does not clean is left as
+    /// it is.
     #[must_use]
     pub const fn rewrites_bytes(&self) -> bool {
-        self.anonymize.is_on() || self.changes_pixels()
+        self.anonymize.is_on() || self.changes_pixels() || self.trim.is_some()
+    }
+
+    /// True when both edits write the same bytes from the same file: the same anonymizing (on
+    /// or off), turns, crop and trim, whatever they do to the name.
+    #[must_use]
+    pub fn writes_same_bytes(&self, other: &Self) -> bool {
+        self.anonymize.is_on() == other.anonymize.is_on()
+            && self.quarter_turns % 4 == other.quarter_turns % 4
+            && self.crop == other.crop
+            && self.trim == other.trim
     }
 
     /// True when pixels must change (turns or a crop), whatever anonymizing needs.

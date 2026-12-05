@@ -304,6 +304,7 @@ mod tests {
             video_codec: None,
             settings: CallSettings::default(),
             mic_capture: CaptureState::Inactive,
+            mic_transmission: papo_sdk::MicTransmission::Off,
             camera_capture: CaptureState::Inactive,
             local_preview: None,
             transport: MediaTransportState::Connected,

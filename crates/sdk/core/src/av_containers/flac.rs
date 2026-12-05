@@ -9,6 +9,8 @@
 //! header and checksums, not decoded: bytes crafted to carry a valid sync, header and CRC-16
 //! would pass as a frame.
 
+pub(super) mod trim;
+
 use super::{AvError, Walked, crc, sniff, stream, tags};
 use std::io::{BufRead, Read, Seek, Write};
 
@@ -43,6 +45,8 @@ pub(super) struct Frame {
 }
 
 struct Layout {
+    /// Bytes of a leading `ID3v2` tag before `fLaC`.
+    marker: u64,
     blocks: Vec<Block>,
     audio_start: u64,
     audio_end: u64,
@@ -89,6 +93,7 @@ fn layout<R: BufRead + Seek>(src: &mut R) -> Result<Layout, AvError> {
         });
     Ok(Layout {
         clean: marker == 0 && kept_only && audio_end == total,
+        marker,
         blocks,
         audio_start,
         audio_end,

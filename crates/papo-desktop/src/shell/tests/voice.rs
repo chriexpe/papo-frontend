@@ -49,9 +49,9 @@ fn lists() -> DeviceLists {
 
 /// The devices listed now, as the catalog posts them (`first`: with its first listing).
 fn listed(rt: &mut Runtime<Shell>, lists: DeviceLists, first: bool) {
-    let processing = first.then_some(true);
+    let capabilities = first.then_some((true, true));
     rt.update(move |shell, tx| {
-        shell.call_devices_listed(lists, processing, tx);
+        shell.call_devices_listed(lists, capabilities, tx);
     });
     rt.frame(FRAME_S);
 }
@@ -453,4 +453,76 @@ fn a_catalog_that_cannot_start_says_so_and_calls_keep_the_system_s_devices() {
     let menu = tree(&rt);
     assert!(menu.contains("System default"), "{menu}");
     assert!(!menu.contains("Yeti Stereo Microphone"), "{menu}");
+}
+
+#[test]
+fn microphone_meter_updates_keep_paint_consistent_with_and_without_sensitivity_mark() {
+    let mut rt = super::app();
+    rt.set_paint_keep_strict(true);
+    open(&mut rt);
+    click(&mut rt, "settings-nav-Voice");
+    listed(&mut rt, lists(), true);
+    click(&mut rt, "settings-mic-test");
+    for auto in [true, false] {
+        rt.update(move |shell, tx| {
+            shell.settings_change(Change::Switch(RowId::AutoSensitivity, auto), tx);
+        });
+        rt.frame(FRAME_S);
+        for level in [
+            Some(-45),
+            Some(-30),
+            Some(-18),
+            Some(-42),
+            Some(-60),
+            Some(-24),
+            None,
+            Some(-15),
+        ] {
+            rt.update(move |shell, _tx| {
+                if let Some(test) = shell.voice.mic_test.as_mut() {
+                    test.level_dbov = level;
+                }
+            });
+            rt.frame(0.05);
+            assert_eq!(
+                rt.paint_keep_mismatches(),
+                0,
+                "paint-keep mismatch on auto={auto} level={level:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn speech_detection_unavailability_is_shown_truthfully_in_settings_and_call_notices() {
+    let mut rt = super::app();
+    open(&mut rt);
+    click(&mut rt, "settings-nav-Voice");
+    rt.update(|shell, tx| {
+        shell.call_devices_listed(lists(), Some((true, false)), tx);
+    });
+    rt.frame(FRAME_S);
+    let page = tree(&rt);
+    assert!(
+        page.contains("Not available on this system. Turn off to set a level by hand."),
+        "{page}"
+    );
+    assert!(
+        !page.contains("Papo decides when you are speaking."),
+        "must not claim speech gating when detector is unavailable: {page}"
+    );
+
+    let (mut rt, _inbox) = on_stage();
+    warned(&mut rt, &[CallWarning::SpeechDetectionUnavailable]);
+    let stage = tree(&rt);
+    assert!(
+        stage.contains(
+            "Automatic speech detection failed; your microphone is sending continuously."
+        ),
+        "{stage}"
+    );
+    assert!(
+        !stage.contains("Noise suppression and echo cancellation are off"),
+        "detector-only failure must not claim EC/NS failed: {stage}"
+    );
 }

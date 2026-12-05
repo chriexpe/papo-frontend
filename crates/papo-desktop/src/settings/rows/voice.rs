@@ -1,20 +1,22 @@
 //! The Voice and video page (`docs/design.md` §17.9): the preview of what others see with Test
-//! camera at its top; Microphone (the device, Input volume, Level with Test microphone, then
-//! Noise suppression and Echo cancellation where `papo-call` runs them); Speaker (the device,
-//! Output volume, Play a test sound); Camera (the device); Calls (Call controls, Join with the
-//! microphone off).
+//! camera at its top; Microphone (the device, Input volume, Level with Test microphone and the
+//! sensitivity's mark, Input mode with voice activity's Automatic sensitivity and Sensitivity or
+//! push to talk's key and Release delay, then Noise suppression and Echo cancellation where
+//! `papo-call` runs them); Speaker (the device, Output volume, Play a test sound); Camera (the
+//! device); Calls (Call controls, Join with the microphone off).
 //!
-//! Left out until their slices, never greyed: Input mode, the sensitivity and push to talk, and
-//! Shortcuts anywhere (D); Join and leave sounds, whose sound is undecided (§17 Open).
+//! Left out, never greyed: Join and leave sounds, whose sound is undecided (§17 Open).
 //!
 //! Where the devices can't be listed, Microphone and Speaker show the system default calls use
 //! and say why. Owns these rows; the settings are `voice_settings`', the devices
 //! `call_devices`'.
 
-use papo_sdk::AudioDeviceKind;
+use papo_sdk::{AudioDeviceKind, InputMode, NoiseSuppressionLevel};
 
 use super::{Context, Group, Kind, Row, Slider, Track};
+use crate::call_keys::Listening;
 use crate::settings::RowId;
+use crate::shortcuts_anywhere::Portal;
 use crate::strings;
 use crate::voice_settings::{CallControls, ChosenDevice, LeavingShows, VoiceSettings};
 
@@ -30,9 +32,25 @@ pub(crate) struct VoiceFacts<'a> {
     pub(crate) devices_unavailable: bool,
     /// Whether `papo-call` can run noise suppression and echo cancellation here.
     pub(crate) processing_available: bool,
+    /// Whether this runtime's `webrtcdsp` has a working speech detector (`None` until probed).
+    pub(crate) speech_detection_available: Option<bool>,
     pub(crate) meter: Meter,
     /// Test camera, as the preview shows it.
     pub(crate) camera: CameraPreview,
+    /// Whether the Push to talk key row waits for a key.
+    pub(crate) listening: Listening,
+    /// Shortcuts anywhere: the desktop's portal and its keys.
+    pub(crate) anywhere: AnywhereFacts,
+}
+
+/// What the page shows of Shortcuts anywhere: whether the desktop has the portal, and the keys
+/// it has for each shortcut ("Meta+Space"), none where unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AnywhereFacts {
+    pub(crate) portal: Portal,
+    pub(crate) push_to_talk: Option<String>,
+    pub(crate) microphone: Option<String>,
+    pub(crate) sound: Option<String>,
 }
 
 /// The preview of what others see (§17.9): your camera only while Test camera runs.
@@ -78,14 +96,18 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             settings.input_percent,
         ),
     ];
+    let input = settings.input.input;
+    let mark = (input.mode == InputMode::VoiceActivity && !input.automatic_sensitivity)
+        .then_some(input.sensitivity_dbov);
     if voice.tests_ready {
         microphone.push(Row {
             id: RowId::MicLevel,
             title: strings::settings_level().to_owned(),
             sub: Some(strings::settings_level_sub().to_owned()),
-            kind: Kind::Meter(voice.meter),
+            kind: Kind::Meter(voice.meter, mark),
         });
     }
+    microphone.extend(super::voice_input::input_rows(voice));
     if voice.processing_available {
         microphone.push(switch_row(
             RowId::NoiseSuppression,
@@ -93,6 +115,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             None,
             settings.noise_suppression,
         ));
+        microphone.extend(noise_level_row(settings));
         microphone.push(switch_row(
             RowId::EchoCancellation,
             strings::settings_echo(),
@@ -121,7 +144,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             kind: Kind::Action,
         });
     }
-    vec![
+    let mut groups = vec![
         preview_group(voice),
         Group {
             title: Some(strings::settings_microphone().to_owned()),
@@ -156,7 +179,9 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             )])
             .collect(),
         },
-    ]
+    ];
+    groups.extend(super::voice_input::anywhere_group(&voice.anywhere));
+    groups
 }
 
 /// The page's top: the preview of what others see, with Test camera.
@@ -188,6 +213,26 @@ fn camera_group(settings: &VoiceSettings) -> Group {
 /// The Voice and video nav row's one line.
 pub(crate) fn voice_summary() -> &'static str {
     strings::settings_voice_summary()
+}
+
+/// Noise suppression level, shown only while Noise suppression is on.
+fn noise_level_row(settings: &VoiceSettings) -> Option<Row> {
+    settings.noise_suppression.then(|| Row {
+        id: RowId::NoiseSuppressionLevel,
+        title: strings::settings_noise_level().to_owned(),
+        sub: None,
+        kind: Kind::Choice(noise_level_name(settings.noise_suppression_level).to_owned()),
+    })
+}
+
+/// Noise suppression level's choices as its row and menu name them.
+pub(crate) fn noise_level_name(level: NoiseSuppressionLevel) -> &'static str {
+    match level {
+        NoiseSuppressionLevel::Low => strings::settings_noise_level_low(),
+        NoiseSuppressionLevel::Moderate => strings::settings_noise_level_moderate(),
+        NoiseSuppressionLevel::High => strings::settings_noise_level_high(),
+        NoiseSuppressionLevel::VeryHigh => strings::settings_noise_level_very_high(),
+    }
 }
 
 /// Call controls' choices as its row and menu name them.
@@ -281,7 +326,7 @@ fn volume_row(id: RowId, title: &str, sub: Option<&str>, percent: u16) -> Row {
     }
 }
 
-fn switch_row(id: RowId, title: &str, sub: Option<&str>, on: bool) -> Row {
+pub(super) fn switch_row(id: RowId, title: &str, sub: Option<&str>, on: bool) -> Row {
     Row {
         id,
         title: title.to_owned(),

@@ -11,8 +11,9 @@ use rune::{El, Icon, LoopSpec, el, icon, row, text};
 use super::stage_controls::ControlsExtra;
 use super::{CAMERA_KEY, CHAT_KEY, JOIN_KEY, LEAVE_KEY, MIC_KEY, SHARE_KEY, SOUND_KEY};
 use crate::call::pill::Problem;
-use crate::call::shown::{JoinControls, YourCamera};
+use crate::call::shown::{JoinControls, YourCamera, YourMic};
 use crate::call_pill::parts::problem_colour;
+use crate::design::STRIP_RING_PT;
 use crate::design::{
     CONTROL_DIVIDER_MARGIN_PT, CONTROL_DIVIDER_PT, CONTROL_GAP_PT, CONTROL_ICON_PT, CONTROL_PT,
     CONTROL_RADIUS, DEVICES_CARET_ICON_PT, DEVICES_CARET_PT, DEVICES_SPLIT_PT, FOCUS_RING_PT,
@@ -108,7 +109,7 @@ pub(super) fn join_controls(join: JoinControls, ink: &StageInk, look: &Look) -> 
 /// The controls of the call you are in: microphone, camera, Share screen (Stop sharing while
 /// `sharing`), sound, a divider, Leave.
 pub(super) fn call_controls(
-    audio: LocalAudio,
+    mic: YourMic,
     camera: YourCamera,
     sharing: bool,
     extra: ControlsExtra,
@@ -133,10 +134,10 @@ pub(super) fn call_controls(
         controls = controls.children(leading).child(divider(ink));
     }
     let mut controls = controls
-        .child(mic_control(audio, ink, look))
+        .child(mic_control(mic, ink, look))
         .child(camera_control(camera, ink, look))
         .child(share_control(sharing, ink, look))
-        .child(sound_control(audio, ink, look))
+        .child(sound_control(mic.audio, ink, look))
         .child(divider(ink));
     // Hide chat only on the video stage, between its own dividers (§17.2).
     if let Some(chat) = chat {
@@ -147,23 +148,29 @@ pub(super) fn call_controls(
 
 /// The call's microphone: off (`danger` washed) while muted or while sound is off, the
 /// strongest off state.
-fn mic_control(audio: LocalAudio, ink: &StageInk, look: &Look) -> El {
+fn mic_control(mic: YourMic, ink: &StageInk, look: &Look) -> El {
     with_caret(
-        mic_button(audio, MIC_KEY, ink, look),
+        mic_button(mic, MIC_KEY, ink, look),
         Caret::Devices,
-        mic_tone(audio),
+        mic_tone(mic.audio),
         ink,
         look,
     )
 }
 
-/// The microphone's button alone, keyed `key`, without its ⌄.
-pub(super) fn mic_button(audio: LocalAudio, key: &'static str, ink: &StageInk, look: &Look) -> El {
-    let on = !audio.mic_muted();
+/// The microphone's button alone, keyed `key`, without its ⌄; ringed in `call.speaking` while
+/// push to talk sends it.
+pub(super) fn mic_button(mic: YourMic, key: &'static str, ink: &StageInk, look: &Look) -> El {
+    let on = !mic.audio.mic_muted();
     let mark = if on { &MIC } else { &MIC_OFF };
-    control(key, mark, mic_tone(audio), ink, look)
+    let button = control(key, mark, mic_tone(mic.audio), ink, look)
         .label(strings::call_mic(on))
-        .on_press(|shell: &mut Shell| shell.call_mic_pressed())
+        .on_press(|shell: &mut Shell| shell.call_mic_pressed());
+    if mic.pushing {
+        button.outline(STRIP_RING_PT, STRIP_RING_PT, look.palette.call_speaking)
+    } else {
+        button
+    }
 }
 
 /// The microphone on is at rest; off, the strongest off.

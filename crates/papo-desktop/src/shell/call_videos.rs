@@ -3,12 +3,12 @@
 //! the call, the commands that go to the SDK through the control task, and the window's poll
 //! that redraws when a picture comes, goes or gets stuck.
 //!
-//! Received video follows what shows, in a window that shows: the call's stage (in its channel,
-//! or brought here, not shrunk), the floating video and the call viewer, one subscription each
-//! however many of them show it.
+//! Received video follows what is actually seen, in a window that shows: the call viewer alone
+//! while it is open (it covers the whole window, stage and floating video alike), else the call's
+//! stage (in its channel, or brought here, not shrunk) or the floating video.
 //! A window off screen or closed to the tray receives none, and gets it back when it shows
 //! again; audio is never touched. Your preview is bound while your tile shows it (your camera on,
-//! the video stage on screen) or Test camera runs through the call.
+//! and your tile visible on the stage or in the viewer) or Test camera runs through the call.
 //!
 //! Owns the mapping from screen to wants; the presenters are `call_videos`', the stage
 //! `call_stage`'s.
@@ -54,34 +54,29 @@ impl Shell {
         };
         let in_test = self.camera_test_in_call();
         let on_screen = self.window.presence == Presence::Shown;
-        // The whole stage shows: the call channel's own, or brought here; shrunk, it shows none.
-        let stage_shown = on_screen && self.client_stage_drawn();
-        let stage = stage_shown
-            .then(|| self.call.stage(active.account, active.channel))
-            .filter(crate::call::shown::Stage::has_video);
-        // Elsewhere, the floating video shows one picture.
-        let floating = on_screen
-            .then(|| self.floating_tile())
-            .flatten()
-            .filter(|tile| tile.user != active.account.user())
-            .map(|tile| VideoTarget {
-                participant: tile.user,
-                kind: tile.kind,
-            });
-        // Every tile shown shows its picture: the stage's, spotlit or in the column; the
-        // floating one; the call viewer's.
-        let people = self.call.stage(active.account, active.channel);
-        let people = people.people();
-        let viewer = if on_screen {
+        let stage = self.call.stage(active.account, active.channel);
+        let people = stage.people();
+        // While the call viewer is open it covers the whole window (stage and floating video
+        // alike, §17.7), so only what it shows is wanted.
+        let shown: Vec<TileKey> = if !on_screen {
+            Vec::new()
+        } else if self.calls.presentation.viewer().is_some() {
             self.call_viewer_tiles()
         } else {
-            Vec::new()
+            let mut tiles = if self.client_stage_drawn() && stage.has_video() {
+                crate::call_spotlight::on_stage(people)
+            } else {
+                Vec::new()
+            };
+            if let Some(floating) = self
+                .floating_tile()
+                .filter(|tile| tile.user != active.account.user())
+                && !tiles.contains(&floating)
+            {
+                tiles.push(floating);
+            }
+            tiles
         };
-        let mut shown: Vec<TileKey> = stage
-            .as_ref()
-            .map(|stage| crate::call_spotlight::on_stage(stage.people()))
-            .unwrap_or_default();
-        shown.extend(viewer.iter().copied());
         let mut interest: Vec<VideoTarget> = Vec::new();
         for tile in shown
             .iter()
@@ -95,9 +90,6 @@ impl Shell {
             if !interest.contains(&target) {
                 interest.push(target);
             }
-        }
-        if let Some(floating) = floating.filter(|target| !interest.contains(target)) {
-            interest.push(floating);
         }
         let your_tile = TileKey::camera(active.account.user());
         Wanted {

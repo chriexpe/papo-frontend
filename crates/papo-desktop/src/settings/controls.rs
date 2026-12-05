@@ -163,9 +163,10 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
                 opens.then(|| icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted)),
             ),
         Kind::Folder => folder(line, &spoken, id, look),
+        Kind::Key { value, listening } => key_row(id, line, &spoken, &value, listening, look),
         // A row that is its own control: the tile draws it (`tile.rs`).
         Kind::Slider(_)
-        | Kind::Meter(_)
+        | Kind::Meter(..)
         | Kind::CameraPreview(_)
         | Kind::ColourField
         | Kind::Directions(_)
@@ -184,6 +185,26 @@ pub(super) fn plain_row(setting: Row, look: &Look) -> El {
         | Kind::AuditLine(_)
         | Kind::Search(_) => line,
     }
+}
+
+/// A key row (Push to talk key, a shortcut anywhere): the key (or what to do), with ›; while it
+/// listens, its prompt in the link colour. A press listens for a key, or opens the desktop's
+/// own dialog.
+fn key_row(id: RowId, line: El, spoken: &str, value: &str, listening: bool, look: &Look) -> El {
+    let shown = if listening {
+        text(value.to_owned())
+            .font(look.font(TYPE_BODY_MEDIUM))
+            .color(look.palette.link)
+            .max_lines(1)
+    } else {
+        value_text(value, look)
+    };
+    pressable(line, look)
+        .role("button")
+        .label(format!("{spoken}, {value}"))
+        .on_press_tx(move |shell: &mut Shell, _tx| shell.settings_key_row_pressed(id))
+        .child(shown)
+        .child(icon(&CHEVRON_RIGHT, ROW_ICON_PT).color(look.palette.text_muted))
 }
 
 /// A row that is one control: it takes the keyboard and the pointer, and

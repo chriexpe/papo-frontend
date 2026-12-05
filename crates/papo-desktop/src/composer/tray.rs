@@ -9,8 +9,14 @@
 //! between loses it. Owns the tiles and their order; the view is
 //! `tray_view`'s, adding and staging the shell's (`shell/attaching.rs`).
 
-use papo_sdk::{AttachmentEdit, OutgoingAttachment, PendingAttachment, StagedAttachment};
+use papo_sdk::{
+    AttachmentEdit, OutgoingAttachment, PendingAttachment, PreparedAttachment, StagedAttachment,
+    TrimGrid,
+};
 use rune::Image;
+
+mod prepared;
+pub(crate) use prepared::Preparation;
 
 /// A tile's identity for this run: element keys, focus, and matching a
 /// copy's end or a thumbnail to its tile. Never reused within a run.
@@ -61,8 +67,9 @@ pub(crate) enum Inspection {
         height: u32,
         animated: bool,
     },
-    /// An audio or video file the SDK cleans (its container's keep-list).
-    CleanableMedia,
+    /// An audio or video file the SDK cleans (its container's keep-list), and
+    /// where it can be cut, when it can.
+    CleanableMedia { trimming: Option<TrimGrid> },
     /// A file the SDK has nothing to clean in (a document): it goes as it
     /// is, and Anonymize is not offered.
     Other,
@@ -107,6 +114,9 @@ pub(crate) struct Tile {
     /// The name it had before a random one replaced it, this run: Random
     /// name off brings it back.
     pub(crate) typed_name: Option<String>,
+    /// Its trim written ahead of Send (`OutgoingService::prepare_attachment`),
+    /// started at Save; Send takes it while it matches the edit.
+    pub(crate) prepared: Option<PreparedAttachment>,
 }
 
 impl PartialEq for Tile {
@@ -129,6 +139,14 @@ impl PartialEq for Tile {
             && self.inspection == other.inspection
             && self.edit == other.edit
             && self.typed_name == other.typed_name
+            && self
+                .prepared
+                .as_ref()
+                .map(|prepared| (prepared.id(), prepared.outcome().is_some()))
+                == other
+                    .prepared
+                    .as_ref()
+                    .map(|prepared| (prepared.id(), prepared.outcome().is_some()))
     }
 }
 
@@ -150,7 +168,7 @@ impl Tile {
         match self.inspection {
             Inspection::Cleanable { width, height, .. } => Some((width, height)),
             Inspection::Pending
-            | Inspection::CleanableMedia
+            | Inspection::CleanableMedia { .. }
             | Inspection::Other
             | Inspection::Uncleanable => None,
         }
@@ -177,7 +195,7 @@ impl Tile {
     pub(crate) fn cleanable(&self) -> bool {
         matches!(
             self.inspection,
-            Inspection::Cleanable { .. } | Inspection::CleanableMedia
+            Inspection::Cleanable { .. } | Inspection::CleanableMedia { .. }
         )
     }
 
@@ -224,18 +242,27 @@ impl Tile {
         matches!(self.source, TileSource::Copying(_))
     }
 
-    /// The tile as the SDK sends it: a staged file, or one still copying
-    /// (the message then waits as Preparing).
+    /// The tile as the SDK sends it: a staged file, its preparation, or one
+    /// still copying (the message then waits as Preparing until it ends).
     pub(crate) fn outgoing(&self) -> OutgoingAttachment {
         match &self.source {
             TileSource::Copying(pending) => {
                 OutgoingAttachment::from_pending(self.name.clone(), pending.clone())
                     .with_edit(self.edit)
             }
-            TileSource::Staged(staged) => {
-                OutgoingAttachment::from_staged(self.name.clone(), staged.clone())
-                    .with_edit(self.edit)
-            }
+            TileSource::Staged(staged) => self
+                .current_preparation()
+                // A failed one is never sent: the SDK writes the edit at Send, and a file it
+                // refuses comes back to the tray with a notice.
+                .filter(|prepared| !matches!(prepared.outcome(), Some(Err(_))))
+                .and_then(|prepared| {
+                    OutgoingAttachment::from_prepared(self.name.clone(), prepared, self.edit)
+                })
+                // Without a preparation the SDK writes the trim at Send, the same way.
+                .unwrap_or_else(|| {
+                    OutgoingAttachment::from_staged(self.name.clone(), staged.clone())
+                        .with_edit(self.edit)
+                }),
             #[cfg(test)]
             TileSource::Fixture => OutgoingAttachment::from_bytes(self.name.clone(), Vec::new()),
         }
@@ -374,27 +401,4 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    //! The order rules; tiles themselves need SDK handles, which the shell
-    //! tests make.
-    use super::move_item;
-
-    #[test]
-    fn an_item_moves_one_place_and_stops_at_the_ends() {
-        let mut items = vec![1, 2, 3];
-        assert!(move_item(&mut items, 0, 1));
-        assert_eq!(items, [2, 1, 3]);
-        assert!(!move_item(&mut items, 2, 3));
-        assert_eq!(items, [2, 1, 3]);
-    }
-
-    #[test]
-    fn a_dragged_item_lands_where_it_was_dropped() {
-        let mut items = vec![1, 2, 3, 4];
-        assert!(move_item(&mut items, 0, 2));
-        assert_eq!(items, [2, 3, 1, 4]);
-        assert!(move_item(&mut items, 3, 0));
-        assert_eq!(items, [4, 2, 3, 1]);
-        assert!(!move_item(&mut items, 1, 1));
-    }
-}
+mod tests;

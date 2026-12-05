@@ -14,6 +14,7 @@ use rune::{
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
+use super::timeline::timeline;
 use crate::attaching::extension_label;
 use crate::composer::tray::TileKind;
 use crate::design::{
@@ -25,7 +26,12 @@ use crate::design::{
 use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
+
+mod note;
+use note::note;
+use papo_sdk_ui::Waveform;
 
 /// The element key of the dialog.
 pub(crate) const EDITOR_KEY: &str = "editor";
@@ -45,6 +51,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) held: bool,
     /// The file's size, when known (a file card's note).
     pub(crate) size_bytes: Option<u64>,
+    /// A recording's waveform, once read.
+    pub(crate) waveform: Option<&'a Waveform>,
 }
 
 /// The dialog over the dimmed app.
@@ -59,9 +67,10 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         Use::WebhookImage => strings::editor_webhook_image(),
     };
     let (drop, blur) = POPUP_SHADOW_PT;
-    let body = match stage(editor, shown.picture, look) {
-        Some(stage) => col().w_full().child(stage).children(controls(editor, look)),
-        None => preview(shown, look),
+    let body = match (stage(editor, shown.picture, look), &editor.trim) {
+        (Some(stage), _) => col().w_full().child(stage).children(controls(editor, look)),
+        (None, Some(trim)) => timeline(trim, shown.waveform, look),
+        (None, None) => preview(shown, look),
     };
     let frame = col()
         .key(EDITOR_KEY)
@@ -73,6 +82,7 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .role("dialog")
         .label(title)
         .modal(false, Shell::editor_cancel)
+        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)
@@ -128,6 +138,7 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
             .min_w(0.0)
     } else {
         text_input(&editor.name, look.font(TYPE_BODY))
+            .hearing_call_physical_releases()
             .key(EDITOR_NAME_KEY)
             .label(strings::editor_file_name())
             .grow(1.0)
@@ -346,47 +357,4 @@ fn foot(shown: &Shown<'_>, look: &Look) -> El {
         )
         .child(cancel)
         .child(save)
-}
-
-/// The foot's note: "3151 × 2102 · JPEG · 1.8 MB", once edited
-/// "3151 × 2102 → 2102 × 2102 · JPEG"; for a fixed use, the size it is
-/// saved at.
-fn note(shown: &Shown<'_>) -> String {
-    let editor = shown.editor;
-    // A video shows its file card too: its preview comes with the video editor (D7d).
-    if matches!(
-        shown.kind,
-        TileKind::File | TileKind::Video | TileKind::Audio
-    ) {
-        // What goes: its kind and size; a file is never re-encoded.
-        let size = shown.size_bytes.map(strings::size).unwrap_or_default();
-        return strings::editor_note_file(&extension_label(shown.name), &size);
-    }
-    let Some(facts) = &editor.facts else {
-        return String::new();
-    };
-    match editor.use_ {
-        Use::Avatar | Use::ServerImage | Use::WebhookImage => strings::editor_note_fixed(512, 512),
-        Use::Emoji => strings::editor_note_fixed(320, 320),
-        Use::Banner => strings::editor_note_fixed(1500, 500),
-        Use::Attachment => {
-            let size = strings::size(facts.size_bytes);
-            match editor.crop.as_ref().filter(|crop| !crop.untouched()) {
-                Some(crop) => {
-                    let (cw, ch) = crop.rect().map_or_else(
-                        || {
-                            if crop.turns % 2 == 1 {
-                                (facts.height, facts.width)
-                            } else {
-                                (facts.width, facts.height)
-                            }
-                        },
-                        |rect| (rect.width, rect.height),
-                    );
-                    strings::editor_note_edited(facts.width, facts.height, cw, ch, facts.format)
-                }
-                None => strings::editor_note(facts.width, facts.height, facts.format, &size),
-            }
-        }
-    }
 }

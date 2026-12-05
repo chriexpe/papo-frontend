@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use papo_sdk::VideoKind;
+use papo_sdk::{Uuid, VideoKind};
 use rune::{Cx, El, Key, KeyEvent, Mods, Tx};
 
 use super::Shell;
@@ -57,6 +57,7 @@ impl Shell {
             tx.wake_after(Duration::from_secs_f64(VIEWER_CONTROLS_IDLE_S));
         }
         self.follow_call_videos();
+        self.schedule_call_wake(tx);
     }
 
     /// Closes the viewer, out of the full screen it took; the keyboard goes back to where it
@@ -152,7 +153,19 @@ impl Shell {
         faded
     }
 
-    /// The tiles the viewer shows: its picture and the talker's, or everyone's.
+    /// Whether the viewer is open in Picture alone on a shown window, where recent talkers keep
+    /// their corner camera subscribed until `Talkers`'s recency window runs out.
+    pub(super) fn call_viewer_alone(&self) -> bool {
+        self.window.presence == super::Presence::Shown
+            && self
+                .calls
+                .presentation
+                .viewer()
+                .is_some_and(|viewer| viewer.layout == CallLayout::Alone && viewer.tile.is_some())
+    }
+
+    /// The tiles the viewer shows: its picture and the talker's (plus at most one recent talker
+    /// in Picture alone), or everyone's.
     pub(super) fn call_viewer_tiles(&self) -> Vec<TileKey> {
         let Some(viewer) = self.calls.presentation.viewer() else {
             return Vec::new();
@@ -163,11 +176,9 @@ impl Shell {
         let stage = self.call.stage(active.account, active.channel);
         let people = stage.people();
         match viewed(viewer.tile, people) {
-            // Everyone's camera stays wanted beside the picture alone: the talker's corner
-            // follows whoever talks without a subscription each time.
-            Some((tile, _)) if viewer.layout == CallLayout::Alone => std::iter::once(tile)
-                .chain(people.iter().map(|person| TileKey::camera(person.user)))
-                .collect(),
+            Some((tile, _)) if viewer.layout == CallLayout::Alone => {
+                alone_tiles(tile, people, &self.call.recent_talkers())
+            }
             _ => on_stage(people),
         }
     }
@@ -307,6 +318,32 @@ fn viewed(tile: Option<TileKey>, people: &[Person]) -> Option<(TileKey, &Person)
     on_stage(people).contains(&tile).then_some((tile, person))
 }
 
+/// The tiles wanted in Picture alone: `tile`, plus the camera of whoever the corner shows now
+/// (`talking`), plus at most one most recent eligible talker from `recent` (`Talkers` recency) so
+/// a quick back-and-forth between two speakers doesn't resubscribe on every turn.
+fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey> {
+    let mut tiles = vec![tile];
+    let corner = talking(tile, people)
+        .filter(|person| person.camera)
+        .map(|person| person.user);
+    if let Some(user) = corner {
+        tiles.push(TileKey::camera(user));
+    }
+    let recent_other = recent.iter().copied().find(|&user| {
+        Some(user) != corner
+            && people.iter().any(|person| {
+                person.user == user
+                    && !person.you
+                    && person.camera
+                    && !(tile.kind == VideoKind::Camera && person.user == tile.user)
+            })
+    });
+    if let Some(user) = recent_other {
+        tiles.push(TileKey::camera(user));
+    }
+    tiles
+}
+
 /// The person talking, when it isn't the one `tile` shows (nor you).
 fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
     people.iter().find(|person| {
@@ -328,55 +365,5 @@ fn title_of(tile: TileKey, person: &Person) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::call::fixtures::user;
-    use crate::call::shown::PersonAudio;
-
-    fn person(n: u128, talking: bool, sharing: bool) -> Person {
-        Person {
-            user: user(n),
-            name: None,
-            you: n == 1,
-            talking,
-            audio: PersonAudio::Heard,
-            camera: true,
-            sharing,
-        }
-    }
-
-    #[test]
-    fn the_viewer_shows_its_tile_while_it_is_on_the_stage_else_everyone() {
-        let people = [person(2, false, true), person(3, false, false)];
-        let screen = TileKey::screen(user(2));
-        assert_eq!(
-            viewed(Some(screen), &people).map(|(tile, _)| tile),
-            Some(screen)
-        );
-        let stopped = [person(2, false, false), person(3, false, false)];
-        assert!(
-            viewed(Some(screen), &stopped).is_none(),
-            "the share stopped"
-        );
-        assert!(viewed(None, &people).is_none(), "the Grid");
-    }
-
-    #[test]
-    fn the_talker_shows_only_when_it_isn_t_the_one_on_screen_nor_you() {
-        let people = [
-            person(1, true, false),
-            person(2, true, true),
-            person(3, false, false),
-        ];
-        assert_eq!(
-            talking(TileKey::camera(user(2)), &people).map(|person| person.user),
-            None,
-            "they are on screen, and you don't count"
-        );
-        assert_eq!(
-            talking(TileKey::screen(user(2)), &people).map(|person| person.user),
-            Some(user(2)),
-            "their screen is: their face goes in the corner"
-        );
-    }
-}
+#[path = "call_viewer_tests.rs"]
+mod tests;

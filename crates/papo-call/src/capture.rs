@@ -130,6 +130,11 @@ impl Capture {
         self.head.owns(source) || self.tail().is_some_and(|tail| tail.branch.owns(source))
     }
 
+    /// The capture's processor, which also detects speech, if it has one.
+    pub fn processor(&self) -> Option<&gst::Element> {
+        self.tail().and_then(|tail| tail.processor.as_ref())
+    }
+
     pub fn owns_processor(&self, source: &gst::Object) -> bool {
         let processor = self.tail().and_then(|tail| tail.processor.as_ref());
         processor.is_some_and(|processor| {

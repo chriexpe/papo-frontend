@@ -20,15 +20,17 @@ pub use calls::{
     CallAttemptId, CallConfig, CallEndReason, CallEnding, CallError, CallHandle, CallParticipant,
     CallPhase, CallSettings, CallSnapshot, CallWarning, Calls, CameraFacing, CameraFailure,
     CameraTransmission, CaptureState, ClientCallStatus, ConnectionMetrics, ConnectionQuality,
-    FallbackReason, IceServerConfig, InitialMediaSettings, LocalAudio, LocalVolumes,
-    MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT, MEDIA_REPORT_CHANNEL_CAPACITY,
-    MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease, MediaLeaseError, MediaReport,
-    MediaReportKind, MediaReportSink, MediaReportSinkError, MediaStartError, MediaStartFuture,
-    MediaTransportState, MediaWarning, ParticipantPlayback, PlaybackSettings, Publishing,
-    RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource, ScreenTransmission, SendAdaptation,
-    SpeakingState, VideoBinding, VideoCodec, VideoDestination, VideoDestinationId, VideoKind,
-    VideoRouteFence, VideoSlotBinding, VideoTarget, VoiceDeviceState, VoiceErrorCode,
-    VoiceErrorDisposition, VoiceRoom, classify_voice_error, is_fatal_voice_code,
+    FallbackReason, IceServerConfig, InitialMediaSettings, InputMode, InputSettings, LocalAudio,
+    LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, MAX_PLAYBACK_GAIN_PERCENT, MAX_RELEASE_DELAY_MS,
+    MEDIA_REPORT_CHANNEL_CAPACITY, MIN_SENSITIVITY_DBOV, MediaCommand, MediaEngineFactory,
+    MediaFatalError, MediaLease, MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink,
+    MediaReportSinkError, MediaStartError, MediaStartFuture, MediaTransportState, MediaWarning,
+    MicGate, MicTransmission, NoiseSuppressionLevel, ParticipantPlayback, PlaybackSettings,
+    Publishing, PushToTalkSource, RoomMember, RoomsSnapshot, ScreenShareEnd, ScreenSource,
+    ScreenTransmission, SendAdaptation, Sends, SpeakingState, VideoBinding, VideoCodec,
+    VideoDestination, VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding,
+    VideoTarget, VoiceDeviceState, VoiceErrorCode, VoiceErrorDisposition, VoiceRoom,
+    classify_voice_error, is_fatal_voice_code,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use calls::{FakeMediaFactory, FakeMediaLeaseHandle, FakeStartBehavior, FakeVideoDestination};
@@ -74,7 +76,9 @@ mod observable;
 pub mod operations;
 pub use operations::{OperationError, OperationReceipt, Operations, RefreshFault, RefreshStatus};
 mod outgoing;
-pub use av_containers::{AvError, MediaContainer, MediaInfo, UnsupportedMedia};
+pub use av_containers::{
+    AvError, MediaContainer, MediaInfo, TrimGrid, TrimRange, UnsupportedMedia,
+};
 pub use images::{
     Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
     NAME_LENGTH, UnsupportedFormat, random_attachment_name,
@@ -84,7 +88,7 @@ pub use outgoing::{
     AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
     OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
     OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
+    PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
@@ -210,5 +214,7 @@ pub use registry_record::{SavedAccount, SavedServer, UnixMicros};
 pub use server::{ServerAddress, ServerAddressError, ServerId};
 pub use storage_error::StorageError;
 
+#[cfg(feature = "test-support")]
+pub use av_containers::inspect_media_bytes;
 #[cfg(feature = "test-support")]
 pub use outgoing::{OutgoingDispatchPhase, OutgoingDispatchProbe};

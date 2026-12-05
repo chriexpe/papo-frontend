@@ -16,6 +16,9 @@ pub enum UnsupportedMedia {
     /// A fragmented MP4 (`moof`, `sidx`, `mvex`): its samples are spread over movie fragments
     /// the cleaner does not walk.
     Fragmented,
+    /// A file the SDK cannot cut without re-encoding: MP3, Vorbis, Ogg FLAC, compressed WAV,
+    /// codec frames of varying length, or MP4/MOV/M4A and Matroska/WebM (not cut yet).
+    Trim,
 }
 
 /// Why an audio or video file could not be recognised, cleaned or verified.

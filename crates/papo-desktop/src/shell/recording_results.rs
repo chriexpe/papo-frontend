@@ -9,6 +9,7 @@ use papo_sdk::{AttachmentEdit, RecordingEnd, RecordingError, RecordingFailure};
 use rune::Tx;
 
 use super::Shell;
+use super::staged_files::StagedRead;
 use crate::attaching::{self, Offered, Refused};
 use crate::composer::attached::Closed;
 use crate::composer::tray::{Inspection, Tile, TileKind, TileSource};
@@ -55,15 +56,23 @@ impl Shell {
             thumbnail: None,
             video: None,
             // The recorder's own Ogg Opus, which the SDK cleans: Anonymize is offered in the
-            // editor (its comment header names the encoder).
-            inspection: Inspection::CleanableMedia,
+            // editor (its comment header names the encoder). Its grid comes with the
+            // inspection read below.
+            inspection: Inspection::CleanableMedia { trimming: None },
             // Sent as it was recorded unless edited: its `audio_` name is what makes the other
             // clients draw it as audio (B-029).
             edit: AttachmentEdit::default(),
             typed_name: None,
+            prepared: None,
         };
+        let id = tile.id;
         match self.composer.attach(key, vec![tile]) {
-            Ok(effects) => self.run_composer(effects, Some(tx)),
+            Ok(effects) => {
+                self.run_composer(effects, Some(tx));
+                // Its length and where it can be cut, for the editor.
+                let read = self.composer.tile(key, id).and_then(StagedRead::of);
+                self.read_staged_tiles(key, read.into_iter().collect());
+            }
             Err(Closed::Editing | Closed::NoDraft | Closed::Recording) => {
                 return self.refuse(Refusal::Recording(strings::record_lost().into()), tx);
             }
