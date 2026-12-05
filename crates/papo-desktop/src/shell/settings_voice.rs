@@ -224,6 +224,17 @@ impl Shell {
     }
 }
 
+/// The menu of a voice setting chosen from a list: Input mode, Call controls, When you leave a
+/// call. `None` for any other row.
+pub(super) fn voice_choice_items(settings: &VoiceSettings, row: RowId) -> Option<Vec<MenuItem>> {
+    Some(match row {
+        RowId::InputMode => input_mode_items(settings.input.input.mode),
+        RowId::CallControls => call_controls_items(settings.controls),
+        RowId::LeavingCall => leaving_items(settings.leaving),
+        _ => return None,
+    })
+}
+
 /// Leaving the call's channel's menu: all three, `current` ticked.
 pub(super) fn leaving_items(current: LeavingShows) -> Vec<MenuItem> {
     LeavingShows::ALL
