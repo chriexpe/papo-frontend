@@ -146,6 +146,11 @@ pub(crate) fn call_processing_off() -> &'static str {
     text!("call.processing_off")
 }
 
+/// The notice when automatic speech detection failed and fell back to continuous transmission.
+pub(crate) fn call_speech_detection_off() -> &'static str {
+    text!("call.speech_detection_off")
+}
+
 /// Under Microphone and Speaker when the devices can't be listed here.
 pub(crate) fn settings_devices_unavailable() -> &'static str {
     text!("settings.devices_unavailable")

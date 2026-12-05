@@ -497,6 +497,11 @@ impl SessionCalls {
         {
             startup::spawn_subscription_wakeup(Arc::clone(self), attempt, at, cancel, rt);
         }
+        if let Some((attempt, due, cancel)) = effects.push_to_talk_release
+            && let Some(rt) = runtime
+        {
+            super::mic_gate::spawn_release(Arc::clone(self), attempt, due, cancel, rt);
+        }
     }
 
     fn execute_teardown(

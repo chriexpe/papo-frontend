@@ -188,6 +188,11 @@ pub(crate) fn shortcuts_back_to_composer() -> &'static str {
     text!("shortcuts.back_to_composer")
 }
 
+/// A group: calls.
+pub(crate) fn shortcuts_calls() -> &'static str {
+    text!("shortcuts.calls")
+}
+
 /// A group: lists and menus.
 pub(crate) fn shortcuts_menus() -> &'static str {
     text!("shortcuts.menus")

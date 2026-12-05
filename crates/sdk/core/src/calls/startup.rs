@@ -174,6 +174,7 @@ fn begin_media_start(
         camera_facing: active.settings.camera_facing,
         volumes: active.settings.volumes,
         processing: active.settings.processing,
+        mic_gate: active.mic_gate,
     })
 }
 
@@ -339,6 +340,12 @@ fn sync_pre_start_controls(
             .push_back(MediaCommand::SetAudioProcessing {
                 processing: active.settings.processing,
             });
+        effects.drain_media = true;
+    }
+    if active.mic_gate != initial_settings.mic_gate {
+        active
+            .pending_media_commands
+            .push_back(MediaCommand::SetMicGate(active.mic_gate));
         effects.drain_media = true;
     }
     for (&target, &playback) in &active.playback {

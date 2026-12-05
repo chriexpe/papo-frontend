@@ -82,7 +82,7 @@ fn without_a_tray_close_to_tray_says_why_instead_of_a_switch() {
 #[test]
 fn a_hidden_start_waits_for_the_tray_and_shows_the_window_when_none_can_show_it() {
     let mut rt = app();
-    rt.update(|shell, _tx| {
+    rt.update(|shell, tx| {
         shell.started_hidden();
         // Before the icon and the watch answer, the tray may still come.
         shell.fake_tray_facts(None, None);
@@ -95,7 +95,7 @@ fn a_hidden_start_waits_for_the_tray_and_shows_the_window_when_none_can_show_it(
         assert!(shell.window_unreachable(), "no host shows the icon");
         shell.fake_tray_facts(Some(false), None);
         assert!(shell.window_unreachable(), "no icon could be made");
-        shell.window_back();
+        shell.window_back(tx);
         assert!(!shell.window_unreachable(), "the window shows");
     });
 }

@@ -1,5 +1,6 @@
 //! The Voice and video settings (`docs/design.md` §17.9): the microphone, speaker and camera
-//! calls use, the input and output volume, noise suppression and echo cancellation,
+//! calls use, the input and output volume, Input mode (`input_settings`), noise suppression and
+//! echo cancellation,
 //! where the call controls sit (§17.3) and whether a Join starts with the microphone off. All are
 //! this device's.
 //!
@@ -13,6 +14,7 @@ use rune::prefs::Prefs;
 use serde_json::{Value, json};
 
 use crate::device_settings::{SettingsFile, Stored, Write};
+use crate::input_settings::InputPrefs;
 use papo_sdk::{AudioProcessing, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT, NoiseSuppressionLevel};
 
 /// "Microphone": `{ "id": …, "name": … }`, or absent for the system default.
@@ -148,6 +150,8 @@ pub(crate) struct VoiceSettings {
     pub(crate) controls: CallControls,
     /// What shows when you leave the call's channel with video on (the floating pill only).
     pub(crate) leaving: LeavingShows,
+    /// Input mode, its settings and the push-to-talk key.
+    pub(crate) input: InputPrefs,
 }
 
 impl Default for VoiceSettings {
@@ -167,6 +171,7 @@ impl Default for VoiceSettings {
             join_mic_off: false,
             controls: CallControls::Floating,
             leaving: LeavingShows::PictureInPicture,
+            input: InputPrefs::default(),
         }
     }
 }
@@ -238,6 +243,7 @@ impl VoiceStore {
                 .get::<String>(LEAVING_KEY)
                 .and_then(|saved| LeavingShows::of_saved(&saved))
                 .unwrap_or(defaults.leaving),
+            input: InputPrefs::read(prefs),
         };
         VoiceStore {
             stored: Stored::new(settings),
@@ -298,7 +304,7 @@ fn entries(settings: &VoiceSettings) -> Vec<(&'static str, Value)> {
             |chosen| json!({ "id": chosen.id, "name": chosen.name }),
         )
     };
-    vec![
+    let mut entries = vec![
         (MICROPHONE_KEY, device(&settings.microphone)),
         (SPEAKER_KEY, device(&settings.speaker)),
         (CAMERA_KEY, device(&settings.camera)),
@@ -313,7 +319,9 @@ fn entries(settings: &VoiceSettings) -> Vec<(&'static str, Value)> {
         (JOIN_MIC_OFF_KEY, json!(settings.join_mic_off)),
         (CONTROLS_KEY, json!(settings.controls.saved())),
         (LEAVING_KEY, json!(settings.leaving.saved())),
-    ]
+    ];
+    entries.extend(settings.input.entries());
+    entries
 }
 
 #[cfg(test)]
@@ -373,6 +381,7 @@ mod tests {
             join_mic_off: true,
             controls: CallControls::AboveAccount,
             leaving: LeavingShows::Here,
+            input: crate::input_settings::InputPrefs::default(),
         };
         let written = store.change(changed.clone()).expect("a write");
         store.write_of(&written).run().unwrap();

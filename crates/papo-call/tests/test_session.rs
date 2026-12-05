@@ -356,3 +356,84 @@ async fn during_a_call_the_test_sound_plays_through_it() {
     drop(sound);
     call.end().await;
 }
+
+/// A live source whose first 1024-sample quantum arrives after 25 ms (matching a PipeWire mic
+/// starting up), which previously triggered EOS on a single-input `audiomixer`.
+struct DelayedLiveMic;
+
+impl MediaDevices for DelayedLiveMic {
+    fn microphone(&self) -> Option<gst::Element> {
+        let src = gstreamer_app::AppSrc::builder()
+            .is_live(true)
+            .do_timestamp(true)
+            .format(gst::Format::Time)
+            .caps(
+                &gst::Caps::builder("audio/x-raw")
+                    .field("format", "S16LE")
+                    .field("layout", "interleaved")
+                    .field("rate", 48_000i32)
+                    .field("channels", 2i32)
+                    .build(),
+            )
+            .build();
+        let mut pcm = Vec::with_capacity(1024 * 4);
+        for i in 0..1024u32 {
+            let sample = (12_000.0
+                * (2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / 48_000.0).sin())
+                as i16;
+            pcm.extend_from_slice(&sample.to_le_bytes());
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        let writer = src.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            for _ in 0..40 {
+                let mut buffer = gst::Buffer::from_slice(pcm.clone());
+                if let Some(b) = buffer.get_mut() {
+                    b.set_duration(gst::ClockTime::from_nseconds(1024 * 1_000_000_000 / 48_000));
+                }
+                if writer.push_buffer(buffer).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(21));
+            }
+        });
+        Some(src.upcast())
+    }
+}
+
+#[tokio::test]
+async fn microphone_test_does_not_stall_or_blink_when_live_capture_starts_after_first_quantum() {
+    papo_call::init_gstreamer().unwrap();
+    let factory = GstreamerMediaFactory::new(Arc::new(DelayedLiveMic), ReceiveSlots::default());
+    let readings = Arc::new(Mutex::new(Vec::<Option<i8>>::new()));
+    let kept = Arc::clone(&readings);
+    let test = factory.device_tests().test_microphone(
+        MicrophoneTestSettings {
+            input_volume_percent: 100,
+            // The level this test's floor was measured at.
+            processing: AudioProcessing {
+                echo_cancellation: false,
+                noise_suppression: papo_call::audio_processing_available(),
+                noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Moderate,
+            },
+        },
+        move |level| kept.lock().unwrap().push(level),
+    );
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    drop(test);
+    let seen = readings.lock().unwrap().clone();
+    let active: Vec<i8> = seen
+        .iter()
+        .skip_while(|r| r.is_none())
+        .filter_map(|r| *r)
+        .collect();
+    assert!(
+        active.len() >= 8,
+        "expected steady readings from delayed live capture, got {seen:?}"
+    );
+    assert!(
+        active.iter().all(|&db| db > -40),
+        "steady tone must not blink to silence: {active:?}"
+    );
+}

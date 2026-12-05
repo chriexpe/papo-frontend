@@ -251,6 +251,7 @@ fn active_view(call: &CallSnapshot, participants: Vec<CallParticipantItem>) -> A
         video_codec: call.video_codec,
         settings: call.settings,
         mic_capture: call.mic_capture,
+        mic_transmission: call.mic_transmission,
         camera_capture: call.camera_capture,
         local_preview: call.local_preview,
         transport: call.transport,

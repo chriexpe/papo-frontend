@@ -97,6 +97,10 @@ impl Shell {
     /// with the card folded changes nothing on screen.
     pub(crate) fn client_call_posted(&mut self, view: Option<ClientCall>, tx: &mut Tx) -> bool {
         call::trace::changed(self.call.client(), view.as_ref());
+        let before_attempt = self
+            .call
+            .active()
+            .map(|active| (active.account, active.attempt));
         let before = self.call_drawn();
         let notice_before = self.notice.clone();
         if let Some(ClientCall::Active(active)) = &view {
@@ -112,6 +116,14 @@ impl Shell {
             );
         }
         self.call_step(Event::ClientPosted(view), tx);
+        let after_attempt = self
+            .call
+            .active()
+            .map(|active| (active.account, active.attempt));
+        if before_attempt != after_attempt {
+            self.call_keys.call_changed();
+            self.anywhere.state.call_changed();
+        }
         // The spotlight first: the presentation asks it what is featured.
         self.spotlight_follows_call(tx);
         self.presentation_follows_call(tx);
@@ -273,6 +285,7 @@ impl Shell {
         self.calls.wake_s = None;
         let before = self.call_drawn();
         self.call_step(Event::Tick, tx);
+        self.follow_call_videos();
         before != self.call_drawn()
     }
 
@@ -373,17 +386,22 @@ impl Shell {
     /// Asks to wake when a ring on screen next goes by itself, or, while the pill shows who
     /// talked lately, when one of them goes.
     pub(super) fn schedule_call_wake(&mut self, tx: &mut Tx) {
-        // Only the floating pill shows who talked lately.
+        // The floating pill shows who talked lately; Picture alone keeps the most recent talker's
+        // corner camera until `Talkers`'s recency window runs out.
         let recent_shown = matches!(
             self.floating_pill(),
             Some(Pill::Call(call)) if call.problem.is_none()
-        );
+        ) || self.call_viewer_alone();
         let Some(at) = self.call.next_change(self.shown_account(), recent_shown) else {
             return;
         };
         let wait = at.saturating_duration_since((self.instants)());
         let wake_s = tx.clock() + wait.as_secs_f64();
-        if self.calls.wake_s.is_some_and(|planned| planned <= wake_s) {
+        if self
+            .calls
+            .wake_s
+            .is_some_and(|planned| planned > tx.clock() && planned <= wake_s)
+        {
             return;
         }
         self.calls.wake_s = Some(wake_s);

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+pub use super::input::InputSettings;
 pub use super::local_audio::LocalAudio;
 pub use super::processing::{AudioProcessing, NoiseSuppressionLevel};
 pub use super::volumes::{LocalVolumes, MAX_LOCAL_VOLUME_PERCENT};
@@ -188,6 +189,9 @@ pub enum CallWarning {
     /// Echo cancellation or noise suppression failed; the microphone goes on without them for
     /// the rest of the call.
     AudioProcessingUnavailable,
+    /// Automatic speech detection failed; the microphone sends continuously for the rest of the
+    /// call.
+    SpeechDetectionUnavailable,
     /// The camera could not be opened or stopped, and was turned off; audio continues
     /// unaffected. Cleared once the camera captures again.
     CameraUnavailable,
@@ -337,4 +341,6 @@ pub struct CallSettings {
     pub volumes: LocalVolumes,
     /// Echo cancellation and noise suppression on what the microphone sends.
     pub processing: AudioProcessing,
+    /// Voice activity or push to talk, and their settings.
+    pub input: InputSettings,
 }

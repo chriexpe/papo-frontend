@@ -40,6 +40,8 @@ pub(crate) enum SettingChoice {
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
+    /// Input mode's value.
+    InputMode(papo_sdk::InputMode),
     /// The stage's devices menu: Voice and video settings.
     VoiceSettings,
     /// A server settings menu's pick.
@@ -173,6 +175,7 @@ impl Shell {
             SettingChoice::NoiseSuppressionLevel(level) => Change::NoiseSuppressionLevel(level),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
+            SettingChoice::InputMode(mode) => Change::InputMode(mode),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
             SettingChoice::Camera(key) => return self.camera_chosen(key, tx),
             SettingChoice::VoiceSettings => return self.open_voice_settings(tx),

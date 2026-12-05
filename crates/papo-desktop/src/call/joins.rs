@@ -62,6 +62,7 @@ impl CallState {
                 camera_on,
                 volumes: self.voice.volumes,
                 processing: self.voice.processing,
+                input: self.voice.input,
                 ..CallSettings::default()
             },
         });

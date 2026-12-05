@@ -23,6 +23,8 @@ mod heard_tones;
 mod message_load;
 mod peer;
 mod process_usage;
+mod proof_mic;
+mod ptt_proof;
 #[cfg(feature = "rune-proof")]
 mod rune_bench;
 #[cfg(feature = "rune-proof")]
@@ -31,6 +33,8 @@ mod screen_audio_proof;
 mod screen_backend_proof;
 mod screen_publisher;
 mod screen_publisher_graph;
+mod speech_proof;
+mod upstream_log;
 #[cfg(target_os = "linux")]
 mod virtual_devices;
 
@@ -242,8 +246,17 @@ async fn fixture(address: &str) -> Result {
         .into());
     }
     let round_trip_ms = round_trip(&mut client).await?;
-    // Test microphone with the call's microphone open reads the call's own sent level: the
-    // tone at 0.3 of full scale, about 13 dB below the overload point.
+    let call_level = measure_call_level(&mut client).await?;
+    client.leave().await?;
+    println!(
+        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {muted_round_trip_ms} ms muted, {round_trip_ms} ms at the end, Test microphone {call_level} dBov"
+    );
+    Ok(())
+}
+
+/// Test microphone with the call's microphone open reads the call's own sent level: the
+/// tone at 0.3 of full scale, about 13 dB below the overload point.
+async fn measure_call_level(client: &mut Endpoint) -> Result<i8> {
     let meter = Arc::new(Mutex::new(None));
     let heard = Arc::clone(&meter);
     let test = client.device_tests.test_microphone(
@@ -269,11 +282,7 @@ async fn fixture(address: &str) -> Result {
         .await
         .map_err(|_| "Test microphone never read the call's level")??;
     drop(test);
-    client.leave().await?;
-    println!(
-        "Synthetic SFU: three video destinations, forced RTP slot reuse, rejected subscription, routed PCM gain and mute, output volume ×{ratio:.2} at 50 %, round trip {muted_round_trip_ms} ms muted, {round_trip_ms} ms at the end, Test microphone {call_level} dBov"
-    );
-    Ok(())
+    Ok(call_level)
 }
 
 /// The round trip, once the SFU's receiver reports gave one (one must answer a sender report
@@ -421,10 +430,11 @@ async fn backend(address: &str, password: &str, codec: VideoCodec) -> Result {
             break;
         }
     }
+    let call_level = measure_call_level(&mut receiver).await?;
     receiver.leave().await?;
     publisher.leave().await?;
     println!(
-        "Pinned backend: {codec:?} negotiated, duplex PCM, publisher churn, rejected subscription, routed slot reuse and drain passed"
+        "Pinned backend: {codec:?} negotiated, duplex PCM, publisher churn, rejected subscription, routed slot reuse, Test microphone {call_level} dBov, and drain passed"
     );
     Ok(())
 }
@@ -593,6 +603,9 @@ async fn main() -> Result {
     #[cfg(target_os = "linux")]
     if std::env::var_os("PAPO_CALL_PROOF_PLATEAU").is_some() {
         return tokio::time::timeout(Duration::from_secs(150), plateau(&address)).await?;
+    }
+    if std::env::var_os("PAPO_CALL_PROOF_PTT").is_some() {
+        return tokio::time::timeout(Duration::from_secs(120), ptt_proof::run(&address)).await?;
     }
     if std::env::var_os("PAPO_CALL_PROOF_SCREEN_AUDIO").is_some() {
         let password = std::env::var("PAPO_PROOF_PASSWORD")?;

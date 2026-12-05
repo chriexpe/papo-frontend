@@ -12,6 +12,7 @@ pub mod fake_media;
 pub(crate) mod fifo;
 pub(crate) mod gateway_events;
 pub(crate) mod handle;
+mod input;
 pub(crate) mod lease;
 pub(crate) mod lifecycle;
 pub(crate) mod local_audio;
@@ -19,9 +20,11 @@ pub(crate) mod media_messages;
 pub(crate) mod media_port;
 pub(crate) mod media_reports;
 pub(crate) mod media_status;
+pub(crate) mod mic_gate;
 pub(crate) mod model;
 pub(crate) mod processing;
 mod publishing;
+mod push_to_talk;
 pub(crate) mod reducer;
 pub(crate) mod reducer_routes;
 pub(crate) mod screen;
@@ -48,6 +51,8 @@ mod local_audio_tests;
 #[cfg(test)]
 mod media_messages_tests;
 #[cfg(test)]
+mod push_to_talk_tests;
+#[cfg(test)]
 mod reducer_tests;
 #[cfg(test)]
 mod regression_tests;
@@ -63,6 +68,10 @@ pub use errors::{
     VoiceErrorCode, VoiceErrorDisposition, classify_voice_error, is_fatal_voice_code,
 };
 pub use handle::{CallHandle, Calls};
+pub use input::{
+    InputMode, InputSettings, MAX_RELEASE_DELAY_MS, MIN_SENSITIVITY_DBOV, MicGate, MicTransmission,
+    Sends,
+};
 pub use media_port::{
     AudioRoute, CameraFailure, CaptureState, IceServerConfig, InitialMediaSettings,
     MEDIA_REPORT_CHANNEL_CAPACITY, MediaCommand, MediaEngineFactory, MediaFatalError, MediaLease,
@@ -79,6 +88,7 @@ pub use model::{
     VoiceDeviceState, VoiceRoom,
 };
 pub use publishing::Publishing;
+pub use push_to_talk::PushToTalkSource;
 pub use screen_share::{ScreenShareEnd, ScreenSource, ScreenTransmission};
 pub use transmission::{CameraTransmission, SendAdaptation};
 

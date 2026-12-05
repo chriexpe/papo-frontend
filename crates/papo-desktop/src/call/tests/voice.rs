@@ -23,6 +23,7 @@ fn prefs() -> VoicePrefs {
             ..AudioProcessing::default()
         },
         join_mic_off: true,
+        input: papo_sdk::InputSettings::default(),
     }
 }
 
