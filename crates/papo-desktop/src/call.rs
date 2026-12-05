@@ -238,6 +238,12 @@ impl CallState {
         self.join_camera
     }
 
+    /// Who talks now (ringed) and who stopped within `Talkers`'s recency window, most recent
+    /// first, never you.
+    pub(crate) fn recent_talkers(&self) -> Vec<Uuid> {
+        self.talkers.recent(self.now)
+    }
+
     /// When a ring on screen next goes with no new view, if one will: in the call, or in a room
     /// of `shown` (the account whose channels the list shows); and, while the call pill shows
     /// its recent talkers (`recent_shown`), when one of them goes. Rooms elsewhere wait for

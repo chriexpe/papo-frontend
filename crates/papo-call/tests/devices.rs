@@ -44,6 +44,23 @@ impl Host {
             .collect()
     }
 
+    /// Waits briefly for the GStreamer bus to drop `StateChanged` message refs to retired
+    /// elements after a device switch, then asserts the exact alive set.
+    async fn wait_alive(&self, expected: &[&str]) {
+        let expected: Vec<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let alive = self.alive();
+            if alive == expected {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                assert_eq!(alive, expected, "retired element still alive after switch");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     fn remember(&self, name: &str, element: gst::Element) -> Option<gst::Element> {
         let mut opened = self.opened.lock().unwrap();
         opened.push((name.to_owned(), element.downgrade()));
@@ -257,7 +274,7 @@ async fn the_microphone_follows_the_choice_and_the_default_stands_in_while_it_is
 
     host.choose(AudioDeviceKind::Microphone, listed("mic-b", 1));
     call.mic_state(MediaCommand::DevicesChanged).await;
-    assert_eq!(host.alive(), ["default-speaker", "mic-b"]);
+    host.wait_alive(&["default-speaker", "mic-b"]).await;
 
     host.choose(
         AudioDeviceKind::Microphone,
@@ -269,17 +286,17 @@ async fn the_microphone_follows_the_choice_and_the_default_stands_in_while_it_is
         fallback(&reports, AudioDeviceKind::Microphone),
         Some(Some(FallbackReason::Disconnected))
     );
-    assert_eq!(host.alive(), ["default-speaker", "default-mic"]);
+    host.wait_alive(&["default-speaker", "default-mic"]).await;
 
     host.choose(AudioDeviceKind::Microphone, listed("mic-b", 1));
     let reports = call.mic_state(MediaCommand::DevicesChanged).await;
     assert_eq!(fallback(&reports, AudioDeviceKind::Microphone), Some(None));
-    assert_eq!(host.alive(), ["default-speaker", "mic-b"]);
+    host.wait_alive(&["default-speaker", "mic-b"]).await;
 
     // Muting closes it and ends the fallback question; unmuting opens the choice again.
     let reports = call.mic_state(MediaCommand::SetMuted { muted: true }).await;
     assert_eq!(capture(&reports), Some(CaptureState::Inactive));
-    assert_eq!(host.alive(), ["default-speaker"]);
+    host.wait_alive(&["default-speaker"]).await;
 }
 
 #[tokio::test]
@@ -298,18 +315,18 @@ async fn a_chosen_microphone_that_fails_hands_over_to_the_default_until_it_is_li
         Some(Some(FallbackReason::Disconnected))
     );
     assert_eq!(capture(&reports), Some(CaptureState::Active));
-    assert_eq!(host.alive(), ["default-speaker", "default-mic"]);
+    host.wait_alive(&["default-speaker", "default-mic"]).await;
 
     // Still listed as it was (the catalog has not caught up): no reopen loop on the dead device.
     call.mic_state(MediaCommand::DevicesChanged).await;
     assert_eq!(host.opened().iter().filter(|n| *n == "flaky").count(), 1);
-    assert_eq!(host.alive(), ["default-speaker", "default-mic"]);
+    host.wait_alive(&["default-speaker", "default-mic"]).await;
 
     // Listed anew (a quick reconnect, never seen unlisted): the call returns to it.
     host.choose(AudioDeviceKind::Microphone, listed("flaky", 2));
     let reports = call.mic_state(MediaCommand::DevicesChanged).await;
     assert_eq!(fallback(&reports, AudioDeviceKind::Microphone), Some(None));
-    assert_eq!(host.alive(), ["default-speaker", "flaky"]);
+    host.wait_alive(&["default-speaker", "flaky"]).await;
 
     // A second drop in the same call is a second fallback; unlisted, then listed, it returns.
     host.unplug("flaky");
@@ -325,11 +342,11 @@ async fn a_chosen_microphone_that_fails_hands_over_to_the_default_until_it_is_li
         DeviceChoice::Missing(id("flaky")),
     );
     call.mic_state(MediaCommand::DevicesChanged).await;
-    assert_eq!(host.alive(), ["default-speaker", "default-mic"]);
+    host.wait_alive(&["default-speaker", "default-mic"]).await;
     host.choose(AudioDeviceKind::Microphone, listed("flaky", 3));
     let reports = call.mic_state(MediaCommand::DevicesChanged).await;
     assert_eq!(fallback(&reports, AudioDeviceKind::Microphone), Some(None));
-    assert_eq!(host.alive(), ["default-speaker", "flaky"]);
+    host.wait_alive(&["default-speaker", "flaky"]).await;
 }
 
 #[tokio::test]
@@ -351,7 +368,7 @@ async fn choosing_a_failed_device_again_makes_it_eligible_again() {
     host.choose(AudioDeviceKind::Microphone, chosen_again("flaky", 1, 2));
     let reports = call.mic_state(MediaCommand::DevicesChanged).await;
     assert_eq!(fallback(&reports, AudioDeviceKind::Microphone), Some(None));
-    assert_eq!(host.alive(), ["default-speaker", "flaky"]);
+    host.wait_alive(&["default-speaker", "flaky"]).await;
 }
 
 #[tokio::test]
@@ -401,9 +418,9 @@ async fn the_speaker_moves_mid_call_and_a_missing_choice_is_reported_from_the_st
         Some(None),
         "{reports:?}"
     );
-    assert_eq!(host.alive(), ["headset"]);
+    host.wait_alive(&["headset"]).await;
 
     host.choose(AudioDeviceKind::Speaker, listed("monitor", 1));
     call.mic_state(MediaCommand::DevicesChanged).await;
-    assert_eq!(host.alive(), ["monitor"]);
+    host.wait_alive(&["monitor"]).await;
 }

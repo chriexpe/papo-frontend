@@ -43,9 +43,12 @@ impl Shell {
     /// Drafts not saved yet are saved as it goes.
     pub(crate) fn window_visibility(&mut self, shown: bool, tx: &mut Tx) {
         log::debug!("the window shows: {shown}");
+        let mut videos_synced = false;
         if shown {
-            // Back from the tray, the timeline returns to its place.
-            if !self.window_back() {
+            // Back from the tray, the timeline returns to its place and refreshes call videos.
+            if self.window_back(tx) {
+                videos_synced = true;
+            } else {
                 self.window.presence = super::Presence::Shown;
             }
         } else if self.window.presence == super::Presence::Shown {
@@ -58,8 +61,13 @@ impl Shell {
             // Hidden to tray: any focused push-to-talk hold or pending release delay ends now.
             self.call_keys_lost();
         }
-        // Video is received only while the window shows.
-        self.follow_call_videos();
+        // Video is received only while the window shows; refresh call talker recency when returning.
+        if !videos_synced {
+            if shown {
+                self.call_step(crate::call::Event::Tick, tx);
+            }
+            self.follow_call_videos();
+        }
         self.video_window_shown(shown, tx);
         self.report_reading();
         self.sync_seen_channel();

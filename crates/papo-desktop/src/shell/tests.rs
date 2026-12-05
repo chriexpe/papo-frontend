@@ -22,6 +22,7 @@ mod call_quit;
 mod call_screen;
 mod call_share_sound;
 mod call_stage;
+mod call_video_interest;
 mod call_viewer;
 mod calls;
 mod channel_keys;
