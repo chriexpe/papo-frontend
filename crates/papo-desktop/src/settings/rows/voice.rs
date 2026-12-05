@@ -11,7 +11,7 @@
 //! and say why. Owns these rows; the settings are `voice_settings`', the devices
 //! `call_devices`'.
 
-use papo_sdk::AudioDeviceKind;
+use papo_sdk::{AudioDeviceKind, NoiseSuppressionLevel};
 
 use super::{Context, Group, Kind, Row, Slider, Track};
 use crate::settings::RowId;
@@ -93,6 +93,7 @@ pub(super) fn voice(cx: &Context<'_>) -> Vec<Group> {
             None,
             settings.noise_suppression,
         ));
+        microphone.extend(noise_level_row(settings));
         microphone.push(switch_row(
             RowId::EchoCancellation,
             strings::settings_echo(),
@@ -188,6 +189,26 @@ fn camera_group(settings: &VoiceSettings) -> Group {
 /// The Voice and video nav row's one line.
 pub(crate) fn voice_summary() -> &'static str {
     strings::settings_voice_summary()
+}
+
+/// Noise suppression level, shown only while Noise suppression is on.
+fn noise_level_row(settings: &VoiceSettings) -> Option<Row> {
+    settings.noise_suppression.then(|| Row {
+        id: RowId::NoiseSuppressionLevel,
+        title: strings::settings_noise_level().to_owned(),
+        sub: None,
+        kind: Kind::Choice(noise_level_name(settings.noise_suppression_level).to_owned()),
+    })
+}
+
+/// Noise suppression level's choices as its row and menu name them.
+pub(crate) fn noise_level_name(level: NoiseSuppressionLevel) -> &'static str {
+    match level {
+        NoiseSuppressionLevel::Low => strings::settings_noise_level_low(),
+        NoiseSuppressionLevel::Moderate => strings::settings_noise_level_moderate(),
+        NoiseSuppressionLevel::High => strings::settings_noise_level_high(),
+        NoiseSuppressionLevel::VeryHigh => strings::settings_noise_level_very_high(),
+    }
 }
 
 /// Call controls' choices as its row and menu name them.

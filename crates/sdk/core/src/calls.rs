@@ -74,8 +74,9 @@ pub use model::{
     AudioDeviceKind, AudioProcessing, AudioSource, AudioTarget, CallAttemptId, CallConfig,
     CallEndReason, CallError, CallParticipant, CallPhase, CallSettings, CallSnapshot, CallWarning,
     CameraFacing, FallbackReason, LocalAudio, LocalVolumes, MAX_LOCAL_VOLUME_PERCENT,
-    MAX_PLAYBACK_GAIN_PERCENT, ParticipantPlayback, PlaybackSettings, RoomMember, RoomsSnapshot,
-    SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget, VoiceDeviceState, VoiceRoom,
+    MAX_PLAYBACK_GAIN_PERCENT, NoiseSuppressionLevel, ParticipantPlayback, PlaybackSettings,
+    RoomMember, RoomsSnapshot, SpeakingState, VideoBinding, VideoCodec, VideoKind, VideoTarget,
+    VoiceDeviceState, VoiceRoom,
 };
 pub use publishing::Publishing;
 pub use screen_share::{ScreenShareEnd, ScreenSource, ScreenTransmission};

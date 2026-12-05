@@ -109,6 +109,7 @@ impl Shell {
             settings: RecorderSettings {
                 input_volume_percent: voice.input_percent,
                 noise_suppression: voice.processing().noise_suppression,
+                noise_suppression_level: voice.processing().noise_suppression_level,
             },
         };
         ask_to_record(&sdk, number, key, request);

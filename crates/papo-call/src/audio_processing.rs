@@ -20,7 +20,7 @@ use crate::{
 };
 use gst::prelude::*;
 use gstreamer as gst;
-use papo_sdk::AudioProcessing;
+use papo_sdk::{AudioProcessing, NoiseSuppressionLevel};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Whether this GStreamer can run echo cancellation and noise suppression; a client leaves the
@@ -191,9 +191,13 @@ impl Processing {
         }
         processor.set_property("echo-cancel", echo_cancellation);
         processor.set_property("noise-suppression", noise_suppression);
-        // The default, chosen by measurement: stronger levels take more noise from the pauses,
-        // but what they do to speech is a matter of listening.
-        processor.set_property_from_str("noise-suppression-level", "moderate");
+        let level = match self.settings.noise_suppression_level {
+            NoiseSuppressionLevel::Low => "low",
+            NoiseSuppressionLevel::Moderate => "moderate",
+            NoiseSuppressionLevel::High => "high",
+            NoiseSuppressionLevel::VeryHigh => "very-high",
+        };
+        processor.set_property_from_str("noise-suppression-level", level);
         // On by default in `webrtcdsp`; nothing has shown they help yet.
         processor.set_property("gain-control", false);
         processor.set_property("high-pass-filter", false);
@@ -228,6 +232,7 @@ mod tests {
             AudioProcessing {
                 echo_cancellation,
                 noise_suppression,
+                ..AudioProcessing::default()
             },
         )
     }
@@ -315,6 +320,7 @@ mod tests {
             AudioProcessing {
                 echo_cancellation: true,
                 noise_suppression: false,
+                ..AudioProcessing::default()
             },
         );
         let processor = processing.processor().unwrap().unwrap();
@@ -344,6 +350,7 @@ mod tests {
         let both = AudioProcessing {
             echo_cancellation: true,
             noise_suppression: true,
+            ..AudioProcessing::default()
         };
         let processor = Processing::without_call(both).processor().unwrap().unwrap();
         assert!(!processor.property::<bool>("echo-cancel"));
@@ -351,6 +358,7 @@ mod tests {
         let echo_only = AudioProcessing {
             echo_cancellation: true,
             noise_suppression: false,
+            ..AudioProcessing::default()
         };
         assert!(
             Processing::without_call(echo_only)

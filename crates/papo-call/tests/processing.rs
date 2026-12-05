@@ -127,6 +127,7 @@ impl Call {
 const ECHO_ONLY: AudioProcessing = AudioProcessing {
     echo_cancellation: true,
     noise_suppression: false,
+    noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Low,
 };
 
 #[tokio::test]

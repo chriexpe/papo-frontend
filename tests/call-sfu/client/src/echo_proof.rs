@@ -13,19 +13,22 @@ use super::{
     endpoint::Endpoint,
     login,
 };
-use papo_sdk::{AudioProcessing, InitialMediaSettings, MediaCommand};
+use papo_sdk::{AudioProcessing, InitialMediaSettings, MediaCommand, NoiseSuppressionLevel};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
+// The level the proof was measured at.
 const ECHO_ONLY: AudioProcessing = AudioProcessing {
     echo_cancellation: true,
     noise_suppression: false,
+    noise_suppression_level: NoiseSuppressionLevel::Moderate,
 };
 const NOISE_ONLY: AudioProcessing = AudioProcessing {
     echo_cancellation: false,
     noise_suppression: true,
+    noise_suppression_level: NoiseSuppressionLevel::Moderate,
 };
 
 /// Upstream levels in dBov (`0` loudest, `-127` silence), each with when it was read.

@@ -215,7 +215,8 @@ fn apply(client: &ClientHandle, account: AccountId, attempt: CallAttemptId, cont
         Control::OutputVolume(percent) => handle.set_output_volume(percent),
         Control::Processing(processing) => handle
             .set_echo_cancellation(processing.echo_cancellation)
-            .and_then(|()| handle.set_noise_suppression(processing.noise_suppression)),
+            .and_then(|()| handle.set_noise_suppression(processing.noise_suppression))
+            .and_then(|()| handle.set_noise_suppression_level(processing.noise_suppression_level)),
         Control::DevicesChanged => handle.devices_changed(),
     };
     if let Err(error) = done {

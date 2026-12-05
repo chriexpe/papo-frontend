@@ -18,9 +18,9 @@ use rune::Tx;
 
 use super::{SettingChoice, Shell};
 use crate::menu::{MenuAction, MenuItem};
-use crate::settings::rows::{call_controls_name, leaving_name, volume_percent};
+use crate::settings::rows::{call_controls_name, leaving_name, noise_level_name, volume_percent};
 use crate::settings::{Change, PageId, RowId};
-use crate::voice_settings::{CallControls, LeavingShows, VoiceSettings};
+use crate::voice_settings::{CallControls, LeavingShows, VoiceSettings, noise_level_saved};
 
 /// Test microphone, running.
 pub(crate) struct MicTest {
@@ -191,7 +191,8 @@ impl Shell {
         let Some(next) = applied(&current, change) else {
             return false;
         };
-        let restart = next.noise_suppression != current.noise_suppression;
+        let restart = next.noise_suppression != current.noise_suppression
+            || next.noise_suppression_level != current.noise_suppression_level;
         let moved = next.controls != current.controls;
         if let Some(panel) = self.settings.as_mut() {
             panel.held(crate::settings::HeldEvent::Ended);
@@ -213,6 +214,17 @@ impl Shell {
     }
 }
 
+/// The menu of a voice setting chosen from a list: Noise suppression level, Call controls,
+/// When you leave a call. `None` for any other row.
+pub(super) fn voice_choice_items(settings: &VoiceSettings, row: RowId) -> Option<Vec<MenuItem>> {
+    Some(match row {
+        RowId::NoiseSuppressionLevel => noise_level_items(settings.noise_suppression_level),
+        RowId::CallControls => call_controls_items(settings.controls),
+        RowId::LeavingCall => leaving_items(settings.leaving),
+        _ => return None,
+    })
+}
+
 /// Leaving the call's channel's menu: all three, `current` ticked.
 pub(super) fn leaving_items(current: LeavingShows) -> Vec<MenuItem> {
     LeavingShows::ALL
@@ -225,6 +237,22 @@ pub(super) fn leaving_items(current: LeavingShows) -> Vec<MenuItem> {
                 false,
             )
             .with_radio(leaving == current)
+        })
+        .collect()
+}
+
+/// Noise suppression level's menu: all four levels, `current` ticked.
+pub(super) fn noise_level_items(current: papo_sdk::NoiseSuppressionLevel) -> Vec<MenuItem> {
+    papo_sdk::NoiseSuppressionLevel::ALL
+        .into_iter()
+        .map(|level| {
+            MenuItem::plain(
+                &format!("settings-noise-level-{}", noise_level_saved(level)),
+                noise_level_name(level),
+                MenuAction::Setting(SettingChoice::NoiseSuppressionLevel(level)),
+                false,
+            )
+            .with_radio(level == current)
         })
         .collect()
 }
@@ -250,6 +278,7 @@ fn applied(current: &VoiceSettings, change: &Change) -> Option<VoiceSettings> {
     let mut next = current.clone();
     match *change {
         Change::Switch(RowId::NoiseSuppression, on) => next.noise_suppression = on,
+        Change::NoiseSuppressionLevel(level) => next.noise_suppression_level = level,
         Change::Switch(RowId::EchoCancellation, on) => next.echo_cancellation = on,
         Change::Switch(RowId::JoinMicOff, on) => next.join_mic_off = on,
         Change::Slider {

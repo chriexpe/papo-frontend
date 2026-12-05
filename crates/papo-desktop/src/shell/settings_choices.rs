@@ -35,6 +35,8 @@ pub(crate) enum SettingChoice {
     Device(papo_sdk::AudioDeviceKind, Option<u64>),
     /// The cameras' menu's camera (keyed as `call_camera` keys it), or the system default.
     Camera(Option<u64>),
+    /// Noise suppression level's value.
+    NoiseSuppressionLevel(papo_sdk::NoiseSuppressionLevel),
     /// Call controls' value.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
@@ -58,12 +60,13 @@ impl Shell {
             self.open_camera_menu(row.key(), tx);
             return;
         }
-        let server_items = if row == RowId::ServerImage {
+        let own_menu = if row == RowId::ServerImage {
             Some(super::server_settings_choices::image_items(self))
         } else {
             self.server_choice_items(row)
+                .or_else(|| super::settings_voice::voice_choice_items(self.voice_settings(), row))
         };
-        if let Some(items) = server_items {
+        if let Some(items) = own_menu {
             self.open_choice_menu(row, items, tx);
             return;
         }
@@ -141,12 +144,6 @@ impl Shell {
                 self.conversations.settings().embed_size,
             )),
             RowId::KeepPlaying => keep_playing_items(self.conversations.settings().keep_playing),
-            RowId::CallControls => {
-                super::settings_voice::call_controls_items(self.voice_settings().controls)
-            }
-            RowId::LeavingCall => {
-                super::settings_voice::leaving_items(self.voice_settings().leaving)
-            }
             _ => return,
         };
         self.open_choice_menu(row, items, tx);
@@ -173,6 +170,7 @@ impl Shell {
             SettingChoice::Presence(presence) => Change::Presence(presence),
             SettingChoice::MediaSize(size) => Change::MediaSize(size),
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
+            SettingChoice::NoiseSuppressionLevel(level) => Change::NoiseSuppressionLevel(level),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
             SettingChoice::Device(kind, key) => return self.device_chosen(kind, key, tx),
