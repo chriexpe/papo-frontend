@@ -22,6 +22,7 @@ use crate::design::{
 };
 use crate::icons::{PAUSE, PLAY};
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The timeline's element key: the stage's keys and drags.
@@ -272,6 +273,7 @@ fn field(edit: &TrimEdit, which: Handle, look: &Look) -> El {
             ),
         };
     let input = text_input(text_edit, look.font(TYPE_SMALL).mono())
+        .hearing_call_physical_releases()
         .key(key)
         .label(label)
         .grow(1.0)
