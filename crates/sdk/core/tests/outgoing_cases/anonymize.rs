@@ -189,13 +189,13 @@ fn a_file_that_cannot_be_cleaned_is_refused_and_nothing_is_queued() -> Result {
                 UnsupportedFormat::Heic
             )))
         ));
-        let video = [b"\0\0\0\x18ftypisom".as_slice(), &[0; 64]].concat();
+        let document = b"%PDF-1.7 not a picture".to_vec();
         let refused = queue
             .enqueue(
                 channel,
                 id(2),
                 message_with(
-                    OutgoingAttachment::from_bytes("clip.mp4", video).with_edit(anonymous()),
+                    OutgoingAttachment::from_bytes("notes.pdf", document).with_edit(anonymous()),
                 ),
                 UnixMicros(0),
             )

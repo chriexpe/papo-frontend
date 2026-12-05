@@ -99,3 +99,67 @@ fn an_unknown_file_is_left_alone() {
     assert_eq!(recognise(&mut src), Ok(None));
     assert_eq!(inspect(&mut src), Ok(None));
 }
+
+#[test]
+fn real_mp4_loses_its_tags_xmp_and_trailer_in_place() {
+    let source = fixture("tagged.mp4");
+    let out = round_trip(&source, MediaContainer::Mp4);
+    assert!(!contains(&out, b"SAMSUNG") && !contains(&out, b"Lavf"));
+    // A documented limit: x264 writes its settings into the video samples (SEI), which are copied
+    // unchanged.
+    assert!(contains(&out, b"x264"));
+    // Only the trailer went: every box stays where it was.
+    let trailer = source
+        .windows(4)
+        .position(|window| window == b"SEFH")
+        .unwrap();
+    assert_eq!(out.len(), trailer);
+}
+
+#[test]
+fn real_mov_loses_its_quicktime_metadata_and_text_track() {
+    let source = fixture("tagged.mov");
+    let out = round_trip(&source, MediaContainer::Mp4);
+    assert!(!contains(&out, b"ISO6709") && !contains(&out, b"tx3g"));
+    assert_eq!(out.len(), source.len());
+}
+
+#[test]
+fn real_m4a_loses_its_tags_and_cover() {
+    let source = fixture("tagged.m4a");
+    let out = round_trip(&source, MediaContainer::Mp4);
+    assert!(!contains(&out, b"covr") && !contains(&out, b"\x89PNG"));
+}
+
+#[test]
+fn real_webm_loses_tags_chapters_and_its_subtitle_track() {
+    let source = fixture("tagged.webm");
+    let out = round_trip(&source, MediaContainer::Matroska);
+    assert!(!contains(&out, b"Lavf") && !contains(&out, b"WEBVTT") && !contains(&out, b"D_WEBVTT"));
+    assert_eq!(out.len(), source.len());
+}
+
+#[test]
+fn real_mkv_loses_its_attachment_and_subtitles() {
+    let source = fixture("tagged.mkv");
+    let out = round_trip(&source, MediaContainer::Matroska);
+    assert!(!contains(&out, b"font") && !contains(&out, b"S_TEXT"));
+}
+
+#[test]
+fn a_live_webm_with_an_unknown_size_segment_is_cleaned() {
+    let source = fixture("live-opus.webm");
+    let mut src = Cursor::new(source.clone());
+    let mut out = Vec::new();
+    clean(MediaContainer::Matroska, &mut src, &mut out).unwrap();
+    assert!(!contains(&out, b"Lavf"));
+    assert_eq!(out.len(), source.len());
+    assert_eq!(
+        verify(
+            MediaContainer::Matroska,
+            &mut Cursor::new(out),
+            Check::Privacy
+        ),
+        Ok(())
+    );
+}

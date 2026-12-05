@@ -88,9 +88,9 @@ the file to 15 random letters and digits with its extension, and refuses anythin
 clean with a typed `ImageError` or `AvError` before anything is queued. That is
 `Anonymize::Required`. `Anonymize::WhereSupported`, what a client's "anonymize new attachments"
 default sets, decides at enqueue from the staged file's magic bytes: a kind the SDK cleans is
-cleaned and renamed, a picture or recording it recognises but cannot clean (HEIC, TIFF, RAW;
-AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64) is refused the same way, and any other file (documents,
-and MP4 or WebM until their cleaning exists) goes unchanged under its own name. So a file still
+cleaned and renamed, a picture, recording or video it recognises but cannot clean (HEIC, TIFF,
+RAW; AIFF, CAF, WMA, AMR, raw AAC, AVI, RF64, fragmented MP4) is refused the same way, and any
+other file (documents) goes unchanged under its own name. So a file still
 copying needs no inspection before Send. Drafts that stored the earlier boolean read as `Off` or
 `Required`. JPEG, PNG, GIF and WebP are rewritten at the container level (keep-list, no
 recompression, animations intact); orientation that is not upright, a turn or a crop re-encodes
@@ -100,11 +100,20 @@ Audio is cleaned at the container level too (`av_containers`), its encoded media
 unchanged: Ogg (Opus, Vorbis, FLAC) keeps its identification and codec headers with an empty
 comment header (no vendor, no comments), pages renumbered with new CRCs; WAV keeps `fmt `,
 `fact` and `data`; FLAC keeps `STREAMINFO` and `SEEKTABLE`; MP3 keeps its frames, without
-`ID3v1`/`ID3v2`, `APEv2` or `Lyrics3` tags. Chained or multiplexed Ogg, other Ogg codecs and
+`ID3v1`/`ID3v2`, `APEv2` or `Lyrics3` tags. MP4, MOV and M4A, and Matroska and WebM, are
+neutralized in place, so offsets never move and the media bytes are identical by construction:
+identity boxes (`udta`, `meta`, XMP `uuid`, track references) become `free` and identity
+elements (`Tags`, `Chapters`, `Attachments`, the title, date and UUIDs) become `Void`, each with
+its payload zeroed; creation and modification times, handler names, QuickTime vendor codes,
+compressor names and the muxing and writing applications are zeroed; tracks that are neither
+video nor sound (data, timed metadata, timecode, text, subtitles) are voided with their samples;
+`mdat` bytes no kept track references are zeroed; anything after the last box or a sized segment
+is cut. Fragmented MP4, a second segment, chained or multiplexed Ogg, other Ogg codecs and
 anything a walker does not understand are refused. The cleaned blob is read back from staging and
 verified before it is used: the verifier accounts for every byte as kept structure, media data or
 zero padding and proves the keep-list would remove nothing more. MP3's Xing/Info frame, an
-ordinary frame of the stream, keeps the encoder name its LAME extension carries.
+ordinary frame of the stream, keeps the encoder name its LAME extension carries, and codec-level
+data inside the media (an H.264 encoder's SEI settings string) is copied with it.
 `OutgoingService::inspect_attachment` says what a staged file is (a picture with its format,
 displayed size and animation; an audio file the SDK cleans; another file) or why anonymizing would
 refuse it; `inspect_image` reports a picture's facts only. Profile photo and banner use the same pixel route

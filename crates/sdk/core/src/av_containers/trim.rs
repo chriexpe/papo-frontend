@@ -182,7 +182,8 @@ pub(super) fn grid<R: BufRead + Seek>(
         MediaContainer::Ogg => ogg::trim::grid(src),
         MediaContainer::Wav => wav::trim::grid(src),
         MediaContainer::Flac => flac::trim::grid(src),
-        MediaContainer::Mp3 => Ok(None),
+        // Video and its containers are not cut here (D7d's video trimming comes later).
+        MediaContainer::Mp3 | MediaContainer::Mp4 | MediaContainer::Matroska => Ok(None),
     };
     // A structure the trimmer does not take is a file it does not cut, not a damaged one: the
     // walker has already accepted it.
@@ -213,7 +214,9 @@ pub(super) fn trim<R: BufRead + Seek>(
         MediaContainer::Ogg => ogg::trim::trim(src, out, kept),
         MediaContainer::Wav => wav::trim::trim(src, out, kept),
         MediaContainer::Flac => flac::trim::trim(src, out, kept),
-        MediaContainer::Mp3 => Err(AvError::Unsupported(UnsupportedMedia::Trim)),
+        MediaContainer::Mp3 | MediaContainer::Mp4 | MediaContainer::Matroska => {
+            Err(AvError::Unsupported(UnsupportedMedia::Trim))
+        }
     }
 }
 

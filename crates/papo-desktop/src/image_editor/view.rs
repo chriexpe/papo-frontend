@@ -189,8 +189,7 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
 
 /// A GIF's preview or a file's card, where an image has its stage.
 fn preview(shown: &Shown<'_>, look: &Look) -> El {
-    // A video shows its file card too: its Anonymize and preview come with the SDK's video
-    // cleaning.
+    // A video shows its file card too: its preview comes with the video editor (D7d).
     if matches!(
         shown.kind,
         TileKind::File | TileKind::Video | TileKind::Audio
@@ -256,10 +255,10 @@ fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
         key: "editor-anonymize",
         shape: &ANONYMOUS,
         title: strings::editor_anonymize(),
-        sub: if matches!(kind, TileKind::Audio) {
-            strings::editor_anonymize_sub_audio()
-        } else {
-            strings::editor_anonymize_sub()
+        sub: match kind {
+            TileKind::Audio => strings::editor_anonymize_sub_audio(),
+            TileKind::Video => strings::editor_anonymize_sub_video(),
+            _ => strings::editor_anonymize_sub(),
         },
         on: editor.anonymized(),
         disabled: false,

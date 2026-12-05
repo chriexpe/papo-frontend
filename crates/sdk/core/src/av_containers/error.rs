@@ -13,8 +13,11 @@ pub enum UnsupportedMedia {
     Multiplexed,
     /// RF64 or BW64, the 64-bit WAV variants.
     Rf64,
-    /// A file the SDK cannot cut without re-encoding: MP3, Vorbis, Ogg FLAC, compressed WAV, or
-    /// codec frames of varying length.
+    /// A fragmented MP4 (`moof`, `sidx`, `mvex`): its samples are spread over movie fragments
+    /// the cleaner does not walk.
+    Fragmented,
+    /// A file the SDK cannot cut without re-encoding: MP3, Vorbis, Ogg FLAC, compressed WAV,
+    /// codec frames of varying length, or MP4/MOV/M4A and Matroska/WebM (not cut yet).
     Trim,
 }
 

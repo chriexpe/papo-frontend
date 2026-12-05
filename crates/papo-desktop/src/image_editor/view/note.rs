@@ -14,8 +14,7 @@ use crate::strings;
 /// saved at.
 pub(super) fn note(shown: &Shown<'_>) -> String {
     let editor = shown.editor;
-    // A video shows its file card too: its Anonymize and preview come with the SDK's video
-    // cleaning.
+    // A video shows its file card too: its preview comes with the video editor (D7d).
     if matches!(
         shown.kind,
         TileKind::File | TileKind::Video | TileKind::Audio

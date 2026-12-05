@@ -15,15 +15,19 @@
 //! Trimming (`trim`) cuts a file to a time range between its codec frames, also without
 //! re-encoding, keeping the file's own metadata; anonymizing a trimmed file is a second pass.
 //!
-//! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3. MP4/MOV and Matroska/WebM are not
-//! recognised yet, so they still pass through unchanged where anonymizing is only "where
-//! supported".
+//! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3 rewritten to their keep-lists, and
+//! MP4/MOV/M4A (`iso_bmff`) and Matroska/WebM (`ebml`) neutralized in place. Trimming covers Ogg
+//! Opus, WAV and FLAC.
 
+mod codec_config;
 mod crc;
+mod ebml;
 mod error;
 mod flac;
+mod iso_bmff;
 mod mp3;
 mod ogg;
+mod patch;
 mod sniff;
 mod stream;
 mod tags;
@@ -47,6 +51,10 @@ pub enum MediaContainer {
     Flac,
     /// MPEG audio (MP3, and layers I and II).
     Mp3,
+    /// ISO base media and `QuickTime`: MP4, MOV, M4A, 3GP.
+    Mp4,
+    /// Matroska and `WebM`.
+    Matroska,
 }
 
 /// What the SDK can tell a client about an audio or video file before it is sent.
@@ -98,6 +106,8 @@ pub(crate) fn clean<R: BufRead + Seek>(
         MediaContainer::Wav => wav::clean(src, out),
         MediaContainer::Flac => flac::clean(src, out),
         MediaContainer::Mp3 => mp3::clean(src, out),
+        MediaContainer::Mp4 => iso_bmff::clean(src, out),
+        MediaContainer::Matroska => ebml::clean(src, out),
     }
 }
 
@@ -156,6 +166,8 @@ fn walk<R: BufRead + Seek>(container: MediaContainer, src: &mut R) -> Result<Wal
         MediaContainer::Wav => wav::walk(src),
         MediaContainer::Flac => flac::walk(src),
         MediaContainer::Mp3 => mp3::walk(src),
+        MediaContainer::Mp4 => iso_bmff::walk(src),
+        MediaContainer::Matroska => ebml::walk(src),
     }
 }
 

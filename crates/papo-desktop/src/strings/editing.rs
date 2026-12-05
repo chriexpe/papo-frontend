@@ -99,6 +99,11 @@ pub(crate) fn editor_anonymize_sub() -> &'static str {
     text!("editor.anonymize_sub")
 }
 
+/// What Anonymize keeps of a video.
+pub(crate) fn editor_anonymize_sub_video() -> &'static str {
+    text!("editor.anonymize_sub_video")
+}
+
 /// What Anonymize keeps of an audio file.
 pub(crate) fn editor_anonymize_sub_audio() -> &'static str {
     text!("editor.anonymize_sub_audio")

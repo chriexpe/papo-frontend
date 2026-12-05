@@ -1,5 +1,5 @@
-//! Anonymizing audio over loopback (Stage 2): what the server receives is the cleaned recording
-//! under a random name, its audio pages unchanged; a recognised container the SDK cannot clean is
+//! Anonymizing audio and video over loopback (Stage 2): what the server receives is the cleaned
+//! file under a random name, its media unchanged; a recognised container the SDK cannot clean is
 //! refused whether anonymizing is required or only "where supported"; and a file sent while it
 //! still copies is cleaned the same way once it is ready.
 
@@ -12,8 +12,13 @@ const SECRET: &[u8] = b"GPS-SECRET-48.8584N";
 /// An Ogg Opus file made by `FFmpeg` from the voice recorder's own pipeline, tagged with the
 /// secret as title, artist and location.
 fn recording() -> Vec<u8> {
+    fixture("opus-tagged.ogg")
+}
+
+fn fixture(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/av_containers/testdata/opus-tagged.ogg");
+        .join("src/av_containers/testdata")
+        .join(name);
     std::fs::read(path).unwrap()
 }
 
@@ -207,6 +212,78 @@ fn a_recording_sent_while_still_copying_is_cleaned_once_ready() -> Result {
         let body = f.server().take_message_body().await.ok_or("no body")?;
         assert!(!contains(&body, SECRET));
         assert!(contains(&body, b"OpusTags\0\0\0\0\0\0\0\0"));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn anonymized_videos_reach_the_server_neutralized_in_place() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        for (local, name) in [(1, "tagged.mp4"), (2, "tagged.webm"), (3, "tagged.m4a")] {
+            let original = fixture(name);
+            session
+                .outgoing()
+                .enqueue(
+                    channel,
+                    id(local),
+                    message_with(
+                        OutgoingAttachment::from_bytes(name, original.clone())
+                            .with_edit(edit(Anonymize::WhereSupported)),
+                    ),
+                    UnixMicros(0),
+                )
+                .await?;
+            state(&session, id(local), OperationState::Sent).await?;
+            let upload = f.server().take_received_upload().await.ok_or("no upload")?;
+            let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+            assert_eq!(
+                upload.files[0]
+                    .filename
+                    .rsplit_once('.')
+                    .map(|(_, extension)| extension),
+                extension
+            );
+            assert_ne!(upload.files[0].filename, name);
+            let body = f.server().take_message_body().await.ok_or("no body")?;
+            assert!(
+                !contains(&body, SECRET) && !contains(&body, b"Lavf"),
+                "{name}"
+            );
+            // In place: only a trailer may go.
+            assert!(upload.files[0].size_bytes <= original.len() as u64);
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_fragmented_mp4_is_refused_even_where_supported() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        let fragmented = [b"\0\0\0\x10ftypiso6\0\0\0\0".as_slice(), b"\0\0\0\x08moof"].concat();
+        let refused = session
+            .outgoing()
+            .enqueue(
+                channel,
+                id(1),
+                message_with(
+                    OutgoingAttachment::from_bytes("clip.mp4", fragmented)
+                        .with_edit(edit(Anonymize::WhereSupported)),
+                ),
+                UnixMicros(0),
+            )
+            .await;
+        assert!(matches!(
+            refused,
+            Err(OutgoingError::Media(AvError::Unsupported(
+                UnsupportedMedia::Fragmented
+            )))
+        ));
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
