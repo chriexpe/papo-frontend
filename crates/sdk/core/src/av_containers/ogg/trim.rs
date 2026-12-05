@@ -117,6 +117,10 @@ fn head<R: Read>(src: &mut R) -> Result<Head, AvError> {
 
 /// Calls `each` with every audio packet in order, and the page granule where a packet ended
 /// last on a page.
+///
+/// A granule position is signed (RFC 3533); a page on which no packet ends carries −1, and one
+/// on which a packet ends a position from zero up (RFC 7845 §4), else the stream is
+/// [`AvError::Malformed`].
 fn packets<R: Read>(
     src: &mut R,
     serial: u32,
@@ -154,13 +158,20 @@ fn packets<R: Read>(
             }
         }
         if completed {
-            granules.push((count, u64::from_le_bytes(page.granule)));
+            let granule =
+                u64::try_from(i64::from_le_bytes(page.granule)).map_err(|_| AvError::Malformed)?;
+            granules.push((count, granule));
         }
     }
     if !open.is_empty() || !ended {
         return Err(AvError::Malformed);
     }
     Ok(granules)
+}
+
+/// A stream whose granules don't follow RFC 7845's timeline: playable, not cut.
+fn off_timeline() -> AvError {
+    AvError::Unsupported(UnsupportedMedia::Trim)
 }
 
 /// Reads the whole stream and proves it fits a grid.
@@ -174,7 +185,12 @@ fn audio<R: Read>(src: &mut R, head: &Head) -> Result<Audio, AvError> {
         Ok(())
     })?;
     let packet_samples = common.ok_or(AvError::Empty)?;
-    let full = |count: u64| count * u64::from(packet_samples);
+    // A count past `u64` can't be a stream that fits this timeline: refused, never wrapped.
+    let full = |count: u64| {
+        count
+            .checked_mul(u64::from(packet_samples))
+            .ok_or_else(off_timeline)
+    };
     let (&(first_count, first_granule), &(packets, last_granule)) = (
         granules.first().ok_or(AvError::Empty)?,
         granules.last().ok_or(AvError::Empty)?,
@@ -182,31 +198,34 @@ fn audio<R: Read>(src: &mut R, head: &Head) -> Result<Audio, AvError> {
     // A single page can't tell an origin from end trimming: a granule above its packets is an
     // origin, one within its last packet the end.
     let origin = if granules.len() == 1 {
-        last_granule.saturating_sub(full(packets))
+        last_granule.saturating_sub(full(packets)?)
     } else {
         first_granule
-            .checked_sub(full(first_count))
-            .ok_or(AvError::Unsupported(UnsupportedMedia::Trim))?
+            .checked_sub(full(first_count)?)
+            .ok_or_else(off_timeline)?
     };
+    // Where a page completing `count` packets ends: the origin plus their samples.
+    let timeline = |count: u64| full(count)?.checked_add(origin).ok_or_else(off_timeline);
     // Every page but the last ends exactly where its packets do.
-    let continuous = granules[..granules.len() - 1]
-        .iter()
-        .all(|&(count, granule)| granule == origin + full(count));
+    for &(count, granule) in &granules[..granules.len() - 1] {
+        if granule != timeline(count)? {
+            return Err(off_timeline());
+        }
+    }
     // The last page ends the stream there, or earlier by no more than the samples of the
     // packets completing on it.
     let completed_before_last = granules
         .len()
         .checked_sub(2)
         .map_or(0, |before| granules[before].0);
-    let on_last_page = full(packets - completed_before_last);
-    let end_trimmed = (origin + full(packets))
+    let on_last_page = full(packets - completed_before_last)?;
+    let end_trimmed = timeline(packets)?
         .checked_sub(last_granule)
-        .filter(|trimmed| *trimmed < on_last_page);
-    let (true, Some(end_trimmed)) = (continuous, end_trimmed) else {
-        return Err(AvError::Unsupported(UnsupportedMedia::Trim));
-    };
-    // What a decoder plays, pre-skip included: the packets, less the end trimming.
-    let final_granule = full(packets) - end_trimmed;
+        .filter(|trimmed| *trimmed < on_last_page)
+        .ok_or_else(off_timeline)?;
+    // What a decoder plays, pre-skip included: the packets, less the end trimming (which is
+    // under the last page's samples, so under all of them).
+    let final_granule = full(packets)? - end_trimmed;
     if final_granule <= u64::from(head.pre_skip) {
         return Err(AvError::Unsupported(UnsupportedMedia::Trim));
     }

@@ -30,6 +30,7 @@ use crate::design::{
 use crate::general_settings::GeneralSettings;
 use crate::icons::{ARROW_LEFT, X};
 use crate::shell::Shell;
+use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// What the panel is drawn from.
@@ -110,6 +111,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<El>, look: &Look) -> E
         .role("dialog")
         .label(label)
         .modal_tx(true, Shell::dismiss_settings)
+        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &rune::KeyEvent, tx| shell.settings_key(key, tx))
         .child(super::nav::view(panel.panel, &context, look))
         .child(body);

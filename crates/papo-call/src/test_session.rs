@@ -115,7 +115,8 @@ pub(crate) struct OpenLine {
 }
 
 impl CallLines {
-    /// Offers a call's line, its sent level leaving `level_out`, until the registration is
+    /// Offers a call's line, the microphone's level as it would be sent (ahead of the
+    /// transmission gate) leaving `level_out`, until the registration is
     /// dropped. The newest call is the one offered.
     pub fn open(&self, level_out: gst::Pad) -> CallLineRegistration {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

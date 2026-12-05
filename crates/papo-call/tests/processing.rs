@@ -127,6 +127,7 @@ impl Call {
 const ECHO_ONLY: AudioProcessing = AudioProcessing {
     echo_cancellation: true,
     noise_suppression: false,
+    noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Low,
 };
 
 #[tokio::test]
@@ -236,5 +237,47 @@ async fn a_failing_processor_costs_the_processing_not_the_microphone() {
     })
     .await;
     assert_eq!(host.opened(), 2);
+    call.lease.stop();
+}
+
+#[tokio::test]
+async fn a_detector_only_processor_failure_warns_about_speech_detection_not_processing() {
+    if !webrtcdsp_here() || !papo_call::speech_detection_available() {
+        return;
+    }
+    let host = Arc::new(Host::default());
+    let mut call = Call::start(&host, AudioProcessing::OFF).await;
+    call.settle(MediaCommand::SetMicGate(papo_sdk::MicGate {
+        open: true,
+        sends: papo_sdk::Sends::Speech,
+    }))
+    .await;
+    call.mic_state(MediaCommand::SetMuted { muted: false })
+        .await;
+    let [processor] = made_by(&host.graph(), "webrtcdsp").try_into().unwrap();
+
+    gst::element_error!(processor, gst::StreamError::Failed, ["detector failed"]);
+    let mut seen = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(report) = call.reports.recv().await {
+            let done = matches!(report.kind, MediaReportKind::MicCapture(_));
+            seen.push(report.kind);
+            if done {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("a microphone update");
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [
+                MediaReportKind::Warning(MediaWarning::SpeechDetectionUnavailable),
+                MediaReportKind::MicCapture(CaptureState::Active),
+            ]
+        ),
+        "detector-only failure must not claim EC/NS failed: {seen:?}"
+    );
     call.lease.stop();
 }

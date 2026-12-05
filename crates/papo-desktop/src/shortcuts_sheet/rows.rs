@@ -53,6 +53,7 @@ const fn noted(
 pub(super) fn groups() -> Vec<Group> {
     vec![
         anywhere(),
+        calls(),
         panels(),
         composer(),
         message(),
@@ -60,6 +61,24 @@ pub(super) fn groups() -> Vec<Group> {
         menus(),
         window(),
     ]
+}
+
+fn calls() -> Group {
+    Group {
+        title: strings::shortcuts_calls(),
+        rows: vec![
+            row_of(
+                strings::settings_shortcut_mic(),
+                &[&["Ctrl", "⇧", "M"]],
+                &[],
+            ),
+            row_of(
+                strings::settings_shortcut_sound(),
+                &[&["Ctrl", "⇧", "H"]],
+                &[],
+            ),
+        ],
+    }
 }
 
 fn anywhere() -> Group {

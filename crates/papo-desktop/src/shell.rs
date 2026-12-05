@@ -268,6 +268,10 @@ pub(crate) struct Shell {
     calls: calls::CallSide,
     /// Voice and video, and the devices calls use (`shell/voice.rs`).
     voice: voice::VoiceSide,
+    /// The push-to-talk key while Papo has the focus, and its row listening (`call_keys`).
+    call_keys: crate::call_keys::CallKeys,
+    /// Shortcuts anywhere: the desktop's `GlobalShortcuts` registration.
+    anywhere: shortcuts_anywhere::AnywhereSide,
     /// The devices menu open, if one is (`shell/device_menu.rs`).
     voice_menu: Option<device_menu::DeviceMenu>,
     /// The instant the call state reads its rings at: the real clock in the app.
@@ -421,6 +425,8 @@ impl Default for Shell {
             call: crate::call::CallState::new(true, calls::now()),
             calls: calls::CallSide::default(),
             voice: voice::VoiceSide::default(),
+            call_keys: crate::call_keys::CallKeys::default(),
+            anywhere: shortcuts_anywhere::AnywhereSide::default(),
             voice_menu: None,
             instants: calls::now,
         }
@@ -469,6 +475,7 @@ impl BridgeHost for Shell {
         sdk.watch(move |client, _updates| crate::notifier::tell_seen(client, seen));
         self.start_calls(&sdk);
         self.sdk = Some(sdk);
+        self.probe_shortcuts_anywhere();
         self.load_last_place();
     }
 
@@ -564,6 +571,7 @@ mod avatar_reads;
 pub(crate) mod call_camera;
 mod call_drawn;
 mod call_go;
+pub(crate) mod call_keys;
 pub(crate) mod call_layout_menu;
 mod call_notice;
 mod call_person;
@@ -670,6 +678,7 @@ mod settings_notifications;
 mod settings_password;
 mod settings_players;
 mod settings_voice;
+mod shortcuts_anywhere;
 mod sign_in_flow;
 mod staged_files;
 mod start_at_login;

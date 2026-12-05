@@ -63,6 +63,7 @@ impl MediaDevices for Host {
 pub const SETTINGS: RecorderSettings = RecorderSettings {
     input_volume_percent: 100,
     noise_suppression: false,
+    noise_suppression_level: papo_sdk::NoiseSuppressionLevel::Low,
 };
 
 pub const BUDGET: u64 = 8 << 20;

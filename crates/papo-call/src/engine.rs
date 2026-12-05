@@ -29,6 +29,7 @@ use crate::{
     send_rate::{SendRate, Size, VideoTarget},
     slots::ReceiveSlots,
     test_session::{CallLineRegistration, CallLines},
+    transmission_gate::TransmissionGate,
     transport_metrics::TransportMetrics,
 };
 use gst::prelude::*;
@@ -113,6 +114,7 @@ impl Engine {
         settings: InitialMediaSettings,
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
+        gate: &TransmissionGate,
         local_playback: &LocalPlayback,
         call_lines: &CallLines,
     ) -> Result<Self, MediaStartError> {
@@ -152,12 +154,14 @@ impl Engine {
             tx,
             overflow.clone(),
             Arc::clone(&latency_queued),
+            gate.clone(),
         )?;
         ensure_start_active(stop)?;
         let volumes = settings.volumes;
         let reference = EchoReference::new();
-        let processing = Processing::new(reference.as_ref(), settings.processing);
-        let mic = Mic::new(&graph, &peer, volumes.input_percent, processing)
+        let mut processing = Processing::new(reference.as_ref(), settings.processing);
+        processing.detect_speech(settings.mic_gate.sends == papo_sdk::Sends::Speech);
+        let mic = Mic::new(&graph, &peer, volumes.input_percent, processing, gate)
             .map_err(|_| MediaStartError::DeviceUnavailable)?;
         let mut audio = ReceiveAudio::new(
             &graph,

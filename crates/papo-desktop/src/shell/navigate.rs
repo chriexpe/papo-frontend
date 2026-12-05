@@ -124,6 +124,15 @@ impl Shell {
     /// Keys no control took: Alt+↑/↓ between channels, then Ctrl+A in the
     /// timeline.
     pub(crate) fn on_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        // A modifier key alone reaches only this handler (`App::modifier_keys`): it can be the
+        // push-to-talk key, and nothing else here acts on one.
+        if matches!(key.key, Key::Modifier { .. }) {
+            return self.call_modifier_key(key, tx);
+        }
+        // With nothing focused no element previews a key: the call's keys hear it here.
+        if self.call_key_down(key, tx) {
+            return true;
+        }
         // The open picker holds the keyboard: only the app's own keys (its tabs' among them)
         // reach past it.
         if self.picker.is_some() {

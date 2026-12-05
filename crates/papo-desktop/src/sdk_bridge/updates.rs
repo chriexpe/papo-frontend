@@ -17,6 +17,11 @@ impl<S> Updates<S> {
     pub(super) fn new(post: Arc<dyn Post<S>>) -> Updates<S> {
         Updates { post }
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(post: Arc<dyn Post<S>>) -> Updates<S> {
+        Updates { post }
+    }
 }
 
 impl<S: 'static> Updates<S> {

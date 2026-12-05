@@ -206,8 +206,27 @@ pub(crate) enum RowId {
     InputVolume,
     /// Voice and video › Level, with Test microphone.
     MicLevel,
+    /// Voice and video › Input mode.
+    InputMode,
+    /// Voice and video › Automatic sensitivity (with voice activity).
+    AutoSensitivity,
+    /// Voice and video › Sensitivity (with voice activity, automatic off).
+    Sensitivity,
+    /// Voice and video › Push to talk key (with push to talk).
+    PushToTalkKey,
+    /// Voice and video › Release delay (with push to talk).
+    ReleaseDelay,
+    /// Voice and video › Shortcuts anywhere › Turn the microphone on or off.
+    ShortcutMicrophone,
+    /// Voice and video › Shortcuts anywhere › Turn the sound on or off.
+    ShortcutSound,
+    /// Voice and video › Shortcuts anywhere's line: where the keys are set, or why there are
+    /// none.
+    ShortcutsNote,
     /// Voice and video › Noise suppression.
     NoiseSuppression,
+    /// Voice and video › Noise suppression level (when Noise suppression is on).
+    NoiseSuppressionLevel,
     /// Voice and video › Echo cancellation.
     EchoCancellation,
     /// Voice and video › Speaker.
@@ -270,9 +289,13 @@ pub(crate) enum Change {
     Presence(Presence),
     /// Keep playing when hidden's menu.
     KeepPlaying(crate::keep_playing::KeepPlaying),
+    /// Noise suppression level's menu.
+    NoiseSuppressionLevel(papo_sdk::NoiseSuppressionLevel),
     /// Call controls' menu.
     CallControls(crate::voice_settings::CallControls),
     LeavingCall(crate::voice_settings::LeavingShows),
+    /// Input mode's menu.
+    InputMode(papo_sdk::InputMode),
 }
 
 impl Change {
@@ -288,8 +311,10 @@ impl Change {
             Change::MediaSize(size) => size.media().row(),
             Change::Presence(_) => RowId::Presence,
             Change::KeepPlaying(_) => RowId::KeepPlaying,
+            Change::NoiseSuppressionLevel(_) => RowId::NoiseSuppressionLevel,
             Change::CallControls(_) => RowId::CallControls,
             Change::LeavingCall(_) => RowId::LeavingCall,
+            Change::InputMode(_) => RowId::InputMode,
             Change::Colours(_) => RowId::Field,
         }
     }

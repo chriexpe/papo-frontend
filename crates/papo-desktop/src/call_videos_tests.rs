@@ -113,6 +113,28 @@ fn a_camera_turned_off_and_on_keeps_its_binding_until_its_person_leaves() {
 }
 
 #[test]
+fn reordering_the_same_interest_set_sends_no_new_command() {
+    let mut videos = CallVideos::default();
+    let first = videos.reconcile(
+        Some(&call(1, &[2, 3], &[2, 3])),
+        &showing(&[camera(2), camera(3)]),
+    );
+    assert_eq!(
+        said(&first),
+        ["bind 2 Camera", "bind 3 Camera", "interest [2, 3]"]
+    );
+    assert!(
+        videos
+            .reconcile(
+                Some(&call(1, &[2, 3], &[2, 3])),
+                &showing(&[camera(3), camera(2), camera(3)]),
+            )
+            .is_empty(),
+        "same set in a different order emits no command"
+    );
+}
+
+#[test]
 fn interest_names_only_bound_videos() {
     let mut videos = CallVideos::default();
     let commands = videos.reconcile(

@@ -29,7 +29,10 @@ fn call(talkers: usize) -> PillCall {
             .collect(),
         ringed: talkers > 0,
         problem: None,
-        audio: LocalAudio::Live,
+        mic: crate::call::shown::YourMic {
+            audio: LocalAudio::Live,
+            pushing: false,
+        },
         camera_on: false,
         video_available: false,
         elsewhere: crate::call_presentation::Elsewhere::Pill,

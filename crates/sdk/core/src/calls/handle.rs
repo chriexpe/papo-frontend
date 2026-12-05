@@ -8,12 +8,15 @@ use tokio::sync::watch;
 use super::{
     controls,
     coordinator::SessionCalls,
+    input::InputSettings,
     lease::ClientCallStatus,
     media_port::VideoDestination,
+    mic_gate,
     model::{
         AudioProcessing, AudioTarget, CallAttemptId, CallEndReason, CallError, CallSettings,
-        CallSnapshot, RoomsSnapshot, VideoKind, VideoTarget,
+        CallSnapshot, NoiseSuppressionLevel, RoomsSnapshot, VideoKind, VideoTarget,
     },
+    push_to_talk::PushToTalkSource,
     startup::SessionIceFetcher,
 };
 
@@ -243,6 +246,65 @@ impl CallHandle {
             },
             &self.runtime,
         )
+    }
+
+    /// Sets how aggressively noise suppression runs when enabled. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_noise_suppression_level(
+        &self,
+        level: NoiseSuppressionLevel,
+    ) -> Result<(), CallError> {
+        controls::set_processing(
+            &self.calls,
+            self.attempt,
+            |processing| AudioProcessing {
+                noise_suppression_level: level,
+                ..processing
+            },
+            &self.runtime,
+        )
+    }
+
+    /// Sets the input mode (voice activity or push to talk) and its settings, clamped to their
+    /// ranges. Changing the mode ends push to talk held under the old one. Local only.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn set_input(&self, input: InputSettings) -> Result<(), CallError> {
+        mic_gate::set_input(&self.calls, self.attempt, input, &self.runtime)
+    }
+
+    /// `source` (a key, a global shortcut) went down: in push to talk, the microphone is sent
+    /// while it holds. A key's repeats may come too; they change nothing. Ignored while the
+    /// microphone is off, the sound is off or the mode is voice activity: a press never turns
+    /// a microphone on.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn press_push_to_talk(&self, source: PushToTalkSource) -> Result<(), CallError> {
+        mic_gate::press(&self.calls, self.attempt, source, &self.runtime)
+    }
+
+    /// `source` let go: sending stops after the release delay, unless another source still
+    /// holds or one is pressed again first. A release from a source that holds nothing (a
+    /// duplicate, a stale one) changes nothing.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn release_push_to_talk(&self, source: PushToTalkSource) -> Result<(), CallError> {
+        mic_gate::release(&self.calls, self.attempt, source, &self.runtime)
+    }
+
+    /// `source` can no longer tell when it lets go (its key changed or was removed, its window
+    /// lost the focus, its registration ended): its hold ends now, without the release delay.
+    /// Give its replacement a new `PushToTalkSource`.
+    ///
+    /// # Errors
+    /// Returns `CallError::Ended` if this attempt has already ended.
+    pub fn cancel_push_to_talk(&self, source: PushToTalkSource) -> Result<(), CallError> {
+        mic_gate::cancel(&self.calls, self.attempt, source, &self.runtime)
     }
 
     /// Tells the media engine that the microphone or speaker choice, or the list of devices,

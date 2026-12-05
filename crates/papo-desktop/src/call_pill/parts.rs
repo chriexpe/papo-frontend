@@ -11,8 +11,9 @@ use rune::{El, LoopSpec, el, icon, row, text};
 use super::button_radius;
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::pill::{PillCall, Problem};
-use crate::call::shown::Person;
+use crate::call::shown::{Person, YourMic};
 use crate::call_presentation::Elsewhere;
+use crate::design::STRIP_RING_PT;
 use crate::design::{
     AVATAR_PILL_TALKER, FOCUS_RING_PT, Look, PILL_BODY_GAP_PT, PILL_BODY_PAD_PT, PILL_BUTTON_PT,
     PILL_CALL_ICON_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_TALKER_GAP_PT,
@@ -120,7 +121,7 @@ pub(crate) fn call_row(
     }
     if parts.controls {
         children.push(hairline(look));
-        children.push(mic(call.audio, prefix, PILL_BUTTON_PT, look));
+        children.push(mic(call.mic, prefix, PILL_BUTTON_PT, look));
         children.push(camera(call.camera_on, prefix, PILL_BUTTON_PT, look));
         children.push(leave(call, prefix, PILL_BUTTON_PT, look));
     }
@@ -226,7 +227,7 @@ fn talker(call: &PillCall, person: &Person, photos: &AvatarPhotos, look: &Look) 
 
 /// The call icon: `speaker`, tinted `danger` while your microphone is off.
 pub(super) fn call_mark(call: &PillCall, look: &Look) -> El {
-    let colour = if call.audio.mic_muted() {
+    let colour = if call.mic.audio.mic_muted() {
         look.palette.danger
     } else {
         look.palette.text_secondary
@@ -260,8 +261,9 @@ pub(super) fn pill_button(key: impl Into<String>, side_pt: f32, look: &Look) -> 
 
 /// The microphone, showing the strongest off state: sound off beats mic off, both in washed
 /// `danger`. A press turns it on or off (on again restores the sound too).
-pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) -> El {
+pub(super) fn mic(mic: YourMic, prefix: &str, side_pt: f32, look: &Look) -> El {
     let ink = StageInk::of(look);
+    let audio = mic.audio;
     let (mark, off) = match audio {
         LocalAudio::SoundOff { .. } => (&HEADPHONES_OFF, true),
         audio if audio.mic_muted() => (&MIC_OFF, true),
@@ -276,6 +278,10 @@ pub(super) fn mic(audio: LocalAudio, prefix: &str, side_pt: f32, look: &Look) ->
     } else {
         ink.icon
     };
+    // While push to talk sends it, the speaking ring (Christian, 2026-12-02).
+    if mic.pushing {
+        button = button.outline(STRIP_RING_PT, STRIP_RING_PT, look.palette.call_speaking);
+    }
     button.child(icon(mark, PILL_CALL_ICON_PT).color(colour).a11y_hidden())
 }
 

@@ -155,8 +155,8 @@ fn closing_to_the_tray_and_coming_back_returns_the_reader_to_their_place() {
     assert!(before.message().is_some(), "the reader left the newest");
     rt.update(Shell::window_closing);
     assert!(!rt.state.window.shown());
-    rt.update(|shell, _tx| {
-        assert!(shell.window_back());
+    rt.update(|shell, tx| {
+        assert!(shell.window_back(tx));
     });
     assert_eq!(rt.state.tabs.shown().unwrap().restore, Some(before));
     for _ in 0..10 {

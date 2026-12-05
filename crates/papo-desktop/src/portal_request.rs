@@ -47,7 +47,7 @@ impl From<zbus::Error> for Unanswered {
 
 /// A request about to be made: its Response is already subscribed to.
 pub(crate) struct Pending {
-    token: &'static str,
+    token: String,
     predicted: String,
     answers: ResponseStream,
 }
@@ -56,9 +56,10 @@ impl Pending {
     /// Subscribes to the Response of the request `connection` will make with `token`.
     pub(crate) async fn subscribe(
         connection: &zbus::Connection,
-        token: &'static str,
+        token: impl Into<String>,
     ) -> zbus::Result<Pending> {
-        let predicted = request_path(connection, token);
+        let token = token.into();
+        let predicted = request_path(connection, &token);
         let answers = responses(connection, &predicted).await?;
         Ok(Pending {
             token,
@@ -68,8 +69,8 @@ impl Pending {
     }
 
     /// The `handle_token` to pass with the request.
-    pub(crate) fn token(&self) -> &'static str {
-        self.token
+    pub(crate) fn token(&self) -> &str {
+        &self.token
     }
 
     /// Where the portal will put the request: known before it is made, so it can be closed even
