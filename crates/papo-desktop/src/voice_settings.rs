@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn settings_saved_before_the_level_read_it_as_low() {
         let mut prefs = Prefs::memory();
-        prefs.set(NOISE_KEY, &true);
+        prefs.set(NOISE_KEY, &true).unwrap();
         let store = VoiceStore::read(&prefs);
         assert!(store.settings().noise_suppression);
         assert_eq!(
@@ -346,7 +346,7 @@ mod tests {
             papo_sdk::NoiseSuppressionLevel::Low
         );
         // A value this version doesn't know reads as the default too.
-        prefs.set(NOISE_LEVEL_KEY, &"deafening");
+        prefs.set(NOISE_LEVEL_KEY, &"deafening").unwrap();
         assert_eq!(
             VoiceStore::read(&prefs).settings().noise_suppression_level,
             papo_sdk::NoiseSuppressionLevel::Low
