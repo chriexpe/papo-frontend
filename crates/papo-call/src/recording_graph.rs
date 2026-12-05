@@ -1,5 +1,6 @@
-//! A voice recording's graph, a graph of its own, never a call's: the chosen microphone through
-//! the capture Test microphone uses (conversion, then noise suppression when on;
+//! A voice recording's graph, a graph of its own, never a call's: the chosen microphone (on
+//! Linux read through `pulsesrc` where it can be, `recording_source.rs`) through the capture
+//! Test microphone uses (conversion, then noise suppression when on;
 //! `capture.rs`), then the person's input volume, its level for the live display, and Opus in Ogg
 //! into an app sink the recorder's thread reads (`voice_recorder.rs`).
 //!
@@ -17,6 +18,7 @@ use crate::{
     device_route::DeviceRoute,
     mic::{gain, pcm_caps},
     pipeline::{Branch, MediaResult, element, filter, pad},
+    recording_source,
     send_level::{SendLevel, level_writer},
     test_session::OwnCaptureHeld,
 };
@@ -120,6 +122,7 @@ impl RecordingGraph {
         // A processor that fails is left out: the microphone matters more.
         let mut processor_failed = false;
         let capture = DeviceRoute::new(AudioDeviceKind::Microphone).open(devices, |source| {
+            let source = recording_source::for_recording(source);
             Capture::open_into_pad(&graph, &line_in, source, &processing, &mut processor_failed)
         })?;
         if graph.set_state(gst::State::Playing).is_err() {
