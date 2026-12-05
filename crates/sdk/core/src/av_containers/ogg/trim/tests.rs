@@ -1,7 +1,7 @@
 //! Packet lengths from the table-of-contents byte, and RFC 7845's timeline on streams laid out
 //! page by page: each page's packet count and granule position as given.
 
-use super::super::{FIRST, LAST, Page};
+use super::super::{CONTINUED, FIRST, LAST, Page};
 use super::{grid, packet_samples, trim};
 use crate::av_containers::{AvError, UnsupportedMedia};
 use std::io::Cursor;
@@ -135,4 +135,46 @@ fn any_page_off_its_samples_is_refused() {
     assert!(refused(&[(25, 23_040), (25, 47_040), (25, 71_040)]));
     // The last page trimming more than the packets completing on it.
     assert!(refused(&[(25, 24_000), (25, 48_000), (2, 48_000)]));
+}
+
+#[test]
+fn a_granule_outside_the_signed_range_is_malformed_and_never_wraps() {
+    let malformed =
+        |pages: &[(usize, u64)]| grid(&mut Cursor::new(stream(pages))) == Err(AvError::Malformed);
+    // −1 (no packet ends here) on pages where packets do end, first or later.
+    assert!(malformed(&[(25, u64::MAX), (25, 48_000)]));
+    assert!(malformed(&[(25, 24_000), (25, u64::MAX)]));
+    // The most negative position.
+    assert!(malformed(&[(25, 1 << 63)]));
+    // The top of the signed range is a position, but this timeline can't reach it: refused,
+    // with origin plus samples past it computed without wrapping.
+    let top = u64::try_from(i64::MAX).unwrap();
+    assert!(refused(&[(25, top), (25, top)]));
+    assert!(refused(&[(25, 24_000), (25, top)]));
+}
+
+#[test]
+fn a_page_where_no_packet_ends_keeps_its_minus_one() {
+    // One 20 ms packet, then a second spread over two pages: the page it starts on completes
+    // nothing and says −1, as RFC 3533 asks.
+    let page = |flags, granule: u64, lacing: Vec<u8>, body: Vec<u8>, sequence| {
+        Page {
+            flags,
+            granule: granule.to_le_bytes(),
+            serial: 7,
+            sequence: 0,
+            lacing,
+            body,
+        }
+        .bytes(sequence)
+    };
+    // The identification and comment pages alone, then the audio pages by hand.
+    let mut bytes = stream(&[]);
+    bytes.extend(page(0, 960, vec![1], vec![0xF8], 2));
+    let mut spread = vec![0xF8];
+    spread.resize(255, 0);
+    bytes.extend(page(0, u64::MAX, vec![255], spread, 3));
+    bytes.extend(page(CONTINUED | LAST, 1_920, vec![10], vec![0; 10], 4));
+    let timeline = grid(&mut Cursor::new(bytes)).unwrap().unwrap();
+    assert_eq!(timeline.duration_us(), (1_920 - 312) * 1_000 / 48);
 }
