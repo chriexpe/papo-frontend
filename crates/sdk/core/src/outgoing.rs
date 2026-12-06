@@ -35,7 +35,7 @@ pub use content::{
     MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
 pub use pending::{PendingAttachment, StagingFailure};
-pub use prepared::PreparedAttachment;
+pub use prepared::{PreparationSteps, PreparedAttachment};
 pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;
 use std::sync::{Arc, atomic::AtomicBool};
