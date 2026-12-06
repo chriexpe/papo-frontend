@@ -1,10 +1,12 @@
-//! Markdown-aware Layer 2 token resolution for canonical mentions and custom emoji.
+//! Markdown-aware Layer 2 token resolution for canonical mentions and custom emoji, and bare
+//! web addresses made links (`autolinks`).
 //!
 //! All canonical mention syntax recognition delegates to [`papo_sdk::mentions`].
 //! Unlike Layer 1 notification classification (which scans raw message content context-free),
 //! this pass only transforms plain/formatted text leaves outside code spans, code blocks and links.
 
 use crate::message_content::{
+    autolinks::{self, Span},
     custom_emojis::EmojiNames,
     model::{Block, CustomEmojiRef, Inline, ListItem, TextStyle},
     spoiler::{InlinePiece, push_coalesced},
@@ -60,27 +62,68 @@ pub(crate) fn expand_pieces(pieces: Vec<InlinePiece>, catalog: EmojiNames<'_>) -
                 style,
                 link: None,
                 allow_tokens: true,
-            } if needs_token_scan(&text, catalog) => {
-                let mut tmp = Vec::new();
-                split_text_tokens_with_options(&text, style, catalog, true, &mut tmp);
-                for inline in tmp {
-                    match inline {
-                        Inline::Text {
-                            text, style, link, ..
-                        } => out.push(InlinePiece::Text {
-                            text,
-                            style,
-                            link,
-                            allow_tokens: true,
-                        }),
-                        other => out.push(InlinePiece::Literal(other)),
+            } if autolinks::may_hold(&text) => {
+                // A bare address is a link, kept literal as a Markdown link is.
+                for span in autolinks::split(&text) {
+                    match span {
+                        Span::Address { range, url } => {
+                            out.push(InlinePiece::Literal(Inline::Text {
+                                text: text[range].to_owned(),
+                                style,
+                                link: Some(url),
+                                allow_tokens: false,
+                            }));
+                        }
+                        Span::Plain(range) => {
+                            push_scanned(text[range].to_owned(), style, catalog, &mut out);
+                        }
                     }
                 }
             }
+            InlinePiece::Text {
+                text,
+                style,
+                link: None,
+                allow_tokens: true,
+            } => push_scanned(text, style, catalog, &mut out),
             other => out.push(other),
         }
     }
     out
+}
+
+/// Plain `text`'s pieces: its mentions and custom emoji as literals, the rest as text the
+/// spoiler pass still reads.
+fn push_scanned(
+    text: String,
+    style: TextStyle,
+    catalog: EmojiNames<'_>,
+    out: &mut Vec<InlinePiece>,
+) {
+    if !needs_token_scan(&text, catalog) {
+        out.push(InlinePiece::Text {
+            text,
+            style,
+            link: None,
+            allow_tokens: true,
+        });
+        return;
+    }
+    let mut tmp = Vec::new();
+    split_text_tokens_with_options(&text, style, catalog, true, &mut tmp);
+    for inline in tmp {
+        match inline {
+            Inline::Text {
+                text, style, link, ..
+            } => out.push(InlinePiece::Text {
+                text,
+                style,
+                link,
+                allow_tokens: true,
+            }),
+            other => out.push(InlinePiece::Literal(other)),
+        }
+    }
 }
 
 /// Extracts canonical mentions and optional custom emoji from non-code, non-link text leaves.

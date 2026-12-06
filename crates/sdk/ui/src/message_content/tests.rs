@@ -395,3 +395,61 @@ fn escapes_entities_and_spoilers() {
         &[Inline::Spoiler(vec![Inline::Code("code || pipe".into())])]
     );
 }
+
+#[test]
+fn a_bare_address_is_a_link_outside_code_and_markdown_links() {
+    let parsed = blocks("olha https://www.instagram.com/reel/Bu1/. e www.papo.example");
+    let runs = text_runs(only_paragraph(&parsed));
+    assert!(
+        runs.iter()
+            .any(|(t, _, l)| *t == "https://www.instagram.com/reel/Bu1/"
+                && *l == Some("https://www.instagram.com/reel/Bu1/")),
+        "{runs:?}"
+    );
+    assert!(
+        runs.iter()
+            .any(|(t, _, l)| *t == "www.papo.example" && *l == Some("https://www.papo.example")),
+        "{runs:?}"
+    );
+    assert_eq!(
+        plain_text(&parsed),
+        "olha https://www.instagram.com/reel/Bu1/. e www.papo.example",
+        "the text is kept as typed"
+    );
+    // In code it stays code; a Markdown link keeps its own target.
+    let code = blocks("`https://e.com`");
+    assert!(matches!(only_paragraph(&code), [Inline::Code(_)]));
+    let labelled = blocks("[https://a.com](https://b.com)");
+    let runs = text_runs(only_paragraph(&labelled));
+    assert!(
+        runs.iter().all(|(_, _, l)| *l == Some("https://b.com")),
+        "{runs:?}"
+    );
+}
+
+#[test]
+fn a_bare_address_keeps_spoilers_and_mentions_around_it() {
+    let spoiled = blocks("||https://e.com/x||");
+    match only_paragraph(&spoiled) {
+        [Inline::Spoiler(inner)] => {
+            let runs = text_runs(inner);
+            assert!(
+                runs.iter().any(|(_, _, l)| *l == Some("https://e.com/x")),
+                "{runs:?}"
+            );
+        }
+        other => panic!("expected a spoiler, got {other:?}"),
+    }
+    let mixed = blocks(&format!("@mention(<@{ID_A}>) https://e.com"));
+    let inlines = only_paragraph(&mixed);
+    assert!(
+        inlines
+            .iter()
+            .any(|inline| matches!(inline, Inline::Mention { .. }))
+    );
+    assert!(
+        text_runs(inlines)
+            .iter()
+            .any(|(_, _, l)| *l == Some("https://e.com"))
+    );
+}
