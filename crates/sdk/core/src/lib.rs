@@ -82,8 +82,8 @@ pub use av_containers::{
 };
 pub use media_export::{
     AudioCoding, AudioFacts, Chroma, EncodeSettings, ExportCapabilities, ExportFailure, ExportJob,
-    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameRate, MAX_KEYFRAMES, MediaExporter,
-    MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
+    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameCap, FrameRate, MAX_KEYFRAMES,
+    MediaExporter, MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
 };
 pub mod video_plan;
 pub use images::{

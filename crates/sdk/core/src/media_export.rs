@@ -21,5 +21,5 @@ pub use facts::{
 };
 pub use port::{
     EncodeSettings, ExportCapabilities, ExportFailure, ExportJob, ExportKind, ExportProgress,
-    ExportStop, ExportedFile, MediaExporter, VideoRate,
+    ExportStop, ExportedFile, FrameCap, MediaExporter, VideoRate,
 };

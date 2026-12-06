@@ -137,7 +137,7 @@ impl VideoChoices {
 
     /// The lower frame rate Fit can offer for this video ("At most 30 fps"), when it is above.
     pub(crate) fn lower_frame_rate(&self) -> Option<papo_sdk::FrameRate> {
-        video_plan::frame_rate_cap(&self.facts)
+        video_plan::frame_rate_cap(&self.facts).map(|cap| cap.rate)
     }
 
     /// The edit these choices make with `trim` and `anonymize`, the ceiling held to the room.

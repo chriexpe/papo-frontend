@@ -64,6 +64,12 @@ pub(super) enum Mismatch {
 /// How far over its cap an output's average frame rate may read, in thousandths: a capped
 /// variable-rate recording averages at or under it, and rounding adds a little.
 const FRAME_RATE_SLACK_PERMILLE: u64 = 1_030;
+/// One frame over the output's length, in millihertz × 1000: an MP4's last frame keeps the
+/// source's interval, so a short capped clip averages a frame high (0.5 s of 60 → 30 reads 31).
+fn one_frame_millihertz(output: &MediaFacts) -> u64 {
+    1_000_000_000_000 / output.duration_us.max(1)
+}
+
 /// How far a scaled side may be from the one asked, in pixels: kept even for 4:2:0.
 const SIDE_SLACK_PX: u32 = 2;
 
@@ -74,7 +80,8 @@ pub(super) fn planned(output: &MediaFacts, settings: &EncodeSettings) -> Result<
         return Err(Mismatch::Streams);
     };
     if let (Some(cap), Some(rate)) = (settings.frame_rate, video.frame_rate)
-        && rate.millihertz() * 1_000 > cap.millihertz() * FRAME_RATE_SLACK_PERMILLE
+        && rate.millihertz() * 1_000
+            > cap.rate.millihertz() * FRAME_RATE_SLACK_PERMILLE + one_frame_millihertz(output)
     {
         return Err(Mismatch::FrameRate);
     }
@@ -273,7 +280,7 @@ mod tests {
             (video.display_width, video.display_height) = (1920, 1080);
             video.frame_rate = papo_sdk::FrameRate::new(60, 1);
         }
-        let cap = papo_sdk::FrameRate::new(60, 2).unwrap();
+        let cap = papo_sdk::FrameCap::new(papo_sdk::FrameRate::new(60, 2).unwrap(), 25_000);
         let settings = |side| {
             EncodeSettings::new(papo_sdk::VideoRate::Quality { crf: 24 }, side, 128_000)
                 .at_most(cap)
@@ -284,6 +291,19 @@ mod tests {
         }
         assert_eq!(planned(&output, &settings(Some(1080))), Ok(()));
         assert_eq!(planned(&output, &settings(Some(720))), Err(Mismatch::Size));
+    }
+
+    #[test]
+    fn a_short_capped_clip_may_average_one_frame_high() {
+        // Half a second of 60 → 30: 15 frames, the last keeping 1/60 s, read as 31.03.
+        let mut output = facts(483_333, 1);
+        if let Some(video) = output.video.as_mut() {
+            video.frame_rate = papo_sdk::FrameRate::new(900, 29);
+        }
+        let cap = papo_sdk::FrameCap::new(papo_sdk::FrameRate::new(60, 2).unwrap(), 25_000);
+        let settings = EncodeSettings::new(papo_sdk::VideoRate::Quality { crf: 24 }, None, 128_000)
+            .at_most(cap);
+        assert_eq!(planned(&output, &settings), Ok(()));
     }
 
     #[test]

@@ -89,13 +89,24 @@ impl Tile {
     }
 
     /// What the tile counts toward its message's limit, in bytes: once prepared, the prepared
-    /// file; before, the original's size, or nothing for an oversized video (it can only go
+    /// file; before, the original's size, or an oversized video's ceiling (it can only go
     /// trimmed or fitted, and is measured then). `None` when not known yet.
     pub(crate) fn counted_bytes(&self) -> Option<u64> {
         match self.preparation() {
             Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
-            _ if self.oversized() => None,
+            // Until measured, an oversized video holds its ceiling: what it may come to.
+            _ if self.oversized() => self.ceiling(),
             _ => self.size_bytes,
+        }
+    }
+
+    /// The most its size choice lets it come to, in bytes, when it has one.
+    fn ceiling(&self) -> Option<u64> {
+        match self.edit.size {
+            SizeChoice::FitTo { max_bytes }
+            | SizeChoice::Automatic { max_bytes, .. }
+            | SizeChoice::Smaller { max_bytes } => Some(max_bytes),
+            _ => None,
         }
     }
 

@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 
-use papo_sdk::{Anonymize, AttachmentEdit, PendingAttachment, StagedAttachment, StagingFailure};
+use papo_sdk::{
+    Anonymize, AttachmentEdit, MAX_MESSAGE_ATTACHMENT_BYTES, PendingAttachment, StagedAttachment,
+    StagingFailure,
+};
 use rune::Tx;
 use tokio::sync::oneshot;
 
@@ -96,6 +99,8 @@ impl Shell {
         let refused = refused.or(plan.refused);
         let mut tiles = Vec::new();
         let mut pictures = Vec::new();
+        // What the message has left as each tile is added: a compacted video is held to it.
+        let mut room = MAX_MESSAGE_ATTACHMENT_BYTES.saturating_sub(held_bytes);
         for (index, file) in started.into_iter().enumerate() {
             if !plan.taken.contains(&index) {
                 // Dropped here, its copy stops.
@@ -113,7 +118,8 @@ impl Shell {
             if let Some(png) = file.picture {
                 pictures.push((id, png));
             }
-            let edit = self.new_tile_edit(&file.kind);
+            let edit = self.new_tile_edit(&file.kind, file.size_bytes, room);
+            room = room.saturating_sub(counted_at_attach(file.size_bytes, &edit));
             tiles.push(Tile {
                 id,
                 name,
@@ -228,19 +234,20 @@ impl Shell {
     }
 
     /// A new tile's edit: [`Self::new_attachment_edit`], and for a video the size Compact
-    /// videos gives it, held to the attachment limit (the editor holds it to the message's
-    /// room once opened). One over the limit is then prepared to fit; the SDK sends a file it
-    /// can't export unchanged.
-    fn new_tile_edit(&self, kind: &TileKind) -> AttachmentEdit {
+    /// videos gives it, held to `room_bytes` (what the message has left before it) and the
+    /// attachment limit. One over the limit is then prepared to fit, when there is room worth
+    /// fitting it into; else it waits for a trim or a size. The SDK sends a file it can't
+    /// export unchanged.
+    fn new_tile_edit(&self, kind: &TileKind, size_bytes: u64, room_bytes: u64) -> AttachmentEdit {
         let edit = self.new_attachment_edit();
-        let size = self
-            .conversations
-            .settings()
-            .compact_videos
-            .size(papo_sdk::MAX_ATTACHMENT_BYTES);
-        match size {
-            Some(size) if *kind == TileKind::Video => AttachmentEdit { size, ..edit },
-            _ => edit,
+        let room = room_bytes.min(papo_sdk::MAX_ATTACHMENT_BYTES);
+        let oversized = size_bytes > papo_sdk::MAX_ATTACHMENT_BYTES;
+        if *kind != TileKind::Video || oversized && room < MIN_FIT_ROOM_BYTES {
+            return edit;
+        }
+        match self.conversations.settings().compact_videos.size(room) {
+            Some(size) => AttachmentEdit { size, ..edit },
+            None => edit,
         }
     }
 
@@ -294,5 +301,22 @@ impl Shell {
     /// gate in front of the tray does.
     pub(crate) fn copies_started_for_test(&mut self, key: TimelineKey, tx: &mut Tx) -> bool {
         self.copies_started(key, Vec::new(), None, tx)
+    }
+}
+
+/// The least room an oversized video is prepared to fit into on its own, in bytes: under it a
+/// fit would only fail, so it waits for the sender's trim or size.
+const MIN_FIT_ROOM_BYTES: u64 = 1 << 20;
+
+/// What a tile just attached holds of its message's room: its size, or for an oversized video
+/// its ceiling (none without one: it can't be sent until edited).
+fn counted_at_attach(size_bytes: u64, edit: &AttachmentEdit) -> u64 {
+    if size_bytes <= papo_sdk::MAX_ATTACHMENT_BYTES {
+        return size_bytes;
+    }
+    match edit.size {
+        papo_sdk::SizeChoice::Automatic { max_bytes, .. }
+        | papo_sdk::SizeChoice::Smaller { max_bytes } => max_bytes,
+        _ => 0,
     }
 }

@@ -67,6 +67,10 @@ pub(super) fn plan(
         let (fit, _) = encode_step(facts, &lowered, capabilities, (asked, max_bytes), true)?;
         steps.push(fit);
         (max_bytes, 2)
+    } else if without.expected.reencodes {
+        // An exact cut re-encodes anyway, larger: any compaction under the part beats it.
+        steps.extend(without.steps);
+        (part_bytes, 1)
     } else {
         steps.extend(without.steps);
         (part_bytes - part_bytes / MIN_SAVING_DIVISOR, 1)

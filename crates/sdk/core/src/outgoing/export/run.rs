@@ -172,8 +172,15 @@ impl Inputs {
         }
         // Nothing to run, or only compactions that were not kept: the original as it is.
         if plan.steps.len() == plan.compacting_steps {
-            let ran = as_it_is(facts.size_bytes, Some(facts.duration_us), plan.max_bytes)?;
-            return Ok(ran.because(not_compacted));
+            return match as_it_is(facts.size_bytes, Some(facts.duration_us), plan.max_bytes) {
+                Ok(ran) => Ok(ran.because(not_compacted)),
+                // Nothing to fall back to: what stopped the attempt is the answer (a full disk
+                // or a timeout is tried again; only a real overshoot is over the limit).
+                Err(over) => match last {
+                    Err(ExportError::Failed(ExportFailure::OverLimit)) | Ok(_) => Err(over),
+                    Err(failure) => Err(failure),
+                },
+            };
         }
         last.map(Ran::Output)
     }
@@ -246,7 +253,7 @@ impl Inputs {
                     compacted: false,
                     not_compacted: None,
                     frame_rate: match current.kind {
-                        ExportKind::Encode(settings) => settings.frame_rate,
+                        ExportKind::Encode(settings) => settings.frame_rate.map(|cap| cap.rate),
                         ExportKind::Remux => None,
                     },
                 });

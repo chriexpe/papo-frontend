@@ -283,7 +283,7 @@ fn media_export_drops_frames_to_a_cap_keeping_length_and_sound() {
     assert!(status.success());
     let facts = exporter.probe(&source, &ExportStop::never()).unwrap();
     let cap = video_plan::frame_rate_cap(&facts).unwrap();
-    assert_eq!((cap.numerator, cap.denominator), (60, 2));
+    assert_eq!((cap.rate.numerator, cap.rate.denominator), (60, 2));
     let settings = EncodeSettings::new(VideoRate::Quality { crf: 23 }, None, 128_000).at_most(cap);
     let output = dir.path().join("thirty");
     let encoded = run(

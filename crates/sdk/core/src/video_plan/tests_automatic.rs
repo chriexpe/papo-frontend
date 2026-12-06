@@ -163,7 +163,7 @@ fn high_frame_rates_are_capped_in_their_own_cadence_and_nothing_is_added() {
             video.frame_rate = FrameRate::new(numerator, denominator);
             video.variable_frame_rate = variable;
         }
-        frame_rate_cap(&facts).map(|rate| (rate.numerator, rate.denominator))
+        frame_rate_cap(&facts).map(|cap| (cap.rate.numerator, cap.rate.denominator))
     };
     assert_eq!(cap(60, 1, false), Some((60, 2)));
     assert_eq!(
@@ -189,6 +189,31 @@ fn high_frame_rates_are_capped_in_their_own_cadence_and_nothing_is_added() {
         Some((60, 2)),
         "59.997 → 30"
     );
+    // Halving 35 or 40 costs more motion than it saves: they keep their rate.
+    assert_eq!(cap(35, 1, false), None);
+    assert_eq!(cap(40, 1, false), None);
+    assert_eq!(cap(144, 1, false), Some((144, 5)), "28.8");
+}
+
+#[test]
+fn a_cap_keeps_frames_half_a_source_frame_short_of_its_drop_pattern() {
+    let gap = |numerator, denominator, variable| {
+        let mut facts = phone();
+        if let Some(video) = facts.video.as_mut() {
+            video.frame_rate = FrameRate::new(numerator, denominator);
+            video.variable_frame_rate = variable;
+        }
+        frame_rate_cap(&facts).map(|cap| cap.min_gap_us)
+    };
+    // 60 → 30: frames 33.3 ms apart are kept from 25 ms, so one a millisecond early still is.
+    assert_eq!(gap(60, 1, false), Some(25_000));
+    assert_eq!(gap(60_000, 1001, false), Some(25_025));
+    assert_eq!(gap(144, 1, false), Some(31_250), "4½ frames of 144");
+    assert_eq!(
+        gap(60, 1, true),
+        Some(32_667),
+        "a variable rate: just under 1/30 s"
+    );
 }
 
 fn smaller(edit: AttachmentEdit, max_bytes: u64) -> AttachmentEdit {
@@ -209,12 +234,12 @@ fn a_smaller_file_lowers_the_frame_rate_first_then_fits_at_any_resolution() {
     };
     assert_eq!(first.video, VideoRate::Quality { crf: 24 });
     assert_eq!(first.short_side, None, "its own resolution first");
-    assert_eq!(first.frame_rate, FrameRate::new(30, 1));
+    assert_eq!(first.frame_rate.map(|cap| cap.rate), FrameRate::new(30, 1));
     let ExportKind::Encode(fit) = plan.steps[1].kind else {
         panic!("{plan:?}");
     };
     assert!(matches!(fit.video, VideoRate::TwoPass { .. }));
-    assert_eq!(fit.frame_rate, FrameRate::new(30, 1));
+    assert_eq!(fit.frame_rate.map(|cap| cap.rate), FrameRate::new(30, 1));
     // No consent asked: choosing a smaller file is it.
     assert!(fit.short_side.is_some_and(|side| side < 1440), "{fit:?}");
     assert_eq!(plan.compaction, Some(50 * MIB));
@@ -335,4 +360,30 @@ fn codecs_that_already_compress_better_need_more_to_count_as_large() {
     voice.video = None;
     voice.audio[0].codec = AudioCoding::Aac;
     assert!(!automatic::is_large(&voice, None));
+}
+
+#[test]
+fn a_smaller_files_exact_cut_keeps_any_compaction_under_the_part() {
+    let edit = AttachmentEdit {
+        cut: TrimCut::Exact,
+        ..smaller(trim(4_300_000, 9_000_000), 100 * MIB)
+    };
+    let plan = plan_of(&phone(), edit);
+    assert_eq!(
+        plan.compaction,
+        Some(proportional_bytes(&phone(), edit.trim))
+    );
+}
+
+#[test]
+fn an_automatic_size_stored_before_its_ceiling_reads_the_attachment_limit() {
+    let stored = r#"{"Automatic":{"only_if_large":true}}"#;
+    let size: SizeChoice = serde_json::from_str(stored).unwrap();
+    assert_eq!(
+        size,
+        SizeChoice::Automatic {
+            only_if_large: true,
+            max_bytes: MAX_ATTACHMENT_BYTES,
+        }
+    );
 }

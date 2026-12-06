@@ -85,7 +85,7 @@ pub(super) fn encode_step(
     // The resolution at the rate sent: 30 frames a second carry a larger picture than 60.
     let frame_rate = chosen_frame_rate(facts, edit);
     let sent = VideoFacts {
-        frame_rate: frame_rate.or(video.frame_rate),
+        frame_rate: frame_rate.map(|cap| cap.rate).or(video.frame_rate),
         ..*video
     };
     let feasible = if source_fits {

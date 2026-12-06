@@ -2,18 +2,26 @@
 //! source's own cadence, frames dropped and never added. A measured average is read as the
 //! standard rate it is, so a recording's 59.997 halves to 30.
 
-use crate::{AttachmentEdit, FrameRate, MediaFacts};
+use crate::{AttachmentEdit, FrameCap, FrameRate, MediaFacts};
 
 /// The highest rate this many frames a second in its own cadence stays at or under, in
 /// millihertz: a hair over 30, so 30 000/1001 and 30 themselves count as within it.
 const FRAME_RATE_CAP_MILLIHERTZ: u64 = 30_500;
 
+/// The lowest rate a cap may come to, in millihertz: halving a constant 35 frames a second to
+/// 17.5 costs more motion than it saves bytes, so such a source keeps its rate.
+const MIN_CAPPED_MILLIHERTZ: u64 = 23_500;
+
+/// A variable-rate source's least gap between kept frames, in microseconds: a hair under 1/30 s,
+/// for its timestamps' own jitter.
+const VARIABLE_MIN_GAP_US: u64 = 32_667;
+
 /// At most 30 frames a second in the source's own cadence: its rate divided by the least whole
 /// number that brings it under (60 → 30, 60 000/1001 → 30 000/1001, 50 → 25, 48 → 24, 120 →
-/// 30); a variable rate is capped at 30. `None` for a source already at 30 or less, or of no
-/// known rate: nothing is ever added.
+/// 30); a variable rate is capped at 30. `None` for a source already at 30 or less, one whose
+/// cap would fall under 23.5, or of no known rate: nothing is ever added.
 #[must_use]
-pub fn frame_rate_cap(facts: &MediaFacts) -> Option<FrameRate> {
+pub fn frame_rate_cap(facts: &MediaFacts) -> Option<FrameCap> {
     let video = facts.video.as_ref()?;
     let rate = nominal(video.frame_rate?);
     let millihertz = rate.millihertz();
@@ -21,11 +29,19 @@ pub fn frame_rate_cap(facts: &MediaFacts) -> Option<FrameRate> {
         return None;
     }
     if video.variable_frame_rate {
-        return FrameRate::new(30, 1);
+        let gap = u32::try_from(VARIABLE_MIN_GAP_US).ok()?;
+        return Some(FrameCap::new(FrameRate::new(30, 1)?, gap));
     }
     let divisor = millihertz.div_ceil(FRAME_RATE_CAP_MILLIHERTZ);
+    if millihertz / divisor < MIN_CAPPED_MILLIHERTZ {
+        return None;
+    }
     let denominator = u64::from(rate.denominator).checked_mul(divisor)?;
-    FrameRate::new(rate.numerator, u32::try_from(denominator).ok()?)
+    let capped = FrameRate::new(rate.numerator, u32::try_from(denominator).ok()?)?;
+    // (divisor − ½) source frames: (2·divisor − 1)·denominator / (2·numerator) seconds.
+    let gap_us = (2 * divisor - 1) * u64::from(rate.denominator) * 1_000_000
+        / (2 * u64::from(rate.numerator));
+    Some(FrameCap::new(capped, u32::try_from(gap_us).ok()?))
 }
 
 /// The standard rates a measured average is read as when within [`NOMINAL_TOLERANCE_PERMILLE`]
@@ -65,7 +81,7 @@ fn nominal(rate: FrameRate) -> FrameRate {
 }
 
 /// The rate `edit` asks for, when it lowers this source's.
-pub(super) fn chosen_frame_rate(facts: &MediaFacts, edit: &AttachmentEdit) -> Option<FrameRate> {
+pub(super) fn chosen_frame_rate(facts: &MediaFacts, edit: &AttachmentEdit) -> Option<FrameCap> {
     match edit.frame_rate {
         crate::FrameRateChoice::AtMost30 => frame_rate_cap(facts),
         _ => None,
