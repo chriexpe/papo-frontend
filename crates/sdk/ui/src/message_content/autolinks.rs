@@ -5,7 +5,9 @@
 //! closing `)` with no `(` to match inside it. `www.…` links to `https://www.…`.
 //!
 //! Only text outside code, Markdown links and image fallbacks is scanned (`tokens`), and every
-//! link still passes [`is_safe_href`]: no scheme but `http` and `https` is ever made here.
+//! link still passes [`is_safe_href`]: no scheme but `http` and `https` is ever made here. The
+//! Markdown markers inside an address were escaped before parsing (`address_markers`), so the
+//! parsed text still holds it whole.
 
 use std::ops::Range;
 
@@ -21,9 +23,13 @@ pub(crate) enum Span {
     Address { range: Range<usize>, url: String },
 }
 
-/// Whether `text` may hold an address: a cheap test before [`split`].
+/// Whether `text` may hold an address: a cheap test before [`split`], as blind to case as it.
 pub(crate) fn may_hold(text: &str) -> bool {
-    text.contains("://") || text.contains("www.")
+    text.contains("://")
+        || text
+            .as_bytes()
+            .windows(4)
+            .any(|window| window.eq_ignore_ascii_case(b"www."))
 }
 
 /// `text` cut into plain runs and addresses, in order, covering it whole.
@@ -166,6 +172,13 @@ mod tests {
         assert_eq!(addresses("ftp://example.com mailto:a@b.c"), []);
         assert_eq!(addresses("https:// and http://localhost"), []);
         assert_eq!(addresses("www. alone"), []);
+    }
+
+    #[test]
+    fn the_fast_test_is_as_blind_to_case_as_the_scan() {
+        assert!(super::may_hold("WWW.example.com"));
+        assert!(super::may_hold("HTTPS://e.com"));
+        assert!(!super::may_hold("no address"));
     }
 
     #[test]

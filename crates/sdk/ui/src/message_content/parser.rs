@@ -5,6 +5,7 @@ use std::ops::Range;
 use pulldown_cmark::{Alignment, Event, Parser, Tag, TagEnd};
 
 use crate::message_content::{
+    address_markers::escape_markers_in_addresses,
     custom_emojis::EmojiNames,
     fences::{normalize_fences, read_code_block},
     model::{
@@ -28,7 +29,8 @@ pub(crate) fn parse(source: &str, custom_emojis: EmojiNames<'_>) -> MessageConte
     let normalized_fences = normalize_fences(&normalized_newlines);
     let (with_blanks, blank_marker) = preserve_blank_lines(&normalized_fences);
     let options = markdown_options();
-    let prepared = escape_plus_list_markers(&with_blanks, options);
+    let listed = escape_plus_list_markers(&with_blanks, options);
+    let prepared = escape_markers_in_addresses(&listed, options);
 
     let mut events = CheckedOffsetEvents {
         inner: Parser::new_ext(&prepared, options).into_offset_iter(),

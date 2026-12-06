@@ -4,6 +4,7 @@
 //! live here, keeping display names, resolved colours, media widgets and `UniFFI` shapes in clients.
 //! Canonical mention token syntax lives exclusively in [`papo_sdk::mentions`].
 
+mod address_markers;
 mod autolinks;
 mod composer_mentions;
 mod custom_emojis;
@@ -18,6 +19,8 @@ mod selection_format;
 mod spoiler;
 mod tokens;
 
+#[cfg(test)]
+mod autolink_tests;
 #[cfg(test)]
 mod composer_tests;
 #[cfg(test)]
