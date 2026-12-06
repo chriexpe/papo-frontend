@@ -29,6 +29,12 @@ impl Shell {
     pub(crate) fn follow_call_videos(&mut self) {
         // What is received follows who is placed: place first, so both agree at once.
         self.place_calls();
+        self.follow_placed_videos();
+    }
+
+    /// Asks the SDK for the videos of what is placed now, without placing again (the poll has
+    /// just placed).
+    pub(super) fn follow_placed_videos(&mut self) {
         let wanted = self.wanted_videos();
         let commands = self.calls.videos.reconcile(self.call.active(), &wanted);
         for (account, attempt, video) in commands {

@@ -18,35 +18,27 @@ use crate::call::shown::Stage;
 use crate::call_arrangement::CallLayout;
 use crate::call_layout::Room;
 use crate::call_layouts::LayoutSurface;
-use crate::call_places::{Input, PeoplePlacement, Placement};
+use crate::call_places::Input;
 use crate::call_scene::{Surface, voice_room_fits};
 use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::video::tile_room;
 use crate::call_stage::{strip_fits, strip_of};
 use crate::design::Look;
 
-/// What the call's surfaces placed: the stage, the viewer, the strip and the room of avatars.
-type Placements = (
-    Option<Placement>,
-    Option<Placement>,
-    Option<PeoplePlacement>,
-    Option<PeoplePlacement>,
-);
-
 impl Shell {
     /// The window's poll: places the surfaces drawn (a room measured since, a held reading or
     /// a swap come due), follows their videos when that changed them, and wakes for their next
     /// change. Returns whether a placement changed.
     pub(super) fn poll_call_places(&mut self, tx: &mut Tx) -> bool {
-        let before = self.placements();
+        let before = self.calls.places.revision();
         let due = self.place_calls();
         if let Some(due) = due {
             tx.wake_after(due.saturating_duration_since((self.instants)()));
         }
-        let changed = before != self.placements();
+        let changed = before != self.calls.places.revision();
         if changed {
             // Video is received for the tiles placed, and only for them.
-            self.follow_call_videos();
+            self.follow_placed_videos();
         }
         changed
     }
@@ -71,16 +63,6 @@ impl Shell {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    fn placements(&self) -> Placements {
-        let places = &self.calls.places;
-        (
-            places.stage.placed().cloned(),
-            places.viewer.placed().cloned(),
-            places.strip.placed().cloned(),
-            places.voice.placed().cloned(),
-        )
     }
 
     /// Places the strip of the stage drawn, joined or not, while it shows one.

@@ -80,6 +80,18 @@ pub(crate) struct CallPlaces {
     pub(crate) voice: PeoplePlaces,
 }
 
+impl CallPlaces {
+    /// Changes whenever anything placed on any surface does.
+    pub(crate) fn revision(&self) -> [u64; 4] {
+        [
+            self.stage.revision(),
+            self.viewer.revision(),
+            self.strip.revision(),
+            self.voice.revision(),
+        ]
+    }
+}
+
 /// One surface's places, kept between placements.
 #[derive(Debug, Default)]
 pub(crate) struct SurfacePlaces {
@@ -89,6 +101,8 @@ pub(crate) struct SurfacePlaces {
     /// Automatic's reading, since when, and the room and choice it was read for.
     held: Option<Held>,
     placed: Option<Placement>,
+    /// Counts the changes to `placed`, so the shell sees one without copying it.
+    revision: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,9 +119,21 @@ impl SurfacePlaces {
         self.placed.as_ref()
     }
 
+    /// How many times what was placed changed.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The surface isn't drawn: nothing is placed (its keepers stay for when it comes back).
     pub(crate) fn forget(&mut self) {
-        self.placed = None;
+        self.set_placed(None);
+    }
+
+    fn set_placed(&mut self, placed: Option<Placement>) {
+        if placed != self.placed {
+            self.placed = placed;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Places `input` at `now`; returns when the places would change without a new post.
@@ -142,14 +168,14 @@ impl SurfacePlaces {
         };
         let (row, more, at) = self.place_row(input, &plan, spotlit, &tiles, talkers, now);
         sooner(at);
-        self.placed = Some(Placement {
+        self.set_placed(Some(Placement {
             surface: input.surface,
             plan,
             spotlit,
             tiles,
             row,
             more,
-        });
+        }));
         due
     }
 

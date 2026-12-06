@@ -24,6 +24,8 @@ pub(crate) struct PeoplePlacement {
 pub(crate) struct PeoplePlaces {
     slots: CallSlots<Uuid>,
     placed: Option<PeoplePlacement>,
+    /// Counts the changes to `placed`, so the shell sees one without copying it.
+    revision: u64,
 }
 
 impl PeoplePlaces {
@@ -32,9 +34,21 @@ impl PeoplePlaces {
         self.placed.as_ref()
     }
 
+    /// How many times what was placed changed.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The surface isn't drawn.
     pub(crate) fn forget(&mut self) {
-        self.placed = None;
+        self.set_placed(None);
+    }
+
+    fn set_placed(&mut self, placed: Option<PeoplePlacement>) {
+        if placed != self.placed {
+            self.placed = placed;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Places `people` where `fits` avatars fit (the last one "+n" past that) at `now`;
@@ -61,10 +75,10 @@ impl PeoplePlaces {
             people.len()
         };
         let kept = self.slots.place(&contenders, places, talkers, now);
-        self.placed = Some(PeoplePlacement {
+        self.set_placed(Some(PeoplePlacement {
             more: people.len() - kept.keys.len(),
             people: kept.keys,
-        });
+        }));
         kept.next_change
     }
 }
