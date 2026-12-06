@@ -14,6 +14,7 @@ use papo_sdk_ui::Talkers;
 use rune::Tx;
 
 use super::Shell;
+use crate::call::shown::Stage;
 use crate::call_arrangement::CallLayout;
 use crate::call_layout::Room;
 use crate::call_layouts::LayoutSurface;
@@ -22,6 +23,7 @@ use crate::call_scene::{Surface, voice_room_fits};
 use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::video::tile_room;
 use crate::call_stage::{strip_fits, strip_of};
+use crate::design::Look;
 
 /// What the call's surfaces placed: the stage, the viewer, the strip and the room of avatars.
 type Placements = (
@@ -53,11 +55,18 @@ impl Shell {
     /// themselves.
     pub(super) fn place_calls(&mut self) -> Option<Instant> {
         let now = (self.instants)();
+        // The client's call, read once for every surface it places.
+        let call = self
+            .call
+            .active()
+            .map(|active| self.call.stage(active.account, active.channel));
+        // Only the stage's spacing is read: any theme gives the same height.
+        let look = self.look(false);
         [
-            self.place_stage(now),
-            self.place_viewer(now),
+            self.place_stage(call.as_ref(), &look, now),
+            self.place_viewer(call.as_ref(), now),
             self.place_strip(now),
-            self.place_voice_room(now),
+            self.place_voice_room(call.as_ref(), &look, now),
         ]
         .into_iter()
         .flatten()
@@ -98,24 +107,25 @@ impl Shell {
     }
 
     /// Places the voice-only stage grown into its room of avatars, while it shows.
-    fn place_voice_room(&mut self, now: Instant) -> Option<Instant> {
-        let drawn = self.drawn_stage();
-        let active = self.call.active();
-        let (Some(drawn), Some(active)) = (drawn, active) else {
+    fn place_voice_room(
+        &mut self,
+        call: Option<&Stage>,
+        look: &Look,
+        now: Instant,
+    ) -> Option<Instant> {
+        let (Some(drawn), Some(stage)) = (self.drawn_stage(), call) else {
             self.calls.places.voice.forget();
             return None;
         };
-        let stage = self.call.stage(active.account, active.channel);
         let grown = self.is_client_call(drawn.key)
             && self.stage_state(drawn).voice_grown
             && !stage.has_video()
-            && matches!(stage, crate::call::shown::Stage::Inside { .. });
+            && matches!(stage, Stage::Inside { .. });
         if !grown {
             self.calls.places.voice.forget();
             return None;
         }
-        let look = self.look(false);
-        let height_pt = self.stage_height_pt(drawn, false, &look);
+        let height_pt = self.stage_height_pt(drawn, false, look);
         let [columns, rows] =
             voice_room_fits(tile_room(self.calls.stage_widths.stage, height_pt, false));
         self.calls
@@ -125,14 +135,12 @@ impl Shell {
     }
 
     /// Places the client's call's video stage while it is drawn whole; else forgets it.
-    fn place_stage(&mut self, now: Instant) -> Option<Instant> {
+    fn place_stage(&mut self, call: Option<&Stage>, look: &Look, now: Instant) -> Option<Instant> {
         let drawn = self.drawn_stage().filter(|_| self.client_stage_drawn());
-        let active = self.call.active();
-        let (Some(drawn), Some(active)) = (drawn, active) else {
+        let (Some(drawn), Some(stage)) = (drawn, call) else {
             self.calls.places.stage.forget();
             return None;
         };
-        let stage = self.call.stage(active.account, active.channel);
         if !stage.has_video() {
             self.calls.places.stage.forget();
             return None;
@@ -143,10 +151,8 @@ impl Shell {
             self.calls.places.stage.forget();
             return None;
         }
-        // Only the stage's spacing is read: any theme gives the same height.
-        let look = self.look(false);
         let chat_hidden = !drawn.here && self.call_chat_hidden_here();
-        let height_pt = self.stage_height_pt(drawn, chat_hidden, &look);
+        let height_pt = self.stage_height_pt(drawn, chat_hidden, look);
         let room = tile_room(self.calls.stage_widths.stage, height_pt, drawn.here);
         let surface = if drawn.here {
             Surface::Here
@@ -193,14 +199,12 @@ impl Shell {
 
     /// Places the call viewer while it draws tiles (its Grid, or a picture with people beside
     /// or below); Picture alone draws its own.
-    fn place_viewer(&mut self, now: Instant) -> Option<Instant> {
+    fn place_viewer(&mut self, call: Option<&Stage>, now: Instant) -> Option<Instant> {
         let viewer = self.calls.presentation.viewer();
-        let active = self.call.active();
-        let (Some(viewer), Some(active)) = (viewer, active) else {
+        let (Some(viewer), Some(stage)) = (viewer, call) else {
             self.calls.places.viewer.forget();
             return None;
         };
-        let stage = self.call.stage(active.account, active.channel);
         let people = stage.people();
         let picked = viewer.tile.filter(|tile| on_stage(people).contains(tile));
         let chosen = match picked {
