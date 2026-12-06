@@ -39,6 +39,10 @@ pub(crate) const MENTION_PILL_OVERHANG_PT: f32 = 4.0;
 pub(crate) const UNREAD_DOT_PT: f32 = 6.0;
 /// The channel list's width, in points.
 pub(crate) const SIDEBAR_WIDTH_PT: f32 = 232.0;
+/// The widest the folded sidebar's pill writes its server's name, in points (§3, Narrow
+/// windows); a longer name ends in an ellipsis. Capped rather than squeezed, so the header's
+/// room for the call pill never moves with it.
+pub(crate) const SIDEBAR_PILL_NAME_MAX_PT: f32 = 128.0;
 /// A channel row's height, in points.
 pub(crate) const CHANNEL_ROW_HEIGHT_PT: f32 = 32.0;
 /// An icon in a row or a menu (a channel's # or speaker, an account's ✓),

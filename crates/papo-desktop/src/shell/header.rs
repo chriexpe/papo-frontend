@@ -5,6 +5,9 @@
 //! While you are in a call, the call pill sits one gap after the title
 //! pill (§17.3), in every conversation but the call's own channel.
 //!
+//! While the sidebar is folded (§3, Narrow windows), its server pill leads
+//! the header, one gap before the title; it shows even with no conversation.
+//!
 //! Owns the header's layout and the header buttons' shared shape; the
 //! panels they open are `search_panel`'s and `pins_panel`'s, the call
 //! pill `call_pill`'s.
@@ -27,24 +30,28 @@ pub(super) const ACTIONS_PILL_KEY: &str = "actions-pill";
 /// The element key of 👥, which the members sheet grows from.
 pub(crate) const MEMBERS_BUTTON_KEY: &str = "members-button";
 
-/// The header over the conversation: the title pill, the call pill and the
-/// actions pill, and under them a call channel's stage (§17.2), which the
-/// rows make room for as for the pills. None while nothing shows.
+/// The header over the conversation: the folded sidebar's pill, the title
+/// pill, the call pill and the actions pill, and under them a call channel's
+/// stage (§17.2), which the rows make room for as for the pills. None while
+/// nothing shows.
 pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shell>) -> Option<El> {
     let stage = shell.stage(look);
     // The header's room is read only while a call pill shows.
     let call = shell
         .floating_pill()
         .is_some()
-        .then(|| super::call_pill::pill_room(cx, look))
+        .then(|| super::call_pill::pill_room(shell, cx, look))
         .and_then(|room| shell.call_pill_view(&room, look));
+    // Folded, the sidebar's pill keeps the navigation reachable from any state.
+    let opener = super::sidebar_view::opener(shell, look);
     // A call channel's stage shows even before (or without) its conversation: the call isn't
-    // the timeline's; so does the call pill.
+    // the timeline's; so do the call pill and the sidebar's pill.
     if shell.tabs.shown().is_none() {
-        if stage.is_none() && call.is_none() {
+        if stage.is_none() && call.is_none() && opener.is_none() {
             return None;
         }
-        let pills = call.map(|call| pills_row(look).child(call));
+        let pills = (opener.is_some() || call.is_some())
+            .then(|| pills_row(look).children(opener).children(call));
         return Some(header_column(pills, stage));
     }
     let topic = matches!(title, Title::Channel { .. })
@@ -62,16 +69,19 @@ pub(super) fn header(shell: &Shell, title: &Title<'_>, look: &Look, cx: &Cx<Shel
         None => People::None,
     };
     let actions = (!panel_open).then(|| actions_pill(false, people, look));
-    // The call pill follows the title pill; the title shrinks before it does.
-    let left = match call {
-        Some(call) => row()
+    // The sidebar's pill leads, and the call pill follows the title pill; the title shrinks
+    // before either does.
+    let left = if opener.is_some() || call.is_some() {
+        row()
             .shrink()
             .min_w(0.0)
             .gap(look.space(SPACE_LG))
             .center_y()
+            .children(opener)
             .child(title_pill)
-            .child(call),
-        None => title_pill,
+            .children(call)
+    } else {
+        title_pill
     };
     let pills = pills_row(look)
         .on_layout(|shell: &mut Shell, rect: [f32; 4]| shell.header_measured(rect))

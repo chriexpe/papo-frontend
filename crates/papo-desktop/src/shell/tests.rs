@@ -73,6 +73,7 @@ mod settings_general;
 mod settings_notifications;
 mod settings_previews;
 mod shortcuts_anywhere;
+mod sidebar;
 mod system_tray;
 mod timeline;
 mod tracks;

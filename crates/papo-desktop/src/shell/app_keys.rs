@@ -8,7 +8,8 @@
 //! opens the jump field (`jump`), from any focus, typing included; Ctrl+=,
 //! Ctrl+- and Ctrl+0 make the text larger, smaller or the default size;
 //! during a call, Ctrl+⇧M turns the microphone on or off and Ctrl+⇧H the
-//! sound (§17.10), from anywhere in Papo, as the call's own buttons do.
+//! sound (§17.10), from anywhere in Papo, as the call's own buttons do;
+//! Ctrl+\ folds or docks the sidebar (`shell::sidebar`).
 //!
 //! Owns which key does what. Where the moves go is `navigation`'s; a popup
 //! or an open overlay keeps these keys for itself.
@@ -136,9 +137,18 @@ impl Shell {
             self.step_text_size(step, tx);
             return true;
         }
+        // Ctrl+\: the sidebar folds or docks, or opens over the conversation.
+        if self.sidebar_key(key, tx) {
+            return true;
+        }
         // A popup or an overlay holds the keyboard like a dialog does.
-        if self.popup_shown() || self.nav.accounts_open() || self.nav.direct_accounts_open() {
+        if self.popup_over_app() || self.nav.accounts_open() || self.nav.direct_accounts_open() {
             return false;
+        }
+        // So does the sidebar open over the conversation, but for moving between the servers it
+        // shows: picking a server keeps it open (§3).
+        if self.sidebar_open() {
+            return self.server_number_key(key, tx) || self.server_step_key(key, tx);
         }
         // Ctrl+O: attach files, the system's key (§12); not from behind the
         // settings panel.

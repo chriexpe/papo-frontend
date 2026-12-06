@@ -16,9 +16,7 @@ use crate::first_run::Step;
 use crate::sdk_bridge::OpenFailure;
 use crate::sign_in::{self, Host};
 use crate::strings;
-use crate::{
-    channel_pane, composer, direct_pane, links, menu, notice, rail, remove_server, timeline,
-};
+use crate::{composer, direct_pane, links, menu, notice, remove_server, timeline};
 
 /// The window's root element, whose size the grain is tiled to.
 pub(super) const ROOT_KEY: &str = "shell-root";
@@ -46,12 +44,13 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         .key(ROOT_KEY)
         .w_full()
         .h_full()
-        // Whether the members pane docks, and how much of the first run's showroom shows, follow
-        // the window's width (§3, §7).
+        // Whether the sidebar and the members pane dock, and how much of the first run's
+        // showroom shows, follow the window's width (§3, §7).
         .on_layout_tx(|shell: &mut Shell, rect, tx| {
+            let sidebar = shell.sidebar_measured(rect[2], tx);
             let members = shell.window_measured(rect[2]);
             let showroom = shell.first_run_measured(rect[2]);
-            if !members && !showroom {
+            if !sidebar && !members && !showroom {
                 tx.live_only();
             }
         })
@@ -107,6 +106,9 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 // The floating video, over the conversation and under every overlay (the
                 // pickers, Settings, the viewers, the call card) (§17.4).
                 app = app.children(shell.floating_video_view(cx, &look));
+                // The sidebar open over the dimmed conversation (§3), under every popup: what
+                // grows from it opens over it.
+                app = app.children(super::sidebar_view::open(shell, &look));
                 if let Some(((key, _), picker)) =
                     shell.composer.shown().zip(shell.composer.picker())
                 {
@@ -385,8 +387,8 @@ fn floating_insets(cx: &Cx<Shell>, look: &Look) -> [f32; 2] {
     [header, foot]
 }
 
-/// The rail, the channel pane and the conversation with the composer pill
-/// at its foot.
+/// The docked sidebar (the rail and the channel pane, `sidebar_view`) and the
+/// conversation with the composer pill at its foot.
 fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
     let title = shell.title();
     let placeholder = title.placeholder();
@@ -469,6 +471,8 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
             .children(panel)
     };
     let edge = || el().w(PANE_EDGE_PT).h_full().fill(look.palette.line_subtle);
+    // The conversation keeps its place in the row whether the sidebar docks or not, so its
+    // rows, scroll and field are the same elements either way.
     row()
         .w_full()
         .h_full()
@@ -483,15 +487,7 @@ fn app(shell: &Shell, look: &Look, cx: &Cx<Shell>) -> El {
         })
         .accepts_drag(|shell: &Shell, _files| shell.takes_drags())
         .on_drop_hover(|shell: &mut Shell, over, _tx| shell.drop_hovered(over))
-        .child(rail::view(
-            &shell.nav,
-            &shell.icons,
-            shell.call.call_server(),
-            look,
-        ))
-        .child(edge())
-        .child(side_pane(shell, look))
-        .child(edge())
+        .children(super::sidebar_view::docked(shell, look))
         .child(conversation)
         .children(
             end_pane(shell, look)
@@ -521,22 +517,6 @@ fn header_panel(
             let height_pt = cx.layout_size("conversation").map_or(0.0, |size| size[1]);
             crate::members_pane::view::sheet(shell, height_pt, &style.look)
         })
-}
-
-/// The pane beside the rail: Direct's list, or the selected server's channels.
-fn side_pane(shell: &Shell, look: &Look) -> El {
-    if shell.nav.direct_shown() {
-        return direct_pane::view(shell, look);
-    }
-    channel_pane::view(
-        &shell.nav,
-        &shell.icons,
-        &shell.avatar_photos(),
-        &shell.card_facts(),
-        &shell.call,
-        shell.call_account_view(look),
-        look,
-    )
 }
 
 /// "Connected to {server}", floating at the top until dismissed.

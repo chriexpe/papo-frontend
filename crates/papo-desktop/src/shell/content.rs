@@ -224,10 +224,17 @@ impl Shell {
 }
 
 impl Shell {
+    /// Whether a popup is over the app, or the sidebar is open over the
+    /// conversation (`sidebar`): either covers the rows and holds the app's
+    /// keys.
+    pub(super) fn popup_shown(&self) -> bool {
+        self.popup_over_app() || self.sidebar_open()
+    }
+
     /// Whether a popup is over the app: a menu, a confirmation (removing a
     /// server, opening a link, sending again, a question before quitting)
     /// or the server and account screens.
-    pub(super) fn popup_shown(&self) -> bool {
+    pub(super) fn popup_over_app(&self) -> bool {
         let flow = matches!(&self.stage, super::Stage::Running { flow: Some(_), .. });
         flow || self.content.link.is_some()
             || self.nav.menu.is_some()

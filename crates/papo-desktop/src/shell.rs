@@ -160,8 +160,11 @@ pub(crate) struct Shell {
     /// The conversation a card's Message opened, picked once the list
     /// holds it.
     awaited_dm: Option<papo_sdk_ui::DirectMessageId>,
-    /// Whether a DM shows its profile pane, remembered across launches.
+    /// Whether a DM shows its profile pane and whether the sidebar is folded by choice,
+    /// remembered across launches.
     layout: crate::layout_prefs::LayoutPrefs,
+    /// The sidebar folded by the window's width, and open over the conversation.
+    sidebar: crate::sidebar::Sidebar,
     /// The members pane: shown or not for this window, its sheet, its watch and folds.
     members: crate::members_pane::MembersPane,
     /// Server settings' watch of the account's resources, while they show.
@@ -406,6 +409,7 @@ impl Default for Shell {
             awaited_dm: None,
             dm_peers: std::collections::BTreeSet::new(),
             layout: crate::layout_prefs::LayoutPrefs::default(),
+            sidebar: crate::sidebar::Sidebar::default(),
             dm_access: std::collections::BTreeMap::new(),
             description: description::Description::default(),
             latest_rows: settings_file::LatestRows::default(),
@@ -735,6 +739,8 @@ mod settings_password;
 mod settings_players;
 mod settings_voice;
 mod shortcuts_anywhere;
+mod sidebar;
+mod sidebar_view;
 mod sign_in_flow;
 mod staged_files;
 mod start_at_login;

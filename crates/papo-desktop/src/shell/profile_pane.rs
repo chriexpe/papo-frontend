@@ -34,7 +34,7 @@ impl Shell {
         self.worked_outside();
         let shown = !self.layout.dm_profile();
         if let Some(write) = self.layout.set_dm_profile(shown) {
-            self.write_layout(write, tx);
+            self.write_layout(crate::layout_prefs::LayoutChoice::DmProfile, write, tx);
         }
         if shown
             && let (Some(key), Some(picked)) = (self.wanted_direct_timeline(), self.nav.picked_dm())

@@ -30,7 +30,7 @@ use crate::rail::tile_key;
 use crate::voice_settings::{CallControls, VoiceSettings};
 
 /// The call's attempt 7 on hangout, connected, seen from #general.
-fn in_call_elsewhere() -> (
+pub(super) fn in_call_elsewhere() -> (
     Runtime<Shell>,
     tokio::sync::mpsc::UnboundedReceiver<Command>,
 ) {
@@ -122,7 +122,7 @@ fn the_card_opens_from_the_pill_and_goes_back_to_the_call() {
 }
 
 /// Voice and video's Call controls set to `controls`.
-fn place_pill(rt: &mut Runtime<Shell>, controls: CallControls) {
+pub(super) fn place_pill(rt: &mut Runtime<Shell>, controls: CallControls) {
     rt.update(move |shell, tx| {
         let settings = VoiceSettings {
             controls,

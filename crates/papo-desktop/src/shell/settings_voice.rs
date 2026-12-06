@@ -197,7 +197,9 @@ impl Shell {
         };
         let restart = next.noise_suppression != current.noise_suppression
             || next.noise_suppression_level != current.noise_suppression_level;
-        let moved = next.controls != current.controls;
+        // The card and the wakes follow where the controls show, not the saved value: folded,
+        // they float either way.
+        let place = self.call_controls_place();
         if next.input.input.mode != current.input.input.mode {
             // A key held for the other mode never pushes to talk in this one.
             self.call_keys_rebound();
@@ -215,7 +217,7 @@ impl Shell {
         if restart {
             self.restart_microphone_test();
         }
-        if moved {
+        if self.call_controls_place() != place {
             // The card grew from the pill that no longer shows; who talks and the wakes follow
             // the pill that does.
             self.close_call_card();

@@ -111,6 +111,7 @@ impl Shell {
         self.calls.go_waiting = None;
         self.nav.select_channel(channel);
         self.sync_timeline(Some(tx));
+        self.sidebar_navigated(tx);
     }
 
     /// The name of `account`'s server, as the rail says it; empty for one not listed.
@@ -180,7 +181,8 @@ impl Shell {
     /// Ctrl+⇧D (`docs/design.md` §12): Direct, as its rail tile does.
     fn direct_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
         let mods = key.mods;
-        if !key.is_command('d') || !mods.shift || mods.alt || self.popup_shown() {
+        // Direct keeps an open sidebar open, as its tile does.
+        if !key.is_command('d') || !mods.shift || mods.alt || self.popup_over_app() {
             return false;
         }
         self.select_direct(tx);

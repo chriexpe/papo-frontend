@@ -3,8 +3,8 @@
 //! `Spotlight::featured`) one gap under the floating pill with its left edge on the pill's, 360 pt
 //! wide or up to 8 pt from the conversation's right edge, whichever is less, and as tall as its
 //! picture's shape, never past the composer's lines nor into the header (a tall picture is
-//! narrower); with Call controls above your account it floats in the conversation's bottom-left
-//! corner, 16 pt in, above the composer. It shows only someone else's video that is on, and never
+//! narrower); with the call's controls above your account (the sidebar docked) it floats in the
+//! conversation's bottom-left corner, 16 pt in, above the composer. It shows only someone else's video that is on, and never
 //! in the call's own channel: there the stage is the call.
 //!
 //! Nothing sits on the picture at rest: its name chip, Full screen and ✕ come with the pointer or
@@ -80,7 +80,7 @@ impl Shell {
         let aspect = tile_aspect(video.and_then(CallVideo::picture_aspect));
         let [conv_x, conv_y, conv_w, conv_h] = self.conversation_rect;
         let gap = look.space(SPACE_LG);
-        let (x, top) = match self.voice_settings().controls {
+        let (x, top) = match self.call_controls_place() {
             CallControls::Floating => {
                 let [pill_x, pill_y, _, pill_h] = cx.layout(CALL_PILL_KEY)?;
                 (pill_x, Some(pill_y + pill_h + gap))

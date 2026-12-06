@@ -9,6 +9,7 @@ use rune::Tx;
 
 use super::Shell;
 use crate::device_settings::Write;
+use crate::layout_prefs::LayoutChoice;
 use crate::settings::RowId;
 
 /// The settings row behind each store's latest change, if a row asked.
@@ -80,7 +81,6 @@ impl Shell {
             self.conversations.pending_write(),
             self.general.pending_write(),
             self.content.trusted.pending_write(),
-            self.layout.pending_write(),
             self.member_folds_pending(),
             self.window_size.pending_write(),
             self.recent_jumps.pending_write(),
@@ -91,7 +91,8 @@ impl Shell {
             self.voice_pending_write(),
             self.call_tray_notice_pending(),
         ];
-        for write in waiting.into_iter().flatten() {
+        let layout = self.layout.pending_writes();
+        for write in waiting.into_iter().chain(layout).flatten() {
             match &self.sdk {
                 Some(sdk) => sdk.finish(move |_client| async move {
                     let _ = tokio::task::spawn_blocking(move || write.run()).await;
@@ -103,13 +104,13 @@ impl Shell {
         }
     }
 
-    /// Writes the remembered layout, and whatever change waited for it.
-    pub(crate) fn write_layout(&mut self, write: Write, tx: &mut Tx) {
+    /// Writes one of the remembered layout's choices, and whatever change of it waited.
+    pub(crate) fn write_layout(&mut self, choice: LayoutChoice, write: Write, tx: &mut Tx) {
         self.run_write(
             write,
-            |shell, ok, tx| {
-                if let Some(next) = shell.layout.written(ok) {
-                    shell.write_layout(next, tx);
+            move |shell, ok, tx| {
+                if let Some(next) = shell.layout.written(choice, ok) {
+                    shell.write_layout(choice, next, tx);
                 }
             },
             tx,

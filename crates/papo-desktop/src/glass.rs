@@ -176,7 +176,7 @@ impl Compositor<Shell> for GlassCompositor {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use rune::compose::Compositor;
     use rune::render::{KIND_EFFECT, Kind};
     use rune::{Env, Runtime};
@@ -191,7 +191,9 @@ mod tests {
     /// `rt`'s painted instances. A glass slot inside an open `Kind::Layer`
     /// samples the layer's own empty offscreen target instead of the window
     /// behind it.
-    fn glass_isolation(rt: &Runtime<Shell>) -> (usize, usize, usize) {
+    /// How many glass slots the last frame painted, how many of them sat inside an isolated
+    /// layer (where the lens has no backdrop and draws black), and how many layers there were.
+    pub(crate) fn glass_isolation(rt: &Runtime<Shell>) -> (usize, usize, usize) {
         let mut depth = 0usize;
         let mut glass_total = 0usize;
         let mut glass_isolated = 0usize;
