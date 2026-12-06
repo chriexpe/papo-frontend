@@ -292,7 +292,7 @@ fn a_lower_resolution_waits_for_consent() -> Result {
 }
 
 #[test]
-fn a_progress_wait_wakes_only_for_a_later_step() -> Result {
+fn progress_steps_wake_only_for_a_later_step_and_keep_nothing_alive() -> Result {
     let (f, exporter) = exporting(both())?;
     f.run(async {
         let (session, _channel) = signed_in(&f).await?;
@@ -304,16 +304,24 @@ fn a_progress_wait_wakes_only_for_a_later_step() -> Result {
         exporter.then_write(fixture("tagged.m4a"));
         exporter.hold();
         let prepared = queue.prepare_attachment(original, fit(8_000))?;
+        let mut steps = prepared.steps();
         while prepared.progress_permille() == 0 {
-            prepared.changed().await;
+            assert!(steps.next().await, "a step, not the end");
         }
         // Halfway and held: nothing new has happened, so a new wait doesn't wake.
-        let mut waiting = std::pin::pin!(prepared.changed());
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(waiting.as_mut().poll(&mut context).is_pending());
-        exporter.release();
-        waiting.await;
-        prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        let mut later = prepared.steps();
+        {
+            let mut waiting = std::pin::pin!(later.next());
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(waiting.as_mut().poll(&mut context).is_pending());
+        }
+        // The watcher holds nothing: dropping the handle stops the held job.
+        drop(prepared);
+        while later.next().await {}
+        assert!(!later.next().await, "ended stays ended");
+        while exporter.stopped() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
