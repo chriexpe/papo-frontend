@@ -24,6 +24,7 @@ mod call_pill;
 mod call_quit;
 mod call_scale;
 mod call_screen;
+mod call_shapes;
 mod call_share_sound;
 mod call_stage;
 mod call_video_interest;

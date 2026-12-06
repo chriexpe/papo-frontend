@@ -11,14 +11,14 @@ use rune::{El, el};
 
 use super::Shell;
 use crate::call_arrangement::CallLayout;
-use crate::call_growth::grown_height;
-use crate::call_layout::{Room, tile_aspect};
-use crate::call_places::{counts, wanted, with_spotlit};
+use crate::call_growth::{Planned, grown_height};
+use crate::call_layout::NO_PICTURE_ASPECT;
+use crate::call_layout::Room;
+use crate::call_places::{counts, videos_shown, wanted, with_spotlit, without_too_wide};
 use crate::call_presentation::Elsewhere;
-use crate::call_scene::{Surface, plan, reading};
+use crate::call_scene::{Surface, reading};
 use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::StagePlace;
-use crate::call_video::CallVideo;
 use crate::design::{
     HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, VIDEO_STAGE_MAX_SHARE,
     VIDEO_STAGE_MIN_PT, video_stage_height, video_stage_height_at,
@@ -202,13 +202,14 @@ impl Shell {
             return default_pt;
         }
         let (chosen, pinned, featured) = self.stage_pictures(people);
-        let spotlit_aspect = pinned.or(featured).map(|tile| {
-            let picture = people
+        let videos = &self.calls.videos;
+        let shape_of = |tile: TileKey| {
+            people
                 .iter()
                 .find(|person| person.user == tile.user)
-                .and_then(|person| self.picture_of(tile, person));
-            tile_aspect(picture.and_then(CallVideo::picture_aspect))
-        });
+                .map_or(NO_PICTURE_ASPECT, |person| videos.tile_shape(tile, person))
+        };
+        let shown = videos_shown(people, crate::call_engine::received_videos());
         let surface_of = |room: Room| {
             if drawn.here {
                 Surface::Here
@@ -226,9 +227,25 @@ impl Shell {
             // A picture pinned by hand that is no video still takes a tile (as placed); the
             // featured one is always a video, so talking never moves the height.
             let counts = with_spotlit(counts, spotlit, people, None);
-            (plan(surface, room, wanted, counts), counts)
+            let others: Vec<f32> = shown
+                .iter()
+                .filter(|&&tile| Some(tile) != spotlit)
+                .map(|&tile| shape_of(tile))
+                .collect();
+            let (plan, counts, holds) = without_too_wide(surface, room, wanted, counts, &others);
+            Planned {
+                surface,
+                plan,
+                counts,
+                spotlit: spotlit.map(shape_of),
+                videos: others
+                    .into_iter()
+                    .zip(holds)
+                    .filter_map(|(shape, holds)| holds.then_some(shape))
+                    .collect(),
+            }
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);
-        grown_height(spotlit_aspect, [default_pt, largest_pt], room_of, planned)
+        grown_height([default_pt, largest_pt], room_of, planned)
     }
 }

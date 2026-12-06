@@ -54,17 +54,7 @@ pub(super) struct Tile<'a> {
 
 /// The presenter of `tile`, while it has a picture to draw.
 pub(super) fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
-    let (key, on) = match tile.key.kind {
-        VideoKind::Screen => (
-            VideoKey::Person(tile.key.user, VideoKind::Screen),
-            tile.person.sharing,
-        ),
-        VideoKind::Camera if tile.person.you => (VideoKey::Preview, tile.person.camera),
-        VideoKind::Camera => (
-            VideoKey::Person(tile.key.user, VideoKind::Camera),
-            tile.person.camera,
-        ),
-    };
+    let (key, on) = VideoKey::of(tile.key, tile.person);
     shown
         .videos
         .video(key)

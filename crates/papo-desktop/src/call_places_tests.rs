@@ -56,7 +56,13 @@ fn input(people: &[Person], received: usize) -> Input<'_> {
         pinned: None,
         featured: None,
         received,
+        shape_of: &sixteen_by_nine,
     }
+}
+
+/// Every tile a 16 : 9 picture.
+fn sixteen_by_nine(_: TileKey) -> f32 {
+    crate::call_layout::tile_aspect(Some(16.0 / 9.0))
 }
 
 #[test]
@@ -102,6 +108,7 @@ fn automatic_holds_its_reading_through_a_change_then_takes_it_up() {
                 pinned: None,
                 featured,
                 received: 6,
+                shape_of: &sixteen_by_nine,
             },
             &talkers,
             at,

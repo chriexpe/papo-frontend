@@ -8,6 +8,8 @@
 //!   your own preview, your share a card) and come first. Voices (talking with the camera off)
 //!   take the places left, counted for as long as the slot rule holds theirs.
 //! - **A new spotlit picture** swaps places with the one it replaces; nobody else moves.
+//! - **As drawn:** no tile is drawn shorter than the surface's smallest at its own shape; a
+//!   picture too wide for the column waits in the row (`fit`).
 //! - **The avatar row** holds everyone else, as many as fit, the last place "+n" past that.
 //! - **Automatic's reading** (grid or spotlight) holds [`SLOT_SWAP_HOLD`] once changed, so it
 //!   never flips between words; a new room or a layout picked reads it again at once.
@@ -21,12 +23,10 @@ use std::time::Instant;
 use papo_sdk::{Uuid, VideoKind};
 use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, SlotKind, Talkers};
 
-use contenders::{everyone_in_order, video_contenders, voice_contenders};
-
 use crate::call::shown::Person;
 use crate::call_arrangement::{Arrangement, CallLayout};
 use crate::call_layout::Room;
-use crate::call_scene::{Counts, Plan, Reading, Surface, Wanted, plan, reading};
+use crate::call_scene::{Counts, Plan, Reading, Surface, Wanted, reading};
 use crate::call_spotlight::TileKey;
 
 /// What a surface draws, once placed.
@@ -65,6 +65,8 @@ pub(crate) struct Input<'a> {
     pub(crate) featured: Option<TileKey>,
     /// How many videos the call receives at once.
     pub(crate) received: usize,
+    /// The shape each tile is drawn at (`CallVideos::tile_shape`).
+    pub(crate) shape_of: &'a dyn Fn(TileKey) -> f32,
 }
 
 /// The client's call's surfaces that place people.
@@ -153,18 +155,12 @@ impl SurfacePlaces {
             Some(&self.voices_at(talkers, now)),
         );
         self.hand_over_spotlight(spotlit, input.people);
-        let plan = plan(input.surface, input.room, wanted, counts);
         let mut due = [hold_due, voice_due].into_iter().flatten().min();
         let mut sooner = |at: Option<Instant>| {
             due = [due, at].into_iter().flatten().min();
         };
-        let tiles = if plan.everyone {
-            everyone_in_order(input.people, talkers)
-        } else {
-            let (tiles, at) = self.place_tiles(input, &plan, spotlit, talkers, now);
-            sooner(at);
-            tiles
-        };
+        let (plan, tiles, at) = self.fit_tiles(input, counts, wanted, spotlit, talkers, now);
+        sooner(at);
         let (row, more, at) = self.place_row(input, &plan, spotlit, &tiles, talkers, now);
         sooner(at);
         self.set_placed(Some(Placement {
@@ -262,45 +258,6 @@ impl SurfacePlaces {
         (held.reading, Some(held.since + SLOT_SWAP_HOLD))
     }
 
-    /// The tiles besides the spotlit picture: yours first (your camera is your own preview, your
-    /// share a card: neither is received, so neither takes a received video's place), then
-    /// others' videos as far as they are received, then voices in the places left.
-    fn place_tiles(
-        &mut self,
-        input: &Input<'_>,
-        plan: &Plan,
-        spotlit: Option<TileKey>,
-        talkers: &Talkers,
-        now: Instant,
-    ) -> (Vec<TileKey>, Option<Instant>) {
-        let received_left = input.received.saturating_sub(usize::from(
-            spotlit.is_some_and(|tile| received(tile, input.people)),
-        ));
-        let (yours, others): (Vec<Contender<TileKey>>, Vec<Contender<TileKey>>) =
-            video_contenders(input.people)
-                .filter(|contender| Some(contender.key) != spotlit)
-                .partition(|contender| contender.yours);
-        let mut tiles: Vec<TileKey> = yours
-            .iter()
-            .map(|contender| contender.key)
-            .take(plan.places)
-            .collect();
-        let video_places = plan.places.saturating_sub(tiles.len()).min(received_left);
-        let videos = self.videos.place(&others, video_places, talkers, now);
-        tiles.extend(&videos.keys);
-        let voices: Vec<Contender<TileKey>> = voice_contenders(input.people)
-            .filter(|contender| Some(contender.key) != spotlit)
-            .collect();
-        let voice_places = plan.places.saturating_sub(tiles.len());
-        let voices = self.voices.place(&voices, voice_places, talkers, now);
-        tiles.extend(&voices.keys);
-        let due = [videos.next_change, voices.next_change]
-            .into_iter()
-            .flatten()
-            .min();
-        (tiles, due)
-    }
-
     /// The avatar row: everyone without a tile of their own, as many as fit, and how many fold
     /// into "+n".
     fn place_row(
@@ -378,10 +335,13 @@ pub(crate) fn wanted(
 }
 
 mod contenders;
+mod fit;
 mod people;
 
+pub(crate) use fit::without_too_wide;
+
 use contenders::Voices;
-pub(crate) use contenders::{counts, received, with_spotlit};
+pub(crate) use contenders::{counts, received, videos_shown, with_spotlit};
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]

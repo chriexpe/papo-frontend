@@ -13,7 +13,8 @@
 //! - **A grid holds everyone** (camera off included) when everyone fits at "grid from" and every
 //!   video is received, else the tiles that earn one, as many as fit at the smallest.
 //!
-//! Pure: counts and rooms in, a plan out. Tiles in a column or row are planned at 16 : 9.
+//! Pure: counts and rooms in, a plan out. Tiles are planned at 16 : 9; placement then holds the
+//! plan to what each tile's own shape draws (`call_fit`).
 
 use crate::call_arrangement::Arrangement;
 use crate::call_layout::Room;

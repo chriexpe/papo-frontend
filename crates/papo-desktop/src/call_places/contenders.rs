@@ -156,6 +156,20 @@ pub(super) fn voice_contenders(people: &[Person]) -> impl Iterator<Item = Conten
         })
 }
 
+/// The videos that would take tiles, in the order they would: yours, then others' as far as
+/// they are received (shares first). What a stage grows for.
+pub(crate) fn videos_shown(people: &[Person], received: usize) -> Vec<TileKey> {
+    let (yours, others): (Vec<Contender<TileKey>>, Vec<Contender<TileKey>>) =
+        video_contenders(people).partition(|contender| contender.yours);
+    let mut others = others;
+    others.sort_by_key(|contender| std::cmp::Reverse(contender.kind));
+    yours
+        .iter()
+        .chain(others.iter().take(received))
+        .map(|contender| contender.key)
+        .collect()
+}
+
 /// Whether `tile` is a video the call receives: someone else's camera or share, on.
 pub(crate) fn received(tile: TileKey, people: &[Person]) -> bool {
     people.iter().any(|person| {

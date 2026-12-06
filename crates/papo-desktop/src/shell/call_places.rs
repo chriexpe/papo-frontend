@@ -14,8 +14,9 @@ use papo_sdk_ui::Talkers;
 use rune::Tx;
 
 use super::Shell;
-use crate::call::shown::Stage;
+use crate::call::shown::{Person, Stage};
 use crate::call_arrangement::CallLayout;
+use crate::call_layout::NO_PICTURE_ASPECT;
 use crate::call_layout::Room;
 use crate::call_layouts::LayoutSurface;
 use crate::call_places::Input;
@@ -24,6 +25,14 @@ use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::video::tile_room;
 use crate::call_stage::{strip_fits, strip_of};
 use crate::design::Look;
+
+/// The shape `tile` is drawn at, among `people` (`CallVideos::tile_shape`).
+fn shape_of(videos: &crate::call_videos::CallVideos, people: &[Person], tile: TileKey) -> f32 {
+    people
+        .iter()
+        .find(|person| person.user == tile.user)
+        .map_or(NO_PICTURE_ASPECT, |person| videos.tile_shape(tile, person))
+}
 
 impl Shell {
     /// The window's poll: places the surfaces drawn (a room measured since, a held reading or
@@ -151,6 +160,7 @@ impl Shell {
             pinned,
             featured,
             received: crate::call_engine::received_videos(),
+            shape_of: &|tile| shape_of(&self.calls.videos, people, tile),
         };
         self.calls
             .places
@@ -163,7 +173,7 @@ impl Shell {
     /// the last choice: what its placement and its growth start from.
     pub(super) fn stage_pictures(
         &self,
-        people: &[crate::call::shown::Person],
+        people: &[Person],
     ) -> (CallLayout, Option<TileKey>, Option<TileKey>) {
         let tiles = on_stage(people);
         let chosen = self.calls.layouts.get(LayoutSurface::Stage);
@@ -213,6 +223,7 @@ impl Shell {
             pinned: picked,
             featured: None,
             received: crate::call_engine::received_videos(),
+            shape_of: &|tile| shape_of(&self.calls.videos, people, tile),
         };
         self.calls
             .places

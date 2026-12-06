@@ -25,7 +25,8 @@ use papo_sdk::{
 };
 use papo_sdk_ui::ActiveCallView;
 
-use crate::call_layout::tile_aspect;
+use crate::call::shown::Person;
+use crate::call_layout::{NO_PICTURE_ASPECT, tile_aspect};
 use crate::call_video::CallVideo;
 
 /// What is asked of the SDK for the call's videos.
@@ -96,6 +97,23 @@ pub(crate) enum VideoKey {
     Preview,
 }
 
+impl VideoKey {
+    /// The video `tile` of `person` shows, and whether it is on.
+    pub(crate) fn of(tile: crate::call_spotlight::TileKey, person: &Person) -> (VideoKey, bool) {
+        match tile.kind {
+            VideoKind::Screen => (
+                VideoKey::Person(tile.user, VideoKind::Screen),
+                person.sharing,
+            ),
+            VideoKind::Camera if person.you => (VideoKey::Preview, person.camera),
+            VideoKind::Camera => (
+                VideoKey::Person(tile.user, VideoKind::Camera),
+                person.camera,
+            ),
+        }
+    }
+}
+
 /// How long a person's picture may go without a frame before it counts as stuck (§17.2).
 pub(crate) const STUCK_AFTER: Duration = Duration::from_secs(2);
 
@@ -136,6 +154,10 @@ pub(crate) struct CallVideos {
     destinations_made: u64,
     /// Each presenter's picture as the views last drew it.
     drawn: BTreeMap<VideoKey, Drawn>,
+    /// The shape each video's picture last had, kept while its source stays on in this call
+    /// (just a shape: no frame is kept). A video not received has no picture, so its tile's
+    /// place is still judged by the shape it showed (`tile_shape`).
+    shapes: BTreeMap<VideoKey, f32>,
     waker: Option<rune::Waker>,
 }
 
@@ -148,6 +170,17 @@ impl CallVideos {
     /// What redraws the window when a frame lands, once the window started.
     pub(crate) fn waker(&self) -> Option<rune::Waker> {
         self.waker.clone()
+    }
+
+    /// The shape `tile` of `person` is drawn and placed at (`call_layout::tile_aspect`): its
+    /// picture's while it has one, else the one it last had while on in this call, else square
+    /// (a camera off, or no frame yet).
+    pub(crate) fn tile_shape(&self, tile: crate::call_spotlight::TileKey, person: &Person) -> f32 {
+        let (key, on) = VideoKey::of(tile, person);
+        let live = self.video(key).and_then(shape);
+        on.then(|| live.or_else(|| self.shapes.get(&key).copied()))
+            .flatten()
+            .unwrap_or(NO_PICTURE_ASPECT)
     }
 
     /// The presenter of `key`, if there is one.
@@ -232,6 +265,11 @@ impl CallVideos {
             };
             now_drawn.insert(VideoKey::Preview, drawn);
         }
+        for (key, drawn) in &now_drawn {
+            if let Some(shape) = drawn.shape {
+                self.shapes.insert(*key, shape);
+            }
+        }
         let changed = now_drawn != self.drawn;
         self.drawn = now_drawn;
         Refresh { changed, wake_at }
@@ -261,6 +299,17 @@ impl CallVideos {
             self.people.remove(&(participant, kind));
             commands.push(VideoCommand::Unbind { participant, kind });
         }
+        // A shape lasts while its source is on: gone, or turned off, the next may differ.
+        self.shapes.retain(|key, _| match *key {
+            VideoKey::Person(user, kind) => active.participants.iter().any(|participant| {
+                participant.user == user
+                    && participant.device.is_some_and(|device| match kind {
+                        VideoKind::Camera => device.camera_on,
+                        VideoKind::Screen => device.screen_sharing,
+                    })
+            }),
+            VideoKey::Preview => active.settings.camera_on,
+        });
         for participant in &active.participants {
             if participant.user == me {
                 continue;
@@ -331,6 +380,7 @@ impl CallVideos {
         self.people.clear();
         self.preview = None;
         self.interest = None;
+        self.shapes.clear();
     }
 }
 

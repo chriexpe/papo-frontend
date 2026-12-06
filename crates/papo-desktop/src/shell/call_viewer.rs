@@ -319,17 +319,7 @@ impl Shell {
 
     /// `tile`'s presenter while it has a picture: yours is your preview.
     pub(super) fn picture_of(&self, tile: TileKey, person: &Person) -> Option<&CallVideo> {
-        let (key, on) = match tile.kind {
-            VideoKind::Screen => (
-                VideoKey::Person(tile.user, VideoKind::Screen),
-                person.sharing,
-            ),
-            VideoKind::Camera if person.you => (VideoKey::Preview, person.camera),
-            VideoKind::Camera => (
-                VideoKey::Person(tile.user, VideoKind::Camera),
-                person.camera,
-            ),
-        };
+        let (key, on) = VideoKey::of(tile, person);
         self.calls
             .videos
             .video(key)
