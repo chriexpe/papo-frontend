@@ -15,19 +15,25 @@
 //!   are never touched.
 
 use crate::{
-    graph_events::Event,
+    diagnostics,
+    graph_events::{Event, EventQueue, OpenedScreen},
     negotiation::Codec,
     publication::{Encoder, Feed, Host, Publication, Steps},
     screen_capture::ScreenCapture,
     screen_source::HostScreen,
     send_line::LineStart,
     send_rate::VideoTarget,
-    video_encoder::VideoContent,
+    video_encoder::{VideoContent, VideoEncoder},
 };
 use gstreamer as gst;
 use papo_sdk::{MediaReportKind, ScreenShareEnd, ScreenSource};
-use std::{sync::Arc, time::Instant};
-use tokio::sync::mpsc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 /// A screen's bitrate until the send-rate owner fits it, in bits per second: the owner takes the
 /// share over once an offer publishes it, before its packets leave.
@@ -43,10 +49,41 @@ pub(crate) struct Screen {
     encoder: Encoder,
     // Before the publication: the capture feeds its line.
     capture: Option<OpenCapture>,
+    /// In-flight non-blocking source open on a blocking worker, fenced by `serial`.
+    opening: Option<PendingOpen>,
     publication: Publication,
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     /// Numbers each capture opened, so the end of an earlier one is ignored.
     serial: u64,
+}
+
+/// Terminal screen capture event observed before `Event::ScreenOpened` arrived.
+#[derive(Clone, Copy)]
+enum PendingTerminal {
+    Ended,
+    Failed { flowed: bool },
+}
+
+struct PendingOpen {
+    serial: u64,
+    source: Arc<dyn ScreenSource>,
+    cancelled: Option<Arc<AtomicBool>>,
+    terminal: Option<PendingTerminal>,
+}
+
+impl PendingOpen {
+    /// Disarms cancellation once the capture is installed so runtime errors and EOS keep firing.
+    fn disarm(&mut self) {
+        self.cancelled = None;
+    }
+}
+
+impl Drop for PendingOpen {
+    fn drop(&mut self) {
+        if let Some(cancelled) = &self.cancelled {
+            cancelled.store(true, Ordering::Release);
+        }
+    }
 }
 
 struct OpenCapture {
@@ -57,13 +94,18 @@ struct OpenCapture {
 }
 
 impl Screen {
-    pub fn new(events: mpsc::Sender<Event>) -> Self {
+    pub fn new(events: EventQueue) -> Self {
         Self {
             source: None,
             request: 0,
             encoder: Encoder::NotYet,
             capture: None,
-            publication: Publication::new(events.clone(), Event::ScreenFlowing),
+            opening: None,
+            publication: Publication::new(
+                events.clone(),
+                Event::ScreenFlowing,
+                Event::ScreenStalled,
+            ),
             events,
             serial: 0,
         }
@@ -84,6 +126,7 @@ impl Screen {
     pub async fn reconcile(&mut self, host: &Host<'_>) -> Steps {
         let mut steps = Steps::default();
         let Some(source) = self.source.clone() else {
+            self.cancel_opening();
             let feed = self.capture.as_mut().map(|open| &mut open.capture);
             // At once, even while an answer is awaited: nothing is sent once stopped.
             self.publication
@@ -102,36 +145,59 @@ impl Screen {
             self.publication.pause(feed).await;
             self.capture = None;
         }
-        let Encoder::Chosen { codec, encoder } = &self.encoder else {
-            if matches!(self.encoder, Encoder::Missing) {
-                return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
-            }
+        let (codec, format) = match &self.encoder {
+            Encoder::Chosen { codec, encoder } => (*codec, encoder.raw_format()),
+            Encoder::Missing => return self.end(ScreenShareEnd::Failed, host.negotiated, steps),
             // The capture's format comes with the codec: it waits for it.
-            return steps;
+            Encoder::NotYet => return steps,
         };
         if self.capture.is_none() {
-            let Some(element) = source
-                .as_any()
-                .downcast_ref::<HostScreen>()
-                .and_then(|screen| screen.element().ok())
-            else {
-                return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
-            };
-            self.serial += 1;
-            let Ok(capture) = ScreenCapture::open(
-                host.graph,
-                element,
-                encoder.raw_format(),
-                self.events.clone(),
-                self.serial,
-            ) else {
-                return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
-            };
-            self.capture = Some(OpenCapture {
-                capture,
-                source,
-                serial: self.serial,
-            });
+            let matching_pending = self
+                .opening
+                .as_ref()
+                .is_some_and(|pending| Arc::ptr_eq(&pending.source, &source));
+            if !matching_pending {
+                self.cancel_opening();
+                let Some(element) = source
+                    .as_any()
+                    .downcast_ref::<HostScreen>()
+                    .and_then(|screen| screen.element().ok())
+                else {
+                    return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
+                };
+                self.serial += 1;
+                let serial = self.serial;
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let task_cancelled = Arc::clone(&cancelled);
+                let events = self.events.clone();
+                let source_hold = Arc::clone(&source);
+                self.opening = Some(PendingOpen {
+                    serial,
+                    source,
+                    cancelled: Some(cancelled),
+                    terminal: None,
+                });
+                tokio::task::spawn_blocking(move || {
+                    let result = ScreenCapture::open(
+                        element,
+                        format,
+                        events.clone(),
+                        serial,
+                        Arc::clone(&task_cancelled),
+                    );
+                    if task_cancelled.load(Ordering::Acquire) {
+                        drop(result);
+                        drop(source_hold);
+                        return;
+                    }
+                    events.push(Event::ScreenOpened(OpenedScreen {
+                        serial,
+                        result,
+                        source: source_hold,
+                    }));
+                });
+            }
+            return steps;
         }
         let Some(open) = self.capture.as_mut() else {
             return steps;
@@ -139,13 +205,15 @@ impl Screen {
         if self.publication.suspended() {
             self.publication.pause(Some(&mut open.capture)).await;
         } else if host.negotiated {
+            let Encoder::Chosen { encoder, .. } = &self.encoder else {
+                return steps;
+            };
             let start = LineStart {
                 size: None,
                 bitrate_bps: START_BPS,
                 content: VideoContent::Screen,
                 max_frames_per_second: Some(MAX_FRAMES_PER_SECOND),
             };
-            let codec = *codec;
             let published = self.publication.publish(
                 host,
                 (codec, encoder),
@@ -160,16 +228,147 @@ impl Screen {
         steps
     }
 
-    /// The source of capture `serial` ended; returns what that asks of the engine, if it is
-    /// still the current capture.
-    pub fn source_ended(&mut self, serial: u64, negotiated: bool) -> Option<Steps> {
-        let current = self.capture.as_ref()?.serial == serial;
-        current.then(|| self.end(ScreenShareEnd::Ended, negotiated, Steps::default()))
+    /// Completes a non-blocking screen capture open if it still matches the current share; stale
+    /// or cancelled opens drop their capture pipeline (and then release the source) off-loop.
+    pub fn finish_open(&mut self, opened: OpenedScreen, host: &Host<'_>) -> Steps {
+        let steps = Steps::default();
+        let current = self.opening.as_ref().is_some_and(|pending| {
+            pending.serial == opened.serial
+                && self
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| Arc::ptr_eq(source, &pending.source))
+        });
+        if !current {
+            tokio::task::spawn_blocking(move || drop(opened));
+            return steps;
+        }
+        let Some(mut pending) = self.opening.take() else {
+            tokio::task::spawn_blocking(move || drop(opened));
+            return steps;
+        };
+        match &self.encoder {
+            Encoder::Chosen { .. } => {}
+            Encoder::Missing => {
+                tokio::task::spawn_blocking(move || drop(opened));
+                return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
+            }
+            Encoder::NotYet => {
+                tokio::task::spawn_blocking(move || drop(opened));
+                return steps;
+            }
+        }
+        if let Some(terminal) = pending.terminal {
+            let capture_flowed = opened.result.as_ref().is_ok_and(ScreenCapture::flowed);
+            let end = match terminal {
+                PendingTerminal::Ended if opened.result.is_ok() => {
+                    diagnostics::screen_source_ended();
+                    ScreenShareEnd::Ended
+                }
+                PendingTerminal::Failed { flowed } if flowed || capture_flowed => {
+                    ScreenShareEnd::Ended
+                }
+                PendingTerminal::Ended | PendingTerminal::Failed { .. } => ScreenShareEnd::Failed,
+            };
+            tokio::task::spawn_blocking(move || drop(opened));
+            return self.end(end, host.negotiated, steps);
+        }
+        match opened.result {
+            Ok(capture) => {
+                pending.disarm();
+                self.capture = Some(OpenCapture {
+                    capture,
+                    source: opened.source,
+                    serial: pending.serial,
+                });
+                steps
+            }
+            Err(_) => self.end(ScreenShareEnd::Failed, host.negotiated, steps),
+        }
     }
 
-    /// Something the share owns failed: a source that worked and then broke was taken away;
-    /// anything else could not be sent.
-    pub fn failed(&mut self, source: &gst::Object, negotiated: bool) -> Steps {
+    fn cancel_opening(&mut self) {
+        self.opening = None;
+    }
+
+    /// The source of capture `serial` ended; retained on `PendingOpen` if `Event::ScreenOpened`
+    /// has not arrived yet, applied immediately if `serial` is the active capture, ignored if
+    /// stale.
+    pub fn source_ended(&mut self, serial: u64, negotiated: bool) -> Option<Steps> {
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|open| open.serial == serial)
+        {
+            return Some(self.end(ScreenShareEnd::Ended, negotiated, Steps::default()));
+        }
+        if let Some(pending) = self
+            .opening
+            .as_mut()
+            .filter(|pending| pending.serial == serial)
+        {
+            pending.terminal.get_or_insert(PendingTerminal::Ended);
+        }
+        None
+    }
+
+    /// A bus error posted by the isolated screen capture pipeline for `serial`. Retained on
+    /// `PendingOpen` if `Event::ScreenOpened` has not arrived yet, applied immediately if `serial`
+    /// is the active capture, ignored if stale.
+    pub fn capture_failed(&mut self, serial: u64, flowed: bool, negotiated: bool) -> Option<Steps> {
+        if let Some(open) = self.capture.as_ref().filter(|open| open.serial == serial) {
+            let end = if flowed || open.capture.flowed() {
+                ScreenShareEnd::Ended
+            } else {
+                ScreenShareEnd::Failed
+            };
+            return Some(self.end(end, negotiated, Steps::default()));
+        }
+        if let Some(pending) = self
+            .opening
+            .as_mut()
+            .filter(|pending| pending.serial == serial)
+        {
+            pending
+                .terminal
+                .get_or_insert(PendingTerminal::Failed { flowed });
+        }
+        None
+    }
+
+    /// Something the share owns failed: attempts bounded in-line software recovery if the failure
+    /// originated from the line's encoder; otherwise a source that worked and broke was taken
+    /// away, and anything else failed.
+    pub async fn failed_source(
+        &mut self,
+        graph: &gst::Pipeline,
+        source: &gst::Object,
+        negotiated: bool,
+    ) -> Steps {
+        if self.publication.owns_encoder(source)
+            && self.publication.can_recover_encoder()
+            && let Encoder::Chosen { codec, .. } = &self.encoder
+        {
+            let codec = *codec;
+            if let Ok(software) = VideoEncoder::software(codec) {
+                let feed = self.capture.as_mut().map(|open| &mut open.capture);
+                if self
+                    .publication
+                    .recover_encoder(graph, &software, feed)
+                    .await
+                    .is_ok()
+                {
+                    self.encoder = Encoder::Chosen {
+                        codec,
+                        encoder: software,
+                    };
+                    diagnostics::encoder_recovered("screen");
+                    return Steps::default();
+                }
+            }
+        }
+        let line_error = self.publication.owns(source);
+        let tail_error = self.publication.owns_tail(source);
         let taken_away = self
             .capture
             .as_ref()
@@ -179,16 +378,33 @@ impl Screen {
         } else {
             ScreenShareEnd::Failed
         };
-        self.end(end, negotiated, Steps::default())
+        self.end_with(end, line_error, tail_error, negotiated, Steps::default())
     }
 
     /// The share ends as `end`: the capture closes, the engine lets go of the source, and
     /// publication stops (offered at once if negotiation allows).
-    fn end(&mut self, end: ScreenShareEnd, negotiated: bool, mut steps: Steps) -> Steps {
-        crate::diagnostics::screen_share_ended(end, self.request);
+    fn end(&mut self, end: ScreenShareEnd, negotiated: bool, steps: Steps) -> Steps {
+        self.end_with(end, false, false, negotiated, steps)
+    }
+
+    fn end_with(
+        &mut self,
+        end: ScreenShareEnd,
+        line_error: bool,
+        tail_error: bool,
+        negotiated: bool,
+        mut steps: Steps,
+    ) -> Steps {
+        diagnostics::screen_share_ended(end, self.request);
+        self.cancel_opening();
         self.capture = None;
         self.source = None;
-        self.publication.fail(negotiated, &mut steps);
+        if line_error {
+            self.publication
+                .fail_line(tail_error, negotiated, &mut steps);
+        } else {
+            self.publication.fail(negotiated, &mut steps);
+        }
         steps.reports.push(MediaReportKind::ScreenShareEnded {
             end,
             request: self.request,
@@ -203,6 +419,12 @@ impl Screen {
         self.publication.frames_flowing(watch, wanted)
     }
 
+    /// Whether a first-frame timeout for `watch` still applies to the active share.
+    pub fn first_frame_timed_out(&self, watch: u64) -> bool {
+        let wanted = self.source.is_some();
+        self.publication.first_frame_timed_out(watch, wanted)
+    }
+
     /// Whether the share or its line has `source` among its elements.
     pub fn owns(&self, source: &gst::Object) -> bool {
         self.capture
@@ -213,6 +435,7 @@ impl Screen {
 
     /// Closes the capture and lets go of the source: the call is ending.
     pub fn release(&mut self) {
+        self.cancel_opening();
         self.capture = None;
         self.source = None;
     }

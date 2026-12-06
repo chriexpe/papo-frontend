@@ -9,8 +9,9 @@
 //! from one that never worked. What should be open, and when, is `screen.rs`'s.
 
 use crate::{
-    graph_events::Event,
-    pipeline::{Branch, MediaResult, element, filter, pad, queue},
+    diagnostics,
+    graph_events::{Event, EventQueue},
+    pipeline::{MediaResult, element, filter, pad, queue},
     publication::Feed,
 };
 use gst::prelude::*;
@@ -20,7 +21,6 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::mpsc;
 
 /// The largest a screen is sent at, in pixels: larger ones are scaled down to fit, keeping their
 /// shape and so their text legible; a smaller one is sent at its own size.
@@ -35,18 +35,21 @@ pub(crate) struct ScreenCapture {
     input: Arc<Mutex<Option<app::AppSrc>>>,
     /// The source has given a frame.
     flowed: Arc<AtomicBool>,
-    branch: Branch,
+    /// Isolated capture pipeline so `NULL -> READY -> PAUSED -> PLAYING` runs completely off the
+    /// call engine loop and dropping `ScreenCapture` always returns the source to `Null`.
+    pipeline: gst::Pipeline,
 }
 
 impl ScreenCapture {
-    /// Starts capturing `source` in `format`. Its end is told to `events` as
-    /// `Event::ScreenEnded(serial)`.
+    /// Starts capturing `source` in `format` inside an isolated pipeline (`NULL -> READY -> PAUSED
+    /// -> PLAYING`). Runs completely off the call engine loop. Bus error and EOS monitoring are
+    /// installed before `Playing` and tagged with `serial` (gated by `cancelled`).
     pub fn open(
-        graph: &gst::Pipeline,
         source: gst::Element,
         format: &str,
-        events: mpsc::Sender<Event>,
+        events: EventQueue,
         serial: u64,
+        cancelled: Arc<AtomicBool>,
     ) -> MediaResult<Self> {
         let fitted = gst::Caps::builder("video/x-raw")
             .field("format", format)
@@ -56,14 +59,22 @@ impl ScreenCapture {
             .build();
         let input = Arc::new(Mutex::new(None::<app::AppSrc>));
         let flowed = Arc::new(AtomicBool::new(false));
-        let sink = sink(Arc::clone(&input), Arc::clone(&flowed), events, serial);
+        let sink = sink(
+            Arc::clone(&input),
+            Arc::clone(&flowed),
+            events.clone(),
+            serial,
+            Arc::clone(&cancelled),
+        );
         let buffered = queue(2, 0)?;
         square_pixels(&pad(&buffered, "src")?);
         let limit = element("videorate")?;
         limit.set_property("drop-only", true);
         limit.set_property("max-rate", MOST_FRAMES_PER_SECOND);
+        let pipeline = gst::Pipeline::new();
+        pipeline.use_clock(Some(&gst::SystemClock::obtain()));
         let elements = vec![
-            source,
+            source.clone(),
             buffered,
             limit,
             element("videoconvert")?,
@@ -71,11 +82,47 @@ impl ScreenCapture {
             filter(&fitted)?,
             sink.upcast(),
         ];
-        let branch = Branch::attach(graph, elements, None, None)?;
+        for el in &elements {
+            if pipeline.add(el).is_err() {
+                let _ = pipeline.set_state(gst::State::Null);
+                let _ = source.set_state(gst::State::Null);
+                return Err(papo_sdk::MediaFatalError::DeviceError);
+            }
+        }
+        if gst::Element::link_many(&elements).is_err() {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(papo_sdk::MediaFatalError::DeviceError);
+        }
+        // Install error monitoring before `Playing` so early startup or streaming-thread errors
+        // are preserved by `serial` until the engine installs or rejects the capture.
+        if let Some(bus) = pipeline.bus() {
+            let err_flowed = Arc::clone(&flowed);
+            let reported = AtomicBool::new(false);
+            bus.set_sync_handler(move |_, message| {
+                if let gst::MessageView::Error(error) = message.view() {
+                    diagnostics::graph_error(error);
+                    if !cancelled.load(Ordering::Acquire) && !reported.swap(true, Ordering::AcqRel)
+                    {
+                        events.push(Event::ScreenCaptureFailed {
+                            serial,
+                            flowed: err_flowed.load(Ordering::Acquire),
+                        });
+                    }
+                }
+                gst::BusSyncReply::Drop
+            });
+        }
+        if pipeline.set_state(gst::State::Playing).is_err() {
+            if let Some(bus) = pipeline.bus() {
+                bus.unset_sync_handler();
+            }
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(papo_sdk::MediaFatalError::DeviceError);
+        }
         Ok(Self {
             input,
             flowed,
-            branch,
+            pipeline,
         })
     }
 
@@ -85,11 +132,21 @@ impl ScreenCapture {
     }
 
     pub fn owns(&self, source: &gst::Object) -> bool {
-        self.branch.owns(source)
+        source == self.pipeline.upcast_ref::<gst::Object>()
+            || source.has_as_ancestor(&self.pipeline)
     }
 
     fn attached(&self) -> std::sync::MutexGuard<'_, Option<app::AppSrc>> {
         self.input.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for ScreenCapture {
+    fn drop(&mut self) {
+        if let Some(bus) = self.pipeline.bus() {
+            bus.unset_sync_handler();
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 }
 
@@ -141,8 +198,9 @@ fn square_pixels(pad: &gst::Pad) {
 fn sink(
     input: Arc<Mutex<Option<app::AppSrc>>>,
     flowed: Arc<AtomicBool>,
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     serial: u64,
+    cancelled: Arc<AtomicBool>,
 ) -> app::AppSink {
     app::AppSink::builder()
         .sync(false)
@@ -172,8 +230,9 @@ fn sink(
                     input.push_sample(&restamped)
                 })
                 .eos(move |_| {
-                    // A full queue has already ended the call (the engine's overflow).
-                    let _ = events.try_send(Event::ScreenEnded(serial));
+                    if !cancelled.load(Ordering::Acquire) {
+                        events.push(Event::ScreenEnded(serial));
+                    }
                 })
                 .build(),
         )

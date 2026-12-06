@@ -29,7 +29,7 @@ const RETRY_MAX_DELAY: Duration = Duration::from_secs(4);
 /// Shares heard at once: the screen-audio receive lines a call offers after its eight microphone
 /// lines (the backend's default `VOICE_SCREEN_AUDIO_SLOTS`, papo-call's `ReceiveSlots`). Asking
 /// for more would only be refused as `voice-room-full`.
-pub(crate) const SCREEN_AUDIO_SLOTS: usize = 2;
+pub const SCREEN_AUDIO_SLOTS: usize = 2;
 
 /// One track received only on request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -139,6 +139,16 @@ impl SubscriptionPlanner {
         for track in routed(reducer) {
             self.retry_after.remove(&track);
         }
+    }
+
+    /// Whether any requested subscription awaiting a route is a video track (camera or screen).
+    /// Used to avoid raising `CallWarning::VideoSlotsFull` when `voice-room-full` rejects only a
+    /// screen-audio subscription.
+    pub(crate) fn has_unrouted_video(&self, reducer: &VoiceReducer) -> bool {
+        let routed = routed(reducer);
+        self.requested
+            .iter()
+            .any(|track| matches!(track, Subscribed::Video(_)) && !routed.contains(track))
     }
 
     /// Schedules bounded backoff for outstanding unrouted subscriptions after a non-fatal error.

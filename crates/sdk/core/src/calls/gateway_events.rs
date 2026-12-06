@@ -11,7 +11,7 @@ use super::{
     errors::{VoiceErrorCode, VoiceErrorDisposition, classify_voice_error},
     fifo::QueuedVoiceCommand,
     media_port::MediaCommand,
-    model::{CallEndReason, CallPhase},
+    model::{CallEndReason, CallPhase, CallWarning},
 };
 
 impl SessionCalls {
@@ -440,6 +440,17 @@ impl SessionCalls {
                 warning,
                 retry_subscriptions,
             } => {
+                // `voice-room-full` after join rejects either a video or a screen-audio subscribe
+                // without naming the kind. Only raise `VideoSlotsFull` when an unrouted video
+                // subscription is actually pending.
+                let warning = match warning {
+                    Some(CallWarning::VideoSlotsFull)
+                        if !active.subscriptions.has_unrouted_video(&guard.reducer) =>
+                    {
+                        None
+                    }
+                    other => other,
+                };
                 if let Some(warning) = warning {
                     active.push_warning(warning);
                 }
