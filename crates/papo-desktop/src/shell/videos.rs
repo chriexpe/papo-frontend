@@ -15,7 +15,7 @@ use super::Shell;
 use crate::media_store::MediaKey;
 use crate::message_media::received::{MediaAt, attachment_id, is_hidden, split};
 use crate::message_media::video::VideoPress;
-use crate::playback::{Engine, Player, PlayerSetup, PlayerState, SeekMode};
+use crate::playback::{Engine, Player, PlayerSetup, PlayerState};
 use crate::video_store::{Desired, ProbeJob, VideoStore, VideoView, VideoWant};
 use crate::video_surface::{SurfaceSink, byte_frame};
 use crate::video_volume::VideoVolume;
@@ -46,7 +46,7 @@ pub(crate) struct Videos {
     surface_used: HashMap<MediaKey, u64>,
     players: HashMap<MediaKey, Live>,
     /// Players being opened, by the serial their answer carries.
-    opening: HashMap<MediaKey, u64>,
+    pub(super) opening: HashMap<MediaKey, u64>,
     /// The box each player being opened fits its frames into.
     opening_box: HashMap<MediaKey, Option<[u32; 2]>>,
     serial: u64,
@@ -58,6 +58,8 @@ pub(crate) struct Videos {
     waker: Option<rune::Waker>,
     /// Live players' positions, read on the window's clock.
     positions: HashMap<MediaKey, u64>,
+    /// Active pointer drag on a seek bar: which video and the last target sent.
+    seeking: Option<(MediaKey, u64)>,
     /// When the positions are read next, on the window's clock; none reads them at the next
     /// poll.
     pub(super) next_clock_s: Option<f64>,
@@ -98,6 +100,7 @@ impl Videos {
             volume: VideoVolume::default(),
             waker: None,
             positions: HashMap::new(),
+            seeking: None,
             next_clock_s: None,
             reduced_motion: false,
             tick: 0,
@@ -288,6 +291,9 @@ impl Shell {
                 self.videos.store.released(key, position_ms);
                 self.videos.positions.remove(&key);
             }
+            if self.videos.seeking.is_some_and(|(at, _)| at == key) {
+                self.videos.seeking = None;
+            }
         }
         self.videos
             .opening
@@ -347,7 +353,7 @@ impl Shell {
     }
 
     /// A player for video `key` opened (or its bytes couldn't be read).
-    fn video_opened(
+    pub(super) fn video_opened(
         &mut self,
         key: MediaKey,
         serial: u64,
@@ -412,13 +418,19 @@ impl Shell {
             VideoPress::Pause => self.videos.store.pause(key),
             VideoPress::Sound(on) => self.videos.store.set_sound(key, on),
             VideoPress::Seek { share, done } => {
-                let duration_ms = self
+                let Some(duration_ms) = self
                     .videos
                     .store
                     .view()
                     .get(key)
                     .and_then(crate::video_store::VideoShown::duration_ms)
-                    .unwrap_or_default();
+                    .filter(|&duration_ms| duration_ms > 0)
+                else {
+                    if done {
+                        self.videos.seeking = None;
+                    }
+                    return;
+                };
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -426,7 +438,12 @@ impl Shell {
                     reason = "a share of a video's length"
                 )]
                 let position_ms = (f64::from(share.clamp(0.0, 1.0)) * duration_ms as f64) as u64;
-                self.seek_video(key, position_ms, done);
+                let same = self.videos.seeking == Some((key, position_ms));
+                self.videos.seeking = (!done).then_some((key, position_ms));
+                if same {
+                    return;
+                }
+                self.seek_video(key, position_ms);
             }
             VideoPress::SeekBy(by_ms) => {
                 let video = self.videos.view();
@@ -435,7 +452,7 @@ impl Shell {
                 };
                 let end = shown.duration_ms().unwrap_or(u64::MAX);
                 let position_ms = shown.position_ms.saturating_add_signed(by_ms).min(end);
-                self.seek_video(key, position_ms, true);
+                self.seek_video(key, position_ms);
             }
             VideoPress::Volume(volume) => {
                 if let Some(write) = self.videos.volume.set(volume) {
@@ -466,17 +483,11 @@ impl Shell {
         }
     }
 
-    /// Moves video `key` to `position_ms`: the live player now (exactly once `exact`), else
-    /// where it opens.
-    fn seek_video(&mut self, key: MediaKey, position_ms: u64, exact: bool) {
+    /// Moves video `key` to `position_ms`: the live player now, else where it opens.
+    fn seek_video(&mut self, key: MediaKey, position_ms: u64) {
         self.videos.store.seeked(key, position_ms);
         if let Some(live) = self.videos.players.get_mut(&key) {
-            let mode = if exact {
-                SeekMode::Accurate
-            } else {
-                SeekMode::Keyframe
-            };
-            live.player.seek(position_ms, mode);
+            live.player.seek(position_ms);
             // The store now wants it there: steering mustn't seek it again.
             live.applied.start_ms = position_ms;
             self.videos.positions.insert(key, position_ms);
@@ -617,7 +628,7 @@ fn steer(live: &mut Live, want: Desired) {
     }
     // A seek made while its player was opening reaches it now.
     if want.start_ms != applied.start_ms {
-        live.player.seek(want.start_ms, SeekMode::Accurate);
+        live.player.seek(want.start_ms);
     }
     if want.playing != applied.playing {
         if want.playing {

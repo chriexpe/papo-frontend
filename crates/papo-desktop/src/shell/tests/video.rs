@@ -246,3 +246,163 @@ fn the_volume_slider_stays_open_as_the_pointer_climbs_from_the_speaker_to_it() {
         );
     }
 }
+
+struct SpyPlayer {
+    seeks: Arc<std::sync::Mutex<Vec<u64>>>,
+    position_ms: Arc<std::sync::atomic::AtomicU64>,
+    duration_ms: u64,
+}
+
+impl crate::playback::Player for SpyPlayer {
+    fn play(&self) {}
+    fn pause(&self) {}
+    fn seek(&self, position_ms: u64) {
+        self.position_ms
+            .store(position_ms, std::sync::atomic::Ordering::Relaxed);
+        self.seeks.lock().unwrap().push(position_ms);
+    }
+    fn set_looping(&self, _looping: bool) {}
+    fn set_muted(&self, _muted: bool) {}
+    fn set_volume(&self, _volume: f32) {}
+    fn set_frame_box(&self, _box_px: [u32; 2]) {}
+    fn status(&self) -> crate::playback::PlayerStatus {
+        crate::playback::PlayerStatus {
+            state: crate::playback::PlayerState::Playing,
+            position_ms: self.position_ms.load(std::sync::atomic::Ordering::Relaxed),
+            duration_ms: Some(self.duration_ms),
+        }
+    }
+}
+
+#[test]
+fn inline_seek_click_and_drag_seek_once_per_target() {
+    let mut rt = with_video(20_000);
+    let key = video_key(&rt);
+    let seeks = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let position_ms = Arc::new(std::sync::atomic::AtomicU64::new(4_000));
+    let open_key = rt.state.tabs.shown().unwrap().key;
+    let at = crate::message_media::received::MediaAt {
+        surface: crate::message_media::received::MediaSurface::Timeline,
+        account: open_key.account,
+        channel: open_key.channel,
+        message: message_id(3),
+        index: 0,
+    };
+    rt.update(|shell, tx| {
+        shell.videos.store.play(key);
+        let desired = *shell.videos.store.desired().get(&key).unwrap();
+        shell.videos.opening.insert(key, 1);
+        shell.video_opened(
+            key,
+            1,
+            desired,
+            Some(Box::new(SpyPlayer {
+                seeks: Arc::clone(&seeks),
+                position_ms: Arc::clone(&position_ms),
+                duration_ms: 20_000,
+            })),
+        );
+        // Simple click (Down + Up at the same share): seeks once to 50%, not twice.
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.5,
+                done: false,
+            },
+            tx,
+        );
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.5,
+                done: true,
+            },
+            tx,
+        );
+        assert_eq!(*seeks.lock().unwrap(), vec![10_000]);
+        assert_eq!(shell.videos.view().get(key).unwrap().position_ms, 10_000);
+
+        // Drag with vertical jitter (unchanged share) and release at the final share.
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.25,
+                done: false,
+            },
+            tx,
+        );
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.25,
+                done: false,
+            },
+            tx,
+        );
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.75,
+                done: false,
+            },
+            tx,
+        );
+        shell.press_video(
+            at,
+            key,
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.75,
+                done: true,
+            },
+            tx,
+        );
+        assert_eq!(*seeks.lock().unwrap(), vec![10_000, 5_000, 15_000]);
+        assert_eq!(shell.videos.view().get(key).unwrap().position_ms, 15_000);
+    });
+}
+
+#[test]
+fn viewer_seek_click_and_drag_seek_once_per_target() {
+    let mut rt = with_video(20_000);
+    focus_message(&mut rt);
+    press(&mut rt, Key::Text("o".to_owned()));
+    settle(&mut rt);
+    let seeks = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let position_ms = Arc::new(std::sync::atomic::AtomicU64::new(4_000));
+    rt.update(|shell, tx| {
+        let video = shell.viewer_video.as_mut().unwrap();
+        video.player = Some(Box::new(SpyPlayer {
+            seeks: Arc::clone(&seeks),
+            position_ms: Arc::clone(&position_ms),
+            duration_ms: 20_000,
+        }));
+        shell.viewer_video_press(
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.4,
+                done: false,
+            },
+            tx,
+        );
+        shell.viewer_video_press(
+            crate::message_media::video::VideoPress::Seek {
+                share: 0.4,
+                done: true,
+            },
+            tx,
+        );
+        assert_eq!(*seeks.lock().unwrap(), vec![8_000]);
+        assert_eq!(shell.viewer_video.as_ref().unwrap().status.position_ms, 8_000);
+
+        shell.viewer_video_press(crate::message_media::video::VideoPress::SeekBy(5_000), tx);
+        assert_eq!(*seeks.lock().unwrap(), vec![8_000, 13_000]);
+        assert_eq!(
+            shell.viewer_video.as_ref().unwrap().status.position_ms,
+            13_000
+        );
+    });
+}

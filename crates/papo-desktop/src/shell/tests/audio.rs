@@ -15,7 +15,7 @@ use super::replying::{conversation, message_id};
 use super::{FRAME_S, Shell, press};
 use crate::audio_store::{AudioDesired, AudioKey, Reading};
 use crate::media_store::MediaKey;
-use crate::playback::{AudioRead, PlaybackFailure, Player, PlayerState, PlayerStatus, SeekMode};
+use crate::playback::{AudioRead, PlaybackFailure, Player, PlayerState, PlayerStatus};
 use crate::timeline::rows::message_key;
 
 pub(super) fn audio_id() -> papo_sdk::Uuid {
@@ -95,7 +95,7 @@ pub(super) struct Fake {
 impl Player for Fake {
     fn play(&self) {}
     fn pause(&self) {}
-    fn seek(&self, _position_ms: u64, _mode: SeekMode) {}
+    fn seek(&self, _position_ms: u64) {}
     fn set_looping(&self, _looping: bool) {}
     fn set_muted(&self, _muted: bool) {}
     fn set_volume(&self, _volume: f32) {}

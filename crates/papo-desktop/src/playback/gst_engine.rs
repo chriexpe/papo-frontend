@@ -20,7 +20,7 @@ use super::sound_output::{OwnDevice, SoundOutputs};
 use super::source::ByteSource;
 use super::{
     Changed, Engine, FrameSink, PlaybackFailure, Player, PlayerSetup, PlayerState, PlayerStatus,
-    Probe, SeekMode,
+    Probe,
 };
 
 mod worker;
@@ -69,6 +69,8 @@ impl Engine for GstEngine {
             state: PlayerState::Loading,
             duration_ms: None,
             position_ms: setup.start_ms,
+            seek_seq: 0,
+            seeking: setup.start_ms > 0,
             pipeline: None,
         }));
         let mailbox = Mailbox {
@@ -149,8 +151,14 @@ pub(super) fn failure_of(error: &gst::message::Error) -> PlaybackFailure {
 struct Shared {
     state: PlayerState,
     duration_ms: Option<u64>,
-    /// Where it was last known to be (before the pipeline answers, or once it ended).
+    /// Where it was last known to be (before the pipeline answers, while a seek is in flight, or
+    /// once it ended).
     position_ms: u64,
+    /// Generation of the newest seek asked by the interface.
+    seek_seq: u64,
+    /// A seek is in flight: `status()` keeps `position_ms` instead of querying a flushing or
+    /// pre-seek pipeline.
+    seeking: bool,
     /// The pipeline, once built: the interface asks it for the position.
     pipeline: Option<gst::Pipeline>,
 }
@@ -159,7 +167,7 @@ struct Shared {
 enum Command {
     Play,
     Pause,
-    Seek(u64, SeekMode),
+    Seek(u64, u64),
     Looping(bool),
     Muted(bool),
     Volume(f32),
@@ -226,8 +234,19 @@ impl Player for GstPlayer {
         self.send(Command::Pause);
     }
 
-    fn seek(&self, position_ms: u64, mode: SeekMode) {
-        self.send(Command::Seek(position_ms, mode));
+    fn seek(&self, position_ms: u64) {
+        let seq = {
+            let mut shared = self
+                .mailbox
+                .shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            shared.position_ms = position_ms;
+            shared.seek_seq = shared.seek_seq.wrapping_add(1);
+            shared.seeking = true;
+            shared.seek_seq
+        };
+        self.send(Command::Seek(position_ms, seq));
     }
 
     fn set_looping(&self, looping: bool) {
@@ -247,7 +266,7 @@ impl Player for GstPlayer {
     }
 
     fn status(&self) -> PlayerStatus {
-        let (state, known_ms, duration_ms, pipeline) = {
+        let (state, known_ms, duration_ms, seeking, pipeline) = {
             let shared = self
                 .mailbox
                 .shared
@@ -257,11 +276,12 @@ impl Player for GstPlayer {
                 shared.state,
                 shared.position_ms,
                 shared.duration_ms,
+                shared.seeking,
                 shared.pipeline.clone(),
             )
         };
         // Asked of the pipeline outside the lock: the player's thread never waits on it.
-        let live = matches!(state, PlayerState::Playing | PlayerState::Paused);
+        let live = matches!(state, PlayerState::Playing | PlayerState::Paused) && !seeking;
         let position_ms = pipeline
             .filter(|_| live)
             .and_then(|pipeline| pipeline.query_position::<gst::ClockTime>())

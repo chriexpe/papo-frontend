@@ -68,15 +68,6 @@ pub(crate) struct AudioRead {
     pub(crate) waveform: Option<Waveform>,
 }
 
-/// How exact a seek is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SeekMode {
-    /// To the exact time asked (decodes from the keyframe before it): a click on the seek bar.
-    Accurate,
-    /// To the nearest keyframe: quick, for steps such as J and L.
-    Keyframe,
-}
-
 /// Where a player is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlayerState {
@@ -137,7 +128,7 @@ pub(crate) trait Player: Send {
     /// Pauses where it is.
     fn pause(&self);
     /// Moves to `position_ms`, playing or paused as it was.
-    fn seek(&self, position_ms: u64, mode: SeekMode);
+    fn seek(&self, position_ms: u64);
     fn set_looping(&self, looping: bool);
     fn set_muted(&self, muted: bool);
     /// 0 to 1; muting is apart, so the volume comes back when sound is turned on again.

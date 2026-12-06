@@ -30,7 +30,7 @@ pub(crate) enum VideoPress {
     Pause,
     /// Sound on (`true`) or off.
     Sound(bool),
-    /// To this share of its length; `done` when the pointer lets go (an exact seek).
+    /// To this share of its length; `done` when the pointer lets go.
     Seek {
         share: f32,
         done: bool,

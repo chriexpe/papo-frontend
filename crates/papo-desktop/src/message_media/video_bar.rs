@@ -172,7 +172,7 @@ fn button<S: MediaHost>(
 }
 
 /// The seek bar: a 4 pt track, white at 30 % with the played part white; a press or a drag
-/// seeks (to the exact time once the pointer lets go), the arrows 5 s.
+/// seeks, the arrows 5 s.
 fn seek_bar<S: MediaHost>(at: MediaAt, key: MediaKey, shown: &VideoShown, look: &Look) -> El {
     let duration_ms = shown.duration_ms().unwrap_or_default();
     #[expect(

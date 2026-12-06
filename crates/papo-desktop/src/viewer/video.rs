@@ -74,7 +74,7 @@ pub(crate) fn bar(video: &VideoShown, look: &Look) -> El {
     .child(controls)
 }
 
-/// The seek bar: a press or a drag seeks (exactly once the pointer lets go), the arrows 5 s.
+/// The seek bar: a press or a drag seeks, the arrows 5 s.
 fn seek_bar(status: PlayerStatus, look: &Look) -> El {
     let duration_ms = status.duration_ms.unwrap_or_default();
     #[expect(clippy::cast_precision_loss, reason = "a video's milliseconds")]

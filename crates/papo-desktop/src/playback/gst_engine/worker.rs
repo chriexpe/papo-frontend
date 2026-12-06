@@ -12,7 +12,7 @@ use super::super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
 use super::super::sound_output::SoundOutputs;
 use super::super::source::ByteSource;
 use super::super::{
-    Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, SeekMode, fitted_frame,
+    Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, fitted_frame,
 };
 use super::{Command, Shared, failure_of, init};
 
@@ -25,6 +25,15 @@ pub(super) struct Worker {
     pub(super) outputs: SoundOutputs,
 }
 
+/// One seek waiting for the pipeline or currently in flight.
+#[derive(Clone, Copy)]
+struct PendingSeek {
+    position_ms: u64,
+    /// `Shared::seek_seq` when the interface asked for this seek; none for internal seeks
+    /// (looping, reroute, replay from end).
+    seq: Option<u64>,
+}
+
 /// What the thread is steering the pipeline towards.
 #[expect(
     clippy::struct_excessive_bools,
@@ -35,8 +44,10 @@ struct Steering {
     looping: bool,
     muted: bool,
     volume: f32,
-    /// A seek waiting for the first frame (a start position, or a seek asked while loading).
-    pending_seek: Option<(u64, SeekMode)>,
+    /// A seek waiting for the first frame or for an in-flight seek to finish.
+    pending_seek: Option<PendingSeek>,
+    /// The seek currently flushing/prerolling on the pipeline, awaiting `AsyncDone`.
+    in_flight_seek: Option<PendingSeek>,
     /// The pipeline has its first frame.
     ready: bool,
     /// The state last asked of the pipeline.
@@ -68,8 +79,11 @@ impl Worker {
             looping: self.setup.looping,
             muted: self.setup.muted,
             volume: self.setup.volume,
-            pending_seek: (self.setup.start_ms > 0)
-                .then_some((self.setup.start_ms, SeekMode::Accurate)),
+            pending_seek: (self.setup.start_ms > 0).then_some(PendingSeek {
+                position_ms: self.setup.start_ms,
+                seq: Some(0),
+            }),
+            in_flight_seek: None,
             ready: false,
             ended: false,
             asked: gst::State::Paused,
@@ -131,11 +145,20 @@ impl Worker {
                     steering.playing = true;
                     if steering.ended {
                         steering.ended = false;
-                        seek(graph, 0, SeekMode::Accurate);
+                        self.lock().position_ms = 0;
+                        seek_to = Some(PendingSeek {
+                            position_ms: 0,
+                            seq: None,
+                        });
                     }
                 }
                 Command::Pause => steering.playing = false,
-                Command::Seek(position_ms, mode) => seek_to = Some((position_ms, mode)),
+                Command::Seek(position_ms, seq) => {
+                    seek_to = Some(PendingSeek {
+                        position_ms,
+                        seq: Some(seq),
+                    });
+                }
                 Command::Looping(looping) => steering.looping = looping,
                 Command::Muted(muted) => {
                     steering.muted = muted;
@@ -153,20 +176,45 @@ impl Worker {
                 Command::Reroute => steering.reroute = true,
             }
         }
-        if steering.reroute && steering.ready && !self.reroute(graph, steering) {
+        if steering.reroute
+            && steering.ready
+            && steering.in_flight_seek.is_none()
+            && !self.reroute(graph, steering)
+        {
             return false;
         }
-        if let Some((position_ms, mode)) = seek_to {
-            if steering.ready {
-                steering.ended = false;
-                seek(graph, position_ms, mode);
+        if let Some(target) = seek_to {
+            // Let an in-flight accurate seek finish and show its frame before starting the newest
+            // drag target, so dragging updates smoothly instead of aborting every decode.
+            if steering.ready && steering.in_flight_seek.is_none() {
+                self.start_seek(graph, steering, target);
             } else {
-                steering.pending_seek = Some((position_ms, mode));
+                steering.pending_seek = Some(target);
             }
-            self.lock().position_ms = position_ms;
         }
         self.steer(graph, steering);
         true
+    }
+
+    /// Starts `target` on `graph`, or clears its in-flight flag when the pipeline refused.
+    fn start_seek(&self, graph: &Graph, steering: &mut Steering, target: PendingSeek) {
+        steering.ended = false;
+        if seek(graph, target.position_ms) {
+            steering.in_flight_seek = Some(target);
+        } else {
+            self.finish_seek(target.seq);
+        }
+    }
+
+    /// Marks `seq` complete once no newer seek has superseded it.
+    fn finish_seek(&self, seq: Option<u64>) {
+        let Some(seq) = seq else {
+            return;
+        };
+        let mut shared = self.lock();
+        if shared.seek_seq == seq {
+            shared.seeking = false;
+        }
     }
 
     /// Puts the pipeline in the state the interface asked for, once it can.
@@ -207,14 +255,23 @@ impl Worker {
             }
             gst::MessageView::AsyncDone(_) => {
                 self.learn_duration(graph);
+                let finished = steering.in_flight_seek.take();
                 if !steering.ready {
                     steering.ready = true;
-                    if let Some((position_ms, mode)) = steering.pending_seek.take() {
-                        seek(graph, position_ms, mode);
+                    if !steering.playing {
+                        self.set_state(PlayerState::Paused);
                     }
-                    if steering.reroute && !self.reroute(graph, steering) {
-                        return false;
-                    }
+                }
+                if let Some(next) = steering.pending_seek.take() {
+                    self.start_seek(graph, steering, next);
+                } else if let Some(done) = finished {
+                    self.finish_seek(done.seq);
+                }
+                if steering.in_flight_seek.is_none()
+                    && steering.reroute
+                    && !self.reroute(graph, steering)
+                {
+                    return false;
                 }
                 self.steer(graph, steering);
             }
@@ -222,7 +279,10 @@ impl Worker {
             gst::MessageView::Element(_) if papo_call::call_sink_refused(message) => {
                 self.refused(graph, message);
                 steering.reroute = true;
-                if steering.ready && !self.reroute(graph, steering) {
+                if steering.ready
+                    && steering.in_flight_seek.is_none()
+                    && !self.reroute(graph, steering)
+                {
                     return false;
                 }
             }
@@ -245,16 +305,35 @@ impl Worker {
                 }
             }
             gst::MessageView::Eos(_) => {
-                if steering.looping {
-                    seek(graph, 0, SeekMode::Accurate);
+                let finished = steering.in_flight_seek.take();
+                if let Some(next) = steering.pending_seek.take() {
+                    self.start_seek(graph, steering, next);
                 } else {
-                    steering.ended = true;
-                    steering.playing = false;
-                    let end = self.lock().duration_ms.unwrap_or_default();
-                    self.lock().position_ms = end;
-                    steering.asked = gst::State::Paused;
-                    let _ = graph.pipeline.set_state(gst::State::Paused);
-                    self.set_state(PlayerState::Ended);
+                    if let Some(done) = finished {
+                        self.finish_seek(done.seq);
+                    }
+                    if steering.looping {
+                        self.start_seek(
+                            graph,
+                            steering,
+                            PendingSeek {
+                                position_ms: 0,
+                                seq: None,
+                            },
+                        );
+                    } else {
+                        steering.ended = true;
+                        steering.playing = false;
+                        {
+                            let mut shared = self.lock();
+                            let end = shared.duration_ms.unwrap_or(shared.position_ms);
+                            shared.position_ms = end;
+                            shared.seeking = false;
+                        }
+                        steering.asked = gst::State::Paused;
+                        let _ = graph.pipeline.set_state(gst::State::Paused);
+                        self.set_state(PlayerState::Ended);
+                    }
                 }
             }
             _ => {}
@@ -319,10 +398,16 @@ impl Worker {
         }
         // The old sink's stop left the sound's branch stopped; a seek starts it again. At its
         // end, the next play seeks to the start anyway.
-        if !(steering.ended || seek_time(graph, cut, SeekMode::Accurate)) {
-            log::info!("A media player lost its sound output");
-            self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
-            return false;
+        if !steering.ended {
+            if !seek_time(graph, cut) {
+                log::info!("A media player lost its sound output");
+                self.set_state(PlayerState::Failed(PlaybackFailure::Unavailable));
+                return false;
+            }
+            steering.in_flight_seek = Some(PendingSeek {
+                position_ms: cut.mseconds(),
+                seq: None,
+            });
         }
         true
     }
@@ -360,18 +445,13 @@ impl Worker {
 }
 
 /// Moves `graph` to `position_ms`; false when the pipeline refused.
-fn seek(graph: &Graph, position_ms: u64, mode: SeekMode) -> bool {
-    seek_time(graph, gst::ClockTime::from_mseconds(position_ms), mode)
+fn seek(graph: &Graph, position_ms: u64) -> bool {
+    seek_time(graph, gst::ClockTime::from_mseconds(position_ms))
 }
 
 /// Moves `graph` to exact `position`; false when the pipeline refused.
-fn seek_time(graph: &Graph, position: gst::ClockTime, mode: SeekMode) -> bool {
-    let flags = match mode {
-        SeekMode::Accurate => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
-        SeekMode::Keyframe => {
-            gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT | gst::SeekFlags::SNAP_NEAREST
-        }
-    };
+fn seek_time(graph: &Graph, position: gst::ClockTime) -> bool {
+    let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE;
     graph.pipeline.seek_simple(flags, position).is_ok()
 }
 
