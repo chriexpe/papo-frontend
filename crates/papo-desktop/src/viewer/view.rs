@@ -343,6 +343,20 @@ fn actions_pill(shown: &Shown<'_>, look: &Look) -> El {
         ))
 }
 
+/// The corner radius of a `button_pt` square button on one of the viewer's pills,
+/// `pill_height_pt` tall with `side_pt` of padding: concentric with the pill (`docs/design.md`
+/// §5, Nested corners), the corner's gap the smaller of the side padding and the space above
+/// the button, as the header's buttons are. It follows the Roundness setting with the pill.
+pub(crate) fn pill_button_radius(
+    look: &Look,
+    pill_height_pt: f32,
+    button_pt: f32,
+    side_pt: f32,
+) -> f32 {
+    let above_pt = (pill_height_pt - button_pt) / 2.0;
+    Look::nested_radius(look.radius(RADIUS_PILL), side_pt.min(above_pt))
+}
+
 /// An icon button on a pill whose name is made as it is drawn (`button`'s is fixed).
 pub(crate) fn button_with(
     key: &'static str,
@@ -354,7 +368,12 @@ pub(crate) fn button_with(
     el().key(key)
         .size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
         .center()
-        .radius(VIEWER_BUTTON_PT / 2.0)
+        .radius(pill_button_radius(
+            look,
+            VIEWER_BUTTON_PT + look.space(SPACE_SM),
+            VIEWER_BUTTON_PT,
+            look.space(SPACE_SM),
+        ))
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label.clone())
@@ -376,7 +395,12 @@ pub(crate) fn button(
     el().key(key)
         .size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
         .center()
-        .radius(VIEWER_BUTTON_PT / 2.0)
+        .radius(pill_button_radius(
+            look,
+            VIEWER_BUTTON_PT + look.space(SPACE_SM),
+            VIEWER_BUTTON_PT,
+            look.space(SPACE_SM),
+        ))
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label)

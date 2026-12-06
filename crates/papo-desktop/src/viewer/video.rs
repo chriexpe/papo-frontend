@@ -149,7 +149,12 @@ fn button(
     el().key(key)
         .size(VIDEO_BUTTON_PT, VIDEO_BUTTON_PT)
         .center()
-        .radius(VIDEO_BUTTON_PT / 2.0)
+        .radius(super::view::pill_button_radius(
+            look,
+            VIEWER_VIDEO_BAR_PT,
+            VIDEO_BUTTON_PT,
+            look.space(SPACE_SM),
+        ))
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label)
