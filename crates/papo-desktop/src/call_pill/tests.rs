@@ -46,7 +46,7 @@ fn room(available: f32, look: &Look) -> PillRoom {
     let gap = look.space(SPACE_LG);
     PillRoom {
         header: Some([0.0, 0.0, available + 4.0 * gap + 200.0 + 100.0, 52.0]),
-        title_pt: Some(200.0),
+        lead_pt: Some(200.0),
         actions_pt: Some(100.0),
         pill: None,
     }

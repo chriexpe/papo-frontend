@@ -135,6 +135,12 @@ fn panels() -> Group {
             row_of(strings::search_title(), &[], &[&["Ctrl", "F"]]),
             row_of(strings::pins_title(), &[&["Ctrl", "P"]], &[]),
             row_of(strings::shortcuts_members(), &[&["Ctrl", "U"]], &[]),
+            noted(
+                strings::shortcuts_sidebar(),
+                strings::shortcuts_sidebar_note(),
+                &[&["Ctrl", "\\"]],
+                &[],
+            ),
             row_of(strings::shortcuts_close_top(), &[], &[&["Esc"]]),
         ],
     }

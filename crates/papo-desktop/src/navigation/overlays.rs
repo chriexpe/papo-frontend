@@ -50,6 +50,15 @@ impl Navigation {
         self.direct_accounts = true;
     }
 
+    /// The sidebar folded: what grew from its pills (the accounts, the server card) and a tile
+    /// being dragged go with it. Menus and the remove confirmation are the shell's.
+    pub(crate) fn sidebar_folded(&mut self) {
+        self.drag = None;
+        self.accounts = None;
+        self.card = None;
+        self.direct_accounts = false;
+    }
+
     /// Clears what a newly opened screen covers: a drag, the menu and the
     /// remove confirmation.
     pub(crate) fn dismiss_overlays(&mut self) {

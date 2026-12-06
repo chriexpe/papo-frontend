@@ -63,6 +63,16 @@ pub(crate) fn shortcuts_members() -> &'static str {
     text!("shortcuts.members")
 }
 
+/// Ctrl+\'s row in Panels.
+pub(crate) fn shortcuts_sidebar() -> &'static str {
+    text!("shortcuts.sidebar")
+}
+
+/// Under Ctrl+\'s row: what it does on a narrow window.
+pub(crate) fn shortcuts_sidebar_note() -> &'static str {
+    text!("shortcuts.sidebar_note")
+}
+
 /// Escape's row in Panels.
 pub(crate) fn shortcuts_close_top() -> &'static str {
     text!("shortcuts.close_top")

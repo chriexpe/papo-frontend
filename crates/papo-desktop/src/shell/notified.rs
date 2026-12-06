@@ -97,6 +97,9 @@ impl Shell {
             self.nav.select_channel(&key.channel.to_string());
             self.sync_timeline(Some(tx));
         }
+        // Closed once the message's conversation shows: its rows, not the covered ones, are the
+        // next read report's.
+        self.close_sidebar(tx);
         let cursor = notified.at.and_then(|at| at.to_cursor().ok());
         self.open_message(key, notified.target.message, cursor, false, tx);
         true

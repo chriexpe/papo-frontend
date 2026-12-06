@@ -76,8 +76,9 @@ impl Shed {
 pub(crate) struct PillRoom {
     /// The header's row of pills, in window points.
     pub(crate) header: Option<[f32; 4]>,
-    /// The title pill as wide as its own name, without the description beside it.
-    pub(crate) title_pt: Option<f32>,
+    /// What stands before the pill: the folded sidebar's pill and a gap, then the title pill
+    /// as wide as its own name, without the description beside it.
+    pub(crate) lead_pt: Option<f32>,
     /// The actions pill; none while a panel takes its place.
     pub(crate) actions_pt: Option<f32>,
     /// The pill itself, in window points.
@@ -90,7 +91,7 @@ impl PillRoom {
         let [_, _, width, _] = self.header?;
         let gap = look.space(SPACE_LG);
         // The header row's own padding each side, and a gap either side of the pill.
-        Some(width - 4.0 * gap - self.title_pt? - self.actions_pt.unwrap_or(0.0))
+        Some(width - 4.0 * gap - self.lead_pt? - self.actions_pt.unwrap_or(0.0))
     }
 }
 

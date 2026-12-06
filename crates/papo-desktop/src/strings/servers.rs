@@ -8,6 +8,22 @@ pub(crate) fn rail_label() -> &'static str {
     text!("rail.label")
 }
 
+/// The sidebar (the rail and the channel or Direct pane) open over the conversation, and the
+/// folded pill's hint: "Servers and channels".
+pub(crate) fn sidebar_title() -> &'static str {
+    text!("sidebar.title")
+}
+
+/// The folded sidebar's pill, for assistive technology: "Lumen, servers and channels".
+pub(crate) fn sidebar_opener(name: &str) -> String {
+    template!("sidebar.opener", "name" => name)
+}
+
+/// Ctrl+\, as the folded pill's hint shows it.
+pub(crate) fn shortcut_sidebar() -> &'static str {
+    text!("shortcut.sidebar")
+}
+
 /// What assistive technology announces for the rail's +.
 pub(crate) fn rail_add_server() -> &'static str {
     text!("rail.add_server")

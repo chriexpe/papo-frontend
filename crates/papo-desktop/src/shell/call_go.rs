@@ -83,5 +83,7 @@ impl Shell {
         self.nav.select_server(account.server());
         self.nav.select_channel(&channel.to_string());
         self.sync_timeline(Some(tx));
+        // Opening a channel folds an open sidebar back (§3), once the channel shows.
+        self.close_sidebar(tx);
     }
 }

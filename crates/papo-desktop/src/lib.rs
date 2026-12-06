@@ -119,6 +119,7 @@ mod shell;
 mod shortcuts_anywhere;
 mod shortcuts_sheet;
 mod showroom;
+mod sidebar;
 mod sign_in;
 mod strings;
 mod system_font;

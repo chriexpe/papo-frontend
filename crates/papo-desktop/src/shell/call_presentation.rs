@@ -135,11 +135,11 @@ impl Shell {
     }
 
     /// What follows you out of a call's channel with video on, as Voice and video › Leaving the
-    /// call's channel says; above your account there is no floating pill, and no choice: the
-    /// video floats.
+    /// call's channel says; above your account (the sidebar docked) there is no floating pill,
+    /// and no choice: the video floats.
     fn leaving_follows(&self) -> Elsewhere {
         let settings = self.voice_settings();
-        match (settings.controls, settings.leaving) {
+        match (self.call_controls_place(), settings.leaving) {
             (CallControls::AboveAccount, _) | (_, LeavingShows::PictureInPicture) => {
                 Elsewhere::Video
             }

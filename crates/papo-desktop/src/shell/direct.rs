@@ -159,6 +159,7 @@ impl Shell {
             self.load_profile(key, user);
         }
         self.sync_timeline(Some(tx));
+        self.sidebar_navigated(tx);
     }
 
     /// Closes direct conversation `row` at once, no question: the SDK's

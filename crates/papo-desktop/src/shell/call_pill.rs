@@ -3,8 +3,9 @@
 //! pill, their presses (the same `call::Event`s and control path as the stage's), which pill
 //! opened the card and that it never outlives its call, holding who talks under the pointer,
 //! and telling the call state the window moved on (which puts away "You left" and an ending
-//! seen on its stage). Until Settings › Voice and video › Call controls (A3.3) picks one, both
-//! pills show: floating in the header and above the account.
+//! seen on its stage). Settings › Voice and video › Call controls picks the pill: floating in
+//! the header, or above the account while the sidebar docks; folded, the controls float
+//! whatever the setting says (§17.3), and an open card moves to the pill that shows.
 //!
 //! The pills' look and shedding are `call_pill`'s, the card's `call_card`'s, a person's menu
 //! `shell/call_person.rs`'s; the call and its rules are `call`'s.
@@ -20,6 +21,7 @@ use crate::call_pill::account::{self, ACCOUNT_CALL_KEY, ShownAccountPill};
 use crate::call_pill::{self, CALL_PILL_KEY, PILL_PREFIX, PillRoom, Shed, ShownPill};
 use crate::design::{Look, SPACE_LG};
 use crate::settings::rows::device_name;
+use crate::sidebar::Shown;
 use crate::timeline::TimelineKey;
 use crate::voice_settings::CallControls;
 use papo_sdk::AudioDeviceKind;
@@ -88,21 +90,41 @@ impl Shell {
         }
     }
 
-    /// Where the pill shows the call, as Voice and video's Call controls places it (§17.3):
-    /// floating in the header, or above the account; none while no pill shows. The channel
-    /// pane never folds in this window, so the setting alone decides.
-    pub(super) fn shown_pill_place(&self) -> Option<CardFrom> {
-        self.call_pill()?;
-        Some(match self.voice_settings().controls {
-            CallControls::Floating => CardFrom::Header,
-            CallControls::AboveAccount => CardFrom::Account,
-        })
+    /// Where the call's controls show now (§17.3): as Voice and video's Call controls places
+    /// them, but above your account only while the sidebar docks; folded, by the window's
+    /// width or by choice, they float whatever the setting says. The one place every pill,
+    /// the card and the floating video read it from; the setting itself stays as saved.
+    pub(super) fn call_controls_place(&self) -> CallControls {
+        match self.voice_settings().controls {
+            CallControls::AboveAccount if self.sidebar_shown() == Shown::Docked => {
+                CallControls::AboveAccount
+            }
+            CallControls::AboveAccount | CallControls::Floating => CallControls::Floating,
+        }
     }
 
-    /// The floating pill, while Call controls places the call there.
+    /// Where the pill shows the call (`call_controls_place`); none while no pill shows.
+    pub(super) fn shown_pill_place(&self) -> Option<CardFrom> {
+        self.call_pill()?;
+        Some(card_from(self.call_controls_place()))
+    }
+
+    /// The floating pill, while the call's controls float.
     pub(super) fn floating_pill(&self) -> Option<Pill> {
         self.call_pill()
-            .filter(|_| self.voice_settings().controls == CallControls::Floating)
+            .filter(|_| self.call_controls_place() == CallControls::Floating)
+    }
+
+    /// The sidebar docked or folded, so the call's controls may have moved: an open card moves
+    /// to the pill that shows them, and who talks holds, and wakes, as that pill needs (only
+    /// the floating one shows who talked lately).
+    pub(super) fn call_place_moved(&mut self, tx: &mut Tx) {
+        let from = card_from(self.call_controls_place());
+        if let Some(card) = &mut self.calls.card {
+            card.from = from;
+        }
+        self.hold_talkers();
+        self.schedule_call_wake(tx);
     }
 
     /// The floating pill's element, for the header.
@@ -124,7 +146,7 @@ impl Shell {
     pub(crate) fn call_account_view(&self, look: &Look) -> Option<El> {
         let pill = self
             .call_pill()
-            .filter(|_| self.voice_settings().controls == CallControls::AboveAccount)?;
+            .filter(|_| self.call_controls_place() == CallControls::AboveAccount)?;
         let shown = self.shown_account_pill(&pill);
         Some(account::view(&shown, look))
     }
@@ -150,7 +172,7 @@ impl Shell {
         let card = self.call.card()?;
         let place = match from {
             CardFrom::Header => {
-                let mut room = pill_room(cx, look);
+                let mut room = pill_room(self, cx, look);
                 room.pill = cx.layout(CALL_PILL_KEY);
                 CardPlace::Header {
                     shed: self.pill_shed(&pill, &room, look),
@@ -338,15 +360,39 @@ impl Shell {
     }
 }
 
+/// The pill that shows the call's controls when they are at `place`.
+fn card_from(place: CallControls) -> CardFrom {
+    match place {
+        CallControls::Floating => CardFrom::Header,
+        CallControls::AboveAccount => CardFrom::Account,
+    }
+}
+
 /// The room the header leaves the floating pill, as last laid out (the pill itself is read
 /// only where the card needs it).
-pub(super) fn pill_room(cx: &Cx<Shell>, look: &Look) -> PillRoom {
+pub(super) fn pill_room(shell: &Shell, cx: &Cx<Shell>, look: &Look) -> PillRoom {
+    let gap = look.space(SPACE_LG);
     // The title's own parts, never squeezed, and the title pill's padding around them: the
-    // title pill itself shrinks for the pill (and stretches with its description).
-    let own = cx.layout_with(super::title::TITLE_OWN_KEY, |rect| rect[2]);
+    // title pill itself shrinks for the pill (and stretches with its description). Without a
+    // conversation there is neither a title pill nor an actions pill, nor the two gaps
+    // `PillRoom::available_pt` counts beside them: they are given back here.
+    let title = if shell.tabs.shown().is_some() {
+        cx.layout_with(super::title::TITLE_OWN_KEY, |rect| rect[2])
+            .map(|own| own + 2.0 * gap)
+    } else {
+        Some(-2.0 * gap)
+    };
+    // The folded sidebar's pill keeps its own width (its name is capped, never squeezed), a
+    // gap before the title.
+    let opener = if shell.sidebar_shown() == Shown::Docked {
+        Some(0.0)
+    } else {
+        cx.layout_with(super::sidebar_view::OPENER_KEY, |rect| rect[2])
+            .map(|opener| opener + gap)
+    };
     PillRoom {
         header: cx.layout(super::header::HEADER_PILLS_KEY),
-        title_pt: own.map(|own| own + 2.0 * look.space(SPACE_LG)),
+        lead_pt: title.zip(opener).map(|(title, opener)| title + opener),
         // An open panel takes the actions pill's place, and its room.
         actions_pt: cx
             .layout_with(super::header::ACTIONS_PILL_KEY, |rect| rect[2])
