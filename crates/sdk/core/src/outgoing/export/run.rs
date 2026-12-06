@@ -99,8 +99,10 @@ impl Inputs {
             let progress = self.progress.part(from, to);
             last = self.run_step(source, output, work, facts, plan, step, &progress);
             match &last {
-                Err(ExportError::Failed(ExportFailure::OverLimit)) => {
-                    log::debug!("an export step came out over its ceiling; trying the next");
+                // A copy tried before a size's encode is only an attempt: over its ceiling, or
+                // an output that failed its check, the encode from the original follows.
+                Err(ExportError::Failed(ExportFailure::OverLimit | ExportFailure::BadOutput)) => {
+                    log::debug!("an export step was not kept; trying the next");
                 }
                 _ => return last,
             }

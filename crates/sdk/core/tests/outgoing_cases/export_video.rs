@@ -189,6 +189,33 @@ fn an_encode_over_its_ceiling_is_corrected_once_from_the_original() -> Result {
 }
 
 #[test]
+fn a_copy_tried_for_a_size_that_fails_its_check_gives_way_to_the_encode() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        // Small enough that the copy is tried first; its output fails the exporter's check.
+        exporter.probe_as(video(200_000, 5_000));
+        exporter.then_fail(ExportFailure::BadOutput);
+        exporter.then_write(fixture("tagged.m4a"));
+        let prepared = queue.prepare_attachment(original, fit(8_000))?;
+        let ready = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(ready.size_bytes(), 1_978);
+        let kinds: Vec<bool> = exporter
+            .jobs()
+            .iter()
+            .map(|job| matches!(job.kind, ExportKind::Encode(_)))
+            .collect();
+        assert_eq!(kinds, [false, true], "the copy, then the encode");
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
 fn an_export_that_never_fits_fails_with_its_reason_and_is_never_sent() -> Result {
     let (f, exporter) = exporting(both())?;
     f.run(async {

@@ -402,3 +402,28 @@ fn a_low_bitrate_source_keeps_its_resolution_when_the_size_has_room() {
     };
     assert_eq!(bps, 1_000_000);
 }
+
+#[test]
+fn a_source_whose_shown_part_starts_past_its_first_keyframe_is_never_copied() {
+    // An earlier lossless cut: its pre-roll hidden, its first shown keyframe a GOP in.
+    let mut facts = replay();
+    facts.keyframes_us = Arc::from([1_800_000, 3_800_000].as_slice());
+    let mut edit = trim(500_000, 3_000_000);
+    assert_eq!(plan(&facts, &edit, both()), Err(ExportRefusal::CannotCopy));
+    edit.cut = TrimCut::Exact;
+    let exact = plan(&facts, &edit, both()).map(|plan| plan.expected.reencodes);
+    assert_eq!(exact, Ok(true), "an exact cut re-encodes it instead");
+    let fit = AttachmentEdit {
+        size: SizeChoice::FitTo {
+            max_bytes: 90 * 1024 * 1024,
+        },
+        allow_height: Some(1080),
+        ..AttachmentEdit::default()
+    };
+    let steps = plan(&facts, &fit, both()).map(|plan| plan.steps.len());
+    assert_eq!(
+        steps,
+        Ok(1),
+        "a size goes straight to its encode, no copy first"
+    );
+}

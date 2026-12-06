@@ -25,6 +25,10 @@ use crate::{
 
 /// The constant rate factor of an exact cut kept at its original size: visually lossless for
 /// H.264, since nothing asked for a smaller file.
+/// How late a source's first keyframe may come and still count as its start, in microseconds:
+/// a stream's B-frame delay. Later, its shown part begins on a frame a copy can't start from.
+const FIRST_KEYFRAME_SLACK_US: u64 = 250_000;
+
 const EXACT_CUT_CRF: u8 = 18;
 
 /// The shortest part an export keeps, in microseconds.
@@ -132,11 +136,20 @@ pub fn plan(
         return Err(ExportRefusal::NoTools);
     }
     let asked = kept_range(facts, edit.trim)?;
-    let lossless = asked.map(|range| snap_to_keyframe(range, &facts.keyframes_us));
-    let copyable = matches!(
-        facts.container,
-        ProbedContainer::Mp4 | ProbedContainer::Matroska
-    );
+    let snapped = asked.map(|range| snap_to_keyframe(range, &facts.keyframes_us));
+    // A copy needs a keyframe at or before its start; a source whose shown part begins past
+    // its first keyframe (an earlier lossless cut hiding a pre-roll) has none at its start.
+    let starts_on_keyframe = facts
+        .keyframes_us
+        .first()
+        .is_none_or(|first| *first <= FIRST_KEYFRAME_SLACK_US);
+    let copyable = starts_on_keyframe
+        && snapped.is_none_or(|snapped| snapped.is_some())
+        && matches!(
+            facts.container,
+            ProbedContainer::Mp4 | ProbedContainer::Matroska
+        );
+    let lossless = snapped.flatten().or(asked);
     // A lossless cut that lands where asked is already exact.
     let copy_is_exact = lossless == asked;
     let copy_allowed = copyable && (edit.cut == TrimCut::Lossless || copy_is_exact);
@@ -392,15 +405,25 @@ fn kept_range(
     }))
 }
 
-/// `range` with its start moved back to the keyframe at or before it (the file's start when
-/// there is none); its end stays.
-fn snap_to_keyframe(range: TrimRange, keyframes_us: &[u64]) -> TrimRange {
+/// `range` with its start moved back to the keyframe at or before it; its end stays. The
+/// file's start when no keyframes are known, or when the first comes within
+/// [`FIRST_KEYFRAME_SLACK_US`] of it (a B-frame delay); `None` when none comes before the start.
+fn snap_to_keyframe(range: TrimRange, keyframes_us: &[u64]) -> Option<TrimRange> {
     let at = keyframes_us.partition_point(|keyframe| *keyframe <= range.start_us);
-    let start_us = at.checked_sub(1).map_or(0, |index| keyframes_us[index]);
-    TrimRange {
+    let start_us = match at.checked_sub(1) {
+        Some(index) => keyframes_us[index],
+        None if keyframes_us
+            .first()
+            .is_none_or(|first| *first <= FIRST_KEYFRAME_SLACK_US) =>
+        {
+            0
+        }
+        None => return None,
+    };
+    Some(TrimRange {
         start_us,
         end_us: range.end_us,
-    }
+    })
 }
 
 fn kept_us(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
