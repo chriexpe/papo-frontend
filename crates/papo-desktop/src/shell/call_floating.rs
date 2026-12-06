@@ -59,6 +59,11 @@ impl Shell {
         featured_video(&self.calls.spotlight, stage.people())
     }
 
+    /// Picture in picture is on screen.
+    pub(super) fn floating_video_shown(&self) -> bool {
+        self.window.presence == super::Presence::Shown && self.floating_tile().is_some()
+    }
+
     /// The floating video, pinned in the window; none while it doesn't show.
     pub(super) fn floating_video_view(&self, cx: &Cx<Shell>, look: &Look) -> Option<El> {
         let tile = self.floating_tile()?;

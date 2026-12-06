@@ -16,6 +16,7 @@ mod app_keys;
 mod audio;
 mod avatars;
 mod call_camera;
+mod call_floating_wakes;
 mod call_keys;
 mod call_people;
 mod call_pill;

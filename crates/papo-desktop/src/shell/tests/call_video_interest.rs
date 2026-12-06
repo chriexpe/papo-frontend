@@ -37,22 +37,22 @@ fn base_instant() -> Instant {
     *BASE.get_or_init(Instant::now)
 }
 
-fn fake_now() -> Instant {
+pub(super) fn fake_now() -> Instant {
     base_instant() + Duration::from_millis(CLOCK_MS.with(Cell::get))
 }
 
-fn set_clock_ms(ms: u64) {
+pub(super) fn set_clock_ms(ms: u64) {
     CLOCK_MS.with(|clock| clock.set(ms));
 }
 
-fn camera(n: u128) -> VideoTarget {
+pub(super) fn camera(n: u128) -> VideoTarget {
     VideoTarget {
         participant: Uuid::from_u128(n),
         kind: VideoKind::Camera,
     }
 }
 
-fn screen(n: u128) -> VideoTarget {
+pub(super) fn screen(n: u128) -> VideoTarget {
     VideoTarget {
         participant: Uuid::from_u128(n),
         kind: VideoKind::Screen,
@@ -70,7 +70,7 @@ fn pick_viewer_layout(rt: &mut Runtime<Shell>, name: &str) {
 
 /// Active call with `others`, whose `cameras`, `screens`, `screen_audio`, and `talking` sets are
 /// configured explicitly.
-fn call_view(
+pub(super) fn call_view(
     attempt: u64,
     your_camera: bool,
     others: &[u128],
@@ -112,7 +112,7 @@ fn call_view(
 }
 
 /// Video commands emitted since the last drain.
-fn video_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<VideoCommand> {
+pub(super) fn video_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<VideoCommand> {
     sent(inbox)
         .into_iter()
         .filter_map(|command| match command {
@@ -138,7 +138,7 @@ fn share_sound_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<Vec
 
 /// Asserts that `commands` contains no Bind/Unbind and at most one Interest update matching
 /// `expected` (as a set), and returns that Interest target list.
-fn expect_interest(commands: &[VideoCommand], expected: &[VideoTarget]) {
+pub(super) fn expect_interest(commands: &[VideoCommand], expected: &[VideoTarget]) {
     let mut interests = Vec::new();
     for command in commands {
         match command {

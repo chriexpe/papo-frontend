@@ -425,15 +425,16 @@ impl Shell {
         notice
     }
 
-    /// Asks to wake when a ring on screen next goes by itself, or, while the pill shows who
-    /// talked lately, when one of them goes.
+    /// Asks to wake when a ring on screen next goes by itself, or, while the pill, Picture alone
+    /// or picture in picture shows who talked lately, when one of them goes.
     pub(super) fn schedule_call_wake(&mut self, tx: &mut Tx) {
-        // The floating pill shows who talked lately; Picture alone keeps the most recent talker's
-        // corner camera until `Talkers`'s recency window runs out.
+        // The floating pill shows who talked lately; Picture alone and picture in picture keep
+        // the most recent talker's corner camera until `Talkers`'s recency window runs out.
         let recent_shown = matches!(
             self.floating_pill(),
             Some(Pill::Call(call)) if call.problem.is_none()
-        ) || self.call_viewer_alone();
+        ) || self.call_viewer_alone()
+            || self.floating_video_shown();
         let Some(at) = self.call.next_change(self.shown_account(), recent_shown) else {
             return;
         };
