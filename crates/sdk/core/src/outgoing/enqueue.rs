@@ -112,6 +112,9 @@ impl Registry {
                 (OperationKind::Message(draft.body.message), Some(revision))
             }
         };
+        if let OperationKind::Message(message) = &mut kind {
+            self.outgoing_prepare_exports(&session, message).await?;
+        }
         kind.validate()?;
         if let OperationKind::Message(message) = &kind
             && super::preparing::has_copying(message)
@@ -127,7 +130,8 @@ impl Registry {
         // background collection from deleting them in between.
         let mut held_edits = Vec::new();
         if let OperationKind::Message(message) = &mut kind {
-            self.outgoing_apply_edits(&session, message, local).await?;
+            self.outgoing_apply_edits(&session, message, local, false)
+                .await?;
             message.validate()?;
             held_edits.extend(
                 message

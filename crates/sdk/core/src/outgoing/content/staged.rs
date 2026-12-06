@@ -89,4 +89,12 @@ impl StagedAttachment {
     pub const fn size_bytes(&self) -> u64 {
         self.size_bytes
     }
+
+    /// Whether it is an oversized video source (over [`crate::MAX_ATTACHMENT_BYTES`]): it can
+    /// be kept in a draft with an edit that trims or fits it, and is sent only as that edit's
+    /// prepared result, never as it is.
+    #[must_use]
+    pub const fn needs_preparation(&self) -> bool {
+        self.size_bytes > crate::MAX_ATTACHMENT_BYTES
+    }
 }

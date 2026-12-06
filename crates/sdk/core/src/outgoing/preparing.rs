@@ -207,7 +207,20 @@ impl OutgoingService {
             };
             match staged {
                 Ok(staged) => files.push(staged),
-                Err(StagingFailure::TooLarge | StagingFailure::Refused) => {
+                Err(
+                    StagingFailure::TooLarge
+                    | StagingFailure::Refused
+                    | StagingFailure::Export(
+                        crate::ExportError::Refused(_)
+                        | crate::ExportError::Unavailable
+                        | crate::ExportError::Failed(
+                            crate::ExportFailure::OverLimit
+                            | crate::ExportFailure::Unsupported
+                            | crate::ExportFailure::BadOutput
+                            | crate::ExportFailure::Failed,
+                        ),
+                    ),
+                ) => {
                     return Some(Err(OperationFailure::AttachmentRefused));
                 }
                 Err(_) => return Some(Err(OperationFailure::AttachmentLost)),
@@ -231,7 +244,7 @@ impl OutgoingService {
         }
         let registry = &self.session.client.inner.registry;
         registry
-            .outgoing_apply_edits(&self.session, &mut message, local)
+            .outgoing_apply_edits(&self.session, &mut message, local, true)
             .await
             .map_err(|error| match error {
                 // Reading or writing failed: that says nothing of the file.

@@ -17,7 +17,7 @@
 //!
 //! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3 rewritten to their keep-lists, and
 //! MP4/MOV/M4A (`iso_bmff`) and Matroska/WebM (`ebml`) neutralized in place. Trimming covers Ogg
-//! Opus, WAV and FLAC.
+//! Opus, WAV and FLAC; an M4A's grid is read here and its cut left to the exporter.
 
 mod codec_config;
 mod crc;

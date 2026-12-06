@@ -1,27 +1,30 @@
-//! Applies an attachment's anonymize, turn, crop and trim when its message is enqueued (or when a
-//! client prepares it ahead, `prepared`), inspects staged files and prepares fixed-size pictures.
-//! The bytes are read from the staged original and the result is staged beside it, through the
-//! same bounded slots, digest and fsync as any copy (`transform`).
+//! Applies an attachment's anonymize, turn, crop, trim and size when its message is enqueued (or
+//! when a client prepares it ahead, `prepared`), inspects staged files and prepares fixed-size
+//! pictures. The bytes are read from the staged original and the result is staged beside it,
+//! through the same bounded slots, digest and fsync as any copy (`transform`).
 //!
 //! Each file goes by its magic bytes: a picture through the image path (`images`), audio through
-//! the container trimmers and keep-lists (`av_containers`, its result verified once staged),
-//! anything else as it is when anonymizing is only "where supported", and a recognised file that
-//! cannot be cleaned or trimmed is a typed refusal.
+//! the container trimmers and keep-lists (`av_containers`, its result verified once staged), a
+//! video's (or M4A's) trim or size through the platform's exporter (`export`, never inline at an
+//! enqueue: the message waits as Preparing), anything else as it is when anonymizing is only
+//! "where supported", and a recognised file that cannot be cleaned or trimmed is a typed refusal.
 
 use super::{
     AttachmentInspection, ClientError, OutgoingAttachment, OutgoingAttachmentContent,
-    OutgoingError, OutgoingMessage, StagedAttachment, Uuid,
+    OutgoingError, OutgoingMessage, PreparedReport, StagedAttachment, Uuid,
     files::{self, Reference},
     persistence::data_root,
 };
 use crate::{
     Anonymize, AttachmentEdit, AvError, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
-    MediaContainer, Registry, Session, UnsupportedMedia, av_containers,
+    MediaContainer, Registry, Session, SizeChoice, TrimGrid, UnsupportedMedia, av_containers,
     images::{self, FixedUpload},
     random_attachment_name,
 };
 use papo_api::wire::EmbedInput;
 use std::io::{BufReader, Cursor};
+use std::sync::Arc;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 mod transform;
@@ -33,17 +36,26 @@ impl Registry {
     /// Replaces every edited attachment of `message` with its cleaned or re-encoded copy, renames
     /// it as the edit asks and clears the edit. A failure leaves nothing half applied: the caller
     /// has not committed anything yet.
+    ///
+    /// `export` allows an export edit to run here: only off the queue's serial lock, while a
+    /// Preparing message resolves. An enqueue turns those into preparations first
+    /// ([`Self::outgoing_prepare_exports`]).
     pub(super) async fn outgoing_apply_edits(
         &self,
         session: &Session,
         message: &mut OutgoingMessage,
         identity: Uuid,
+        export: bool,
     ) -> Result<(), OutgoingError> {
         for index in 0..message.attachments.len() {
             // A prepared file already went through its edit (`prepared`); only the name is
             // left. An edit changed since to write other bytes cannot be written from it.
             let attachment = &message.attachments[index];
             let prepared = attachment.prepared_edit().is_some();
+            let prepared_written = attachment
+                .prepared_report()
+                .filter(|report| report.reencoded)
+                .map(|_| Written::Mp4);
             if attachment
                 .prepared_edit()
                 .is_some_and(|written| !written.writes_same_bytes(attachment.edit()))
@@ -55,12 +67,17 @@ impl Registry {
             }
             let mut edit = message.attachments[index].take_edit();
             // A random name alone leaves the bytes exactly as they are.
-            let mut written = None;
+            let mut written = prepared_written;
             if edit.rewrites_bytes() && !prepared {
                 let original = self
                     .staged_original(session, &mut message.attachments[index], identity)
                     .await?;
-                let edited = self.edit_staged(session, &original, edit, None).await?;
+                let work = Work {
+                    stop: None,
+                    progress: None,
+                    export,
+                };
+                let edited = self.edit_staged(session, &original, edit, work).await?;
                 if !edited.anonymized {
                     edit.anonymize = Anonymize::Off;
                 }
@@ -76,31 +93,105 @@ impl Registry {
     }
 
     /// Writes `edit`'s bytes from a staged original: the one function behind both an enqueue
-    /// and a preparation (`prepared`). `stop` ends the work early when its holder is gone.
+    /// and a preparation (`prepared`).
     pub(super) async fn edit_staged(
         &self,
         session: &Session,
         original: &StagedAttachment,
         edit: AttachmentEdit,
-        stop: Option<CancellationToken>,
+        work: Work,
     ) -> Result<Edited, OutgoingError> {
         match self.route(session, original, edit).await? {
             Route::AsIs => Ok(Edited {
                 staged: original.clone(),
                 written: None,
                 anonymized: false,
+                report: None,
             }),
+            Route::Export(grid) => {
+                if !work.export {
+                    return Err(OutgoingError::InvalidInput);
+                }
+                let progress = work
+                    .progress
+                    .unwrap_or_else(|| Arc::new(watch::channel(0).0));
+                let exported = self
+                    .export_staged(
+                        session,
+                        original,
+                        edit,
+                        grid,
+                        work.stop.unwrap_or_default(),
+                        progress,
+                    )
+                    .await?;
+                Ok(Edited {
+                    staged: exported.staged,
+                    written: exported.report.reencoded.then_some(Written::Mp4),
+                    anonymized: edit.anonymize.is_on(),
+                    report: Some(exported.report),
+                })
+            }
             route => {
+                let report = match (route, edit.trim) {
+                    (Route::Media(container), Some(range)) => {
+                        let grid = self.trim_grid(session, original, container).await?;
+                        grid.and_then(|grid| grid.snap(range))
+                            .map(|kept| PreparedReport {
+                                range: Some(kept),
+                                duration_us: Some(kept.end_us - kept.start_us),
+                                reencoded: false,
+                                short_side: None,
+                                source_bytes: original.size_bytes(),
+                            })
+                    }
+                    _ => None,
+                };
                 let (staged, written) = self
-                    .transform_staged(session, original, edit, route, stop)
+                    .transform_staged(session, original, edit, route, work.stop)
                     .await?;
                 Ok(Edited {
                     staged,
-                    written,
+                    written: written.map(Written::Image),
                     anonymized: edit.anonymize.is_on(),
+                    report,
                 })
             }
         }
+    }
+
+    /// Whether `edit` on this file runs through the platform's exporter. A file the edit cannot
+    /// apply to says no: its refusal comes from the enqueue's own pass.
+    pub(super) async fn exports_through_tools(
+        &self,
+        session: &Session,
+        original: &StagedAttachment,
+        edit: AttachmentEdit,
+    ) -> Result<bool, OutgoingError> {
+        match self.route(session, original, edit).await {
+            Ok(route) => Ok(matches!(route, Route::Export(_))),
+            Err(OutgoingError::Image(_) | OutgoingError::Media(_)) => Ok(false),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// An audio file's own trim grid, `None` when the SDK cannot say where it cuts.
+    async fn trim_grid(
+        &self,
+        session: &Session,
+        original: &StagedAttachment,
+        container: MediaContainer,
+    ) -> Result<Option<TrimGrid>, OutgoingError> {
+        let source = Reference {
+            digest: *original.digest(),
+            size_bytes: original.size_bytes(),
+        };
+        self.read_staged(session, source, move |reader| {
+            Ok(av_containers::inspect(reader)?
+                .filter(|info| info.container == container)
+                .and_then(|info| info.trimming))
+        })
+        .await
     }
 
     /// How an edit that may rewrite bytes treats this file, from its magic bytes: the image path
@@ -120,12 +211,26 @@ impl Registry {
         };
         let kind = self.read_staged(session, source, kind_of).await?;
         match kind {
-            Kind::Image | Kind::Other if edit.trim.is_some() => {
+            Kind::Image | Kind::Other if edit.exports() => {
                 Err(AvError::Unsupported(UnsupportedMedia::Trim).into())
             }
             Kind::Image => Ok(Route::Image),
             Kind::Media(_) | Kind::Other if edit.changes_pixels() => {
                 Err(ImageError::NotAnImage.into())
+            }
+            Kind::Media(container @ (MediaContainer::Mp4 | MediaContainer::Matroska))
+                if edit.exports() =>
+            {
+                // An M4A's own grid says where its trim cuts; a video's comes from its probe.
+                let grid = match container {
+                    MediaContainer::Mp4 => self.trim_grid(session, original, container).await?,
+                    _ => None,
+                };
+                Ok(Route::Export(grid))
+            }
+            // Audio is never resized: only the SDK's own trims and keep-lists apply.
+            Kind::Media(_) if !matches!(edit.size, SizeChoice::Original) => {
+                Err(AvError::Unsupported(UnsupportedMedia::Trim).into())
             }
             Kind::Media(container) => Ok(Route::Media(container)),
             Kind::Other if edit.anonymize == Anonymize::WhereSupported => Ok(Route::AsIs),
@@ -172,7 +277,22 @@ impl Registry {
             digest: *staged.digest(),
             size_bytes: staged.size_bytes(),
         };
-        self.read_staged(session, source, inspect).await
+        let mut inspection = self.read_staged(session, source, inspect).await?;
+        // An M4A is cut by the platform's exporter: without one, it has nowhere to be cut.
+        let can_copy = session
+            .client
+            .inner
+            .config
+            .media_exporter
+            .as_ref()
+            .is_some_and(|exporter| exporter.capabilities().remux);
+        if let AttachmentInspection::Media(info) = &mut inspection
+            && info.container == MediaContainer::Mp4
+            && !can_copy
+        {
+            info.trimming = None;
+        }
+        Ok(inspection)
     }
 
     /// Reads a staged file's format, displayed size and animation without decoding its pixels.
@@ -217,7 +337,7 @@ impl Registry {
     }
 
     /// Runs `work` over a staged file on a tracked blocking task, never on a Tokio worker.
-    async fn read_staged<T: Send + 'static>(
+    pub(super) async fn read_staged<T: Send + 'static>(
         &self,
         session: &Session,
         source: Reference,
@@ -239,7 +359,7 @@ impl Registry {
             if session.is_closed() {
                 return Err(OutgoingError::Session(ClientError::Closed));
             }
-            let mut reader = BufReader::new(files::open_for_upload(&root, account, source)?);
+            let mut reader = BufReader::new(files::open_source(&root, account, source)?);
             work(&mut reader)
         })
         .await
@@ -247,13 +367,35 @@ impl Registry {
     }
 }
 
+/// How an edit's work runs.
+pub(super) struct Work {
+    /// Ends the work early once its holder is gone.
+    pub(super) stop: Option<CancellationToken>,
+    /// Where an export reports how far it has got.
+    pub(super) progress: Option<Arc<watch::Sender<u16>>>,
+    /// An export may run here (a preparation, or a Preparing message resolving); never inline
+    /// at an enqueue, under the queue's serial lock.
+    pub(super) export: bool,
+}
+
 /// A staged file with an edit's bytes written.
 pub(super) struct Edited {
     pub(super) staged: StagedAttachment,
-    /// The image format written, when the image path wrote it (the name's extension follows).
-    pub(super) written: Option<ImageFormat>,
+    /// The format written when it changed (the name's extension follows).
+    pub(super) written: Option<Written>,
     /// The file was anonymized; false for one left as it is (only "where supported").
     pub(super) anonymized: bool,
+    /// What a trim or an export came to, for the client.
+    pub(super) report: Option<PreparedReport>,
+}
+
+/// A format an edit wrote, whose extension the name takes.
+#[derive(Clone, Copy)]
+pub(super) enum Written {
+    /// The image path's re-encode.
+    Image(ImageFormat),
+    /// A video re-encoded to MP4.
+    Mp4,
 }
 
 /// What the magic bytes say a file is, for routing an edit.
@@ -270,6 +412,8 @@ enum Route {
     AsIs,
     Image,
     Media(MediaContainer),
+    /// Through the platform's exporter, with an audio file's own trim grid (M4A).
+    Export(Option<TrimGrid>),
 }
 
 /// A picture the image path cleans, an audio file a keep-list cleans, or another file; the
@@ -302,15 +446,22 @@ fn inspect(reader: &mut BufReader<std::fs::File>) -> Result<AttachmentInspection
 fn renamed(
     previous: &str,
     edit: AttachmentEdit,
-    written: Option<ImageFormat>,
+    written: Option<Written>,
     attachments: &[OutgoingAttachment],
     index: usize,
 ) -> Result<String, OutgoingError> {
     let fit = |name: String| match written {
-        Some(format) => images::with_extension(
+        Some(Written::Image(format)) => images::with_extension(
             &name,
             |extension| format.accepts_extension(extension),
             format.extension(),
+        ),
+        Some(Written::Mp4) => images::with_extension(
+            &name,
+            |extension| {
+                extension.eq_ignore_ascii_case("mp4") || extension.eq_ignore_ascii_case("m4v")
+            },
+            "mp4",
         ),
         None => name,
     };

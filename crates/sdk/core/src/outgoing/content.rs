@@ -64,6 +64,10 @@ pub struct OutgoingAttachment {
     /// process.
     #[serde(skip)]
     prepared: Option<AttachmentEdit>,
+    /// The preparation's report once it is ready, for the name's extension (a re-encode writes
+    /// MP4). Never stored, as `prepared`.
+    #[serde(skip)]
+    prepared_report: Option<std::sync::Arc<std::sync::OnceLock<super::PreparedReport>>>,
 }
 
 impl OutgoingAttachment {
@@ -78,6 +82,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Bytes(bytes),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -89,6 +94,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Staged(staged),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -101,6 +107,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Pending(pending),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -119,6 +126,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Pending(prepared.output().clone()),
             edit,
             prepared: Some(edit),
+            prepared_report: Some(prepared.report_cell()),
         })
     }
 
@@ -148,6 +156,19 @@ impl OutgoingAttachment {
     /// The edit whose bytes the content already holds ([`Self::from_prepared`]).
     pub(super) const fn prepared_edit(&self) -> Option<&AttachmentEdit> {
         self.prepared.as_ref()
+    }
+
+    /// What its preparation came to, once ready.
+    pub(super) fn prepared_report(&self) -> Option<super::PreparedReport> {
+        self.prepared_report.as_ref()?.get().copied()
+    }
+
+    /// Replaces a staged file waiting for an export edit with that edit's preparation: the
+    /// message then waits as Preparing.
+    pub(super) fn set_prepared(&mut self, prepared: &super::PreparedAttachment) {
+        self.content = OutgoingAttachmentContent::Pending(prepared.output().clone());
+        self.prepared = Some(self.edit);
+        self.prepared_report = Some(prepared.report_cell());
     }
 
     pub(super) fn take_edit(&mut self) -> AttachmentEdit {
@@ -332,10 +353,23 @@ fn validate_attachments(attachments: &[OutgoingAttachment]) -> Result<(), super:
             return Err(super::OutgoingError::InvalidInput);
         }
         let size = file.size_bytes();
+        // An oversized video source is held only with an edit that trims or fits it, and counts
+        // once prepared: the message's own validation then sees the prepared file's size.
+        if size > MAX_ATTACHMENT_BYTES {
+            let source = file
+                .staged()
+                .is_some_and(StagedAttachment::needs_preparation)
+                && file.edit.exports()
+                && size <= super::files::MAX_SOURCE_BYTES;
+            if !source {
+                return Err(super::OutgoingError::InvalidInput);
+            }
+            continue;
+        }
         total_bytes = total_bytes
             .checked_add(size)
             .ok_or(super::OutgoingError::InvalidInput)?;
-        if size > MAX_ATTACHMENT_BYTES || total_bytes > MAX_MESSAGE_ATTACHMENT_BYTES {
+        if total_bytes > MAX_MESSAGE_ATTACHMENT_BYTES {
             return Err(super::OutgoingError::InvalidInput);
         }
     }

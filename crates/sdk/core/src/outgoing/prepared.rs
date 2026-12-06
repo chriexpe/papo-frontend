@@ -1,19 +1,22 @@
-//! Preparing an attachment ahead of Send: a client starts writing a trim (with anonymizing, when
-//! the edit asks) as soon as the person saves the edit, so the tile can show the result and Send
-//! need not wait.
+//! Preparing an attachment ahead of Send: a client starts writing a trim, a size or both (with
+//! anonymizing, when the edit asks) as soon as the person saves the edit, so the tile can show
+//! the result and Send need not wait.
 //!
 //! Owns the handle and its fence: a preparation belongs to one staged original and the bytes one
 //! edit writes, and a message takes it only for an edit that writes the same bytes. The work is
-//! the enqueue's own (`attachment_edit::edit_staged`), run in the background like a staging copy
-//! (`pending`); a message holding it waits as Preparing (`preparing`) and never applies the edit
-//! twice. Nothing here survives the process: after a restart the draft holds the original and its
-//! edit, and the client prepares again.
+//! the enqueue's own (`attachment_edit::edit_staged`; a video's or M4A's export through
+//! `export`), run in the background like a staging copy (`pending`), with its progress and, once
+//! done, its report; a message holding it waits as Preparing (`preparing`) and never applies the
+//! edit twice. Nothing here survives the process: after a restart the draft holds the original
+//! and its edit, and the client prepares again.
 
 use super::{
-    ClientError, OutgoingError, OutgoingService, PendingAttachment, StagedAttachment,
-    StagingFailure, Uuid,
+    ClientError, OutgoingError, OutgoingMessage, OutgoingService, PendingAttachment,
+    PreparedReport, StagedAttachment, StagingFailure, Uuid,
 };
-use crate::AttachmentEdit;
+use crate::{AttachmentEdit, Registry, Session};
+use std::sync::{Arc, OnceLock};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// An edit's bytes being written from a staged original, ahead of Send. Clone it freely; the work
@@ -23,6 +26,8 @@ pub struct PreparedAttachment {
     source: StagedAttachment,
     edit: AttachmentEdit,
     output: PendingAttachment,
+    progress: watch::Receiver<u16>,
+    report: Arc<OnceLock<PreparedReport>>,
 }
 
 impl std::fmt::Debug for PreparedAttachment {
@@ -53,15 +58,43 @@ impl PreparedAttachment {
         self.output.outcome()
     }
 
+    /// How far the work has got, in thousandths: whole percents, never backwards. A trim the
+    /// SDK writes itself goes from 0 to done at once.
+    #[must_use]
+    pub fn progress_permille(&self) -> u16 {
+        *self.progress.borrow()
+    }
+
+    /// What the preparation came to (the part sent, its length, whether it was re-encoded),
+    /// once it is ready.
+    #[must_use]
+    pub fn report(&self) -> Option<PreparedReport> {
+        self.report.get().copied()
+    }
+
     /// Resolves once the work has ended (or was abandoned), without keeping it alive: the
     /// handle a client's tile holds stays the only thing that does.
     pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
         self.output.ended()
     }
 
+    /// Resolves at the next progress step or when the work ends, without keeping it alive, for
+    /// a client to redraw its ring.
+    pub fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut progress = self.progress.clone();
+        let ended = self.output.ended();
+        async move {
+            tokio::select! {
+                _ = progress.changed() => {}
+                () = ended => {}
+            }
+        }
+    }
+
     /// Waits for the work to end.
     /// # Errors
-    /// [`StagingFailure::Refused`] for an edit this file cannot take, and the reasons a staging
+    /// [`StagingFailure::Refused`] for an edit this file cannot take,
+    /// [`StagingFailure::Export`] for an export that produced no file, and the reasons a staging
     /// copy fails.
     pub async fn ready(&self) -> Result<StagedAttachment, StagingFailure> {
         self.output.staged().await
@@ -74,19 +107,27 @@ impl PreparedAttachment {
     pub(super) const fn edit(&self) -> &AttachmentEdit {
         &self.edit
     }
+
+    pub(super) fn report_cell(&self) -> Arc<OnceLock<PreparedReport>> {
+        Arc::clone(&self.report)
+    }
 }
 
 impl OutgoingService {
     /// Starts writing `edit`'s bytes from `source` in the background and returns at once.
     ///
-    /// For an edit with a trim: the cut, then the keep-list when anonymizing, each result
-    /// verified, exactly as an enqueue would write them. The original stays staged and untouched
-    /// (the draft keeps it with the edit); the result goes into a message with
+    /// For an audio trim the SDK cuts (Ogg Opus, WAV, FLAC): the cut, then the keep-list when
+    /// anonymizing. For a video's trim or size, or an M4A's trim: the platform's exporter
+    /// ([`crate::MediaExporter`]), one export at a time per client, its result staged, then
+    /// cleaned when anonymizing. Every result is verified, and measured against the limit and
+    /// the edit's size, exactly as an enqueue would write it. The original stays staged and
+    /// untouched (the draft keeps it with the edit); the result goes into a message with
     /// [`super::OutgoingAttachment::from_prepared`].
     /// # Errors
-    /// [`OutgoingError::InvalidInput`] for an edit without a trim or one that changes pixels,
-    /// [`OutgoingError::NotFound`] for another account's file, and a revoked account or closed
-    /// client. A file the edit cannot apply to fails later, as [`StagingFailure::Refused`].
+    /// [`OutgoingError::InvalidInput`] for an edit that neither trims nor resizes, or one that
+    /// changes pixels, [`OutgoingError::NotFound`] for another account's file, and a revoked
+    /// account or closed client. A file the edit cannot apply to fails later, as
+    /// [`StagingFailure::Refused`] or [`StagingFailure::Export`].
     pub fn prepare_attachment(
         &self,
         source: StagedAttachment,
@@ -96,7 +137,7 @@ impl OutgoingService {
         if source.account() != self.session.account() {
             return Err(OutgoingError::NotFound);
         }
-        if edit.trim.is_none() || edit.changes_pixels() {
+        if !edit.exports() || edit.changes_pixels() {
             return Err(OutgoingError::InvalidInput);
         }
         let token = self.session.inner.tasks.token();
@@ -104,21 +145,71 @@ impl OutgoingService {
             return Err(ClientError::Closed.into());
         }
         let stop = CancellationToken::new();
+        let (progress_sender, progress) = watch::channel(0);
+        let progress_sender = Arc::new(progress_sender);
+        let report = Arc::new(OnceLock::new());
         let service = self.clone();
         let original = source.clone();
         let work_stop = stop.clone();
+        let work_report = Arc::clone(&report);
         let output = self.spawn_pending(token, stop, move |_| async move {
             service.ensure().await?;
             let registry = &service.session.client.inner.registry;
             let edited = registry
-                .edit_staged(&service.session, &original, edit, Some(work_stop))
+                .edit_staged(
+                    &service.session,
+                    &original,
+                    edit,
+                    super::attachment_edit::Work {
+                        stop: Some(work_stop),
+                        progress: Some(Arc::clone(&progress_sender)),
+                        export: true,
+                    },
+                )
                 .await?;
+            if let Some(done) = edited.report {
+                let _ = work_report.set(done);
+            }
+            progress_sender.send_replace(1000);
             Ok(edited.staged)
         });
         Ok(PreparedAttachment {
             source,
             edit,
             output,
+            progress,
+            report,
         })
+    }
+}
+
+impl Registry {
+    /// Turns each staged attachment whose edit runs through the exporter (a video's trim or
+    /// size, an M4A's trim) and has no preparation yet into one, so its message takes the
+    /// Preparing path: an export never runs under the queue's serial lock, and a restored draft
+    /// sent before its preparation started still waits for it rather than failing.
+    pub(super) async fn outgoing_prepare_exports(
+        &self,
+        session: &Session,
+        message: &mut OutgoingMessage,
+    ) -> Result<(), OutgoingError> {
+        for attachment in &mut message.attachments {
+            if attachment.prepared_edit().is_some() || !attachment.edit().exports() {
+                continue;
+            }
+            let Some(staged) = attachment.staged().cloned() else {
+                continue;
+            };
+            let edit = *attachment.edit();
+            if !self.exports_through_tools(session, &staged, edit).await? {
+                continue;
+            }
+            let service = OutgoingService {
+                session: session.clone(),
+            };
+            let prepared = service.prepare_attachment(staged, edit)?;
+            attachment.set_prepared(&prepared);
+        }
+        Ok(())
     }
 }
