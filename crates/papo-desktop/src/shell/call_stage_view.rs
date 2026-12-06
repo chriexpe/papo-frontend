@@ -173,6 +173,58 @@ impl Shell {
         self.grown_stage_pt(drawn, default_pt, conversation_pt)
     }
 
+    /// The tiles of `people` visibly drawn in `room` with `spotlit` and `chosen` (excluding any
+    /// non-spotlit tiles collapsed into a spotlight "+n" overflow badge).
+    pub(super) fn visible_arranged_tiles(
+        &self,
+        people: &[crate::call::shown::Person],
+        spotlit: Option<TileKey>,
+        chosen: CallLayout,
+        room: Room,
+    ) -> Vec<TileKey> {
+        let tiles = on_stage(people);
+        let aspects = self.tile_aspects(people, &tiles);
+        let spotlit_index = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
+        crate::call_arrangement::visible_tile_indices(&aspects, spotlit_index, chosen, room)
+            .into_iter()
+            .filter_map(|index| tiles.get(index).copied())
+            .collect()
+    }
+
+    /// The tiles visibly drawn on the client's active stage (in its channel or brought here).
+    pub(super) fn stage_visible_tiles(
+        &self,
+        people: &[crate::call::shown::Person],
+    ) -> Vec<TileKey> {
+        let Some(drawn) = self.drawn_stage() else {
+            return Vec::new();
+        };
+        let (spotlit, chosen) = self.stage_spotlight(drawn);
+        let under_pt = if drawn.here {
+            VIDEO_STAGE_PAD_PT
+        } else {
+            VIDEO_CONTROLS_ROW_PT
+        };
+        let room = Room {
+            width_pt: self.calls.stage_widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
+            height_pt: self.calls.stage_drawn_pt - VIDEO_STAGE_PAD_PT - under_pt,
+        };
+        self.visible_arranged_tiles(people, spotlit, chosen, room)
+    }
+
+    fn tile_aspects(&self, people: &[crate::call::shown::Person], tiles: &[TileKey]) -> Vec<f32> {
+        tiles
+            .iter()
+            .map(|&tile| {
+                let picture = people
+                    .iter()
+                    .find(|person| person.user == tile.user)
+                    .and_then(|person| self.picture_of(tile, person));
+                tile_aspect(picture.and_then(CallVideo::picture_aspect))
+            })
+            .collect()
+    }
+
     /// The stage at `default_pt`, grown by itself until its tiles are usable (Christian,
     /// 2026-12-02), at most its largest share of the conversation.
     fn grown_stage_pt(&self, drawn: DrawnStage, default_pt: f32, conversation_pt: f32) -> f32 {
@@ -182,16 +234,7 @@ impl Shell {
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let people = stage.people();
         let tiles = on_stage(people);
-        let aspects: Vec<f32> = tiles
-            .iter()
-            .map(|&tile| {
-                let picture = people
-                    .iter()
-                    .find(|person| person.user == tile.user)
-                    .and_then(|person| self.picture_of(tile, person));
-                tile_aspect(picture.and_then(CallVideo::picture_aspect))
-            })
-            .collect();
+        let aspects = self.tile_aspects(people, &tiles);
         let (spotlit, chosen) = self.stage_spotlight(drawn);
         let spotlit = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
         // Brought here, no controls row; in the channel, the controls' own row.

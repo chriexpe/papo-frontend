@@ -66,6 +66,13 @@ impl Shell {
         if !matches!(notice.refusal, Refusal::Call(_)) {
             return composer;
         }
+        if self.settings.is_some() {
+            return NoticeAt {
+                key: crate::settings::SETTINGS_KEY,
+                side: Side::Top,
+                align: Align::End,
+            };
+        }
         let on_stage = self.shown_call_channel().is_some_and(|key| {
             self.call.active().is_some_and(|active| {
                 active.account == key.account && active.channel == key.channel

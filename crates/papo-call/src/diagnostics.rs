@@ -32,6 +32,10 @@ pub(crate) fn codec_selected(element: &gst::Element, direction: &str) {
     }
 }
 
+pub(crate) fn encoder_recovered(what: &str) {
+    log::warn!("Call {what} encoder failed at runtime; recovered in-line with software encoder");
+}
+
 pub(crate) fn encoder_excluded(factory: &str, node: Option<&str>, kernel_driver: Option<&str>) {
     log::info!(
         "Call video encoder {factory} not used on {} (kernel driver {}): excluded for now \

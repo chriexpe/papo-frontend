@@ -38,6 +38,8 @@ enum Stream {
         node_id: u32,
     },
     Synthetic(SyntheticCamera),
+    #[cfg(test)]
+    Element(Mutex<Option<gst::Element>>),
 }
 
 impl HostScreen {
@@ -62,6 +64,20 @@ impl HostScreen {
     pub fn synthetic(look: SyntheticCamera, release: impl FnOnce() + Send + 'static) -> Self {
         Self {
             stream: Stream::Synthetic(look),
+            release: Mutex::new(Some(Box::new(release))),
+        }
+    }
+
+    /// A screen backed by a test-supplied GStreamer source element. `release` runs once nobody
+    /// holds it.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn from_element(
+        element: gst::Element,
+        release: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self {
+            stream: Stream::Element(Mutex::new(Some(element))),
             release: Mutex::new(Some(Box::new(release))),
         }
     }
@@ -98,6 +114,12 @@ impl HostScreen {
                 element.set_property("name", "papo-synthetic-screen");
                 Ok(element)
             }
+            #[cfg(test)]
+            Stream::Element(element) => element
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+                .ok_or(MediaFatalError::DeviceError),
         }
     }
 }
