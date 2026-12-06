@@ -224,7 +224,9 @@ fn wait_with(
         match receiver {
             Some(receiver) => match receiver.recv_timeout(POLL) {
                 Ok(progress) => on_progress(progress),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+                Err(RecvTimeoutError::Timeout) => {}
+                // Its stdout closed before it exited: wait as without one.
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             },
             None => std::thread::sleep(POLL),
         }

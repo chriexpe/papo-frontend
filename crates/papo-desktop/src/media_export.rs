@@ -9,20 +9,46 @@ use papo_sdk::{
     MediaExporter, MediaFacts,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, PoisonError};
+
+/// What the tool check found.
+#[derive(Clone)]
+enum Found {
+    /// Not checked yet, or its last check timed out: asked again on next use rather than
+    /// leaving video editing off.
+    Unknown,
+    /// No tools that run.
+    Missing,
+    /// Tools that run, and what they do.
+    Tools(Tools),
+}
+
+/// The tools found here, kept for the process once a check has said.
+static TOOLS: Mutex<Found> = Mutex::new(Found::Unknown);
+
+/// The tools, checked on first use. Blocking then (it runs them): call it off the UI thread.
+fn tools() -> Option<Tools> {
+    let mut found = TOOLS.lock().unwrap_or_else(PoisonError::into_inner);
+    if matches!(*found, Found::Unknown) {
+        let Ok(checked) = Tools::find() else {
+            log::info!("a media tool check timed out; it is asked again on next use");
+            return None;
+        };
+        *found = checked.map_or(Found::Missing, Found::Tools);
+    }
+    match &*found {
+        Found::Tools(tools) => Some(tools.clone()),
+        Found::Unknown | Found::Missing => None,
+    }
+}
 
 /// `FFmpeg` as the SDK's exporter.
 #[derive(Default)]
 pub(crate) struct FfmpegExporter {
-    tools: OnceLock<Option<Tools>>,
     last: Mutex<Option<(PathBuf, ffmpeg::jobs::Probe)>>,
 }
 
 impl FfmpegExporter {
-    fn tools(&self) -> Option<&Tools> {
-        self.tools.get_or_init(Tools::find).as_ref()
-    }
-
     /// The source's probe: the one kept when it is the same file, else a new one.
     fn probed(
         &self,
@@ -39,9 +65,9 @@ impl FfmpegExporter {
         if let Some(probe) = kept {
             return Ok(probe);
         }
-        let tools = self.tools().ok_or(ExportFailure::Unavailable)?;
+        let tools = tools().ok_or(ExportFailure::Unavailable)?;
         let stopped = || stop.is_stopped();
-        let probe = ffmpeg::probe(tools, source, &stopped)?;
+        let probe = ffmpeg::probe(&tools, source, &stopped)?;
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((source.to_path_buf(), probe.clone()));
         Ok(probe)
@@ -50,10 +76,9 @@ impl FfmpegExporter {
 
 impl MediaExporter for FfmpegExporter {
     fn capabilities(&self) -> ExportCapabilities {
-        self.tools()
-            .map_or_else(ExportCapabilities::default, |tools| {
-                ExportCapabilities::new(true, tools.encode)
-            })
+        tools().map_or_else(ExportCapabilities::default, |tools| {
+            ExportCapabilities::new(true, tools.encode)
+        })
     }
 
     fn probe(&self, source: &Path, stop: &ExportStop) -> Result<MediaFacts, ExportFailure> {
@@ -67,10 +92,10 @@ impl MediaExporter for FfmpegExporter {
         stop: &ExportStop,
         progress: &ExportProgress,
     ) -> Result<ExportedFile, ExportFailure> {
-        let tools = self.tools().ok_or(ExportFailure::Unavailable)?;
+        let tools = tools().ok_or(ExportFailure::Unavailable)?;
         let probe = self.probed(job.source, stop)?;
         let stopped = || stop.is_stopped();
-        ffmpeg::export(tools, job, &probe, &stopped, progress)
+        ffmpeg::export(&tools, job, &probe, &stopped, progress)
     }
 }
 

@@ -122,3 +122,10 @@ fn too_many_keyframes_are_refused() {
     }
     assert_eq!(keyframes(&packets, 0.0), Err(ProbeError::TooManyKeyframes));
 }
+
+#[test]
+fn keyframes_an_edit_list_discards_are_not_entry_points() {
+    // An earlier lossless cut: the pre-roll keyframe is discarded and before zero.
+    let listing = b"-0.200000,KD_\n0.000000,__\n2.000000,K__\n";
+    assert_eq!(keyframes(listing, 0.0), Ok(vec![2_000_000]));
+}

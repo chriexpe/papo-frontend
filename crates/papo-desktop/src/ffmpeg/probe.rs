@@ -99,11 +99,12 @@ pub(super) fn keyframes(stdout: &[u8], start_seconds: f64) -> Result<Vec<u64>, P
         let (Some(time), Some(flags)) = (fields.next(), fields.next()) else {
             continue;
         };
-        if !flags.starts_with('K') {
+        // A keyframe a player shows: not one an edit list discards (`D`), nor before the start.
+        if !flags.starts_with('K') || flags.contains('D') {
             continue;
         }
         match time.trim().parse::<f64>() {
-            Ok(seconds) if seconds.is_finite() => {
+            Ok(seconds) if seconds.is_finite() && seconds >= start_seconds.min(0.0) => {
                 times.push(micros((seconds - start_seconds).max(0.0)));
                 if times.len() > MAX_KEYFRAMES {
                     return Err(ProbeError::TooManyKeyframes);

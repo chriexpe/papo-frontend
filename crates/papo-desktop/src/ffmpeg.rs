@@ -41,35 +41,52 @@ pub(crate) struct Tools {
     pub(crate) encode: bool,
 }
 
+/// A check that ran out of time: the machine was too busy to tell, so the answer is not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Inconclusive;
+
 impl Tools {
     /// Finds the tools and checks what they do; `None` without `ffmpeg` and `ffprobe` that run.
     /// Blocking: runs the tools.
-    pub(crate) fn find() -> Option<Self> {
-        let ffmpeg = run::trusted_tool("ffmpeg")?;
-        let ffprobe = run::trusted_tool("ffprobe")?;
-        let runs = |tool: &PathBuf| {
-            quiet(tool, &["-hide_banner", "-loglevel", "error", "-version"]).is_some()
+    ///
+    /// # Errors
+    /// [`Inconclusive`] when a check timed out: ask again later.
+    pub(crate) fn find() -> Result<Option<Self>, Inconclusive> {
+        let (Some(ffmpeg), Some(ffprobe)) =
+            (run::trusted_tool("ffmpeg"), run::trusted_tool("ffprobe"))
+        else {
+            return Ok(None);
         };
-        if !runs(&ffmpeg) || !runs(&ffprobe) {
+        let version = ["-hide_banner", "-loglevel", "error", "-version"];
+        if !checked(&quiet(&ffmpeg, &version))? || !checked(&quiet(&ffprobe, &version))? {
             log::info!("media tools present but not running: video editing is off");
-            return None;
+            return Ok(None);
         }
-        let encode = encodes(&ffmpeg);
+        let encode = encodes(&ffmpeg)?;
         log::info!("media tools found; software encoding available: {encode}");
-        Some(Self {
+        Ok(Some(Self {
             ffmpeg,
             ffprobe,
             nice: run::trusted_tool("nice"),
             encode,
-        })
+        }))
+    }
+}
+
+/// Whether a check passed; a timeout tells nothing.
+fn checked<T>(outcome: &Result<T, RunError>) -> Result<bool, Inconclusive> {
+    match outcome {
+        Ok(_) => Ok(true),
+        Err(RunError::TimedOut) => Err(Inconclusive),
+        Err(_) => Ok(false),
     }
 }
 
 /// Whether a one-frame software encode to H.264 and AAC works, and H.264 can be decoded: the
 /// Flatpak runtime without its codecs extension, or Fedora's `ffmpeg-free`, can copy but not
 /// re-encode.
-fn encodes(ffmpeg: &PathBuf) -> bool {
-    let one_frame = quiet(
+fn encodes(ffmpeg: &PathBuf) -> Result<bool, Inconclusive> {
+    let one_frame = checked(&quiet(
         ffmpeg,
         &[
             "-hide_banner",
@@ -94,20 +111,19 @@ fn encodes(ffmpeg: &PathBuf) -> bool {
             "null",
             "-",
         ],
-    )
-    .is_some();
-    let decoders = quiet(ffmpeg, &["-hide_banner", "-loglevel", "error", "-decoders"]).is_some_and(
-        |listing| {
-            listing
-                .split(|byte| *byte == b'\n')
-                .any(|line| line.split(|byte| *byte == b' ').any(|word| word == b"h264"))
-        },
-    );
-    one_frame && decoders
+    ))?;
+    let decoders = match quiet(ffmpeg, &["-hide_banner", "-loglevel", "error", "-decoders"]) {
+        Ok(listing) => listing
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.split(|byte| *byte == b' ').any(|word| word == b"h264")),
+        Err(RunError::TimedOut) => return Err(Inconclusive),
+        Err(_) => false,
+    };
+    Ok(one_frame && decoders)
 }
 
 /// Runs `tool` with `args` to its end within the check deadline; its stdout when it succeeded.
-fn quiet(tool: &PathBuf, args: &[&str]) -> Option<Vec<u8>> {
+fn quiet(tool: &PathBuf, args: &[&str]) -> Result<Vec<u8>, RunError> {
     let never = || false;
     Run {
         tool,
@@ -121,12 +137,11 @@ fn quiet(tool: &PathBuf, args: &[&str]) -> Option<Vec<u8>> {
         nice: None,
     }
     .run()
-    .map_err(|error| {
+    .inspect_err(|error| {
         if !matches!(error, RunError::Spawn(_)) {
-            log::debug!("a media tool check failed: {}", describe(&error));
+            log::debug!("a media tool check failed: {}", describe(error));
         }
     })
-    .ok()
 }
 
 /// A run's failure for the log: its class and the tool's last lines, paths already taken out.

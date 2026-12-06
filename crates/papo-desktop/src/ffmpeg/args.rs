@@ -1,6 +1,6 @@
 //! The argument lists of the jobs, built as separate OS strings (no shell ever reads them):
 //! every input read through the `file` protocol only, with its demuxer named rather than
-//! guessed; a copy keeps every stream and the file's metadata; a re-encode writes H.264 (8-bit
+//! guessed; a copy keeps every stream but data tracks, and the file's metadata; a re-encode writes H.264 (8-bit
 //! 4:2:0, the source's colour tags and frame timing kept) and AAC for every audio stream, in
 //! MP4 with its index first. `-fs` bounds what a job may write to scratch space; reaching it is
 //! a failure, never a result.
@@ -116,7 +116,10 @@ fn input(job: &Job<'_>, copy: bool) -> Vec<OsString> {
     }
     args.extend(["-i".into(), file(job.source)]);
     if let Some(range) = job.range {
-        args.extend(["-t".into(), seconds(range.end_us - range.start_us).into()]);
+        args.extend([
+            "-t".into(),
+            seconds(range.end_us.saturating_sub(range.start_us)).into(),
+        ]);
     }
     args
 }
@@ -126,9 +129,20 @@ pub(super) fn remux(job: &Job<'_>) -> Vec<OsString> {
     let mut args = common();
     args.extend(input(job, true));
     args.extend(
-        ["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]
-            .iter()
-            .map(OsString::from),
+        // Every stream but data tracks (a phone's or camera's sensor and timecode tracks): the
+        // muxers refuse the codec-less ones, and nothing a recipient sees is in them.
+        [
+            "-map",
+            "0",
+            "-map",
+            "-0:d?",
+            "-c",
+            "copy",
+            "-avoid_negative_ts",
+            "make_zero",
+        ]
+        .iter()
+        .map(OsString::from),
     );
     if job.format.has_index() {
         args.extend(["-movflags".into(), "+faststart".into()]);
@@ -275,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_seeks_just_past_its_keyframe_and_keeps_every_stream() {
+    fn a_copy_seeks_just_past_its_keyframe_and_keeps_every_stream_but_data() {
         let args = strings(&remux(&job(Some(TrimRange {
             start_us: 3_096_100,
             end_us: 9_000_000,
@@ -284,7 +298,7 @@ mod tests {
         assert!(joined.contains(
             "-protocol_whitelist file -f mov -ss 3.097100 -i file:/staging/-odd: name -t 5.903900"
         ));
-        assert!(joined.contains("-map 0 -c copy -avoid_negative_ts make_zero"));
+        assert!(joined.contains("-map 0 -map -0:d? -c copy -avoid_negative_ts make_zero"));
         assert!(joined.ends_with("-fs 1001 -f mp4 file:/scratch/output"));
     }
 

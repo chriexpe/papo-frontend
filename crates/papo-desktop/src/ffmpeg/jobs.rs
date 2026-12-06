@@ -8,7 +8,10 @@ use super::probe::{self, ProbeError};
 use super::progress::Progress;
 use super::run::{Run, RunError, Stdout};
 use super::{Tools, describe};
-use papo_sdk::{ExportFailure, ExportJob, ExportKind, ExportProgress, ExportedFile, MediaFacts};
+use papo_sdk::{
+    AudioCoding, ExportFailure, ExportJob, ExportKind, ExportProgress, ExportedFile, MediaFacts,
+    VideoCoding,
+};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
@@ -93,9 +96,18 @@ pub(crate) fn export(
         range: job.range,
         max_bytes: job.max_bytes,
     };
-    let kept_us = job.range.map_or(probed.facts.duration_us, |range| {
-        range.end_us - range.start_us
-    });
+    let kept_us = match job.range {
+        Some(range) if range.end_us <= range.start_us => return Err(ExportFailure::Unsupported),
+        Some(range) => range.end_us - range.start_us,
+        None => probed.facts.duration_us,
+    };
+    if matches!(job.kind, ExportKind::Remux)
+        && probed.format == SourceFormat::Webm
+        && !webm_carries(&probed.facts)
+    {
+        // A `WebM` label on codecs `WebM` doesn't carry: its copy has no container to go in.
+        return Err(ExportFailure::Unsupported);
+    }
     let passes = args::passes(job.kind);
     let deadline = deadline(kept_us);
     for pass in 1..=passes {
@@ -119,8 +131,11 @@ pub(crate) fn export(
         };
         let mut on_progress = |reading: Progress| {
             if let Progress::OutTimeUs(done) = reading {
-                let before = u64::from(pass - 1) * kept_us;
-                progress.report(before + done.min(kept_us), u64::from(passes) * kept_us);
+                let before = u64::from(pass - 1).saturating_mul(kept_us);
+                progress.report(
+                    before.saturating_add(done.min(kept_us)),
+                    u64::from(passes).saturating_mul(kept_us),
+                );
             }
         };
         Run {
@@ -150,6 +165,21 @@ pub(crate) fn export(
     Ok(ExportedFile::new(output.duration_us).leading(lead_us))
 }
 
+/// Whether `WebM` can carry the source's streams (VP8, VP9 or AV1; Opus or Vorbis).
+fn webm_carries(facts: &MediaFacts) -> bool {
+    let video = facts.video.as_ref().is_none_or(|video| {
+        matches!(
+            video.codec,
+            VideoCoding::Vp8 | VideoCoding::Vp9 | VideoCoding::Av1
+        )
+    });
+    let audio = facts
+        .audio
+        .iter()
+        .all(|audio| matches!(audio.codec, AudioCoding::Opus | AudioCoding::Vorbis));
+    video && audio
+}
+
 /// Checks the output: its facts against the source's and the range, nothing hidden by an edit
 /// list, and its first seconds decoding without an error.
 fn verify(
@@ -164,7 +194,7 @@ fn verify(
         ExportFailure::BadOutput
     };
     check::compare(&probed.facts, &output.facts, job.range).map_err(bad)?;
-    let packets = packet_entries("codec_type,pts_time");
+    let packets = packet_entries("codec_type,pts_time,flags");
     let shown = ffprobe(
         tools,
         job.output,
@@ -189,7 +219,8 @@ fn verify(
     } else {
         shown.clone()
     };
-    let lead_us = check::hidden(&shown, &stored).map_err(bad)?;
+    let slack = check::Slack::for_source(&probed.facts);
+    let lead_us = check::hidden(&shown, &stored, slack).map_err(bad)?;
     if tools.encode {
         decodes(tools, job.output, output.format, stopped)?;
     }
