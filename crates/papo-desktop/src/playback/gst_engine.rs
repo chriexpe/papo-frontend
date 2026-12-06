@@ -46,24 +46,14 @@ impl GstEngine {
             outputs: SoundOutputs::new(local, own_device),
         }
     }
-}
 
-impl Engine for GstEngine {
-    fn probe(
-        &self,
-        bytes: Arc<dyn ByteSource>,
-        poster_px: [u32; 2],
-    ) -> Result<Probe, PlaybackFailure> {
-        super::probe::probe(bytes, poster_px)
-    }
-
-    fn open(
+    fn open_player(
         &self,
         bytes: Arc<dyn ByteSource>,
         setup: PlayerSetup,
         sink: Option<Arc<dyn FrameSink>>,
         changed: Changed,
-    ) -> Box<dyn Player> {
+    ) -> GstPlayer {
         let (commands, inbox) = mpsc::channel();
         let shared = Arc::new(Mutex::new(Shared {
             state: PlayerState::Loading,
@@ -96,7 +86,38 @@ impl Engine for GstEngine {
         if spawned.is_err() {
             player.fail(PlaybackFailure::Unavailable);
         }
-        Box::new(player)
+        player
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_gst(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        setup: PlayerSetup,
+        sink: Option<Arc<dyn FrameSink>>,
+        changed: Changed,
+    ) -> GstPlayer {
+        self.open_player(bytes, setup, sink, changed)
+    }
+}
+
+impl Engine for GstEngine {
+    fn probe(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        poster_px: [u32; 2],
+    ) -> Result<Probe, PlaybackFailure> {
+        super::probe::probe(bytes, poster_px)
+    }
+
+    fn open(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        setup: PlayerSetup,
+        sink: Option<Arc<dyn FrameSink>>,
+        changed: Changed,
+    ) -> Box<dyn Player> {
+        Box::new(self.open_player(bytes, setup, sink, changed))
     }
 
     fn read_audio(
@@ -185,10 +206,7 @@ struct Mailbox {
 }
 
 impl Mailbox {
-    fn send(&self, command: Command) {
-        if self.commands.send(command).is_err() {
-            return;
-        }
+    fn wake(&self) {
         let pipeline = self
             .shared
             .lock()
@@ -202,10 +220,17 @@ impl Mailbox {
             ));
         }
     }
+
+    fn send(&self, command: Command) {
+        if self.commands.send(command).is_err() {
+            return;
+        }
+        self.wake();
+    }
 }
 
 /// The interface's handle: commands to the thread, state from it.
-struct GstPlayer {
+pub(super) struct GstPlayer {
     mailbox: Mailbox,
     /// Tells the thread when the sound should go elsewhere, while the player lives.
     _route: PlaybackWatch,
@@ -223,6 +248,51 @@ impl GstPlayer {
             .unwrap_or_else(PoisonError::into_inner)
             .state = PlayerState::Failed(failure);
     }
+
+    fn begin_seek(&self, position_ms: u64) -> u64 {
+        let mut shared = self
+            .mailbox
+            .shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        shared.position_ms = position_ms;
+        shared.seek_seq = shared.seek_seq.wrapping_add(1);
+        shared.seeking = true;
+        shared.seek_seq
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_seeking(&self) -> bool {
+        self.mailbox
+            .shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .seeking
+    }
+
+    #[cfg(test)]
+    pub(super) fn pipeline_position_ms(&self) -> Option<u64> {
+        let pipeline = self
+            .mailbox
+            .shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pipeline
+            .clone()?;
+        pipeline
+            .query_position::<gst::ClockTime>()
+            .map(gst::ClockTime::mseconds)
+    }
+
+    /// Enqueues `Seek(position_ms)` followed by `Play` before waking the worker, so both are
+    /// drained in a single `Worker::commands` batch.
+    #[cfg(test)]
+    pub(super) fn seek_and_play_batch(&self, position_ms: u64) {
+        let seq = self.begin_seek(position_ms);
+        let _ = self.mailbox.commands.send(Command::Seek(position_ms, seq));
+        let _ = self.mailbox.commands.send(Command::Play);
+        self.mailbox.wake();
+    }
 }
 
 impl Player for GstPlayer {
@@ -235,17 +305,7 @@ impl Player for GstPlayer {
     }
 
     fn seek(&self, position_ms: u64) {
-        let seq = {
-            let mut shared = self
-                .mailbox
-                .shared
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            shared.position_ms = position_ms;
-            shared.seek_seq = shared.seek_seq.wrapping_add(1);
-            shared.seeking = true;
-            shared.seek_seq
-        };
+        let seq = self.begin_seek(position_ms);
         self.send(Command::Seek(position_ms, seq));
     }
 

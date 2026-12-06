@@ -291,19 +291,74 @@ fn a_video_probes_through_ranged_reads() {
     assert!(source.reads.load(Ordering::Relaxed) > 0);
 }
 
-/// A `WebM` of `seconds` with only one keyframe at the very start (`keyframe-max-dist=9999`),
-/// matching real clips whose GOP spans the entire video.
-fn single_keyframe_webm(size_px: [i32; 2], seconds: i32) -> Arc<[u8]> {
+/// Waits up to `timeout` for `condition` to hold, panicking with `what` otherwise.
+fn wait_until(timeout: std::time::Duration, what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + timeout;
+    while !condition() {
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Counts delivered frames and records the mean luma of the newest frame's Y plane.
+struct FrameProbe {
+    count: AtomicUsize,
+    last_luma: std::sync::atomic::AtomicU8,
+}
+
+impl FrameProbe {
+    fn new() -> Arc<FrameProbe> {
+        Arc::new(FrameProbe {
+            count: AtomicUsize::new(0),
+            last_luma: std::sync::atomic::AtomicU8::new(128),
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.count.load(Ordering::Acquire)
+    }
+
+    fn last_luma(&self) -> u8 {
+        self.last_luma.load(Ordering::Acquire)
+    }
+}
+
+impl FrameSink for FrameProbe {
+    fn frame(&self, frame: PackedNv12) {
+        let y_plane = &frame.planes[0];
+        if !y_plane.is_empty() {
+            let sum: u64 = y_plane.iter().map(|&byte| u64::from(byte)).sum();
+            #[expect(clippy::cast_possible_truncation, reason = "mean of u8 samples")]
+            let mean = (sum / y_plane.len() as u64) as u8;
+            self.last_luma.store(mean, Ordering::Release);
+        }
+        self.count.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// A `WebM` with only one keyframe at the very start (`keyframe-mode=disabled` and
+/// `keyframe-max-dist=9999`), black for `dark_frames` frames followed by white for
+/// `bright_frames` frames at 30 fps.
+fn single_keyframe_two_tone_webm(
+    size_px: [i32; 2],
+    dark_frames: i32,
+    bright_frames: i32,
+) -> Arc<[u8]> {
     papo_call::init_gstreamer().unwrap();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("single-kf.webm");
-    let frames = seconds * 30;
     let description = format!(
-        "videotestsrc num-buffers={frames} ! video/x-raw,width={},height={},framerate=30/1 \
-         ! vp8enc deadline=1 keyframe-max-dist=9999 ! webmmux ! filesink location={}",
+        "concat name=c ! vp8enc deadline=1 keyframe-mode=disabled keyframe-max-dist=9999 \
+         ! webmmux ! filesink location={} \
+         videotestsrc pattern=black num-buffers={dark_frames} \
+         ! video/x-raw,width={},height={},framerate=30/1 ! c. \
+         videotestsrc pattern=white num-buffers={bright_frames} \
+         ! video/x-raw,width={},height={},framerate=30/1 ! c.",
+        path.display(),
         size_px[0],
         size_px[1],
-        path.display()
+        size_px[0],
+        size_px[1],
     );
     let pipeline = gst::parse::launch(&description).unwrap();
     pipeline.set_state(gst::State::Playing).unwrap();
@@ -321,18 +376,14 @@ fn single_keyframe_webm(size_px: [i32; 2], seconds: i32) -> Arc<[u8]> {
 
 #[test]
 fn seeking_a_single_keyframe_video_lands_at_target_not_zero() {
-    struct Count(Arc<AtomicUsize>);
-    impl FrameSink for Count {
-        fn frame(&self, _frame: PackedNv12) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
     if !encoders_installed() {
         return;
     }
-    let bytes = single_keyframe_webm([160, 120], 4);
-    let frames = Arc::new(AtomicUsize::new(0));
-    let player = engine(papo_call::LocalPlayback::new()).open(
+    // 1.5 s black (45 frames) then 2.5 s white (75 frames), single keyframe at 0:00.
+    let bytes = single_keyframe_two_tone_webm([160, 120], 45, 75);
+    let probe = FrameProbe::new();
+    let gst = gst_engine::GstEngine::new(papo_call::LocalPlayback::new());
+    let player = gst.open_gst(
         in_memory(bytes),
         PlayerSetup {
             frame_px: Some([160, 120]),
@@ -342,36 +393,150 @@ fn seeking_a_single_keyframe_video_lands_at_target_not_zero() {
             volume: 0.0,
             looping: false,
         },
-        Some(Arc::new(Count(Arc::clone(&frames)))),
+        Some(Arc::clone(&probe) as Arc<dyn FrameSink>),
         Arc::new(|| {}),
     );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while player.status().state == PlayerState::Loading {
-        assert!(std::time::Instant::now() < deadline, "timed out loading");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(player.status().state, PlayerState::Paused);
-
-    // Seeking past the midpoint must immediately report the target (never flash 0 while
-    // flushing) and settle near the target once decoded.
-    player.seek(2_500);
-    assert_eq!(player.status().position_ms, 2_500);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    let settled = player.status().position_ms;
+    let timeout = std::time::Duration::from_secs(10);
+    wait_until(timeout, "initial preroll", || {
+        player.status().state == PlayerState::Paused && probe.count() >= 1
+    });
     assert!(
-        (2_300..=2_700).contains(&settled),
-        "single-keyframe seek snapped away from target: {settled} ms"
+        probe.last_luma() < 60,
+        "initial frame should be black, got luma {}",
+        probe.last_luma()
     );
 
-    // Rapid drag seeks coalesce cleanly onto the final target instead of resetting to 0.
-    for target in [1_000, 1_400, 1_800, 2_200, 2_800] {
+    // Seeking into the white half of a single-keyframe clip must hold the requested target
+    // while seeking, complete AsyncDone, deliver a white frame, and report the live pipeline
+    // position at the target (never snap to keyframe 0).
+    let before_seek = probe.count();
+    player.seek(2_500);
+    assert!(player.is_seeking());
+    assert_eq!(player.status().position_ms, 2_500);
+    wait_until(timeout, "single-keyframe seek completion", || {
+        !player.is_seeking() && probe.count() > before_seek && probe.last_luma() > 180
+    });
+    let pipeline_pos = player
+        .pipeline_position_ms()
+        .expect("pipeline position after seek");
+    assert!(
+        (2_300..=2_700).contains(&pipeline_pos),
+        "single-keyframe seek pipeline position snapped away from target: {pipeline_pos} ms"
+    );
+    assert!(
+        (2_300..=2_700).contains(&player.status().position_ms),
+        "single-keyframe status position mismatch: {} ms",
+        player.status().position_ms
+    );
+
+    // Move back into the black half so the rapid drag below must actually decode into white.
+    let before_reset = probe.count();
+    player.seek(300);
+    wait_until(timeout, "reset to dark half", || {
+        !player.is_seeking() && probe.count() > before_reset && probe.last_luma() < 60
+    });
+
+    // Rapid drag seeks coalesce cleanly onto the final target in the white half.
+    for target in [700, 1_100, 1_700, 2_200, 2_800] {
         player.seek(target);
         assert_eq!(player.status().position_ms, target);
     }
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    let after_drag = player.status().position_ms;
+    wait_until(timeout, "rapid drag final target completion", || {
+        !player.is_seeking()
+            && probe.last_luma() > 180
+            && player
+                .pipeline_position_ms()
+                .is_some_and(|pos| (2_600..=3_000).contains(&pos))
+    });
+    let after_drag = player
+        .pipeline_position_ms()
+        .expect("pipeline position after drag");
     assert!(
         (2_600..=3_000).contains(&after_drag),
-        "drag seek settled at wrong position: {after_drag} ms"
+        "drag seek settled at wrong pipeline position: {after_drag} ms"
     );
+
+    // Resuming playback advances both status() and live pipeline position and delivers frames.
+    let before_play = probe.count();
+    player.play();
+    wait_until(timeout, "playback progress after seek", || {
+        player.status().state == PlayerState::Playing
+            && !player.is_seeking()
+            && player.status().position_ms >= after_drag + 250
+            && player
+                .pipeline_position_ms()
+                .is_some_and(|pos| pos >= after_drag + 250)
+            && probe.count() > before_play + 3
+    });
+}
+
+#[test]
+fn ended_player_seek_then_play_batch_resumes_at_explicit_target() {
+    if !encoders_installed() {
+        return;
+    }
+    // 0.8 s black (24 frames) then 1.2 s white (36 frames) = 2.0 s clip.
+    let bytes = single_keyframe_two_tone_webm([160, 120], 24, 36);
+    let probe = FrameProbe::new();
+    let gst = gst_engine::GstEngine::new(papo_call::LocalPlayback::new());
+    let player = gst.open_gst(
+        in_memory(bytes),
+        PlayerSetup {
+            frame_px: Some([160, 120]),
+            playing: true,
+            start_ms: 0,
+            muted: true,
+            volume: 0.0,
+            looping: false,
+        },
+        Some(Arc::clone(&probe) as Arc<dyn FrameSink>),
+        Arc::new(|| {}),
+    );
+    let timeout = std::time::Duration::from_secs(10);
+    wait_until(timeout, "initial playback EOS", || {
+        player.status().state == PlayerState::Ended
+    });
+
+    // Drain Seek(1_100) followed by Play in a single Worker::commands batch.
+    player.seek_and_play_batch(1_100);
+    wait_until(timeout, "Seek+Play after EOS completes", || {
+        player.status().state == PlayerState::Playing && !player.is_seeking()
+    });
+    let resumed_ms = player
+        .pipeline_position_ms()
+        .expect("pipeline position after Seek+Play");
+    assert!(
+        resumed_ms >= 900,
+        "explicit seek target was lost to Play-after-EOS replay: {resumed_ms} ms"
+    );
+    assert!(!player.is_seeking(), "seeking flag must clear on AsyncDone");
+
+    // Position reporting must advance after playback resumes (not stay frozen).
+    wait_until(timeout, "position advances after Seek+Play", || {
+        player.status().position_ms >= resumed_ms + 250
+            && player
+                .pipeline_position_ms()
+                .is_some_and(|pos| pos >= resumed_ms + 250)
+    });
+
+    // Wait for EOS again and confirm ordinary Play-after-EOS (without an explicit seek)
+    // still replays from 0 and advances.
+    wait_until(timeout, "second EOS", || {
+        player.status().state == PlayerState::Ended
+    });
+    player.play();
+    wait_until(timeout, "ordinary Play after EOS restarts near 0", || {
+        player.status().state == PlayerState::Playing
+            && !player.is_seeking()
+            && player.pipeline_position_ms().is_some_and(|pos| pos < 700)
+    });
+    let restarted_ms = player
+        .pipeline_position_ms()
+        .expect("pipeline position after replay");
+    wait_until(timeout, "position advances after ordinary replay", || {
+        player.status().position_ms >= restarted_ms + 250
+            && player
+                .pipeline_position_ms()
+                .is_some_and(|pos| pos >= restarted_ms + 250)
+    });
 }
