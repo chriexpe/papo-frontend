@@ -32,7 +32,7 @@ use crate::design::{
 };
 use crate::shell::Shell;
 use crate::strings;
-pub(crate) use parts::{Parts, call_row, name_slot};
+pub(crate) use parts::{Parts, call_row, name_slot, slot_count};
 
 /// The element key of the pill (and of the collapsed call icon).
 pub(crate) const CALL_PILL_KEY: &str = "call-pill";
@@ -106,7 +106,7 @@ pub(crate) fn shed(
     let Some(available) = room.available_pt(look) else {
         return Shed::Nothing;
     };
-    let slot = slot_key(&name_slot(call, channel), look);
+    let slot = slot_key(call, channel, look);
     // A text not laid out yet counts as fitting: it is measured the frame it shows.
     let slot_pt = slots.get(slot.as_str()).copied().unwrap_or(0.0);
     [Shed::Nothing, Shed::Name, Shed::Talkers, Shed::Views]
@@ -115,10 +115,16 @@ pub(crate) fn shed(
         .unwrap_or(Shed::Everything)
 }
 
-/// The key a name slot's measured width is kept under: its text at the size it is drawn, so
-/// a larger or smaller text size measures it again.
-pub(crate) fn slot_key(slot: &str, look: &Look) -> String {
-    format!("{}:{slot}", look.font(TYPE_BODY_STRONG).line_px())
+/// The key a name slot's measured width is kept under: its texts (the name or the problem,
+/// and the count after a name) at the size they are drawn, so a larger or smaller text size,
+/// or someone joining, measures it again.
+pub(crate) fn slot_key(call: &PillCall, channel: &str, look: &Look) -> String {
+    let size = look.font(TYPE_BODY_STRONG).line_px();
+    let slot = name_slot(call, channel);
+    match slot_count(call) {
+        Some(count) => format!("{size}:{slot}:{count}"),
+        None => format!("{size}:{slot}"),
+    }
 }
 
 /// The controls' buttons after the hairline: microphone, camera, Leave.

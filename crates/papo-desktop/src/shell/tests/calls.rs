@@ -267,6 +267,6 @@ fn a_crowded_room_folds_its_last_avatars_and_never_pushes_join_off_the_stage() {
         "Join inside the stage: {join:?} in {stage:?}"
     );
     let tree = tree(&rt);
-    let folded = (1..=11).any(|n| tree.contains(&format!("\"{n} more\"")));
+    let folded = (1..=11).any(|n| tree.contains(&format!("\"{n} more, opens the people list\"")));
     assert!(folded, "{tree}");
 }

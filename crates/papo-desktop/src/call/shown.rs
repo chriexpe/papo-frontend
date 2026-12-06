@@ -33,6 +33,19 @@ pub(crate) struct Person {
     pub(crate) sharing: bool,
 }
 
+/// `people` in the people list's order (§17.12), which the call card keeps too: those talking
+/// first, then A–Z by name (case aside), anyone without a name before them; ties by ID.
+pub(crate) fn listed(mut people: Vec<Person>) -> Vec<Person> {
+    people.sort_by_cached_key(|person| {
+        (
+            !person.talking,
+            person.name.as_deref().map(str::to_lowercase),
+            person.user,
+        )
+    });
+    people
+}
+
 /// Whether you share your screen in the call `people` are in.
 pub(crate) fn you_share(people: &[Person]) -> bool {
     people.iter().any(|person| person.you && person.sharing)

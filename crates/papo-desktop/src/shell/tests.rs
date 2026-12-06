@@ -17,6 +17,7 @@ mod audio;
 mod avatars;
 mod call_camera;
 mod call_keys;
+mod call_people;
 mod call_pill;
 mod call_quit;
 mod call_screen;

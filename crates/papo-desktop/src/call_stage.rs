@@ -31,7 +31,7 @@ use crate::strings;
 
 mod controls;
 mod stage_controls;
-mod strip;
+pub(crate) mod strip;
 mod tile_buttons;
 pub(crate) mod tiles;
 mod video;

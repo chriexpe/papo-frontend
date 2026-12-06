@@ -131,6 +131,8 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                         super::description::body(shell, &look)
                     } else if menu.call_person.is_some() {
                         shell.call_person_body(&look)
+                    } else if menu.call_people.is_some() {
+                        shell.call_people_body(&look)
                     } else if menu.people {
                         direct_pane::new_message::body(shell, &look)
                     } else if menu.card.is_some() {
@@ -144,7 +146,8 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                         && menu.card.is_none()
                         && !menu.people
                         && menu.description.is_none()
-                        && menu.call_person.is_none();
+                        && menu.call_person.is_none()
+                        && menu.call_people.is_none();
                     if body.is_some() || bodiless {
                         let images = shell.emoji_looks();
                         app = app.child(menu::view(menu, body, &images, &look, cx));

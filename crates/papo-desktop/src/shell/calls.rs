@@ -133,6 +133,7 @@ impl Shell {
         let question_gone = self.call_ended_while_asking(tx);
         self.card_follows_pill();
         self.close_gone_person_menu();
+        self.close_empty_people_list();
         // A notice the call raised is drawn too, and a question the call's end took away.
         question_gone || before != self.call_drawn() || notice_before != self.notice
     }
@@ -163,6 +164,7 @@ impl Shell {
             }
         }
         self.call_step(Event::AccountPosted(account, view), tx);
+        self.close_empty_people_list();
         changed || pill_before.is_some_and(|before| before != self.call_pill())
     }
 

@@ -331,6 +331,8 @@ pub(crate) struct OpenMenu {
     pub(crate) description: Option<String>,
     /// It is a person's menu in a call.
     pub(crate) call_person: Option<crate::call_card::person_menu::CallPerson>,
+    /// It is a call's people list (§17.12).
+    pub(crate) call_people: Option<crate::call_people::CallPeople>,
 }
 
 /// The element key of the open menu.
@@ -366,6 +368,7 @@ impl OpenMenu {
             people: false,
             description: None,
             call_person: None,
+            call_people: None,
         }
     }
 
@@ -423,6 +426,7 @@ pub(crate) fn view(
         // A channel's description is as wide as it was opened.
         (Some(_), None) if menu.description.is_some() => (width, "dialog"),
         (Some(_), None) if menu.call_person.is_some() => (width, "menu"),
+        (Some(_), None) if menu.call_people.is_some() => (width, "dialog"),
         (Some(_), None) => (REACTIONS_WIDTH_PT, "dialog"),
         (None, _) => (width, "menu"),
     };

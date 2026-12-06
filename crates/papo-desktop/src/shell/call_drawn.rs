@@ -45,6 +45,7 @@ impl Shell {
             round_trip_ms: (place == Some(super::call_pill::CardFrom::Account))
                 .then(|| self.call.active().and_then(|active| active.round_trip_ms))
                 .flatten(),
+            people_list: self.call_people_listed(),
             menu_volume: self
                 .nav
                 .menu
@@ -87,5 +88,7 @@ pub(super) struct CallDrawn {
     server: Option<papo_sdk::ServerId>,
     rooms: Vec<(papo_sdk::Uuid, Vec<papo_sdk::Uuid>)>,
     round_trip_ms: Option<u32>,
+    /// The people list's rows, while it is open.
+    people_list: Option<Vec<Person>>,
     menu_volume: Option<crate::call_card::person_menu::Volumes>,
 }

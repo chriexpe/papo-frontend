@@ -574,6 +574,7 @@ mod call_go;
 pub(crate) mod call_keys;
 pub(crate) mod call_layout_menu;
 mod call_notice;
+mod call_people;
 mod call_person;
 mod call_pill;
 pub(crate) mod call_presentation;

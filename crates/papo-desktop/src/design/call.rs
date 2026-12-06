@@ -109,6 +109,8 @@ pub(crate) const PILL_TALKER_GAP_PT: f32 = 4.0 * PILL_TALKER_RING_PT;
 pub(crate) const PILL_BODY_PAD_PT: f32 = 6.0;
 /// Between the talkers and the name.
 pub(crate) const PILL_BODY_GAP_PT: f32 = 8.0;
+/// Between the call's name and its count of people (§17.12).
+pub(crate) const PILL_COUNT_GAP_PT: f32 = 6.0;
 /// The call pill's buttons: 16 pt icons (§17.3) on the header pills' 28 pt buttons.
 pub(crate) const PILL_CALL_ICON_PT: f32 = 16.0;
 /// Between the call pill's buttons.
@@ -144,6 +146,8 @@ pub(crate) const CARD_PERSON_ROW_PT: f32 = 32.0;
 pub(crate) const CARD_PEOPLE_MAX_PT: f32 = 8.0 * CARD_PERSON_ROW_PT;
 /// A person's menu (§17.6), with their volume.
 pub(crate) const PERSON_MENU_WIDTH_PT: f32 = 260.0;
+/// The people list (§17.12) scrolls past this many rows.
+pub(crate) const PEOPLE_LIST_ROWS_MAX: usize = 10;
 /// The ⌄ at the stage microphone's right edge: its width, its icon and the hairline between
 /// it and the microphone, in points (§17.2).
 pub(crate) const DEVICES_CARET_PT: f32 = 20.0;
