@@ -69,6 +69,9 @@ pub(crate) struct CallSide {
     pub(super) camera_wishes: Vec<super::call_camera::CameraWish>,
     /// The screen shares asked for, and the picker open (`call_screen`).
     pub(super) screen: super::call_screen::ScreenShares,
+    /// Remote participants currently sharing a screen in this attempt, so newly started shares
+    /// are announced once in the polite live region (`docs/design.md` §17.10).
+    pub(super) announced_sharers: BTreeSet<Uuid>,
 }
 
 impl Shell {
@@ -123,7 +126,9 @@ impl Shell {
         if before_attempt != after_attempt {
             self.call_keys.call_changed();
             self.anywhere.state.call_changed();
+            self.calls.announced_sharers.clear();
         }
+        self.announce_remote_screen_shares(before_attempt == after_attempt, tx);
         // The spotlight first: the presentation asks it what is featured.
         self.spotlight_follows_call(tx);
         self.presentation_follows_call(tx);
@@ -135,6 +140,39 @@ impl Shell {
         self.close_gone_person_menu();
         // A notice the call raised is drawn too, and a question the call's end took away.
         question_gone || before != self.call_drawn() || notice_before != self.notice
+    }
+
+    /// Announces remote participants who newly started sharing their screen in this attempt.
+    fn announce_remote_screen_shares(&mut self, same_attempt: bool, tx: &mut Tx) {
+        let Some(active) = self.call.active() else {
+            self.calls.announced_sharers.clear();
+            return;
+        };
+        let self_user = active.account.user();
+        let mut current = BTreeSet::new();
+        let mut started: Vec<String> = Vec::new();
+        for participant in &active.participants {
+            if participant.user != self_user && participant.device.is_some_and(|d| d.screen_sharing)
+            {
+                current.insert(participant.user);
+                if same_attempt && !self.calls.announced_sharers.contains(&participant.user) {
+                    let name = participant
+                        .nickname
+                        .as_deref()
+                        .or(participant.username.as_deref())
+                        .unwrap_or_else(|| crate::strings::someone())
+                        .to_owned();
+                    started.push(name);
+                }
+            }
+        }
+        self.calls.announced_sharers = current;
+        for name in started {
+            tx.announce(
+                crate::strings::call_person_screen(&name),
+                rune::LiveRegion::Polite,
+            );
+        }
     }
 
     /// `account`'s rooms and voice access now; `None` once its session closed.

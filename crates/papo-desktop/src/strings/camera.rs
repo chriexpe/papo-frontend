@@ -131,6 +131,11 @@ pub(crate) fn call_screen_of(name: &str) -> String {
     template!("call.screen_of", "name" => name)
 }
 
+/// Spoken label for another participant's screen-sharing tile: "{name} is sharing a screen.".
+pub(crate) fn call_person_screen(name: &str) -> String {
+    template!("call.person_screen", "name" => name)
+}
+
 /// A tile's Spotlight.
 pub(crate) fn call_spotlight(name: &str) -> String {
     template!("call.spotlight", "name" => name)
@@ -177,6 +182,16 @@ pub(crate) fn call_shrink(shrink: bool) -> &'static str {
 /// A tile's (and the floating video's) Full screen: the call viewer.
 pub(crate) fn call_full_screen() -> &'static str {
     text!("call.full_screen")
+}
+
+/// A tile's Full screen button, naming the participant or screen.
+pub(crate) fn call_full_screen_of(name: &str) -> String {
+    template!("call.full_screen_of", "name" => name)
+}
+
+/// Accessible label for the video stage's resize edge.
+pub(crate) fn call_stage_resize() -> &'static str {
+    text!("call.stage_resize")
 }
 
 /// The call viewer's second line: "Hangout · Lumen · 4 in the call".

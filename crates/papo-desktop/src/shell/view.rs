@@ -107,9 +107,6 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 if let Some(picker) = &shell.picker {
                     app = app.child(super::picker::view(shell, picker, &look, cx));
                 }
-                if let Some(notice) = &shell.notice {
-                    app = app.child(notice::view(notice, shell.notice_at(notice), &look));
-                }
                 // Under the menu: a choice's menu opens over the panel.
                 app = app.children(settings_panel(
                     shell,
@@ -117,6 +114,10 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                     cx.system_dark(),
                     cx.system_reduced_motion(),
                 ));
+                // Above settings so call notices stay visible while settings are open.
+                if let Some(notice) = &shell.notice {
+                    app = app.child(notice::view(notice, shell.notice_at(notice), &look));
+                }
                 // The provider viewer takes its player over the window; its menu opens above.
                 if let Some(viewer) = super::player_viewer::view(shell, cx) {
                     app = app.child(viewer);
