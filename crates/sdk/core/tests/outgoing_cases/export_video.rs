@@ -292,6 +292,34 @@ fn a_lower_resolution_waits_for_consent() -> Result {
 }
 
 #[test]
+fn a_progress_wait_wakes_only_for_a_later_step() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        exporter.probe_as(video(200_000, 1_000_000));
+        exporter.then_write(fixture("tagged.m4a"));
+        exporter.hold();
+        let prepared = queue.prepare_attachment(original, fit(8_000))?;
+        while prepared.progress_permille() == 0 {
+            prepared.changed().await;
+        }
+        // Halfway and held: nothing new has happened, so a new wait doesn't wake.
+        let mut waiting = std::pin::pin!(prepared.changed());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiting.as_mut().poll(&mut context).is_pending());
+        exporter.release();
+        waiting.await;
+        prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
 fn a_video_sent_while_it_exports_waits_as_preparing() -> Result {
     let (f, exporter) = exporting(both())?;
     f.run(async {

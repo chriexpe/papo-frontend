@@ -78,14 +78,19 @@ impl PreparedAttachment {
         self.output.ended()
     }
 
-    /// Resolves at the next progress step or when the work ends, without keeping it alive, for
-    /// a client to redraw its ring.
+    /// Resolves at the next progress step after this call, or when the work ends, without
+    /// keeping it alive, for a client to redraw its ring. A step taken before the call doesn't
+    /// count: read [`Self::progress_permille`] after each wake.
     pub fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
         let mut progress = self.progress.clone();
+        // What is there now is seen: only a later step wakes. A clone would otherwise inherit
+        // the handle's never-updated view and wake at once, every time.
+        progress.mark_unchanged();
         let ended = self.output.ended();
         async move {
             tokio::select! {
-                _ = progress.changed() => {}
+                // A step; once the progress is gone (the work ended), only the end wakes.
+                Ok(()) = progress.changed() => {}
                 () = ended => {}
             }
         }
