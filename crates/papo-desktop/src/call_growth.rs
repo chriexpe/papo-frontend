@@ -103,7 +103,7 @@ fn spotlit_usable(aspect: Option<f32>, room: Room) -> bool {
 mod tests {
     use super::*;
     use crate::call_layout::tile_aspect;
-    use crate::call_places::without_too_wide;
+    use crate::call_places::{VideoShape, without_too_wide};
     use crate::call_scene::{Wanted, plan};
 
     /// A 16 : 9 picture, as a tile takes it.
@@ -139,7 +139,15 @@ mod tests {
             Wanted::Grid => (None, shapes),
             _ => (shapes.first().copied(), &shapes[1..]),
         };
-        let (plan, counts, holds) = without_too_wide(surface, room, wanted, counts, others);
+        let videos: Vec<VideoShape> = others
+            .iter()
+            .map(|&shape| VideoShape {
+                shape,
+                yours: false,
+            })
+            .collect();
+        let (plan, counts, holds) =
+            without_too_wide(surface, room, wanted, counts, &videos, others.len());
         Planned {
             surface,
             plan,

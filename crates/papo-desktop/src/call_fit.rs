@@ -13,9 +13,11 @@ use crate::call_scene::Plan;
 use crate::design::TILE_GAP_PT;
 
 /// A tile may be drawn this much under its surface's smallest and still count as at least it:
-/// shapes are kept to 1/32 steps and the rows' height is floored, so a 16 : 9 picture in the
-/// 128 pt column (planned 72 pt) draws 71 pt.
-pub(crate) const FIT_TOLERANCE_PT: f32 = 1.0;
+/// shapes are kept to 1/32 steps and the rows' height is floored, so in the 128 pt column
+/// (planned 72 pt) a 16 : 9 picture draws 71 pt and a 9 : 5 one (864 × 480, a common webcam
+/// mode) 70 pt; both are ordinary cameras. The column's cut is then about 1.83 wide for 1 tall
+/// on the compact stage, 1.85 on the tall stage and 2 in the viewer.
+pub(crate) const FIT_TOLERANCE_PT: f32 = 2.0;
 
 /// The tiles drawn: the spotlit picture's rect, if one is drawn, and the others', in order.
 /// Each is `[x, y, width, height]`.

@@ -338,10 +338,10 @@ mod contenders;
 mod fit;
 mod people;
 
-pub(crate) use fit::without_too_wide;
+pub(crate) use fit::{VideoShape, without_too_wide};
 
 use contenders::Voices;
-pub(crate) use contenders::{counts, received, videos_shown, with_spotlit};
+pub(crate) use contenders::{counts, received, videos_of, with_spotlit};
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]

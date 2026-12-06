@@ -41,13 +41,28 @@ impl SurfacePlaces {
     ) -> (Plan, Vec<TileKey>, Option<Instant>) {
         let measures = input.surface.measures();
         let spotlit_shape = spotlit.map(|tile| (input.shape_of)(tile));
-        let videos: Vec<TileKey> = video_contenders(input.people)
-            .map(|contender| contender.key)
-            .filter(|&tile| Some(tile) != spotlit)
+        let contenders: Vec<Contender<TileKey>> = video_contenders(input.people)
+            .filter(|contender| Some(contender.key) != spotlit)
             .collect();
-        let shapes: Vec<f32> = videos.iter().map(|&tile| (input.shape_of)(tile)).collect();
-        let (mut plan, fewer, holds) =
-            without_too_wide(input.surface, input.room, wanted, counts, &shapes);
+        let videos: Vec<TileKey> = contenders.iter().map(|contender| contender.key).collect();
+        let shapes: Vec<VideoShape> = contenders
+            .iter()
+            .map(|contender| VideoShape {
+                shape: (input.shape_of)(contender.key),
+                yours: contender.yours,
+            })
+            .collect();
+        let received_left = input.received.saturating_sub(usize::from(
+            spotlit.is_some_and(|tile| received(tile, input.people)),
+        ));
+        let (mut plan, fewer, holds) = without_too_wide(
+            input.surface,
+            input.room,
+            wanted,
+            counts,
+            &shapes,
+            received_left,
+        );
         counts = fewer;
         let too_wide: Vec<TileKey> = videos
             .iter()
@@ -88,28 +103,48 @@ impl SurfacePlaces {
     }
 }
 
-/// The plan for `counts` in `room` on `surface`, laid out as `wanted`, with the videos of
-/// `shapes` (besides the spotlit picture) too wide for its column left out of the earners; the
-/// counts it was made for, and which of `shapes` can take a place.
+/// A video that may take a tile besides the spotlit picture: its shape, and whether it is yours
+/// (never received, so never counted against the receive cap).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VideoShape {
+    pub(crate) shape: f32,
+    pub(crate) yours: bool,
+}
+
+/// The plan for `counts` in `room` on `surface`, laid out as `wanted`, with the `videos` too wide
+/// for its column left out of the earners; the counts it was made for, and which of `videos`
+/// can take a place. Of others' videos only `received_left` were counted (the receive cap,
+/// less a spotlit one), so leaving out one past the cap counts nobody out.
 pub(crate) fn without_too_wide(
     surface: Surface,
     room: Room,
     wanted: Wanted,
     mut counts: Counts,
-    shapes: &[f32],
+    videos: &[VideoShape],
+    received_left: usize,
 ) -> (Plan, Counts, Vec<bool>) {
     let smallest_pt = surface.measures().smallest_pt;
     let plan = plan_for(surface, room, wanted, counts);
-    let holds: Vec<bool> = shapes
+    let holds: Vec<bool> = videos
         .iter()
-        .map(|&shape| band_holds(&plan, shape, smallest_pt))
+        .map(|video| band_holds(&plan, video.shape, smallest_pt))
         .collect();
-    let too_wide = holds.iter().filter(|holds| !**holds).count();
-    if too_wide == 0 {
+    let too_wide = |yours: bool| {
+        videos
+            .iter()
+            .zip(&holds)
+            .filter(|(video, holds)| video.yours == yours && !**holds)
+            .count()
+    };
+    let others = videos.iter().filter(|video| !video.yours).count();
+    let counted_before = others.min(received_left);
+    let counted_after = (others - too_wide(false)).min(received_left);
+    let left_out = counted_before - counted_after + too_wide(true);
+    if left_out == 0 {
         return (plan, counts, holds);
     }
-    counts.earners = counts.earners.saturating_sub(too_wide);
-    counts.quiet += too_wide;
+    counts.earners = counts.earners.saturating_sub(left_out);
+    counts.quiet += left_out;
     (plan_for(surface, room, wanted, counts), counts, holds)
 }
 

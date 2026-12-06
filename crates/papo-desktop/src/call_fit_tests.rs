@@ -44,9 +44,13 @@ fn a_16_by_9_picture_in_the_compact_column_counts_as_the_smallest_tile() {
     let beside = plan(Arrangement::Beside, 3);
     let drawn = fitted(&beside, Some(sixteen_by_nine()), &[sixteen_by_nine(); 3]);
     // 128 / (57 / 32), floored: a point short of 72, within the tolerance.
-    assert_eq!(drawn.others[0][3], 71.0);
+    assert!((drawn.others[0][3] - 71.0).abs() < 0.5, "{drawn:?}");
     assert!(drawn.others_fit(SMALLEST_PT));
     assert!(band_holds(&beside, sixteen_by_nine(), SMALLEST_PT));
+    // 864 × 480 (9 : 5) rounds a step wider (58 / 32): 70 pt, still an ordinary camera.
+    let nine_by_five = tile_aspect(Some(864.0 / 480.0));
+    assert!(band_holds(&beside, nine_by_five, SMALLEST_PT));
+    assert!(fitted(&beside, Some(sixteen_by_nine()), &[nine_by_five]).others_fit(SMALLEST_PT));
 }
 
 #[test]

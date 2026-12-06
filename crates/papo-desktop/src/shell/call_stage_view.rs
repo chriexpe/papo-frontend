@@ -14,7 +14,7 @@ use crate::call_arrangement::CallLayout;
 use crate::call_growth::{Planned, grown_height};
 use crate::call_layout::NO_PICTURE_ASPECT;
 use crate::call_layout::Room;
-use crate::call_places::{counts, videos_shown, wanted, with_spotlit, without_too_wide};
+use crate::call_places::{VideoShape, counts, videos_of, wanted, with_spotlit, without_too_wide};
 use crate::call_presentation::Elsewhere;
 use crate::call_scene::{Surface, reading};
 use crate::call_spotlight::{TileKey, on_stage};
@@ -209,7 +209,8 @@ impl Shell {
                 .find(|person| person.user == tile.user)
                 .map_or(NO_PICTURE_ASPECT, |person| videos.tile_shape(tile, person))
         };
-        let shown = videos_shown(people, crate::call_engine::received_videos());
+        let shown = videos_of(people);
+        let received = crate::call_engine::received_videos();
         let surface_of = |room: Room| {
             if drawn.here {
                 Surface::Here
@@ -227,22 +228,41 @@ impl Shell {
             // A picture pinned by hand that is no video still takes a tile (as placed); the
             // featured one is always a video, so talking never moves the height.
             let counts = with_spotlit(counts, spotlit, people, None);
-            let others: Vec<f32> = shown
+            let others: Vec<VideoShape> = shown
                 .iter()
-                .filter(|&&tile| Some(tile) != spotlit)
-                .map(|&tile| shape_of(tile))
+                .filter(|(tile, _)| Some(*tile) != spotlit)
+                .map(|&(tile, yours)| VideoShape {
+                    shape: shape_of(tile),
+                    yours,
+                })
                 .collect();
-            let (plan, counts, holds) = without_too_wide(surface, room, wanted, counts, &others);
+            let received_left = received.saturating_sub(usize::from(
+                spotlit.is_some_and(|tile| crate::call_places::received(tile, people)),
+            ));
+            let (plan, counts, holds) =
+                without_too_wide(surface, room, wanted, counts, &others, received_left);
+            // What would take a place: those that fit the band, yours all, others' as far as
+            // they are received.
+            let mut others_left = received_left;
+            let videos = others
+                .iter()
+                .zip(holds)
+                .filter(|(_, holds)| *holds)
+                .filter(|(video, _)| {
+                    video.yours || {
+                        let counted = others_left > 0;
+                        others_left = others_left.saturating_sub(1);
+                        counted
+                    }
+                })
+                .map(|(video, _)| video.shape)
+                .collect();
             Planned {
                 surface,
                 plan,
                 counts,
                 spotlit: spotlit.map(shape_of),
-                videos: others
-                    .into_iter()
-                    .zip(holds)
-                    .filter_map(|(shape, holds)| holds.then_some(shape))
-                    .collect(),
+                videos,
             }
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);

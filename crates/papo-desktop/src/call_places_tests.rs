@@ -327,3 +327,42 @@ fn a_quiet_person_spotlit_by_hand_costs_no_camera_its_tile() {
         );
     }
 }
+
+#[test]
+fn cameras_too_wide_for_the_column_past_the_receive_cap_leave_the_column_full() {
+    // Ten cameras, six received; persons 9 to 11 send 21 : 9, too wide for the column.
+    let cameras: Vec<u128> = (2..=11).collect();
+    let people = people(11, &cameras);
+    let talkers = talkers(11);
+    let ultra = crate::call_layout::tile_aspect(Some(21.0 / 9.0));
+    let shape_of = move |tile: TileKey| {
+        if tile.user.as_u128() >= 9 {
+            ultra
+        } else {
+            sixteen_by_nine(tile)
+        }
+    };
+    let mut places = SurfacePlaces::default();
+    places.place(
+        &Input {
+            surface: Surface::Viewer,
+            room: VIEWER,
+            people: &people,
+            chosen: CallLayout::Beside,
+            pinned: Some(TileKey::camera(user(2))),
+            featured: None,
+            received: 6,
+            shape_of: &shape_of,
+        },
+        &talkers,
+        Instant::now(),
+    );
+    let placement = places.placed().expect("placed");
+    // Person 2 spotlit is one received video, five more are; the viewer's column holds four of
+    // them (136 pt tiles in 684 pt), and is full: none of the too-wide ones counted it down.
+    assert_eq!(placement.tiles.len(), 4, "{placement:?}");
+    assert!(
+        placement.tiles.iter().all(|tile| tile.user.as_u128() < 9),
+        "{placement:?}"
+    );
+}
