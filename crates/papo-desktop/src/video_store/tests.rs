@@ -278,3 +278,29 @@ fn a_seek_keeps_an_autoplay_playing_as_the_persons() {
     let desired = store.desired()[&key(1)];
     assert!(desired.playing && desired.muted && !desired.looping);
 }
+
+#[test]
+fn a_preview_sample_plays_only_where_the_conversation_leaves_room() {
+    let sample = |n: u128| VideoWant {
+        key: MediaKey::attachment(crate::showroom::account(), Uuid::from_u128(0x900 + n)),
+        ..want(n)
+    };
+    let wants = [want(1), want(2), want(3), sample(4)];
+    let mut store = VideoStore::default();
+    store.set_autoplay(true);
+    let mut jobs = store.want(wants.iter().copied());
+    while let Some(job) = jobs.pop() {
+        jobs.extend(store.probed(job.key, Ok(clip(5_000))));
+    }
+    let mut shares: HashMap<MediaKey, f32> = [(key(1), 0.6), (key(2), 0.6), (key(3), 0.6)]
+        .into_iter()
+        .collect();
+    shares.insert(sample(4).key, 1.0);
+    store.shown(&shares);
+    let desired = store.desired();
+    assert_eq!(desired.len(), MAX_LIVE);
+    assert!(
+        !desired.contains_key(&sample(4).key),
+        "the conversation's come first"
+    );
+}

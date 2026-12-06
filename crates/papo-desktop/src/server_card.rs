@@ -78,7 +78,7 @@ pub(crate) fn all_channels_mode(channels: &[ChannelEntry]) -> Option<NotifyMode>
 /// over the top of the channel pane, as the accounts are. Escape or a click
 /// outside closes it.
 pub(crate) fn grown(server: &ServerEntry, pill_row: El, facts: &CardFacts, look: &Look) -> El {
-    let mut card = col()
+    card(server, pill_row, facts, look)
         .key(GROWN_CARD_KEY)
         .pin(
             Some(look.space(SPACE_MD)),
@@ -86,12 +86,29 @@ pub(crate) fn grown(server: &ServerEntry, pill_row: El, facts: &CardFacts, look:
             Some(look.space(SPACE_MD)),
             None,
         )
-        .radius(look.radius(RADIUS_PILL))
-        .pill_surface(look)
         .role("dialog")
         .label(server.name.as_str())
         .modal(true, Shell::close_card)
         .hearing_call_keys()
+}
+
+/// The card as Server settings › Overview previews it (§8: read-only, what others see): the
+/// same blocks in the page's flow, an example of the server's own card that takes no press.
+pub(crate) fn preview(server: &ServerEntry, pill_row: El, facts: &CardFacts, look: &Look) -> El {
+    card(server, pill_row, facts, look)
+        .key("server-card-preview")
+        .w_full()
+        .role("group")
+        .label(server.name.as_str())
+        .inert()
+}
+
+/// The card's surface and blocks: `pill_row` on top, then what the server says, its channels'
+/// notifications and the actions.
+fn card(server: &ServerEntry, pill_row: El, facts: &CardFacts, look: &Look) -> El {
+    let mut card = col()
+        .radius(look.radius(RADIUS_PILL))
+        .pill_surface(look)
         .child(pill_row)
         .child(divider(look))
         .child(about(server, facts, look));

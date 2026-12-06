@@ -25,7 +25,8 @@ impl Shell {
     /// The account pill's ⚙ or Ctrl+,: opens the panel on Appearance, or
     /// closes it.
     pub(crate) fn toggle_settings(&mut self, tx: &mut Tx) {
-        if self.settings_held() {
+        // On first run the Appearance step owns the panel, and there is no app to set up yet.
+        if self.settings_held() || self.first_run_step() != crate::first_run::Step::Off {
             return;
         }
         // Server settings give way to the app's.
@@ -41,6 +42,7 @@ impl Shell {
         }
         self.close_settings();
         self.settings = Some(SettingsPanel::new());
+        self.refresh_showroom();
         self.recording_follows_view();
         tx.focus(SEARCH_KEY, true);
         tx.instant();

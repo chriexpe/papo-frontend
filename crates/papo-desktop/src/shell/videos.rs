@@ -506,24 +506,25 @@ impl Shell {
 
     /// Hands the store each video's shown share. Returns whether what plays changed.
     pub(super) fn show_videos(&mut self) -> bool {
-        let span = self
-            .tabs
-            .shown()
-            .and_then(|open| open.tracker.shown_span_pt());
-        let shares: HashMap<MediaKey, f32> = match span {
-            None => HashMap::new(),
-            Some((top_pt, bottom_pt)) => self
-                .videos
-                .rects
-                .iter()
-                .map(|(key, rect)| {
-                    (
-                        *key,
-                        super::received_media::shown_share(*rect, top_pt, bottom_pt),
-                    )
-                })
-                .collect(),
-        };
+        // The conversation's videos by its viewport, the sample rows' by theirs.
+        let (conversation, samples) = (self.timeline_span(), self.shown_sample_span());
+        let shares: HashMap<MediaKey, f32> = self
+            .videos
+            .rects
+            .iter()
+            .filter_map(|(key, rect)| {
+                let span = if crate::showroom::is_sample(key.account) {
+                    samples
+                } else {
+                    conversation
+                };
+                let (top_pt, bottom_pt) = span?;
+                Some((
+                    *key,
+                    super::received_media::shown_share(*rect, top_pt, bottom_pt),
+                ))
+            })
+            .collect();
         let before = self.videos.store.desired();
         self.videos.store.shown(&shares);
         if self.videos.store.desired() == before {

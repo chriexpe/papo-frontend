@@ -15,7 +15,7 @@ use crate::audio_store::AudioKey;
 use crate::composer::tray::TileKind;
 use crate::design::{Look, MESSAGE_BLOCK_GAP, PREVIEW_GROW_S};
 use crate::media_store::MediaKey;
-use crate::message_media::received::{self, MediaAt, MediaStyle, MediaSurface, attachment_id};
+use crate::message_media::received::{self, MediaAt, MediaStyle, attachment_id};
 use crate::saving::SaveView;
 
 /// A message's body in its parts, which a layout may place apart (§5, §6): the text, the
@@ -162,7 +162,8 @@ pub(super) fn received_of(
         return None;
     }
     let at = MediaAt {
-        surface: MediaSurface::Timeline,
+        // The conversation's, or a preview's for a sample row.
+        surface: style.media.surface,
         account: open.key.account,
         channel: open.key.channel,
         message: row_message.id,

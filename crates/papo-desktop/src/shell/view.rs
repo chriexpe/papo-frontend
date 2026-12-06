@@ -12,6 +12,7 @@ use crate::design::{
     HINT_MAX_WIDTH_PT, HINT_PAD_PT, HINT_RADIUS, Look, PANE_EDGE_PT, PILL_ICON_PT, PILL_OUTLINE_PT,
     RADIUS_PILL, SPACE_LG, SPACE_SM, SPACE_XL, Surfaces, TYPE_BODY, TYPE_HINT,
 };
+use crate::first_run::Step;
 use crate::sdk_bridge::OpenFailure;
 use crate::sign_in::{self, Host};
 use crate::strings;
@@ -45,9 +46,12 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
         .key(ROOT_KEY)
         .w_full()
         .h_full()
-        // Whether the members pane docks follows the window's width (§3).
+        // Whether the members pane docks, and how much of the first run's showroom shows, follow
+        // the window's width (§3, §7).
         .on_layout_tx(|shell: &mut Shell, rect, tx| {
-            if !shell.window_measured(rect[2]) {
+            let members = shell.window_measured(rect[2]);
+            let showroom = shell.first_run_measured(rect[2]);
+            if !members && !showroom {
                 tx.live_only();
             }
         })
@@ -79,10 +83,22 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
         Stage::Running {
             flow, connected, ..
         } => match flow {
-            Some(flow) if flow.host() == Host::Window => surface
-                .center()
-                .padding(look.space(SPACE_LG))
-                .child(sign_in::screen(flow, &shell.fields, &look)),
+            // The first run's Appearance step (§7), its rows' menus over it.
+            _ if matches!(shell.first_run_step(), Step::Appearance { .. }) => {
+                super::first_run_view::view(shell, &look, cx).children(open_menu(shell, &look, cx))
+            }
+            Some(flow) if flow.host() == Host::Window => {
+                let screen = surface
+                    .center()
+                    .padding(look.space(SPACE_LG))
+                    .child(sign_in::screen(flow, &shell.fields, &look));
+                // On first run the server step can go back to Appearance.
+                if matches!(shell.first_run_step(), Step::Server { .. }) {
+                    screen.child(crate::first_run::view::back_to_appearance(&look))
+                } else {
+                    screen
+                }
+            }
             _ => {
                 let mut app = app(shell, &look, cx);
                 if let Some(server) = connected {
@@ -127,39 +143,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 // The call viewer, under the menu: its layout's dropdown opens over it.
                 app = app.children(shell.call_viewer_view(cx));
                 // An editor's own dropdowns open over its dialog (`with_dialogs`).
-                if let Some(menu) = shell
-                    .nav
-                    .menu
-                    .as_ref()
-                    .filter(|_| !shell.editor_menu_open())
-                {
-                    app = app.children(menu::pointer_point(menu));
-                    let body = if menu.description.is_some() {
-                        super::description::body(shell, &look)
-                    } else if menu.call_person.is_some() {
-                        shell.call_person_body(&look)
-                    } else if menu.call_people.is_some() {
-                        shell.call_people_body(&look)
-                    } else if menu.people {
-                        direct_pane::new_message::body(shell, &look)
-                    } else if menu.card.is_some() {
-                        super::profile_card::body(shell, &look)
-                    } else {
-                        super::reactions_list::body(shell, &look)
-                    };
-                    // A list or card whose conversation went away draws
-                    // nothing; the next poll closes it.
-                    let bodiless = menu.reactions.is_none()
-                        && menu.card.is_none()
-                        && !menu.people
-                        && menu.description.is_none()
-                        && menu.call_person.is_none()
-                        && menu.call_people.is_none();
-                    if body.is_some() || bodiless {
-                        let images = shell.emoji_looks();
-                        app = app.child(menu::view(menu, body, &images, &look, cx));
-                    }
-                }
+                app = app.children(open_menu(shell, &look, cx));
                 if let Some(viewer) = super::viewer_view::view(shell, cx) {
                     app = app.child(viewer);
                 }
@@ -167,6 +151,45 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
             }
         },
     }
+}
+
+/// The open menu (a choice's, a list, a card, a person's) and its point, unless an editor
+/// draws its own.
+fn open_menu(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> Vec<El> {
+    let Some(menu) = shell
+        .nav
+        .menu
+        .as_ref()
+        .filter(|_| !shell.editor_menu_open())
+    else {
+        return Vec::new();
+    };
+    let mut shown: Vec<El> = menu::pointer_point(menu).into_iter().collect();
+    let body = if menu.description.is_some() {
+        super::description::body(shell, look)
+    } else if menu.call_person.is_some() {
+        shell.call_person_body(look)
+    } else if menu.call_people.is_some() {
+        shell.call_people_body(look)
+    } else if menu.people {
+        direct_pane::new_message::body(shell, look)
+    } else if menu.card.is_some() {
+        super::profile_card::body(shell, look)
+    } else {
+        super::reactions_list::body(shell, look)
+    };
+    // A list or card whose conversation went away draws nothing; the next poll closes it.
+    let bodiless = menu.reactions.is_none()
+        && menu.card.is_none()
+        && !menu.people
+        && menu.description.is_none()
+        && menu.call_person.is_none()
+        && menu.call_people.is_none();
+    if body.is_some() || bodiless {
+        let images = shell.emoji_looks();
+        shown.push(menu::view(menu, body, &images, look, cx));
+    }
+    shown
 }
 
 /// `app` with what may stand over it: the confirmations, the jump field,
@@ -275,9 +298,7 @@ fn settings_panel(
     let server_pictures = shell.server_settings_pictures();
     let diagnostics = shell.diagnostics_facts();
     let account = shell.account_facts();
-    let preview = account
-        .as_ref()
-        .map(|facts| shell.profile_preview(facts, look));
+    let preview = shell.page_preview(panel.page(), look, reduced_motion);
     let view = crate::settings::view::PanelView {
         panel,
         saved: shell.appearance.appearance(),

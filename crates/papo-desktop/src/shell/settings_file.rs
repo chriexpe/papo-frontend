@@ -46,6 +46,30 @@ impl Shell {
         });
     }
 
+    /// As [`Shell::run_write`], for an owner that hears back with no transaction (a write no
+    /// press asked for, such as the first run's flag once an account is saved).
+    pub(crate) fn run_write_untimed(
+        &mut self,
+        write: Write,
+        done: impl FnOnce(&mut Shell, bool) + Send + 'static,
+    ) {
+        let Some(sdk) = &self.sdk else {
+            let ok = write.run().is_ok();
+            done(self, ok);
+            return;
+        };
+        let updates = sdk.updates();
+        sdk.finish(move |_client| async move {
+            let ok = tokio::task::spawn_blocking(move || write.run().is_ok())
+                .await
+                .unwrap_or(false);
+            updates.send(move |shell| {
+                done(shell, ok);
+                false
+            });
+        });
+    }
+
     /// The window closes: each change still waiting behind a running write
     /// is written now, as its write's callback will not run. Writes are
     /// numbered (`device_settings`), so one that lands after the running

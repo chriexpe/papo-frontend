@@ -233,3 +233,13 @@ pub(crate) fn error_already_added(server: &str) -> String {
 pub(crate) fn connected_to(server: &str) -> String {
     template!("toast.connected", "server" => server)
 }
+
+/// The first-run Appearance step's way on, to the server step (`docs/design.md` §7).
+pub(crate) fn first_run_continue() -> &'static str {
+    text!("first_run.continue")
+}
+
+/// The server step's way back to Appearance on first run; drawn after the `arrow-left` icon.
+pub(crate) fn first_run_back_to_appearance() -> &'static str {
+    text!("first_run.back_to_appearance")
+}

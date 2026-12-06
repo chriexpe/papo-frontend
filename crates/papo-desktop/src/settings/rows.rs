@@ -260,6 +260,20 @@ pub(crate) struct Context<'a> {
     pub(crate) server: Option<&'a server::ServerFacts>,
 }
 
+/// Page `page` as the first-run Appearance step shows it (`docs/design.md` §7): Appearance with
+/// General's Language before its own groups ("Language comes first"); its sub-pages as they are.
+pub(crate) fn first_run_page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
+    let groups = self::page(page, cx);
+    if page != PageId::Appearance {
+        return groups;
+    }
+    general::general(cx)
+        .into_iter()
+        .take(1)
+        .chain(groups)
+        .collect()
+}
+
 /// The groups of `page`.
 pub(crate) fn page(page: PageId, cx: &Context<'_>) -> Vec<Group> {
     match page {
