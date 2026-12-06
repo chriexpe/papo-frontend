@@ -110,10 +110,6 @@ impl Shell {
         });
     }
 
-    pub(super) fn trim_player_changed_for(&mut self, opening: u64) -> bool {
-        self.trim_player_changed(opening)
-    }
-
     pub(super) fn trim_player_opened(&mut self, opening: u64, player: Box<dyn Player>) -> bool {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
@@ -142,7 +138,7 @@ impl Shell {
 
     /// The player ended or failed: playing stops, the playhead back at the
     /// kept part's start. An end from before a Play still starting is old.
-    fn trim_player_changed(&mut self, opening: u64) -> bool {
+    pub(super) fn trim_player_changed(&mut self, opening: u64) -> bool {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };

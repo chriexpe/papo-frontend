@@ -314,11 +314,7 @@ impl Tray {
     pub(crate) fn known_bytes(&self) -> u64 {
         self.tiles
             .iter()
-            .filter_map(|tile| match tile.preparation() {
-                Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
-                _ if tile.oversized() => None,
-                _ => tile.size_bytes,
-            })
+            .filter_map(Tile::counted_bytes)
             .fold(0, u64::saturating_add)
     }
 

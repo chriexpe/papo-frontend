@@ -81,11 +81,8 @@ fn rows(
     let fitting = matches!(video.size, SizeChoice::FitTo { .. });
     if trimmed {
         rows = rows.child(cut_line(edit, video, plan, fitting, look));
-        let start = edit.trim.kept().start_us;
-        let offered = !fitting
-            && video.capabilities.encode
-            && (!video.on_keyframe(start) || video.cut == TrimCut::Exact);
-        if offered {
+        let anonymize = editor.saved().edit.anonymize;
+        if !fitting && video.offers_exact(edit.trim.saved(), anonymize) {
             rows = rows.child(
                 OptionRow {
                     key: "editor-exact-cut",
@@ -103,7 +100,7 @@ fn rows(
     if video.offers_size() {
         rows = rows.child(size_row(video, look));
     }
-    rows = rows.children(outcome(editor, video, plan, trimmed || fitting, look));
+    rows = rows.children(outcome(video, plan, trimmed || fitting, look));
     rows
 }
 
@@ -216,7 +213,6 @@ fn dropdown(key: &'static str, name: &str, value: &str, open: fn(&mut Shell), lo
 /// What the plan expects ("About 24 MB, from 61 MB"), or why it can't, with the switch that
 /// agrees to a lower resolution.
 fn outcome(
-    editor: &Editor,
     video: &VideoChoices,
     plan: &Result<ExportPlan, ExportRefusal>,
     changed: bool,
@@ -232,6 +228,11 @@ fn outcome(
     let original = video.facts.size_bytes;
     let mut out = Vec::new();
     match plan {
+        // Over what the message has left: Save waits (`Editor::video_plannable`).
+        Ok(plan) if plan.expected.bytes > video.room_bytes => out.push(caption(
+            strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),
+            look.palette.danger,
+        )),
         Ok(plan) if changed => {
             out.push(caption(
                 strings::editor_estimate(plan.expected.bytes, original),
@@ -246,8 +247,8 @@ fn outcome(
             look.palette.text_muted,
         )),
         Err(ExportRefusal::NeedsLowerResolution { short_side }) => {
-            let max = match video.size {
-                SizeChoice::FitTo { max_bytes } => max_bytes.min(video.room_bytes),
+            let max = match video.size_sent() {
+                SizeChoice::FitTo { max_bytes } => max_bytes,
                 _ => video.room_bytes,
             };
             let from = video.facts.video.map_or(0, |facts| facts.short_side());
@@ -268,7 +269,6 @@ fn outcome(
             look.palette.danger,
         )),
     }
-    let _ = editor;
     out
 }
 
@@ -286,7 +286,7 @@ fn lower_switch(short_side: u32, on: bool, look: &Look) -> El {
         .checked(on)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .on_press(move |shell: &mut Shell| shell.editor_toggle_lower(short_side))
+        .on_press(move |shell: &mut Shell| shell.editor_set_lower(short_side, !on))
         .child(
             text(title)
                 .font(look.font(TYPE_BODY))

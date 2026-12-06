@@ -67,6 +67,11 @@ pub(crate) fn editor_estimate(bytes: u64, original: u64) -> String {
     template!("editor.estimate", "size" => size(bytes), "original" => size(original))
 }
 
+/// An estimate past what the message has left (`room`), and how to bring it under.
+pub(crate) fn editor_estimate_over(bytes: u64, room: u64) -> String {
+    template!("editor.estimate_over", "size" => size(bytes), "room" => size(room))
+}
+
 pub(crate) fn editor_estimate_original(bytes: u64) -> String {
     template!("editor.estimate_original", "size" => size(bytes))
 }

@@ -83,7 +83,7 @@ impl Shell {
             let changed: crate::playback::Changed = {
                 let updates = updates.clone();
                 Arc::new(move || {
-                    updates.send(move |shell| shell.trim_player_changed_for(opening));
+                    updates.send(move |shell| shell.trim_player_changed(opening));
                 })
             };
             let setup = PlayerSetup {
@@ -188,13 +188,11 @@ impl Shell {
         }
     }
 
-    /// "Send at 720p": the lower resolution the size needs, agreed to or taken back.
-    pub(crate) fn editor_toggle_lower(&mut self, short_side: u32) {
+    /// "Send at 720p": the lower resolution the size needs, agreed to (`on`) or taken back. The
+    /// switch says which: a consent to another side, left from a shorter trim, is replaced.
+    pub(crate) fn editor_set_lower(&mut self, short_side: u32, on: bool) {
         if let Some(video) = self.video_choices() {
-            video.allow_height = match video.allow_height {
-                Some(_) => None,
-                None => Some(short_side),
-            };
+            video.allow_height = on.then_some(short_side);
         }
     }
 
@@ -226,6 +224,12 @@ impl Shell {
             .with_sub(Some(strings::editor_size_fit_sub().to_owned()))
             .with_radio(fit),
         ];
+        // No room left in the message: nothing to fit to.
+        let items = if video.offers_fit() {
+            items
+        } else {
+            items.into_iter().take(1).collect()
+        };
         self.nav.menu = Some(OpenMenu::new(
             Placement::Below(SIZE_KEY.to_owned()),
             SIZE_KEY.to_owned(),
@@ -307,6 +311,25 @@ impl Shell {
         }
     }
 
+    /// Whether the open menu is the editor's own (its Size or Fit dropdown): it is drawn over
+    /// the editor's dialog, and goes with it.
+    pub(crate) fn editor_menu_open(&self) -> bool {
+        self.editor.is_some()
+            && self
+                .nav
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.trigger == SIZE_KEY || menu.trigger == FIT_KEY)
+    }
+
+    /// Closes the editor, and its dropdown with it.
+    pub(crate) fn close_editor(&mut self) {
+        if self.editor_menu_open() {
+            self.nav.menu = None;
+        }
+        self.editor = None;
+    }
+
     /// What the message of the tile being opened has left for it, in bytes.
     pub(super) fn room_for(
         &self,
@@ -314,11 +337,12 @@ impl Shell {
         id: crate::composer::tray::TileId,
     ) -> u64 {
         let (_, held_bytes) = self.composer.tray_load(key);
+        // The tile's own bytes are what it is being edited into: count it as the tray does,
+        // then give its share back.
         let own = self
             .composer
             .tile(key, id)
-            .filter(|tile| !tile.oversized())
-            .and_then(|tile| tile.size_bytes)
+            .and_then(crate::composer::tray::Tile::counted_bytes)
             .unwrap_or(0);
         MAX_MESSAGE_ATTACHMENT_BYTES.saturating_sub(held_bytes.saturating_sub(own))
     }

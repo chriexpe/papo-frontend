@@ -177,7 +177,7 @@ impl Shell {
             let usable = facts.as_ref().is_some_and(|facts| !facts.animated);
             if !usable {
                 let use_ = open.editor.use_;
-                self.editor = None;
+                self.close_editor();
                 self.picture_unusable(account, use_);
                 return true;
             }
@@ -322,13 +322,13 @@ impl Shell {
             |open| matches!(open.target, Target::Tile { id: edited, .. } if edited == id),
         );
         if on_it {
-            self.editor = None;
+            self.close_editor();
         }
     }
 
     /// Cancel, or Escape: nothing changes.
     pub(crate) fn editor_cancel(&mut self) {
-        self.editor = None;
+        self.close_editor();
     }
 
     /// Save: a tile keeps its name and edit; a profile picture goes to the
@@ -344,7 +344,7 @@ impl Shell {
         match open.target.clone() {
             Target::Tile { key, id } => {
                 let saved = open.editor.saved();
-                self.editor = None;
+                self.close_editor();
                 self.composer.tile_typed_name(key, id, saved.typed);
                 let effects = self.composer.tile_edited(key, id, saved.name, saved.edit);
                 self.run_composer(effects, Some(tx));
@@ -367,7 +367,7 @@ impl Shell {
                         .facts
                         .as_ref()
                         .map_or((0, 0), |facts| (facts.width, facts.height));
-                    self.editor = None;
+                    self.close_editor();
                     self.emoji_picture_edited(picture, preview, size_px);
                     return;
                 }

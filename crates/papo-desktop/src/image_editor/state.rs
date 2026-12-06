@@ -385,10 +385,11 @@ impl Editor {
             return true;
         };
         let anonymize = self.anonymize.unwrap_or(self.kept_anonymize);
-        matches!(
-            video.plan(edit.trim.saved(), anonymize),
-            Ok(_) | Err(papo_sdk::ExportRefusal::NothingToDo)
-        )
+        match video.plan(edit.trim.saved(), anonymize) {
+            // Expected over what the message has left: it would only fail once prepared.
+            Ok(plan) => plan.expected.bytes <= video.room_bytes,
+            Err(refusal) => refusal == papo_sdk::ExportRefusal::NothingToDo,
+        }
     }
 }
 

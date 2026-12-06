@@ -126,7 +126,12 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 // The call viewer, under the menu: its layout's dropdown opens over it.
                 app = app.children(shell.call_viewer_view(cx));
                 // An editor's own dropdowns open over its dialog (`with_dialogs`).
-                if let Some(menu) = shell.nav.menu.as_ref().filter(|_| shell.editor.is_none()) {
+                if let Some(menu) = shell
+                    .nav
+                    .menu
+                    .as_ref()
+                    .filter(|_| !shell.editor_menu_open())
+                {
                     app = app.children(menu::pointer_point(menu));
                     let body = if menu.description.is_some() {
                         super::description::body(shell, &look)
@@ -212,7 +217,7 @@ fn with_dialogs(
         };
         app = app.child(crate::image_editor::view::dialog(&shown, &look));
         // Its Size and Fit dropdowns, over it.
-        if let Some(menu) = &shell.nav.menu {
+        if let Some(menu) = shell.nav.menu.as_ref().filter(|_| shell.editor_menu_open()) {
             let images = shell.emoji_looks();
             app = app.child(menu::view(menu, None, &images, &look, cx));
         }

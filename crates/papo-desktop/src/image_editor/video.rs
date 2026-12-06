@@ -92,9 +92,17 @@ impl VideoChoices {
 
     /// Fit to size with `max_bytes`, or Original.
     pub(crate) fn choose_size(&mut self, size: SizeChoice) {
+        if self.size == size {
+            return;
+        }
         self.size = size;
         // A ceiling changed: an earlier consent to a resolution is for another size.
         self.allow_height = None;
+    }
+
+    /// Whether Fit to size can be offered: this device re-encodes and the message has room.
+    pub(crate) fn offers_fit(&self) -> bool {
+        self.offers_size() && self.room_bytes > 0
     }
 
     /// The size Save sends: Fit's ceiling held to what the message has left.
@@ -128,8 +136,96 @@ impl VideoChoices {
         video_plan::plan(&self.facts, &self.edit(trim, anonymize), self.capabilities)
     }
 
-    /// Whether `start_us` is on a keyframe: a lossless cut starts exactly there.
-    pub(crate) fn on_keyframe(&self, start_us: u64) -> bool {
-        start_us == 0 || self.facts.keyframes_us.binary_search(&start_us).is_ok()
+    /// Whether "Cut exactly here" is offered for `trim`: chosen already, or this device
+    /// re-encodes and a lossless cut can't start where asked (it starts on an earlier keyframe,
+    /// or the source can't be copied at all).
+    pub(crate) fn offers_exact(&self, trim: Option<TrimRange>, anonymize: Anonymize) -> bool {
+        if self.cut == TrimCut::Exact {
+            return true;
+        }
+        if !self.capabilities.encode || trim.is_none() {
+            return false;
+        }
+        match self.plan(trim, anonymize) {
+            Ok(plan) => {
+                plan.expected.range.map(|range| range.start_us) != trim.map(|range| range.start_us)
+            }
+            Err(refusal) => refusal == ExportRefusal::CannotCopy,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The choices the editor offers for a video, against the SDK's own plan.
+
+    use super::*;
+    use papo_sdk::{AudioCoding, AudioFacts, FrameRate, ProbedContainer, VideoCoding, VideoFacts};
+    use std::sync::Arc;
+
+    /// Ten seconds of 1080p at 30 fps, 40 MB, a keyframe every two seconds.
+    fn facts(keyframes_us: &[u64]) -> MediaFacts {
+        let mut facts = MediaFacts::new(ProbedContainer::Mp4, 10_000_000, 40 << 20);
+        let mut video = VideoFacts::new(VideoCoding::H264, 1920, 1080);
+        video.frame_rate = FrameRate::new(30, 1);
+        facts.video = Some(video);
+        facts.audio = vec![AudioFacts::new(AudioCoding::Aac, 2, 48_000)];
+        facts.keyframes_us = Arc::from(keyframes_us);
+        facts
+    }
+
+    fn choices(keyframes_us: &[u64], room_bytes: u64) -> VideoChoices {
+        VideoChoices::new(
+            facts(keyframes_us),
+            ExportCapabilities::new(true, true),
+            &AttachmentEdit::default(),
+            room_bytes,
+        )
+    }
+
+    fn range(start_us: u64, end_us: u64) -> TrimRange {
+        TrimRange { start_us, end_us }
+    }
+
+    const GOP: [u64; 5] = [0, 2_000_000, 4_000_000, 6_000_000, 8_000_000];
+
+    #[test]
+    fn cut_exactly_is_offered_only_where_a_copy_cant_start_as_asked() {
+        let video = choices(&GOP, 100 << 20);
+        assert!(!video.offers_exact(Some(range(4_000_000, 9_000_000)), Anonymize::Off));
+        assert!(video.offers_exact(Some(range(4_300_000, 9_000_000)), Anonymize::Off));
+        // A source whose shown part starts past its first keyframe can't be copied from 0.
+        let hidden = choices(&[1_800_000, 3_800_000], 100 << 20);
+        assert!(hidden.offers_exact(Some(range(0, 3_000_000)), Anonymize::Off));
+    }
+
+    #[test]
+    fn picking_fit_again_keeps_the_resolution_agreed_to() {
+        let mut video = choices(&GOP, 100 << 20);
+        video.choose_size(SizeChoice::FitTo {
+            max_bytes: 10 << 20,
+        });
+        video.allow_height = Some(720);
+        video.choose_size(SizeChoice::FitTo {
+            max_bytes: 10 << 20,
+        });
+        assert_eq!(video.allow_height, Some(720));
+        video.choose_size(SizeChoice::FitTo {
+            max_bytes: 25 << 20,
+        });
+        assert_eq!(video.allow_height, None, "another ceiling asks again");
+    }
+
+    #[test]
+    fn fit_is_held_to_the_room_and_not_offered_without_any() {
+        let video = choices(&GOP, 30 << 20);
+        assert_eq!(video.fit_choices(), [10 << 20, 25 << 20]);
+        let mut tight = choices(&GOP, 3 << 20);
+        assert_eq!(tight.fit_choices(), [3 << 20]);
+        tight.choose_size(SizeChoice::FitTo {
+            max_bytes: 10 << 20,
+        });
+        assert_eq!(tight.size_sent(), SizeChoice::FitTo { max_bytes: 3 << 20 });
+        assert!(!choices(&GOP, 0).offers_fit());
     }
 }

@@ -24,10 +24,12 @@ pub(super) fn note(shown: &Shown<'_>) -> String {
         let format = extension_label(shown.name);
         // A video's: the expected result's size, from the SDK's plan.
         if let (Some(video), Some(edit)) = (&editor.video, &editor.trim)
-            && let Err(_) = super::video::plan_of(editor, edit, video)
+            && let Err(papo_sdk::ExportRefusal::NeedsLowerResolution { .. }) =
+                super::video::plan_of(editor, edit, video)
             && let papo_sdk::SizeChoice::FitTo { max_bytes } = video.size_sent()
         {
-            // Waiting for a consent or a choice: the most it may come to.
+            // Waiting for a consent: the most it may come to. Another refusal sends nothing,
+            // so it states no size.
             return strings::editor_note_video(
                 &format,
                 &format_time(edit.trim.duration_us()),

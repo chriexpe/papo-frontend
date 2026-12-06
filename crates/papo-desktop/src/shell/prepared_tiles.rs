@@ -36,14 +36,15 @@ impl Shell {
             let Ok(prepared) = session.outgoing().prepare_attachment(staged, edit) else {
                 return;
             };
-            let watched = prepared.clone();
+            // Each whole percent redraws the ring; the end shows what it sends. The steps
+            // keep nothing alive: the tile's handle does, so a changed edit or a removed tile
+            // stops the work.
+            let mut steps = prepared.steps();
             updates.send(move |shell| shell.composer.tile_prepared(key, id, prepared));
-            // Each whole percent redraws the ring; the end shows what it sends. Waiting
-            // keeps nothing alive: the tile's handle does.
-            while watched.outcome().is_none() {
-                watched.changed().await;
+            while steps.next().await {
                 updates.send(|_shell| true);
             }
+            updates.send(|_shell| true);
         });
     }
 

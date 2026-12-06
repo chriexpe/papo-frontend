@@ -88,6 +88,17 @@ impl Tile {
             .is_some_and(|size| size > MAX_ATTACHMENT_BYTES)
     }
 
+    /// What the tile counts toward its message's limit, in bytes: once prepared, the prepared
+    /// file; before, the original's size, or nothing for an oversized video (it can only go
+    /// trimmed or fitted, and is measured then). `None` when not known yet.
+    pub(crate) fn counted_bytes(&self) -> Option<u64> {
+        match self.preparation() {
+            Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
+            _ if self.oversized() => None,
+            _ => self.size_bytes,
+        }
+    }
+
     /// Whether Send must wait for an edit: an oversized video with none that trims or fits it.
     pub(crate) fn awaits_edit(&self) -> bool {
         self.oversized() && !self.edit.exports()
