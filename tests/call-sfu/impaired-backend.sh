@@ -68,7 +68,7 @@ ip link set lo up
 socat TCP-LISTEN:55432,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:"$work/pg.sock" > /dev/null 2>&1 &
 pids+=($!)
 
-# The client's namespace waits for the link and the backend before starting the client.
+# The client's namespace waits for the link, backend, and initial 0s shaping before starting.
 unshare --net --fork bash -c "
     ip link set lo up
     while [[ ! -e $work/ready ]]; do sleep 0.05; done
@@ -76,11 +76,14 @@ unshare --net --fork bash -c "
     socat TCP-LISTEN:\$port,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:$work/api.sock \
         > /dev/null 2>&1 &
     relay=\$!
-    ip link set vcli up
     for _ in \$(seq 100); do ip -br link show vcli | grep -q ' UP ' && break; sleep 0.05; done
+    touch $work/client_started
     status=0
     PAPO_CALL_PROOF_ADDRESS=http://127.0.0.1:\$port PAPO_CALL_PROOF_CODEC=$codec \
         $root/target/debug/papo-call-proof || status=\$?
+    touch $work/client_done
+    tc -s qdisc show dev vcli | sed 's/^/up (final): /' >&2 || true
+    for _ in \$(seq 40); do [[ -e $work/parent_dumped ]] && break; sleep 0.05; done
     kill \$relay
     exit \$status
 " &
@@ -90,6 +93,7 @@ ip link add vsfu type veth peer name vcli netns "$client_ns"
 ip addr add "$server/24" dev vsfu
 ip link set vsfu up
 nsenter --target "$client_ns" --net ip addr add "$client/24" dev vcli
+nsenter --target "$client_ns" --net ip link set vcli up
 
 (
     cd "$backend/backend"
@@ -106,41 +110,92 @@ port=$(sed 's/.*://' "$work/address")
 echo "$port" > "$work/port"
 socat UNIX-LISTEN:"$work/api.sock",fork TCP:127.0.0.1:"$port" > /dev/null 2>&1 &
 pids+=($!)
-touch "$work/ready"
 
-# Applies the schedule while the client runs: the uplink is the client's end of the veth.
+# Applies shaping on the requested end of the veth: `up` is the client's end (`vcli`), `down` is
+# the backend's end (`vsfu`, shared across all clients in the client namespace).
 shape() {
     local direction=$1
     shift
     if [[ "$direction" == up ]]; then
-        set -- nsenter --target "$client_ns" --net tc qdisc "$@"
+        nsenter --target "$client_ns" --net tc qdisc "$@"
+    elif [[ "$direction" == down ]]; then
+        tc qdisc "$@"
     else
-        set -- tc qdisc "$@"
+        echo "invalid shaping direction: $direction" >&2
+        return 1
     fi
-    "$@"
 }
+dump_qdisc() {
+    local label=$1 direction=$2 device=$3
+    if [[ "$direction" == up ]]; then
+        nsenter --target "$client_ns" --net tc -s qdisc show dev "$device" | sed "s/^/up ($label): /" >&2
+    else
+        tc -s qdisc show dev "$device" | sed "s/^/down ($label): /" >&2
+    fi
+}
+apply_step() {
+    local at=$1 direction=$2 args=$3
+    local device=vsfu
+    [[ "$direction" == up ]] && device=vcli
+    if awk -v at="$at" 'BEGIN { exit !(at + 0 > 0) }'; then
+        dump_qdisc "before ${at}s" "$direction" "$device"
+    fi
+    if [[ "$args" == none ]]; then
+        if shape "$direction" show dev "$device" | grep -qvE '^qdisc (noqueue|pfifo_fast|fq_codel) '; then
+            shape "$direction" del dev "$device" root
+        fi
+    else
+        # shellcheck disable=SC2086
+        shape "$direction" replace dev "$device" root $args
+    fi
+    echo "shaping at ${at}s: $direction $args" >&2
+    dump_qdisc "at ${at}s" "$direction" "$device"
+}
+
+# Apply all initial (0s) profiles synchronously before starting the client so shaping errors fail
+# immediately and the client never starts unshaped.
+while read -r at direction args; do
+    [[ -z "$at" || "$at" == \#* ]] && continue
+    awk -v at="$at" 'BEGIN { exit !(at + 0 == 0) }' || continue
+    apply_step "$at" "$direction" "$args"
+done <<< "$schedule"
+
+touch "$work/ready"
+for _ in $(seq 200); do
+    [[ -e "$work/client_started" ]] && break
+    sleep 0.05
+done
+
+# Apply later (>0s) profile transitions while the client runs; any shaping error fails the run.
 (
+    set -euo pipefail
+    trap 'if [[ ! -e "$work/client_done" ]]; then echo "shaping failed" > "$work/shape.err"; kill "$client_ns" 2>/dev/null || true; fi' ERR
     started=$(date +%s.%N)
     while read -r at direction args; do
         [[ -z "$at" || "$at" == \#* ]] && continue
+        awk -v at="$at" 'BEGIN { exit !(at + 0 > 0) }' || continue
         sleep "$(awk -v at="$at" -v started="$started" -v now="$(date +%s.%N)" \
             'BEGIN { wait = at - (now - started); print (wait > 0 ? wait : 0) }')"
-        device=vsfu
-        [[ "$direction" == up ]] && device=vcli
-        if [[ "$args" == none ]]; then
-            shape "$direction" del dev "$device" root 2> /dev/null || true
-        else
-            # shellcheck disable=SC2086
-            shape "$direction" replace dev "$device" root $args
-        fi
-        echo "shaping at ${at}s: $direction $args" >&2
+        [[ -e "$work/client_done" ]] && break
+        apply_step "$at" "$direction" "$args"
     done <<< "$schedule"
 ) &
-pids+=($!)
+shape_pid=$!
+pids+=("$shape_pid")
 
+while kill -0 "$client_ns" 2>/dev/null && [[ ! -e "$work/client_done" ]]; do
+    sleep 0.05
+done
+kill "$shape_pid" 2>/dev/null || true
+wait "$shape_pid" 2>/dev/null || true
+tc -s qdisc show dev vsfu | sed 's/^/down (final): /' >&2 || true
+ip -s link show vsfu | sed 's/^/veth: /' >&2 || true
+touch "$work/parent_dumped"
 status=0
 wait "$client_ns" || status=$?
 client_ns=""
-tc -s qdisc show dev vsfu | sed 's/^/down: /' >&2 || true
-ip -s link show vsfu | sed 's/^/veth: /' >&2 || true
+if [[ -e "$work/shape.err" ]]; then
+    echo "impaired-backend.sh: shaping failed during run" >&2
+    exit 1
+fi
 exit "$status"

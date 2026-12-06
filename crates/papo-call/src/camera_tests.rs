@@ -497,7 +497,7 @@ async fn cancellation_after_open_before_consumption_returns_source_to_null() {
         avoid_ssrcs: &[],
     };
 
-    // Start async open and wait for the worker to finish transitioning the source to Ready.
+    // Start async open and wait for the worker to finish opening and starting the capture.
     camera.set_publish(true, 1);
     camera.reconcile(&host).await;
     let opened = tokio::time::timeout(Duration::from_secs(3), events.recv())
@@ -508,7 +508,7 @@ async fn cancellation_after_open_before_consumption_returns_source_to_null() {
         panic!("expected Event::CameraOpened");
     };
     let source = devices.opened.lock().unwrap()[0].clone();
-    assert_eq!(source.current_state(), gst::State::Ready);
+    assert_eq!(source.current_state(), gst::State::Playing);
 
     // Cancel before the completion event is consumed.
     camera.set_publish(false, 2);
@@ -559,12 +559,12 @@ async fn dropped_queued_camera_opened_and_full_queue_return_source_to_null_and_c
         .expect("CameraOpened within 3 s")
         .expect("event channel open");
     let source1 = devices.opened.lock().unwrap()[0].clone();
-    assert_eq!(source1.current_state(), gst::State::Ready);
+    assert_eq!(source1.current_state(), gst::State::Playing);
     drop(queued);
     assert_eq!(
         source1.current_state(),
         gst::State::Null,
-        "dropping unconsumed CameraOpened must return READY source to Null"
+        "dropping unconsumed CameraOpened must return opened capture to Null"
     );
 
     // 2. Full event queue cancels overflow token and returns the opened READY source to Null.

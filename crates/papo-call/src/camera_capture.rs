@@ -12,7 +12,9 @@
 
 use crate::{
     cpu_video::CpuVideoDestination,
-    pipeline::{Branch, MediaResult, PadProbe, ReadySource, RequestedPad, element, filter, queue},
+    diagnostics,
+    graph_events::{Event, EventQueue},
+    pipeline::{Branch, MediaResult, PadProbe, RequestedPad, element, filter, queue},
     send_rate::Size,
 };
 use gst::prelude::*;
@@ -44,7 +46,9 @@ pub(crate) fn raw_caps(format: &str, size: Size) -> gst::Caps {
         .build()
 }
 
-// Fields drop in order: the arms leave the tee before the capture stops.
+// Runs in its own isolated `gst::Pipeline` so opening (`NULL -> READY -> PAUSED -> PLAYING`)
+// executes completely off the call engine's command loop and a capture blocked in `READY -> PAUSED`
+// can never stall Stop/Leave or pipeline teardown.
 pub(crate) struct CameraCapture {
     publish: Option<Arm>,
     preview: Option<PreviewArm>,
@@ -52,12 +56,12 @@ pub(crate) struct CameraCapture {
     /// What the capture puts out.
     raw: gst::Caps,
     size: Size,
-    branch: Branch,
+    pipeline: gst::Pipeline,
 }
 
 /// A branch fed from one of the tee's pads; the branch goes before its pad is released.
 struct Arm {
-    branch: Branch,
+    _branch: Branch,
     pad: RequestedPad,
 }
 
@@ -66,54 +70,29 @@ struct PreviewArm {
     destination: Arc<dyn VideoDestination>,
 }
 
-/// A camera source already opened in `Ready` with its negotiated capture size, ready to attach
-/// to the call's graph without blocking on hardware startup. Dropping it before attaching returns
-/// the source element to `Null` via [`ReadySource`].
-pub(crate) struct ReadyCamera {
-    source: ReadySource,
-    size: Size,
-}
-
-impl ReadyCamera {
-    /// Opens `source` off the engine loop and determines its capture size.
-    pub(crate) fn open(source: gst::Element) -> Result<Self, CameraFailure> {
-        open_device(&source)?;
-        let size = capture_size(&source);
-        Ok(Self {
-            source: ReadySource::new(source),
-            size,
-        })
-    }
-}
-
 impl CameraCapture {
-    /// Opens `source` and starts capturing it in `format`, at the largest size it offers up to
-    /// [`LARGEST`]. A source that can't be opened fails as [`CameraFailure::Busy`] when another
-    /// application holds it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Opens `source` and starts capturing it in `format` inside an isolated pipeline (`NULL ->
+    /// READY -> PAUSED -> PLAYING`), at the largest size it offers up to [`LARGEST`]. Runs
+    /// completely off the call engine loop. A source that can't be opened fails as
+    /// [`CameraFailure::Busy`] when another application holds it.
     pub fn open(
-        graph: &gst::Pipeline,
         source: gst::Element,
         format: &str,
+        events: Option<EventQueue>,
     ) -> Result<Self, CameraFailure> {
-        let ready = ReadyCamera::open(source)?;
-        Self::attach_ready(graph, ready, format)
-    }
-
-    /// Attaches an already-opened [`ReadyCamera`] to `graph` and starts capturing it in `format`.
-    pub fn attach_ready(
-        graph: &gst::Pipeline,
-        ready: ReadyCamera,
-        format: &str,
-    ) -> Result<Self, CameraFailure> {
-        let size = ready.size;
+        open_device(&source)?;
+        let size = capture_size(&source);
         let raw = raw_caps(format, size);
-        let tee = element("tee").map_err(|_| CameraFailure::Unavailable)?;
+        let pipeline = gst::Pipeline::new();
+        pipeline.use_clock(Some(&gst::SystemClock::obtain()));
+        let tee = element("tee").map_err(|_| {
+            let _ = source.set_state(gst::State::Null);
+            CameraFailure::Unavailable
+        })?;
         tee.set_property("allow-not-linked", true);
-        let source = ready.source.element().clone();
         let chain = || -> MediaResult<Vec<gst::Element>> {
             Ok(vec![
-                source,
+                source.clone(),
                 queue(2, 0)?,
                 element("videoconvert")?,
                 element("videoscale")?,
@@ -122,18 +101,61 @@ impl CameraCapture {
                 tee.clone(),
             ])
         };
-        let elements = chain().map_err(|_| CameraFailure::Unavailable)?;
-        let branch =
-            Branch::attach(graph, elements, None, None).map_err(|_| CameraFailure::Unavailable)?;
-        ready.source.disarm();
+        let Ok(elements) = chain() else {
+            let _ = source.set_state(gst::State::Null);
+            return Err(CameraFailure::Unavailable);
+        };
+        for el in &elements {
+            if pipeline.add(el).is_err() {
+                let _ = pipeline.set_state(gst::State::Null);
+                let _ = source.set_state(gst::State::Null);
+                return Err(CameraFailure::Unavailable);
+            }
+        }
+        if gst::Element::link_many(&elements).is_err() {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(CameraFailure::Unavailable);
+        }
+        if pipeline.set_state(gst::State::Playing).is_err() {
+            let failure = pipeline
+                .bus()
+                .and_then(|bus| {
+                    let mut found = None;
+                    while let Some(message) = bus.pop() {
+                        if let gst::MessageView::Error(error) = message.view() {
+                            found = Some(failure_of(&error.error()));
+                        }
+                    }
+                    found
+                })
+                .unwrap_or(CameraFailure::Unavailable);
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(failure);
+        }
+        if let Some(events) = events
+            && let Some(bus) = pipeline.bus()
+        {
+            bus.set_sync_handler(move |_, message| {
+                if let gst::MessageView::Error(error) = message.view() {
+                    diagnostics::graph_error(error);
+                    events.push(Event::Failure(message.src().cloned(), error.error()));
+                }
+                gst::BusSyncReply::Drop
+            });
+        }
         Ok(Self {
             publish: None,
             preview: None,
             tee,
             raw,
             size,
-            branch,
+            pipeline,
         })
+    }
+
+    /// The capture pipeline's bus (used by standalone `Test camera` when no `EventQueue` is set).
+    pub fn bus(&self) -> Option<gst::Bus> {
+        self.pipeline.bus()
     }
 
     /// What the capture puts out: its format, size and rate.
@@ -150,7 +172,7 @@ impl CameraCapture {
     }
 
     /// Starts handing frames to `input`, the send line's; nothing if it already does.
-    pub fn publish_to(&mut self, graph: &gst::Pipeline, input: &app::AppSrc) -> MediaResult<()> {
+    pub fn publish_to(&mut self, input: &app::AppSrc) -> MediaResult<()> {
         if self.publish.is_some() {
             return Ok(());
         }
@@ -175,7 +197,7 @@ impl CameraCapture {
                     .build(),
             )
             .build();
-        self.publish = Some(self.arm(graph, vec![sink.upcast()])?);
+        self.publish = Some(self.arm(vec![sink.upcast()])?);
         Ok(())
     }
 
@@ -189,11 +211,7 @@ impl CameraCapture {
     /// Shows the capture in `destination`, replacing any other. Earlier frames and leases of
     /// that destination stop being current. Fails for a destination this engine can't fill
     /// (the camera keeps only those it can).
-    pub async fn preview_to(
-        &mut self,
-        graph: &gst::Pipeline,
-        destination: Arc<dyn VideoDestination>,
-    ) -> MediaResult<()> {
+    pub async fn preview_to(&mut self, destination: Arc<dyn VideoDestination>) -> MediaResult<()> {
         if self
             .preview
             .as_ref()
@@ -233,7 +251,7 @@ impl CameraCapture {
             sink.upcast(),
         ];
         self.preview = Some(PreviewArm {
-            arm: self.arm(graph, elements)?,
+            arm: self.arm(elements)?,
             destination,
         });
         Ok(())
@@ -248,21 +266,28 @@ impl CameraCapture {
     }
 
     pub fn owns(&self, source: &gst::Object) -> bool {
-        self.branch.owns(source)
-            || self
-                .publish
-                .as_ref()
-                .is_some_and(|arm| arm.branch.owns(source))
-            || self
-                .preview
-                .as_ref()
-                .is_some_and(|preview| preview.arm.branch.owns(source))
+        source == self.pipeline.upcast_ref::<gst::Object>()
+            || source.has_as_ancestor(&self.pipeline)
     }
 
-    fn arm(&self, graph: &gst::Pipeline, elements: Vec<gst::Element>) -> MediaResult<Arm> {
+    fn arm(&self, elements: Vec<gst::Element>) -> MediaResult<Arm> {
         let pad = RequestedPad::new(&self.tee, "src_%u")?;
-        let branch = Branch::attach(graph, elements, Some(&pad.pad), None)?;
-        Ok(Arm { branch, pad })
+        let branch = Branch::attach(&self.pipeline, elements, Some(&pad.pad), None)?;
+        Ok(Arm {
+            _branch: branch,
+            pad,
+        })
+    }
+}
+
+impl Drop for CameraCapture {
+    fn drop(&mut self) {
+        self.publish = None;
+        self.preview = None;
+        if let Some(bus) = self.pipeline.bus() {
+            bus.unset_sync_handler();
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 }
 

@@ -2,10 +2,11 @@
 //! into events queued for the engine. What each event means for the call belongs to `engine.rs`.
 
 use crate::{
-    camera_capture::ReadyCamera,
+    camera_capture::CameraCapture,
     diagnostics,
     negotiation::connect_ice,
-    pipeline::{MediaResult, PadProbe, ReadySource},
+    pipeline::{MediaResult, PadProbe},
+    screen_capture::ScreenCapture,
     transmission_gate::TransmissionGate,
 };
 use gst::prelude::*;
@@ -13,6 +14,7 @@ use gstreamer as gst;
 use gstreamer_webrtc as rtc;
 use papo_sdk::{
     CameraFacing, CameraFailure, MediaReportKind, MediaStartError, MediaTransportState,
+    ScreenSource,
 };
 use std::sync::{
     Arc,
@@ -74,18 +76,21 @@ impl EventQueue {
     }
 }
 
-/// Result of opening a camera source off the engine's command loop.
+/// Result of opening and starting a camera capture off the engine's command loop.
 pub(crate) struct OpenedCamera {
     pub serial: u64,
     pub facing: CameraFacing,
     pub selection: u64,
-    pub result: Result<ReadyCamera, CameraFailure>,
+    pub result: Result<CameraCapture, CameraFailure>,
 }
 
-/// Result of opening a screen source off the engine's command loop.
+/// Result of opening and starting a screen capture off the engine's command loop.
+/// Field drop order ensures `result` returns its capture pipeline to `Null` before `source`
+/// releases the host's screen handle.
 pub(crate) struct OpenedScreen {
     pub serial: u64,
-    pub result: MediaResult<ReadySource>,
+    pub result: MediaResult<ScreenCapture>,
+    pub source: Arc<dyn ScreenSource>,
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could

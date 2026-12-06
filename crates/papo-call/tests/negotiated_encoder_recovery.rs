@@ -25,18 +25,18 @@ use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct TestHost {
-    camera_sources: Arc<Mutex<Vec<gst::Element>>>,
+    speaker_sinks: Arc<Mutex<Vec<gst::Element>>>,
 }
 
 impl TestHost {
     fn pipeline(&self) -> gst::Pipeline {
-        self.camera_sources
+        self.speaker_sinks
             .lock()
             .unwrap()
             .iter()
             .rev()
             .find_map(|el| el.parent().and_then(|p| p.downcast::<gst::Pipeline>().ok()))
-            .expect("camera source attached to call pipeline")
+            .expect("speaker sink attached to call pipeline")
     }
 }
 
@@ -50,21 +50,21 @@ impl MediaDevices for TestHost {
     }
 
     fn speaker(&self) -> Option<gst::Element> {
-        gst::ElementFactory::make("fakesink")
+        let sink = gst::ElementFactory::make("fakesink")
             .property("sync", false)
             .property("async", false)
             .build()
-            .ok()
+            .ok()?;
+        self.speaker_sinks.lock().unwrap().push(sink.clone());
+        Some(sink)
     }
 
     fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
-        let src = gst::ElementFactory::make("videotestsrc")
+        gst::ElementFactory::make("videotestsrc")
             .property("is-live", true)
             .property_from_str("pattern", "ball")
             .build()
-            .ok()?;
-        self.camera_sources.lock().unwrap().push(src.clone());
-        Some(src)
+            .ok()
     }
 }
 

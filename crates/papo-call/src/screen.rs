@@ -19,7 +19,7 @@ use crate::{
     graph_events::{Event, EventQueue, OpenedScreen},
     negotiation::Codec,
     publication::{Encoder, Feed, Host, Publication, Steps},
-    screen_capture::{self, ScreenCapture},
+    screen_capture::ScreenCapture,
     screen_source::HostScreen,
     send_line::LineStart,
     send_rate::VideoTarget,
@@ -61,6 +61,12 @@ struct PendingOpen {
     serial: u64,
     source: Arc<dyn ScreenSource>,
     cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for PendingOpen {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
 }
 
 struct OpenCapture {
@@ -122,12 +128,11 @@ impl Screen {
             self.publication.pause(feed).await;
             self.capture = None;
         }
-        let Encoder::Chosen { codec, encoder } = &self.encoder else {
-            if matches!(self.encoder, Encoder::Missing) {
-                return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
-            }
+        let (codec, format) = match &self.encoder {
+            Encoder::Chosen { codec, encoder } => (*codec, encoder.raw_format()),
+            Encoder::Missing => return self.end(ScreenShareEnd::Failed, host.negotiated, steps),
             // The capture's format comes with the codec: it waits for it.
-            return steps;
+            Encoder::NotYet => return steps,
         };
         if self.capture.is_none() {
             let matching_pending = self
@@ -148,17 +153,24 @@ impl Screen {
                 let cancelled = Arc::new(AtomicBool::new(false));
                 let task_cancelled = Arc::clone(&cancelled);
                 let events = self.events.clone();
+                let source_hold = Arc::clone(&source);
                 self.opening = Some(PendingOpen {
                     serial,
                     source,
                     cancelled,
                 });
                 tokio::task::spawn_blocking(move || {
-                    let result = screen_capture::open_source(element);
+                    let result = ScreenCapture::open(element, format, events.clone(), serial);
                     if task_cancelled.load(Ordering::Acquire) {
+                        drop(result);
+                        drop(source_hold);
                         return;
                     }
-                    events.push(Event::ScreenOpened(OpenedScreen { serial, result }));
+                    events.push(Event::ScreenOpened(OpenedScreen {
+                        serial,
+                        result,
+                        source: source_hold,
+                    }));
                 });
             }
             return steps;
@@ -169,13 +181,15 @@ impl Screen {
         if self.publication.suspended() {
             self.publication.pause(Some(&mut open.capture)).await;
         } else if host.negotiated {
+            let Encoder::Chosen { encoder, .. } = &self.encoder else {
+                return steps;
+            };
             let start = LineStart {
                 size: None,
                 bitrate_bps: START_BPS,
                 content: VideoContent::Screen,
                 max_frames_per_second: Some(MAX_FRAMES_PER_SECOND),
             };
-            let codec = *codec;
             let published = self.publication.publish(
                 host,
                 (codec, encoder),
@@ -190,8 +204,8 @@ impl Screen {
         steps
     }
 
-    /// Completes a non-blocking screen source open if it still matches the current share; stale
-    /// or cancelled opens release the element off-loop without touching the graph.
+    /// Completes a non-blocking screen capture open if it still matches the current share; stale
+    /// or cancelled opens drop their capture pipeline (and then release the source) off-loop.
     pub fn finish_open(&mut self, opened: OpenedScreen, host: &Host<'_>) -> Steps {
         let steps = Steps::default();
         let current = self.opening.as_ref().is_some_and(|pending| {
@@ -209,8 +223,8 @@ impl Screen {
             tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         };
-        let format = match &self.encoder {
-            Encoder::Chosen { encoder, .. } => encoder.raw_format(),
+        match &self.encoder {
+            Encoder::Chosen { .. } => {}
             Encoder::Missing => {
                 tokio::task::spawn_blocking(move || drop(opened));
                 return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
@@ -219,25 +233,16 @@ impl Screen {
                 tokio::task::spawn_blocking(move || drop(opened));
                 return steps;
             }
-        };
+        }
         match opened.result {
-            Ok(source) => match ScreenCapture::open(
-                host.graph,
-                source,
-                format,
-                self.events.clone(),
-                pending.serial,
-            ) {
-                Ok(capture) => {
-                    self.capture = Some(OpenCapture {
-                        capture,
-                        source: pending.source,
-                        serial: pending.serial,
-                    });
-                    steps
-                }
-                Err(_) => self.end(ScreenShareEnd::Failed, host.negotiated, steps),
-            },
+            Ok(capture) => {
+                self.capture = Some(OpenCapture {
+                    capture,
+                    source: opened.source,
+                    serial: pending.serial,
+                });
+                steps
+            }
             Err(_) => self.end(ScreenShareEnd::Failed, host.negotiated, steps),
         }
     }

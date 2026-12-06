@@ -9,8 +9,9 @@
 //! from one that never worked. What should be open, and when, is `screen.rs`'s.
 
 use crate::{
+    diagnostics,
     graph_events::{Event, EventQueue},
-    pipeline::{Branch, MediaResult, ReadySource, element, filter, pad, queue},
+    pipeline::{MediaResult, element, filter, pad, queue},
     publication::Feed,
 };
 use gst::prelude::*;
@@ -34,26 +35,17 @@ pub(crate) struct ScreenCapture {
     input: Arc<Mutex<Option<app::AppSrc>>>,
     /// The source has given a frame.
     flowed: Arc<AtomicBool>,
-    branch: Branch,
-}
-
-/// Opens a screen source in `Ready` off the engine's command loop so a slow or hung portal
-/// PipeWire stream never blocks call commands or teardown. Returns an RAII [`ReadySource`] that
-/// transitions back to `Null` if dropped before attaching to a graph.
-pub(crate) fn open_source(source: gst::Element) -> MediaResult<ReadySource> {
-    if source.set_state(gst::State::Ready).is_err() {
-        let _ = source.set_state(gst::State::Null);
-        return Err(papo_sdk::MediaFatalError::DeviceError);
-    }
-    Ok(ReadySource::new(source))
+    /// Isolated capture pipeline so `NULL -> READY -> PAUSED -> PLAYING` runs completely off the
+    /// call engine loop and dropping `ScreenCapture` always returns the source to `Null`.
+    pipeline: gst::Pipeline,
 }
 
 impl ScreenCapture {
-    /// Starts capturing `source` in `format`. Its end is told to `events` as
+    /// Starts capturing `source` in `format` inside an isolated pipeline (`NULL -> READY -> PAUSED
+    /// -> PLAYING`). Runs completely off the call engine loop. Its end is told to `events` as
     /// `Event::ScreenEnded(serial)`.
     pub fn open(
-        graph: &gst::Pipeline,
-        source: ReadySource,
+        source: gst::Element,
         format: &str,
         events: EventQueue,
         serial: u64,
@@ -66,14 +58,21 @@ impl ScreenCapture {
             .build();
         let input = Arc::new(Mutex::new(None::<app::AppSrc>));
         let flowed = Arc::new(AtomicBool::new(false));
-        let sink = sink(Arc::clone(&input), Arc::clone(&flowed), events, serial);
+        let sink = sink(
+            Arc::clone(&input),
+            Arc::clone(&flowed),
+            events.clone(),
+            serial,
+        );
         let buffered = queue(2, 0)?;
         square_pixels(&pad(&buffered, "src")?);
         let limit = element("videorate")?;
         limit.set_property("drop-only", true);
         limit.set_property("max-rate", MOST_FRAMES_PER_SECOND);
+        let pipeline = gst::Pipeline::new();
+        pipeline.use_clock(Some(&gst::SystemClock::obtain()));
         let elements = vec![
-            source.element().clone(),
+            source.clone(),
             buffered,
             limit,
             element("videoconvert")?,
@@ -81,12 +80,34 @@ impl ScreenCapture {
             filter(&fitted)?,
             sink.upcast(),
         ];
-        let branch = Branch::attach(graph, elements, None, None)?;
-        source.disarm();
+        for el in &elements {
+            if pipeline.add(el).is_err() {
+                let _ = pipeline.set_state(gst::State::Null);
+                let _ = source.set_state(gst::State::Null);
+                return Err(papo_sdk::MediaFatalError::DeviceError);
+            }
+        }
+        if gst::Element::link_many(&elements).is_err() {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(papo_sdk::MediaFatalError::DeviceError);
+        }
+        if pipeline.set_state(gst::State::Playing).is_err() {
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(papo_sdk::MediaFatalError::DeviceError);
+        }
+        if let Some(bus) = pipeline.bus() {
+            bus.set_sync_handler(move |_, message| {
+                if let gst::MessageView::Error(error) = message.view() {
+                    diagnostics::graph_error(error);
+                    events.push(Event::Failure(message.src().cloned(), error.error()));
+                }
+                gst::BusSyncReply::Drop
+            });
+        }
         Ok(Self {
             input,
             flowed,
-            branch,
+            pipeline,
         })
     }
 
@@ -96,11 +117,21 @@ impl ScreenCapture {
     }
 
     pub fn owns(&self, source: &gst::Object) -> bool {
-        self.branch.owns(source)
+        source == self.pipeline.upcast_ref::<gst::Object>()
+            || source.has_as_ancestor(&self.pipeline)
     }
 
     fn attached(&self) -> std::sync::MutexGuard<'_, Option<app::AppSrc>> {
         self.input.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for ScreenCapture {
+    fn drop(&mut self) {
+        if let Some(bus) = self.pipeline.bus() {
+            bus.unset_sync_handler();
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
     }
 }
 
