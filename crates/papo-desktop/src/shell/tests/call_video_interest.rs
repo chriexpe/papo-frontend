@@ -559,3 +559,84 @@ fn returning_from_tray_after_recency_expiry_never_subscribes_to_expired_talker()
     rt.update(|shell, tx| shell.window_visibility(true, tx));
     expect_interest(&video_commands(&mut inbox), &[screen(2)]);
 }
+
+#[test]
+fn cameras_waiting_in_the_avatar_row_are_excluded_from_video_interest() {
+    let (mut rt, mut inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    let others: Vec<u128> = (2..=16).collect();
+    post(
+        &mut rt,
+        call_view(7, false, &others, &others, &[2], &[], &[]),
+    );
+    for _ in 0..30 {
+        rt.frame(FRAME_S);
+    }
+    // More cameras than fit (or are received): the rest wait in the avatar row (§17.12).
+    assert!(rt.find("call-row").is_some(), "expected the avatar row");
+
+    let rendered_targets = rendered(&rt);
+    assert!(
+        rendered_targets.contains(&screen(2)),
+        "spotlit screen must be rendered"
+    );
+    assert!(
+        rendered_targets.len() < others.len() + 1,
+        "overflow must hide some remote cameras: rendered {}",
+        rendered_targets.len()
+    );
+
+    // Latest VideoCommand::Interest must match the exact set of rendered remote tiles.
+    let latest_interest: BTreeSet<VideoTarget> = video_commands(&mut inbox)
+        .into_iter()
+        .rev()
+        .find_map(|cmd| match cmd {
+            VideoCommand::Interest(targets) => Some(targets.into_iter().collect()),
+            _ => None,
+        })
+        .expect("expected VideoCommand::Interest");
+    assert_eq!(
+        latest_interest, rendered_targets,
+        "video interest must match rendered tiles and exclude the avatar row's"
+    );
+
+    // The Grid: as many videos as the call receives (§17.12), the interest still the tiles drawn.
+    click(&mut rt, crate::call_stage::LAYOUT_KEY);
+    click(&mut rt, "call-layout-grid");
+    for _ in 0..30 {
+        rt.frame(FRAME_S);
+    }
+    let rendered_targets = rendered(&rt);
+    assert!(rendered_targets.len() <= crate::call_engine::received_videos());
+    expect_interest(
+        &video_commands(&mut inbox),
+        &rendered_targets.into_iter().collect::<Vec<_>>(),
+    );
+}
+
+/// The remote videos drawn as tiles now.
+fn rendered(rt: &Runtime<Shell>) -> BTreeSet<VideoTarget> {
+    let mut rendered_targets: BTreeSet<VideoTarget> = BTreeSet::new();
+    for el in rt.elements() {
+        let Some(key) = el.key.as_deref() else {
+            continue;
+        };
+        if let Some(id) = key.strip_prefix("call-screen-")
+            && let Ok(user) = Uuid::parse_str(id)
+        {
+            rendered_targets.insert(VideoTarget {
+                participant: user,
+                kind: VideoKind::Screen,
+            });
+        } else if let Some(id) = key.strip_prefix("call-tile-")
+            && let Ok(user) = Uuid::parse_str(id)
+            && user != lumen().user()
+        {
+            rendered_targets.insert(VideoTarget {
+                participant: user,
+                kind: VideoKind::Camera,
+            });
+        }
+    }
+    rendered_targets
+}

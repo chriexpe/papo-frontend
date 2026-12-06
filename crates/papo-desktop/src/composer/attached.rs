@@ -260,6 +260,13 @@ impl Composer {
         }
     }
 
+    /// A failed tile's preparation goes, so its edit is prepared again.
+    pub(crate) fn tile_retry(&mut self, key: TimelineKey, id: TileId) {
+        if let Some(tile) = self.tile_mut(key, id) {
+            tile.retry_preparation();
+        }
+    }
+
     fn tile_mut(&mut self, key: TimelineKey, id: TileId) -> Option<&mut Tile> {
         self.drafts
             .get_mut(&key)

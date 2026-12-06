@@ -65,6 +65,18 @@ impl Shell {
                 self.run_composer(effects, Some(tx));
             }
             Sent::DeleteInstead { key, id } => self.ask_delete(key, id),
+            Sent::AwaitsEdit {
+                name,
+                size_bytes,
+                failed,
+            } => {
+                let refusal = crate::notice::Refusal::AwaitsEdit {
+                    name,
+                    size_bytes,
+                    failed,
+                };
+                self.refuse(refusal, tx);
+            }
             Sent::Nothing | Sent::TooLong => {}
         }
     }

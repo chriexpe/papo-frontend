@@ -46,6 +46,10 @@ pub struct ClientConfig {
     /// Optional platform-supplied voice recorder (injected by the desktop or Android bootstrap).
     /// Without one, `record_voice` returns `RecordingError::Unavailable`.
     pub voice_recorder: Option<Arc<dyn crate::VoiceRecorder>>,
+    /// Optional platform-supplied media exporter (`FFmpeg` on the desktop): trims and resizes
+    /// video, and trims M4A. Without one, those edits fail with [`crate::ExportError::Unavailable`];
+    /// everything else the SDK does in Rust still works.
+    pub media_exporter: Option<Arc<dyn crate::MediaExporter>>,
     /// Permit Secure cookies over literal HTTP loopback only, for integration proofs.
     pub insecure_loopback: bool,
     /// Test-only deterministic interruption points; production builds have no dispatch hook.
@@ -67,6 +71,7 @@ impl Default for ClientConfig {
             call: crate::CallConfig::default(),
             media_engine: None,
             voice_recorder: None,
+            media_exporter: None,
             insecure_loopback: false,
             #[cfg(feature = "test-support")]
             outgoing_probe: None,
@@ -92,6 +97,12 @@ pub(crate) struct ClientInner {
     /// a slow source never holds up work done under the queue's serial lock.
     pub outgoing_staging: Arc<tokio::sync::Semaphore>,
     pub outgoing_collection: Arc<tokio::sync::Semaphore>,
+    /// The one heavy export (`MediaExporter`) the client runs at a time, across accounts, so
+    /// re-encoding never competes with itself for the CPU.
+    pub outgoing_export: Arc<tokio::sync::Semaphore>,
+    /// Bytes of oversized sources and export scratch space this client is still writing,
+    /// beyond what is already on disk ([`crate::outgoing`]'s source budget).
+    pub outgoing_source_reserved: Arc<std::sync::atomic::AtomicU64>,
     pub media: crate::media::MediaStore,
     pub push: crate::notifications::push::PushState,
     pub background: crate::background::BackgroundState,
@@ -176,6 +187,8 @@ impl Client {
                 outgoing_files: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_staging: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_collection: Arc::new(tokio::sync::Semaphore::new(1)),
+                outgoing_export: Arc::new(tokio::sync::Semaphore::new(1)),
+                outgoing_source_reserved: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 call_lease: Arc::new(crate::calls::ClientCallLease::default()),
                 voice_recording: crate::outgoing::RecordingSlot::default(),
             }),

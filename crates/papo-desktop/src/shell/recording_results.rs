@@ -40,6 +40,7 @@ impl Shell {
         let offered = [Offered::File {
             name: landed.name.clone(),
             size_bytes: landed.size_bytes,
+            editable_video: false,
         }];
         let plan = attaching::plan(&offered, held, held_bytes);
         if plan.taken.is_empty() {

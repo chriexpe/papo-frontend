@@ -42,6 +42,7 @@ mod camera_portal;
 mod camera_source;
 mod channel_pane;
 mod checkbox;
+mod compact_videos;
 mod composer;
 mod config_dir;
 mod confirm;
@@ -55,6 +56,7 @@ mod drop_card;
 mod embedded_players;
 mod emoji_images;
 mod emoji_picker;
+mod ffmpeg;
 mod fonts;
 mod general_settings;
 mod gif_picker;
@@ -72,6 +74,7 @@ mod lifecycle;
 mod link_cards;
 mod links;
 mod live_watch;
+mod media_export;
 mod media_store;
 mod member_folds;
 mod members_pane;
@@ -360,7 +363,7 @@ fn try_start_bridge(
         .ok()
 }
 
-/// The SDK client's limits, its call engine (`CallMedia`) and voice recorder. A debug build run with
+/// The SDK client's limits, its call engine (`CallMedia`), voice recorder and media exporter. A debug build run with
 /// `PAPO_DEV_LOOPBACK=1` lets a server on plain-HTTP loopback (the SDK's test server) keep its
 /// Secure sign-in cookie. While it is set the SDK connects only to loopback servers, so every
 /// other saved server stays unreachable. Release builds never read the variable.
@@ -371,6 +374,8 @@ fn client_config(media: &Arc<papo_call::GstreamerMediaFactory>) -> ClientConfig 
         // The same factory records voice messages, so a recording and a call share one rule for
         // who has the microphone.
         voice_recorder: Some(Arc::clone(media) as Arc<dyn papo_sdk::VoiceRecorder>),
+        // Video trims and sizes, and M4A trims: FFmpeg, found and checked on first use.
+        media_exporter: Some(Arc::new(media_export::FfmpegExporter::default())),
         ..ClientConfig::default()
     };
     if cfg!(debug_assertions)

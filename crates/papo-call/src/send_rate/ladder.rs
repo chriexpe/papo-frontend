@@ -32,6 +32,10 @@ const RESUME_HOLD: Duration = Duration::from_secs(3);
 /// more shows it what the link carries. A try that fails is a step undone, so the next waits
 /// twice as long.
 const PROBE_AFTER_HOLDS: u32 = 2;
+/// Longest wait before a suspended publication probes the link again: `resume_hold` doubles up
+/// to [`UP_HOLD_MAX`], so without its own cap `resume_hold * PROBE_AFTER_HOLDS` would reach 80 s
+/// and leave video blank for over a minute after congestion clears.
+const PROBE_MAX: Duration = Duration::from_secs(24);
 /// After a step up, or sending again, the target stays at what allowed it for this long before
 /// following the budget: a new step's first frames (a keyframe at a larger size) are its largest.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -167,10 +171,11 @@ impl Ladder {
         match self.current {
             None => {
                 let resume = bps(f64::from(self.rungs[lowest].min_bps) * RESUME_MARGIN);
+                let probe_wait = (self.resume_hold * PROBE_AFTER_HOLDS).min(PROBE_MAX);
                 let probe = may_probe
-                    && self.suspended_at.is_some_and(|at| {
-                        now.duration_since(at) >= self.resume_hold * PROBE_AFTER_HOLDS
-                    });
+                    && self
+                        .suspended_at
+                        .is_some_and(|at| now.duration_since(at) >= probe_wait);
                 if self.held(now, share >= resume, self.resume_hold) || probe {
                     self.step(now, Some(lowest));
                 }

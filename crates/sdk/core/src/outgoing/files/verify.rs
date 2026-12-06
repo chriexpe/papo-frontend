@@ -1,6 +1,6 @@
 //! Streaming verification and upload opening for immutable account-owned staged files.
 
-use super::{COPY_BUFFER_BYTES, MAX_FILE_BYTES, Reference, digest_hex};
+use super::{COPY_BUFFER_BYTES, MAX_FILE_BYTES, MAX_SOURCE_BYTES, Reference, digest_hex};
 use crate::{AccountId, DataRoot, OutgoingError, StorageError};
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,12 +11,14 @@ use std::{
 
 /// Validates that a caller-referenced staged file still exists in this account's directory
 /// with matching length and safe permissions before committing a durable SQLite reference.
+/// A draft may reference an oversized source; a message's own validation keeps it out of an
+/// operation.
 pub(in crate::outgoing) fn verify_staged_metadata(
     root: &Path,
     account: AccountId,
     reference: Reference,
 ) -> Result<(), OutgoingError> {
-    if reference.size_bytes > MAX_FILE_BYTES {
+    if reference.size_bytes > MAX_SOURCE_BYTES {
         return Err(OutgoingError::InvalidInput);
     }
     let directory = DataRoot::new(root).outgoing_files(account);
@@ -76,7 +78,14 @@ pub(in crate::outgoing) fn verify(
         if cancelled() {
             return Err(crate::ClientError::Closed.into());
         }
-        let mut source = open_validated_file(&directory, *reference)?;
+        // An oversized editable source (a draft's) is checked by its length and permissions:
+        // hashing a gigabyte at every load would stall it, and it is never uploaded as it is;
+        // what is sent is its prepared result, verified then.
+        if reference.size_bytes > MAX_FILE_BYTES {
+            open_validated_file(&directory, *reference, MAX_SOURCE_BYTES)?;
+            continue;
+        }
+        let mut source = open_validated_file(&directory, *reference, MAX_FILE_BYTES)?;
         let Some((digest, size_bytes)) = hash_file(&mut source, &mut cancelled)? else {
             return Err(crate::ClientError::Closed.into());
         };
@@ -93,14 +102,37 @@ pub(in crate::outgoing) fn open_for_upload(
     account: AccountId,
     reference: Reference,
 ) -> Result<File, StorageError> {
+    open_staged(root, account, reference, MAX_FILE_BYTES)
+}
+
+/// Opens a staged file for reading as a source of an edit or an inspection: an oversized
+/// editable source too (`source`), never for upload.
+pub(in crate::outgoing) fn open_source(
+    root: &Path,
+    account: AccountId,
+    reference: Reference,
+) -> Result<File, StorageError> {
+    open_staged(root, account, reference, MAX_SOURCE_BYTES)
+}
+
+fn open_staged(
+    root: &Path,
+    account: AccountId,
+    reference: Reference,
+    limit: u64,
+) -> Result<File, StorageError> {
     let directory = DataRoot::new(root).outgoing_files(account);
     #[cfg(unix)]
     super::harden_account_directories(root, &directory)?;
-    open_validated_file(&directory, reference)
+    open_validated_file(&directory, reference, limit)
 }
 
-fn open_validated_file(directory: &Path, reference: Reference) -> Result<File, StorageError> {
-    if reference.size_bytes > MAX_FILE_BYTES {
+fn open_validated_file(
+    directory: &Path,
+    reference: Reference,
+    limit: u64,
+) -> Result<File, StorageError> {
+    if reference.size_bytes > limit {
         return Err(StorageError::InvalidState);
     }
     let path = directory.join(digest_hex(&reference.digest));

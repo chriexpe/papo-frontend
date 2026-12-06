@@ -24,7 +24,7 @@ mod congestion;
 pub(crate) use confirmation::CONFIRM_TIMEOUT;
 
 use crate::{
-    graph_events::Event,
+    graph_events::{Event, EventQueue},
     negotiation::Codec,
     pipeline::MediaResult,
     platform::MediaDevices,
@@ -35,7 +35,6 @@ use gstreamer as gst;
 use gstreamer_app as app;
 use papo_sdk::MediaReportKind;
 use std::cell::Cell;
-use tokio::sync::mpsc;
 
 /// What hands a publication's frames to its line: attached while it sends, detached while it
 /// doesn't. Neither touches the source itself.
@@ -115,8 +114,9 @@ pub(crate) struct Publication {
     /// The encoder put out a frame from the feed attached under `watch`.
     flowing: bool,
     /// Where the line's watch says the first frame came, and as what.
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     flowing_event: fn(u64) -> Event,
+    stalled_event: fn(u64) -> Event,
     /// The last offer went with this published: a change needs a new offer.
     published: bool,
     congestion: congestion::Congestion,
@@ -125,14 +125,20 @@ pub(crate) struct Publication {
 }
 
 impl Publication {
-    /// A publication whose first frames are told to `events` as `flowing_event(watch)`.
-    pub fn new(events: mpsc::Sender<Event>, flowing_event: fn(u64) -> Event) -> Self {
+    /// A publication whose first frames are told to `events` as `flowing_event(watch)` and whose
+    /// first-frame timeouts are told as `stalled_event(watch)`.
+    pub fn new(
+        events: EventQueue,
+        flowing_event: fn(u64) -> Event,
+        stalled_event: fn(u64) -> Event,
+    ) -> Self {
         Self {
             line: None,
             watch: 0,
             flowing: false,
             events,
             flowing_event,
+            stalled_event,
             published: false,
             congestion: congestion::Congestion::default(),
             confirmation: confirmation::Confirmation::default(),
@@ -157,7 +163,14 @@ impl Publication {
         steps: &mut Steps,
     ) -> Result<(), LineFailed> {
         let line = match &mut self.line {
-            Some(line) => line,
+            Some(line) => {
+                line.rebuild_if_broken(host.graph, encoder.1, feed.caps().as_ref())
+                    .map_err(|_| LineFailed)?;
+                if let Some((size, frames_per_second, bitrate_bps)) = self.congestion.target {
+                    line.retarget(size, frames_per_second, bitrate_bps);
+                }
+                line
+            }
             empty => {
                 let mut line = SendLine::new(
                     host.graph,
@@ -180,8 +193,8 @@ impl Publication {
             if let Some(caps) = feed.caps() {
                 line.take(&caps);
             }
-            feed.feed(host.graph, line.input())
-                .map_err(|_| LineFailed)?;
+            let input = line.input().ok_or(LineFailed)?.clone();
+            feed.feed(host.graph, &input).map_err(|_| LineFailed)?;
             if self.published {
                 // Back after a pause for bandwidth: receivers need a picture to start from.
                 line.keyframe();
@@ -189,11 +202,17 @@ impl Publication {
             // The source or encoder can fail after accepting Playing.
             self.watch += 1;
             self.flowing = false;
-            let (events, watch, event) = (self.events.clone(), self.watch, self.flowing_event);
-            line.expect_frames(move || {
-                // A full queue has already ended the call (the engine's overflow).
-                let _ = events.try_send(event(watch));
-            });
+            let watch = self.watch;
+            let (events, flowing) = (self.events.clone(), self.flowing_event);
+            let (stalled_events, stalled) = (self.events.clone(), self.stalled_event);
+            line.expect_frames(
+                move || {
+                    events.push(flowing(watch));
+                },
+                move || {
+                    stalled_events.push(stalled(watch));
+                },
+            );
         }
         if self.flowing && !self.published {
             if !line.introduced() {
@@ -259,6 +278,15 @@ impl Publication {
         }
     }
 
+    /// Tears down the failed encoding chain (and the RTP tail only if `tail_failed`, preserving
+    /// the negotiated transceiver and payloader continuity otherwise) and stops publication.
+    pub fn fail_line(&mut self, tail_failed: bool, negotiated: bool, steps: &mut Steps) {
+        if let Some(line) = self.line.as_mut() {
+            line.mark_broken(tail_failed);
+        }
+        self.fail(negotiated, steps);
+    }
+
     /// The line's watch saw the first frame of the feed attached under `watch`; returns whether
     /// that is still the current one (and `wanted`), so the publication is reconciled (offered).
     pub fn frames_flowing(&mut self, watch: u64, wanted: bool) -> bool {
@@ -267,6 +295,76 @@ impl Publication {
             self.flowing = true;
         }
         current
+    }
+
+    /// Whether a first-frame timeout for `watch` still belongs to the active unflowed attach.
+    pub fn first_frame_timed_out(&self, watch: u64, wanted: bool) -> bool {
+        watch == self.watch && wanted && !self.flowing
+    }
+
+    /// Whether `source` is this line's encoder element.
+    pub fn owns_encoder(&self, source: &gst::Object) -> bool {
+        self.line
+            .as_ref()
+            .is_some_and(|line| line.owns_encoder(source))
+    }
+
+    /// Whether `source` belongs to this line's persistent RTP packetizer tail.
+    pub fn owns_tail(&self, source: &gst::Object) -> bool {
+        self.line
+            .as_ref()
+            .is_some_and(|line| line.owns_tail(source))
+    }
+
+    /// Whether this line still has automatic in-line encoder recovery budget.
+    pub fn can_recover_encoder(&self) -> bool {
+        self.line
+            .as_ref()
+            .is_some_and(SendLine::can_recover_encoder)
+    }
+
+    /// Rebuilds the line's encoding chain in place with `new_encoder` while keeping the
+    /// negotiated transceiver, codec, and feed intent intact.
+    pub async fn recover_encoder(
+        &mut self,
+        graph: &gst::Pipeline,
+        new_encoder: &VideoEncoder,
+        mut feed: Option<&mut impl Feed>,
+    ) -> Result<(), LineFailed> {
+        let was_feeding = feed.as_ref().is_some_and(|feed| feed.feeding());
+        if let Some(feed) = feed.as_deref_mut() {
+            feed.starve().await;
+        }
+        let raw = feed.as_ref().and_then(|feed| feed.caps());
+        let Some(line) = self.line.as_mut() else {
+            return Err(LineFailed);
+        };
+        if !line.can_recover_encoder() {
+            return Err(LineFailed);
+        }
+        line.recover_encoder(graph, new_encoder, raw.as_ref())
+            .map_err(|_| LineFailed)?;
+        if was_feeding && let Some(feed) = feed {
+            if let Some(caps) = raw {
+                line.take(&caps);
+            }
+            let input = line.input().ok_or(LineFailed)?.clone();
+            feed.feed(graph, &input).map_err(|_| LineFailed)?;
+            self.watch += 1;
+            self.flowing = false;
+            let watch = self.watch;
+            let (events, flowing) = (self.events.clone(), self.flowing_event);
+            let (stalled_events, stalled) = (self.events.clone(), self.stalled_event);
+            line.expect_frames(
+                move || {
+                    events.push(flowing(watch));
+                },
+                move || {
+                    stalled_events.push(stalled(watch));
+                },
+            );
+        }
+        Ok(())
     }
 
     /// Whether the line has `source` among its elements.

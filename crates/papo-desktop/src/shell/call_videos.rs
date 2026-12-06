@@ -142,6 +142,9 @@ impl Shell {
         let test = self.camera_test_picture();
         let test_changed = test != self.voice.camera_test_drawn;
         self.voice.camera_test_drawn = test;
+        if refresh.changed {
+            self.follow_call_videos();
+        }
         refresh.changed || test_changed
     }
 }

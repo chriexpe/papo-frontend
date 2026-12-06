@@ -730,9 +730,9 @@ pub(super) async fn read_local_video(
 ) -> Option<crate::composer::tray::LocalVideo> {
     static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let _turn = ONE_AT_A_TIME.acquire().await.ok()?;
-    let bytes =
-        super::staged_files::read_staged(session, staged, papo_sdk::MAX_ATTACHMENT_BYTES).await?;
-    let bytes = crate::playback::in_memory(Arc::from(bytes));
+    // Read where the demuxer asks, never whole: an oversized source may be a gigabyte.
+    let file = session.outgoing().open_staged(staged).await.ok()?;
+    let bytes = crate::playback::on_disk(file)?;
     let probe = tokio::task::spawn_blocking(move || engine.probe(bytes, box_px))
         .await
         .ok()?

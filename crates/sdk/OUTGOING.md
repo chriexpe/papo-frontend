@@ -142,6 +142,49 @@ payloads are cleared immediately and old unreferenced identity tombstones are
 bounded. Draft data and consumer-held old snapshots are separate from the
 queue admission budget; this is not a process-memory ceiling.
 
+Edits that trim or resize media are prepared off the queue's serial lock and the SQLite
+writer. `prepare_attachment(staged, edit)` starts at Save and returns a handle with progress and,
+once ready, a report (the part kept as measured, its length, whether it was re-encoded). The
+work runs while a handle lives; `steps()` watches its progress without keeping it alive. Audio
+trims of Ogg Opus, WAV and FLAC are cut in Rust. A video's trim or size and an M4A's trim go
+through the platform's `MediaExporter` (`ClientConfig::media_exporter`; FFmpeg on the desktop):
+one export per client at a time, in a private scratch directory beside the account's staging,
+removed when the job ends and swept at collection. The pure planner (`video_plan`) decides:
+- a lossless cut from the keyframe at or before the start;
+- an exact cut, or a size, re-encoded once to H.264 and AAC in MP4;
+- a size as a ceiling (a copy that fits is used as it is, an encode over it is corrected once
+  from the original);
+- a lower resolution only with the sender's consent (`allow_height`);
+- frame rate, audio streams and colour never changed, and sources with more than 8 bits or
+  chroma other than 4:2:0 refused for re-encoding;
+- an automatic size (`SizeChoice::Automatic`) compacts once at a constant quality, keeping the
+  resolution, frame rate, colour and audio tracks, and keeps the result only when it saves at
+  least a fifth of the part's own bytes (an exact cut, which re-encodes anyway: no more than
+  the part); otherwise, or when the encode fails, the part goes as it would without it (the
+  original's very bytes, or its cut), and the report says which (`compacted`). With
+  `only_if_large` (a sender's standing preference) it is tried only on video whose bitrate is
+  high for its resolution and frame rate (`video_plan::is_large`), and never on HDR or what a
+  re-encode can't keep. An automatic size never makes a file fail that would go as it is: no
+  tools, no video, audio, or a file the tools don't read all send it unchanged. It holds a
+  ceiling (`max_bytes`, what the message has left): a part over it is compacted to fit, with
+  nothing to fall back to, and the report says why a video wasn't compacted
+  (`not_compacted`);
+- a smaller file (`SizeChoice::Smaller`) lowers the frame rate first, to at most 30 a second
+  in the source's own cadence (`video_plan::frame_rate_cap`: 60 → 30, 59.94 → 29.97, 50 → 25,
+  a variable rate capped at 30; frames dropped, never added, each at its own time), then the
+  quality (CRF 24), then the resolution: a part over the ceiling gets Fit's two-pass encode at
+  the lowered rate and whatever resolution the ceiling carries, consented by the choice;
+- Fit to size can ask for the lower rate too (`AttachmentEdit::frame_rate`); the resolution
+  ladder then works at the rate sent, so 30 frames a second keep a picture 60 would lose.
+
+Every result is staged through the 100 MiB sink, cleaned when anonymizing, verified, and measured
+against its ceiling; a failure is a typed `StagingFailure::Export`. An export edit enqueued
+without a preparation becomes one, so the message waits as Preparing and never exports under
+the lock. A video over 100 MiB, recognised by its first bytes, may be staged up to 1 GiB (2 GiB
+of such sources and export scratch per profile). A draft keeps it before its edit is chosen
+(checked by length, not hashed, when the draft loads); a message takes it only with an edit
+that trims or fits it, and sends only that edit's prepared result, never the source.
+
 Outgoing state belongs to a verified account and dispatch attempt, independently
 of socket generations. In-flight generation cancellation yields Unknown. A
 response already received for the same claimed attempt may be durably recorded

@@ -24,7 +24,8 @@ use super::Shown;
 use super::StagePlace;
 use super::name_chip::{ChipSize, centre_chip, mic_off_badge, name_chip};
 use super::tile_buttons::buttons;
-use crate::call::shown::{Person, PersonAudio, YourCamera};
+use crate::call::pill::Problem;
+use crate::call::shown::{Person, PersonAudio, Stage, YourCamera};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
@@ -206,9 +207,16 @@ fn face(
             let tile = tile.fill(ink.letterbox).child(picture);
             // Not a status: the stage's own line says a weak connection once, not each tile.
             if stuck {
+                let words = match shown.stage {
+                    Stage::Inside {
+                        problem: Some(Problem::Reconnecting),
+                        ..
+                    } => strings::call_reconnecting(),
+                    _ => strings::call_weak(),
+                };
                 tile.child(centred(centre_chip(
                     Some((&WARNING, ink.chip_warning)),
-                    strings::call_weak(),
+                    words,
                     ink.chip_warning,
                     look,
                 )))

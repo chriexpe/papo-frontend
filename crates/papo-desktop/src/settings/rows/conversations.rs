@@ -12,6 +12,7 @@
 use papo_sdk_ui::{CUSTOM_STEP_PT, CUSTOM_WIDTH_PT};
 
 use super::{Context, Group, Kind, Row, Slider, Track};
+use crate::compact_videos::CompactVideos;
 use crate::design::{Density, MENTION_HIGHLIGHT_HUE_DEGREES};
 use crate::keep_playing::KeepPlaying;
 use crate::settings::{PageId, RowId, SizeChoice, SizeSetting};
@@ -143,12 +144,36 @@ fn media(cx: &Context<'_>) -> Vec<Row> {
         cx.conversations.autoplays_videos(cx.reduced_motion),
     ));
     rows.push(Row {
+        id: RowId::CompactVideos,
+        title: strings::settings_compact_videos().to_owned(),
+        sub: Some(strings::settings_compact_videos_sub().to_owned()),
+        kind: Kind::Choice(compact_videos_name(cx.conversations.compact_videos).to_owned()),
+    });
+    rows.push(Row {
         id: RowId::KeepPlaying,
         title: strings::settings_keep_playing().to_owned(),
         sub: Some(strings::settings_keep_playing_sub().to_owned()),
         kind: Kind::Choice(keep_playing_name(cx.conversations.keep_playing).to_owned()),
     });
     rows
+}
+
+/// A Compact videos choice's name.
+pub(crate) fn compact_videos_name(choice: CompactVideos) -> &'static str {
+    match choice {
+        CompactVideos::Off => strings::settings_compact_off(),
+        CompactVideos::KeepQuality => strings::settings_compact_keep_quality(),
+        CompactVideos::Smaller => strings::settings_compact_smaller(),
+    }
+}
+
+/// What a Compact videos choice does, under its name in the menu.
+pub(crate) fn compact_videos_sub(choice: CompactVideos) -> &'static str {
+    match choice {
+        CompactVideos::Off => strings::settings_compact_off_sub(),
+        CompactVideos::KeepQuality => strings::settings_compact_keep_quality_sub(),
+        CompactVideos::Smaller => strings::settings_compact_smaller_sub(),
+    }
 }
 
 /// A Keep playing when hidden choice's name.

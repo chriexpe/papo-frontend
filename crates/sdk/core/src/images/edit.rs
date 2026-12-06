@@ -41,11 +41,120 @@ pub struct AttachmentEdit {
     pub quarter_turns: u8,
     /// The part kept, in the picture as it looks after orientation and `quarter_turns`.
     pub crop: Option<CropRect>,
-    /// The part of an audio file kept, as asked; the cut lands between the file's codec frames
-    /// ([`TrimGrid::snap`](crate::TrimGrid::snap)) and keeps the file's own metadata unless
-    /// anonymizing. Only for a file whose inspection reports a grid; any other is refused.
+    /// The part of an audio or video file kept, as asked, on the source's own timeline. Audio
+    /// is cut between its codec frames ([`TrimGrid::snap`](crate::TrimGrid::snap)); a video
+    /// without re-encoding starts at the keyframe at or before `start_us`, and exactly at it
+    /// with [`TrimCut::Exact`] or a [`SizeChoice`] that re-encodes. The file's own metadata is
+    /// kept unless anonymizing. A file the SDK cannot cut is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<TrimRange>,
+    /// How a video's trim may cut: on keyframes without re-encoding (the default), or exactly,
+    /// which re-encodes the video once. Audio is always cut on its codec frames.
+    #[serde(default, skip_serializing_if = "TrimCut::is_lossless")]
+    pub cut: TrimCut,
+    /// How large a video may come out: as it is (the default), or re-encoded under a ceiling.
+    #[serde(default, skip_serializing_if = "SizeChoice::is_original")]
+    pub size: SizeChoice,
+    /// The shorter side, in pixels, the sender agreed to send a video at when its size cannot
+    /// be met at its own resolution ([`crate::ExportRefusal::NeedsLowerResolution`]); `None`
+    /// keeps the source's. Never more than the source's, and never applied without a size that
+    /// needs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_height: Option<u32>,
+    /// A re-encoded video's frame rate: the source's (the default), or at most 30 frames a
+    /// second in the source's own cadence (60 → 30, 59.94 → 29.97, 50 → 25), frames dropped and
+    /// never duplicated, its timing and length kept. A copy keeps every frame; with this a size
+    /// is never met by a copy.
+    #[serde(default, skip_serializing_if = "FrameRateChoice::is_source")]
+    pub frame_rate: FrameRateChoice,
+}
+
+/// A re-encoded video's frame rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FrameRateChoice {
+    /// As the source has it.
+    #[default]
+    Source,
+    /// At most 30 frames a second, in the source's own cadence.
+    AtMost30,
+}
+
+impl FrameRateChoice {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    const fn is_source(&self) -> bool {
+        matches!(self, Self::Source)
+    }
+}
+
+/// How a video's trim may cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrimCut {
+    /// No re-encoding: the kept part starts at the keyframe at or before the requested start
+    /// (the effective start a client shows), and ends where asked.
+    #[default]
+    Lossless,
+    /// Exactly the requested range, re-encoding the video once.
+    Exact,
+}
+
+impl TrimCut {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    const fn is_lossless(&self) -> bool {
+        matches!(self, Self::Lossless)
+    }
+}
+
+/// How large a video may come out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SizeChoice {
+    /// As it is: never re-encoded for its size.
+    #[default]
+    Original,
+    /// At most `max_bytes`, a ceiling and never a goal: a file that already fits is sent
+    /// without re-encoding, and a re-encode never pads. The client puts the smaller of the
+    /// person's choice and what the message has left; the SDK also holds it to
+    /// [`crate::MAX_ATTACHMENT_BYTES`].
+    FitTo {
+        /// The ceiling, in bytes.
+        max_bytes: u64,
+    },
+    /// Compacted once at a constant quality, keeping the source's resolution, frame rate,
+    /// colour and audio tracks, and kept only when that saves at least a fifth of the part's own
+    /// bytes (or, for a part over `max_bytes`, when it brings it under); otherwise sent as it
+    /// would be without (the original, or its cut). Never lowers the quality further.
+    Automatic {
+        /// Only when the video is large for what it shows (the sender's preference); picked
+        /// by hand, it is tried whatever its bitrate.
+        only_if_large: bool,
+        /// What the message has left for it, in bytes: the result never passes it. Held to
+        /// [`crate::MAX_ATTACHMENT_BYTES`].
+        #[serde(default = "max_attachment_bytes")]
+        max_bytes: u64,
+    },
+    /// A smaller file: the frame rate lowered first (at most 30 a second), then the quality,
+    /// then the resolution as `max_bytes` needs, all agreed to by choosing it. Kept when it
+    /// saves at least a fifth of the part (or brings a part over `max_bytes` under); audio
+    /// tracks, colour and HDR are never given up for it.
+    Smaller {
+        /// What the message has left for it, in bytes; held to
+        /// [`crate::MAX_ATTACHMENT_BYTES`].
+        max_bytes: u64,
+    },
+}
+
+impl SizeChoice {
+    const fn is_original(&self) -> bool {
+        matches!(self, Self::Original)
+    }
 }
 
 /// Whether an attachment is anonymized, and what happens to a file the SDK cannot clean.
@@ -110,25 +219,36 @@ impl AttachmentEdit {
             && !self.random_name
             && self.quarter_turns.is_multiple_of(4)
             && self.crop.is_none()
-            && self.trim.is_none()
+            && !self.exports()
     }
 
-    /// True when the staged bytes may be rewritten (anonymizing, a turn, a crop or a trim). With
-    /// [`Anonymize::WhereSupported`] and nothing else, a file the SDK does not clean is left as
-    /// it is.
+    /// True when the staged bytes may be rewritten (anonymizing, a turn, a crop, a trim or a
+    /// size). With [`Anonymize::WhereSupported`] and nothing else, a file the SDK does not clean
+    /// is left as it is.
     #[must_use]
     pub const fn rewrites_bytes(&self) -> bool {
-        self.anonymize.is_on() || self.changes_pixels() || self.trim.is_some()
+        self.anonymize.is_on() || self.changes_pixels() || self.exports()
+    }
+
+    /// True when the edit cuts or resizes the media: a trim, or a size other than the
+    /// original. The cut on a keyframe and the consented resolution only refine those.
+    #[must_use]
+    pub const fn exports(&self) -> bool {
+        self.trim.is_some() || !self.size.is_original()
     }
 
     /// True when both edits write the same bytes from the same file: the same anonymizing (on
-    /// or off), turns, crop and trim, whatever they do to the name.
+    /// or off), turns, crop, trim, cut, size and resolution, whatever they do to the name.
     #[must_use]
     pub fn writes_same_bytes(&self, other: &Self) -> bool {
         self.anonymize.is_on() == other.anonymize.is_on()
             && self.quarter_turns % 4 == other.quarter_turns % 4
             && self.crop == other.crop
             && self.trim == other.trim
+            && self.cut == other.cut
+            && self.size == other.size
+            && self.allow_height == other.allow_height
+            && self.frame_rate == other.frame_rate
     }
 
     /// True when pixels must change (turns or a crop), whatever anonymizing needs.
@@ -238,6 +358,11 @@ pub struct ImageInfo {
     pub animated: bool,
 }
 
+/// An automatic size stored before it held a ceiling: the attachment limit.
+const fn max_attachment_bytes() -> u64 {
+    crate::MAX_ATTACHMENT_BYTES
+}
+
 #[cfg(test)]
 mod tests {
     //! The identity edit must stay the one case that never touches bytes.
@@ -315,6 +440,46 @@ mod tests {
             let json = serde_json::to_string(&edit).unwrap();
             assert_eq!(serde_json::from_str::<AttachmentEdit>(&json).unwrap(), edit);
         }
+    }
+
+    #[test]
+    fn a_size_or_a_cut_mode_changes_the_bytes_written() {
+        let fit = AttachmentEdit {
+            size: SizeChoice::FitTo { max_bytes: 10 },
+            ..AttachmentEdit::default()
+        };
+        assert!(fit.exports() && fit.rewrites_bytes() && !fit.is_identity());
+        assert!(!fit.writes_same_bytes(&AttachmentEdit::default()));
+        let exact = AttachmentEdit {
+            cut: TrimCut::Exact,
+            ..AttachmentEdit::default()
+        };
+        assert!(!exact.writes_same_bytes(&AttachmentEdit::default()));
+        let lower = AttachmentEdit {
+            allow_height: Some(720),
+            ..fit
+        };
+        assert!(!lower.writes_same_bytes(&fit));
+    }
+
+    #[test]
+    fn an_old_draft_reads_as_original_lossless() {
+        let edit: AttachmentEdit =
+            serde_json::from_str(r#"{"anonymize":"Off","quarter_turns":0,"crop":null}"#).unwrap();
+        assert_eq!(edit.cut, TrimCut::Lossless);
+        assert_eq!(edit.size, SizeChoice::Original);
+        assert_eq!(edit.allow_height, None);
+        assert!(edit.is_identity());
+        let fit = AttachmentEdit {
+            size: SizeChoice::FitTo {
+                max_bytes: 25 << 20,
+            },
+            cut: TrimCut::Exact,
+            allow_height: Some(720),
+            ..AttachmentEdit::default()
+        };
+        let json = serde_json::to_string(&fit).unwrap();
+        assert_eq!(serde_json::from_str::<AttachmentEdit>(&json).unwrap(), fit);
     }
 
     #[test]

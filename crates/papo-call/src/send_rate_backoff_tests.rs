@@ -300,3 +300,32 @@ fn the_wait_for_a_step_up_undone_each_time_reaches_forty_seconds() {
     }
     assert_eq!(waits_s, [5, 10, 20, 40, 40]);
 }
+
+/// Repeated failed probes while suspended cap at 24 s instead of multiplying `UP_HOLD_MAX` into
+/// an 80 s blackout after congestion clears.
+#[test]
+fn blind_probe_wait_caps_after_repeated_failed_probes() {
+    let start = Instant::now();
+    let mut now = start;
+    let mut owner = owner(HD, 1_000_000);
+    owner.estimate(150_000);
+    assert_eq!(owner.update(now, None), Some(VideoTarget::Suspended));
+    let mut waits_s = Vec::new();
+    for _ in 0..4 {
+        let suspended_at = now;
+        while height(owner.update(now, None)).is_none() {
+            now += Duration::from_millis(500);
+            assert!(
+                now.duration_since(suspended_at) <= Duration::from_secs(30),
+                "probe wait exceeded cap"
+            );
+        }
+        waits_s.push(now.duration_since(suspended_at).as_secs());
+        // Probe fails once its 5 s settling window ends.
+        assert_eq!(
+            hold(&mut owner, &mut now, Duration::from_secs(5), 150_000),
+            Some(VideoTarget::Suspended)
+        );
+    }
+    assert_eq!(waits_s, [6, 12, 24, 24]);
+}

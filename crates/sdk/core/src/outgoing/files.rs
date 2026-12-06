@@ -1,9 +1,14 @@
 //! Durable account-owned attachment staging, streaming verification and reference-based collection; SQL acknowledgement lives in persistence.
 
 mod sink;
+mod source;
 mod verify;
 use sink::StagingSink;
-pub(super) use verify::{open_for_upload, verify, verify_staged_metadata};
+pub(super) use source::{
+    EXPORT_ROOM_BYTES, MAX_PROFILE_SOURCE_BYTES, MAX_SOURCE_BYTES, SourceGate, SourceReservation,
+    blob_path, oversized_on_disk,
+};
+pub(super) use verify::{open_for_upload, open_source, verify, verify_staged_metadata};
 
 use super::{
     ClientError, OutgoingAttachment, OutgoingAttachmentContent, OutgoingError, StagedAttachment,
@@ -99,7 +104,8 @@ fn harden_account_directories(root: &Path, directory: &Path) -> Result<(), Stora
 }
 
 /// Streams what `fill` writes into a private temporary file, hashing incrementally and enforcing
-/// the 100 MiB ceiling during writing before syncing and atomically publishing `<sha256>`.
+/// the 100 MiB ceiling during writing (or `gate`'s, for a caller's source that may be an
+/// oversized video) before syncing and atomically publishing `<sha256>`.
 /// A sink failure (cancellation, ceiling, storage) wins over whatever error `fill` reports.
 ///
 /// `publish` runs once the digest is known and before the blob appears under its name; what it
@@ -108,6 +114,7 @@ fn harden_account_directories(root: &Path, directory: &Path) -> Result<(), Stora
 pub(super) fn stage_stream<P>(
     root: &Path,
     account: AccountId,
+    gate: Option<SourceGate>,
     mut cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
     fill: impl FnOnce(&mut dyn Write) -> Result<(), OutgoingError>,
@@ -129,6 +136,7 @@ pub(super) fn stage_stream<P>(
         cancelled: &mut cancelled,
         copied_chunk,
         stop: None,
+        gate,
     };
     let filled = fill(&mut sink);
     if let Some(error) = sink.stop_error() {
@@ -179,7 +187,7 @@ pub(super) fn stage_stream<P>(
 /// Names this process gives its copies in progress; collection leaves them alone, while
 /// leftovers of an earlier run are collected. A process id alone is not enough: after a crash
 /// the next run can get the same one, so each run adds its own random token.
-fn temp_prefix() -> &'static str {
+pub(super) fn temp_prefix() -> &'static str {
     static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
         let mut token = [0_u8; 8];
@@ -203,7 +211,7 @@ pub(super) fn stage_reader<R: Read>(
     cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
 ) -> Result<Reference, OutgoingError> {
-    stage_reader_published(root, account, reader, cancelled, copied_chunk, |_| ())
+    stage_reader_published(root, account, None, reader, cancelled, copied_chunk, |_| ())
         .map(|(reference, ())| reference)
 }
 
@@ -211,6 +219,7 @@ pub(super) fn stage_reader<R: Read>(
 pub(super) fn stage_reader_published<R: Read, P>(
     root: &Path,
     account: AccountId,
+    gate: Option<SourceGate>,
     mut reader: R,
     cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
@@ -219,6 +228,7 @@ pub(super) fn stage_reader_published<R: Read, P>(
     stage_stream(
         root,
         account,
+        gate,
         cancelled,
         copied_chunk,
         |sink| {
@@ -324,7 +334,8 @@ pub(super) fn attach_references(
         return Err(StorageError::InvalidState);
     }
     for (file, reference) in files.iter_mut().zip(refs) {
-        if reference.size_bytes > MAX_FILE_BYTES {
+        // A draft may hold an oversized source; an operation never does (`content`).
+        if reference.size_bytes > MAX_SOURCE_BYTES {
             return Err(StorageError::InvalidState);
         }
         file.set_staged(StagedAttachment::new(

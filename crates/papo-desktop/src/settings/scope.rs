@@ -200,7 +200,8 @@ pub(crate) enum ServerTarget {
 pub(crate) enum EmojiTarget {
     Create {
         name: String,
-        picture: super::ProfilePicture,
+        /// Boxed: a picture with its whole edit is far larger than a deletion.
+        picture: Box<super::ProfilePicture>,
     },
     Delete(Uuid),
 }

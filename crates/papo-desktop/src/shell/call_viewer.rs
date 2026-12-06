@@ -140,7 +140,12 @@ impl Shell {
 
     /// The viewer's room was laid out at `size` (width, height).
     pub(crate) fn call_viewer_measured(&mut self, size: [f32; 2]) {
+        let changed = (self.calls.viewer_room[0] - size[0]).abs() > 0.5
+            || (self.calls.viewer_room[1] - size[1]).abs() > 0.5;
         self.calls.viewer_room = size;
+        if changed {
+            self.follow_call_videos();
+        }
     }
 
     /// The window's clock: the viewer's controls fade once the pointer has been still long

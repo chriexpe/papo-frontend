@@ -61,6 +61,34 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// An export's staged output, cleaned when `edit` anonymizes and verified either way: the
+    /// keep-list's privacy check when cleaned, its structure check otherwise.
+    pub(in crate::outgoing) async fn verify_or_clean(
+        &self,
+        session: &Session,
+        exported: &StagedAttachment,
+        container: crate::MediaContainer,
+        edit: AttachmentEdit,
+    ) -> Result<StagedAttachment, OutgoingError> {
+        if edit.anonymize.is_on() {
+            let (staged, _) = self
+                .transform_staged(session, exported, edit, Route::Media(container), None)
+                .await?;
+            return Ok(staged);
+        }
+        let source = Reference {
+            digest: *exported.digest(),
+            size_bytes: exported.size_bytes(),
+        };
+        self.read_staged(session, source, move |reader| {
+            Ok(av_containers::verify(container, reader, Check::Structure)?)
+        })
+        .await?;
+        Ok(exported.clone())
+    }
+}
+
 /// What a blocking worker needs to stage passes.
 struct Passes {
     root: std::path::PathBuf,
@@ -108,7 +136,7 @@ impl Passes {
                 av_containers::verify(container, &mut self.open(result)?, check)?;
                 (result, pin, None)
             }
-            Route::AsIs => return Err(OutgoingError::InvalidState),
+            Route::AsIs | Route::Export(_) => return Err(OutgoingError::InvalidState),
         };
         Ok((
             StagedAttachment::with_pin(account, result.digest, result.size_bytes, pin),
@@ -117,7 +145,7 @@ impl Passes {
     }
 
     fn open(&self, reference: Reference) -> Result<Reader, OutgoingError> {
-        Ok(BufReader::new(files::open_for_upload(
+        Ok(BufReader::new(files::open_source(
             &self.root,
             self.session.account(),
             reference,
@@ -142,6 +170,7 @@ impl Passes {
         let (reference, (serial, pin)) = files::stage_stream(
             &self.root,
             self.session.account(),
+            None,
             abandoned,
             || {},
             |sink| fill(&mut reader, sink),

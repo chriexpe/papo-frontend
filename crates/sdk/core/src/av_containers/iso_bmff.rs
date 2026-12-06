@@ -13,6 +13,9 @@ mod boxes;
 mod entries;
 mod movie;
 mod samples;
+mod timing;
+
+pub(super) use timing::grid;
 
 use super::{AvError, UnsupportedMedia, Walked, patch::Patch, stream};
 use samples::Extent;

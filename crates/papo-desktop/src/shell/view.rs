@@ -107,9 +107,6 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 if let Some(picker) = &shell.picker {
                     app = app.child(super::picker::view(shell, picker, &look, cx));
                 }
-                if let Some(notice) = &shell.notice {
-                    app = app.child(notice::view(notice, shell.notice_at(notice), &look));
-                }
                 // Under the menu: a choice's menu opens over the panel.
                 app = app.children(settings_panel(
                     shell,
@@ -117,6 +114,10 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                     cx.system_dark(),
                     cx.system_reduced_motion(),
                 ));
+                // Above settings so call notices stay visible while settings are open.
+                if let Some(notice) = &shell.notice {
+                    app = app.child(notice::view(notice, shell.notice_at(notice), &look));
+                }
                 // The provider viewer takes its player over the window; its menu opens above.
                 if let Some(viewer) = super::player_viewer::view(shell, cx) {
                     app = app.child(viewer);
@@ -125,7 +126,13 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 app = app.children(shell.call_card_view(cx, &look));
                 // The call viewer, under the menu: its layout's dropdown opens over it.
                 app = app.children(shell.call_viewer_view(cx));
-                if let Some(menu) = &shell.nav.menu {
+                // An editor's own dropdowns open over its dialog (`with_dialogs`).
+                if let Some(menu) = shell
+                    .nav
+                    .menu
+                    .as_ref()
+                    .filter(|_| !shell.editor_menu_open())
+                {
                     app = app.children(menu::pointer_point(menu));
                     let body = if menu.description.is_some() {
                         super::description::body(shell, &look)
@@ -156,13 +163,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                 if let Some(viewer) = super::viewer_view::view(shell, cx) {
                     app = app.child(viewer);
                 }
-                with_dialogs(
-                    app,
-                    shell,
-                    flow.as_deref(),
-                    &look,
-                    cx.system_reduced_motion(),
-                )
+                with_dialogs(app, shell, flow.as_deref(), &look, cx)
             }
         },
     }
@@ -176,8 +177,9 @@ fn with_dialogs(
     shell: &Shell,
     flow: Option<&sign_in::SignIn>,
     look: &Look,
-    reduced_motion: bool,
+    cx: &Cx<Shell>,
 ) -> El {
+    let reduced_motion = cx.system_reduced_motion();
     let look = *look;
     let removing = shell
         .nav
@@ -213,9 +215,16 @@ fn with_dialogs(
             name: &open.name,
             held: shell.editor_held(),
             size_bytes: open.size_bytes,
-            waveform: open.audio.waveform.as_ref(),
+            waveform: open.media.waveform.as_ref(),
+            preview: open.media.preview.as_ref(),
+            thumbnails: &open.media.thumbnails,
         };
         app = app.child(crate::image_editor::view::dialog(&shown, &look));
+        // Its Size and Fit dropdowns, over it.
+        if let Some(menu) = shell.nav.menu.as_ref().filter(|_| shell.editor_menu_open()) {
+            let images = shell.emoji_looks();
+            app = app.child(menu::view(menu, None, &images, &look, cx));
+        }
     }
     if shell.leaving_call.is_some() {
         let (channel, server) = shell.call_place_names();

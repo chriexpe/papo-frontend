@@ -43,6 +43,14 @@ pub(crate) enum MenuAction {
     RemoveTile(crate::composer::tray::TileId),
     /// Opens the image editor on a tray tile.
     EditTile(crate::composer::tray::TileId),
+    /// A Size picked in the editor's dropdown.
+    EditorSize(crate::shell::video_editing::SizePick),
+    /// A Fit ceiling picked in the editor's dropdown, in bytes.
+    EditorFitTo(u64),
+    /// Prepares a failed tray tile's edit again.
+    RetryTile(crate::composer::tray::TileId),
+    /// Sends a failed tray tile without its trim and size.
+    UseOriginalTile(crate::composer::tray::TileId),
     /// Send your unsent message `local` again; `unknown`: it may have
     /// arrived, so ask first.
     RetrySend {

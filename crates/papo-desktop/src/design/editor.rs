@@ -47,3 +47,16 @@ pub(crate) const TIMELINE_LABEL_ALPHA: f32 = 0.6;
 /// The play button's side, and a Start or End field's width, in points.
 pub(crate) const TIMELINE_PLAY_PT: f32 = 32.0;
 pub(crate) const TIMELINE_FIELD_PT: (f32, f32) = (74.0, 28.0);
+/// A video's preview over its timeline in the editor, in points (`Papo-D7d-mock.html`).
+pub(crate) const VIDEO_PREVIEW_HEIGHT_PT: f32 = 212.0;
+/// How many thumbnails a video's timeline shows.
+pub(crate) const VIDEO_THUMBNAILS: usize = 10;
+/// A keyframe's tick above a video's timeline: its width and height, in points, and its gap
+/// above the strip.
+pub(crate) const TIMELINE_TICK_PT: (f32, f32) = (1.5, 6.0);
+pub(crate) const TIMELINE_TICK_GAP_PT: f32 = 3.0;
+/// Keyframes beyond this many draw no ticks: they would be a smear.
+pub(crate) const TIMELINE_MAX_TICKS: usize = 120;
+/// The dashed outline of the part a lossless cut really sends: its width, dash and gap, in
+/// points.
+pub(crate) const TIMELINE_SENT_EDGE_PT: (f32, f32, f32) = (1.5, 4.0, 3.0);

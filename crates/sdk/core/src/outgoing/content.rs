@@ -11,6 +11,9 @@ pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_MESSAGE_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 /// Most files one message may carry.
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
+/// Largest video the SDK stages as an editable source, in bytes (1 GiB): over
+/// [`MAX_ATTACHMENT_BYTES`] it is sent only as the result of an edit that trims or fits it.
+pub const MAX_EDITABLE_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// An authoritative remote ID or an earlier operation's eventual message ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,10 @@ pub struct OutgoingAttachment {
     /// process.
     #[serde(skip)]
     prepared: Option<AttachmentEdit>,
+    /// The preparation's report once it is ready, for the name's extension (a re-encode writes
+    /// MP4). Never stored, as `prepared`.
+    #[serde(skip)]
+    prepared_report: Option<std::sync::Arc<std::sync::OnceLock<super::PreparedReport>>>,
 }
 
 impl OutgoingAttachment {
@@ -78,6 +85,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Bytes(bytes),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -89,6 +97,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Staged(staged),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -101,6 +110,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Pending(pending),
             edit: AttachmentEdit::default(),
             prepared: None,
+            prepared_report: None,
         }
     }
 
@@ -119,6 +129,7 @@ impl OutgoingAttachment {
             content: OutgoingAttachmentContent::Pending(prepared.output().clone()),
             edit,
             prepared: Some(edit),
+            prepared_report: Some(prepared.report_cell()),
         })
     }
 
@@ -148,6 +159,19 @@ impl OutgoingAttachment {
     /// The edit whose bytes the content already holds ([`Self::from_prepared`]).
     pub(super) const fn prepared_edit(&self) -> Option<&AttachmentEdit> {
         self.prepared.as_ref()
+    }
+
+    /// What its preparation came to, once ready.
+    pub(super) fn prepared_report(&self) -> Option<super::PreparedReport> {
+        self.prepared_report.as_ref()?.get().copied()
+    }
+
+    /// Replaces a staged file waiting for an export edit with that edit's preparation: the
+    /// message then waits as Preparing.
+    pub(super) fn set_prepared(&mut self, prepared: &super::PreparedAttachment) {
+        self.content = OutgoingAttachmentContent::Pending(prepared.output().clone());
+        self.prepared = Some(self.edit);
+        self.prepared_report = Some(prepared.report_cell());
     }
 
     pub(super) fn take_edit(&mut self) -> AttachmentEdit {
@@ -290,6 +314,16 @@ pub enum OperationKind {
 
 impl OutgoingMessage {
     pub(crate) fn validate(&self) -> Result<(), super::OutgoingError> {
+        self.validate_holding(Holding::Message)
+    }
+
+    /// [`Self::validate`] for a draft: it may also keep an oversized video source before its
+    /// trim or size is chosen, so the attachment survives a relaunch; Send still needs one.
+    pub(crate) fn validate_draft(&self) -> Result<(), super::OutgoingError> {
+        self.validate_holding(Holding::Draft)
+    }
+
+    fn validate_holding(&self, holding: Holding) -> Result<(), super::OutgoingError> {
         if let Some(gif) = &self.gif {
             gif.validate()
                 .map_err(|_| super::OutgoingError::InvalidInput)?;
@@ -299,8 +333,17 @@ impl OutgoingMessage {
         }
         validate_text(&self.content)?;
         validate_emoji(&self.emoji)?;
-        validate_attachments(&self.attachments)
+        validate_attachments(&self.attachments, holding)
     }
+}
+
+/// What holds the attachments being validated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holding {
+    /// A message to send: an oversized source only with an edit that trims or fits it.
+    Message,
+    /// A draft: an oversized source with or without its edit yet.
+    Draft,
 }
 
 /// A message's counted emoji: at most [`MAX_EMOJI_PER_MESSAGE`], each a short nonempty key.
@@ -319,7 +362,10 @@ fn validate_text(content: &str) -> Result<(), super::OutgoingError> {
     Ok(())
 }
 
-fn validate_attachments(attachments: &[OutgoingAttachment]) -> Result<(), super::OutgoingError> {
+fn validate_attachments(
+    attachments: &[OutgoingAttachment],
+    holding: Holding,
+) -> Result<(), super::OutgoingError> {
     if attachments.len() > MAX_ATTACHMENTS_PER_MESSAGE {
         return Err(super::OutgoingError::InvalidInput);
     }
@@ -332,10 +378,24 @@ fn validate_attachments(attachments: &[OutgoingAttachment]) -> Result<(), super:
             return Err(super::OutgoingError::InvalidInput);
         }
         let size = file.size_bytes();
+        // An oversized video source goes in a message only with an edit that trims or fits it
+        // (a draft keeps it either way), and counts once prepared: the message's own
+        // validation then sees the prepared file's size.
+        if size > MAX_ATTACHMENT_BYTES {
+            let source = file
+                .staged()
+                .is_some_and(StagedAttachment::needs_preparation)
+                && (file.edit.exports() || holding == Holding::Draft)
+                && size <= super::files::MAX_SOURCE_BYTES;
+            if !source {
+                return Err(super::OutgoingError::InvalidInput);
+            }
+            continue;
+        }
         total_bytes = total_bytes
             .checked_add(size)
             .ok_or(super::OutgoingError::InvalidInput)?;
-        if size > MAX_ATTACHMENT_BYTES || total_bytes > MAX_MESSAGE_ATTACHMENT_BYTES {
+        if total_bytes > MAX_MESSAGE_ATTACHMENT_BYTES {
             return Err(super::OutgoingError::InvalidInput);
         }
     }

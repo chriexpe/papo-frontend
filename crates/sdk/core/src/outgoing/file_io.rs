@@ -37,7 +37,9 @@ impl Registry {
             if session.is_closed() {
                 return Err(OutgoingError::Session(ClientError::Closed));
             }
-            files::collect(&root, account, &names).map_err(OutgoingError::from)
+            files::collect(&root, account, &names)?;
+            // What a crashed run's exports left goes too; this run's jobs are never swept.
+            super::export::sweep_scratch(&root, account).map_err(OutgoingError::from)
         })
         .await
         .map_err(|_| OutgoingError::InvalidData)??;
@@ -116,7 +118,20 @@ impl Registry {
         identity: Uuid,
     ) -> Result<StagedAttachment, OutgoingError> {
         let pool = session.client.inner.outgoing_staging.clone();
-        self.stage_reader_in(session, reader, identity, Some(pool))
+        self.stage_reader_in(session, reader, identity, Some(pool), false)
+            .await
+    }
+
+    /// [`Self::stage_reader`] for a caller's source, which may be an oversized video kept for
+    /// trimming or fitting before Send (`files::source`).
+    pub(super) async fn stage_source<R: Read + Send + 'static>(
+        &self,
+        session: &Session,
+        reader: R,
+        identity: Uuid,
+    ) -> Result<StagedAttachment, OutgoingError> {
+        let pool = session.client.inner.outgoing_staging.clone();
+        self.stage_reader_in(session, reader, identity, Some(pool), true)
             .await
     }
 
@@ -128,7 +143,7 @@ impl Registry {
         session: &Session,
         reader: R,
     ) -> Result<StagedAttachment, OutgoingError> {
-        self.stage_reader_in(session, reader, Uuid::nil(), None)
+        self.stage_reader_in(session, reader, Uuid::nil(), None, false)
             .await
     }
 
@@ -138,6 +153,7 @@ impl Registry {
         reader: R,
         identity: Uuid,
         pool: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+        oversized_video: bool,
     ) -> Result<StagedAttachment, OutgoingError> {
         let guard = self.copy_guard(session, pool).await?;
         let token = session.inner.tasks.token();
@@ -151,9 +167,13 @@ impl Registry {
         tokio::task::spawn_blocking(move || {
             let (_guard, _token, _lease) = (guard, token, lease);
             let mut notified = false;
+            let gate = oversized_video.then(|| {
+                files::SourceGate::new(&root, session.client.inner.outgoing_source_reserved.clone())
+            });
             let (reference, (_serial, pin)) = files::stage_reader_published(
                 &root,
                 account,
+                gate,
                 reader,
                 || session.is_closed(),
                 || {
@@ -216,6 +236,7 @@ impl Registry {
                         let (reference, published) = files::stage_reader_published(
                             &root,
                             account,
+                            None,
                             Cursor::new(bytes),
                             || session.is_closed(),
                             || {
@@ -265,7 +286,7 @@ impl Registry {
         let lease = self.lease.clone();
         tokio::task::spawn_blocking(move || {
             let (_token, _lease) = (token, lease);
-            files::open_for_upload(&root, account, reference).map_err(|error| match error {
+            files::open_source(&root, account, reference).map_err(|error| match error {
                 crate::StorageError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
                     OutgoingError::NotFound
                 }

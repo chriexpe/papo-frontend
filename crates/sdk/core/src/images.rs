@@ -23,7 +23,10 @@ mod name;
 mod pixels;
 mod sniff;
 
-pub use edit::{Anonymize, AttachmentEdit, CropRect, FixedImage, ImageFormat, ImageInfo};
+pub use edit::{
+    Anonymize, AttachmentEdit, CropRect, FixedImage, FrameRateChoice, ImageFormat, ImageInfo,
+    SizeChoice, TrimCut,
+};
 pub use error::{ImageError, UnsupportedFormat};
 pub use name::{NAME_LENGTH, random_attachment_name};
 
