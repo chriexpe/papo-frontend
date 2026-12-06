@@ -8,7 +8,7 @@ use rune::{Cursor, Drag, El, col, el, row};
 
 use super::controls::{call_controls, status};
 use super::stage_controls::ControlsExtra;
-use super::{CONTROLS_KEY, STAGE_KEY, Shown, StagePart, tiles};
+use super::{CONTROLS_KEY, STAGE_KEY, Shown, tiles};
 use crate::call::pill::Problem;
 use crate::call::shown::{Person, YourCamera};
 use crate::design::{
@@ -59,8 +59,7 @@ pub(super) fn stage(
         .role("region")
         .label(strings::call_stage_label(shown.channel, people.len()))
         .on_layout(|shell: &mut Shell, rect: [f32; 4]| {
-            shell.stage_measured(StagePart::Stage, rect[2]);
-            shell.call_stage_drawn(rect[3]);
+            shell.call_stage_laid_out(rect[2], rect[3]);
         })
         .child(
             col()
@@ -105,8 +104,7 @@ pub(super) fn here(shown: &Shown<'_>, people: &[Person], camera: YourCamera, loo
         .role("region")
         .label(strings::call_stage_label(shown.channel, people.len()))
         .on_layout(|shell: &mut Shell, rect: [f32; 4]| {
-            shell.stage_measured(StagePart::Stage, rect[2]);
-            shell.call_stage_drawn(rect[3]);
+            shell.call_stage_laid_out(rect[2], rect[3]);
         })
         .child(tiles::arrangement(shown, people, camera, room, look))
         .child(edge(look))

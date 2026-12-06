@@ -115,9 +115,19 @@ impl Shell {
         true
     }
 
-    /// The video stage was drawn `height_pt` tall: where a drag of its edge starts.
-    pub(crate) fn call_stage_drawn(&mut self, height_pt: f32) {
+    /// The video stage was laid out at `width_pt` × `height_pt`: updates both measured dimensions
+    /// atomically (where a drag of its edge starts) and reconciles video subscription interest so
+    /// spotlight overflow visibility stays aligned with rendered tiles.
+    pub(crate) fn call_stage_laid_out(&mut self, width_pt: f32, height_pt: f32) {
+        let width_changed = self.calls.stage_widths.stage != Some(width_pt);
+        let height_changed = (self.calls.stage_drawn_pt - height_pt).abs() > 0.5;
+        if width_changed {
+            self.calls.stage_widths.stage = Some(width_pt);
+        }
         self.calls.stage_drawn_pt = height_pt;
+        if width_changed || height_changed {
+            self.follow_call_videos();
+        }
     }
 
     /// Where the drawn stage's height belongs: its channel, or here.

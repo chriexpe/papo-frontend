@@ -10,8 +10,11 @@ use gst::prelude::*;
 use papo_sdk::{Uuid, VideoDestinationId, VideoKind, VideoTarget};
 use std::{
     any::Any,
+    sync::Mutex,
     time::{Duration, Instant},
 };
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 struct Synthetic;
 
@@ -78,7 +81,8 @@ fn shown() -> Arc<dyn VideoDestination> {
 }
 
 fn camera() -> (Camera, mpsc::Receiver<Event>) {
-    let (events, flowing) = mpsc::channel(8);
+    let (tx, flowing) = mpsc::channel(8);
+    let events = EventQueue::new(tx, CancellationToken::new());
     let mut camera = Camera::new(&InitialMediaSettings::default(), events);
     camera.set_codec(Codec::Vp8);
     (camera, flowing)
@@ -464,4 +468,130 @@ async fn encoder_runtime_failure_recovers_in_line_once_then_fails_cleanly() {
     camera.set_publish(true, 2);
     reconcile_open(&mut camera, &mut events, &graph.host(true)).await;
     assert!(publishing(&camera));
+}
+
+#[tokio::test]
+async fn cancellation_after_open_before_consumption_returns_source_to_null() {
+    struct TrackingDevices {
+        opened: Arc<Mutex<Vec<gst::Element>>>,
+    }
+    impl MediaDevices for TrackingDevices {
+        fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
+            let src = synthetic_camera()?;
+            self.opened.lock().unwrap().push(src.clone());
+            Some(src)
+        }
+    }
+
+    let graph = Graph::new();
+    let devices = TrackingDevices {
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    let (mut camera, mut events) = camera();
+    let host = Host {
+        graph: &graph.graph,
+        peer: &graph.peer,
+        devices: &devices,
+        negotiated: true,
+        introduction: std::cell::Cell::new(true),
+        avoid_ssrcs: &[],
+    };
+
+    // Start async open and wait for the worker to finish transitioning the source to Ready.
+    camera.set_publish(true, 1);
+    camera.reconcile(&host).await;
+    let opened = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("CameraOpened within 3 s")
+        .expect("event channel open");
+    let Event::CameraOpened(opened) = opened else {
+        panic!("expected Event::CameraOpened");
+    };
+    let source = devices.opened.lock().unwrap()[0].clone();
+    assert_eq!(source.current_state(), gst::State::Ready);
+
+    // Cancel before the completion event is consumed.
+    camera.set_publish(false, 2);
+    camera.reconcile(&host).await;
+    assert!(camera.opening.is_none());
+
+    // Consuming the stale completion discards it off-loop and returns the element to Null.
+    let late = camera.finish_open(opened, &host);
+    assert!(!late.offer && late.reports.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while source.current_state() != gst::State::Null {
+        assert!(Instant::now() < deadline, "source did not return to Null");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn dropped_queued_camera_opened_and_full_queue_return_source_to_null_and_cancel_overflow() {
+    struct TrackingDevices {
+        opened: Arc<Mutex<Vec<gst::Element>>>,
+    }
+    impl MediaDevices for TrackingDevices {
+        fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
+            let src = synthetic_camera()?;
+            self.opened.lock().unwrap().push(src.clone());
+            Some(src)
+        }
+    }
+
+    // 1. Engine teardown dropping an unconsumed queued Event::CameraOpened returns it to Null.
+    let graph = Graph::new();
+    let devices = TrackingDevices {
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    let (mut camera, mut events) = camera();
+    let host = Host {
+        graph: &graph.graph,
+        peer: &graph.peer,
+        devices: &devices,
+        negotiated: true,
+        introduction: std::cell::Cell::new(true),
+        avoid_ssrcs: &[],
+    };
+    camera.set_publish(true, 1);
+    camera.reconcile(&host).await;
+    let queued = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("CameraOpened within 3 s")
+        .expect("event channel open");
+    let source1 = devices.opened.lock().unwrap()[0].clone();
+    assert_eq!(source1.current_state(), gst::State::Ready);
+    drop(queued);
+    assert_eq!(
+        source1.current_state(),
+        gst::State::Null,
+        "dropping unconsumed CameraOpened must return READY source to Null"
+    );
+
+    // 2. Full event queue cancels overflow token and returns the opened READY source to Null.
+    let (tx, _rx) = mpsc::channel(1);
+    tx.try_send(Event::LatencyChanged).unwrap();
+    let overflow = CancellationToken::new();
+    let mut full_cam = Camera::new(
+        &InitialMediaSettings::default(),
+        EventQueue::new(tx, overflow.clone()),
+    );
+    full_cam.set_codec(Codec::Vp8);
+    full_cam.set_publish(true, 1);
+    full_cam.reconcile(&host).await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !overflow.is_cancelled() {
+        assert!(
+            Instant::now() < deadline,
+            "overflow token was not cancelled"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let source2 = devices.opened.lock().unwrap()[1].clone();
+    while source2.current_state() != gst::State::Null {
+        assert!(
+            Instant::now() < deadline,
+            "source opened against full queue did not return to Null"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }

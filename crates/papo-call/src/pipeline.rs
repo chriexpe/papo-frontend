@@ -64,6 +64,37 @@ impl Drop for RequestedPad {
     }
 }
 
+/// A GStreamer source element opened in `Ready` that returns itself to `Null` on drop unless
+/// ownership is explicitly transferred into a running [`Branch`].
+pub(crate) struct ReadySource(Option<gst::Element>);
+
+impl ReadySource {
+    /// Wraps an element already transitioned to `Ready`.
+    pub(crate) fn new(element: gst::Element) -> Self {
+        Self(Some(element))
+    }
+
+    /// Borrows the underlying element while this guard still owns it.
+    pub(crate) fn element(&self) -> &gst::Element {
+        self.0
+            .as_ref()
+            .expect("ReadySource holds its element until disarmed or dropped")
+    }
+
+    /// Disarms automatic `Null` teardown once ownership has transferred to a [`Branch`].
+    pub(crate) fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for ReadySource {
+    fn drop(&mut self) {
+        if let Some(element) = self.0.take() {
+            let _ = element.set_state(gst::State::Null);
+        }
+    }
+}
+
 pub(crate) struct Branch {
     graph: gst::Pipeline,
     elements: Vec<gst::Element>,

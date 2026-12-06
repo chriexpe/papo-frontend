@@ -9,8 +9,8 @@
 //! from one that never worked. What should be open, and when, is `screen.rs`'s.
 
 use crate::{
-    graph_events::Event,
-    pipeline::{Branch, MediaResult, element, filter, pad, queue},
+    graph_events::{Event, EventQueue},
+    pipeline::{Branch, MediaResult, ReadySource, element, filter, pad, queue},
     publication::Feed,
 };
 use gst::prelude::*;
@@ -20,7 +20,6 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::mpsc;
 
 /// The largest a screen is sent at, in pixels: larger ones are scaled down to fit, keeping their
 /// shape and so their text legible; a smaller one is sent at its own size.
@@ -39,13 +38,14 @@ pub(crate) struct ScreenCapture {
 }
 
 /// Opens a screen source in `Ready` off the engine's command loop so a slow or hung portal
-/// PipeWire stream never blocks call commands or teardown.
-pub(crate) fn open_source(source: gst::Element) -> MediaResult<gst::Element> {
+/// PipeWire stream never blocks call commands or teardown. Returns an RAII [`ReadySource`] that
+/// transitions back to `Null` if dropped before attaching to a graph.
+pub(crate) fn open_source(source: gst::Element) -> MediaResult<ReadySource> {
     if source.set_state(gst::State::Ready).is_err() {
         let _ = source.set_state(gst::State::Null);
         return Err(papo_sdk::MediaFatalError::DeviceError);
     }
-    Ok(source)
+    Ok(ReadySource::new(source))
 }
 
 impl ScreenCapture {
@@ -53,9 +53,9 @@ impl ScreenCapture {
     /// `Event::ScreenEnded(serial)`.
     pub fn open(
         graph: &gst::Pipeline,
-        source: gst::Element,
+        source: ReadySource,
         format: &str,
-        events: mpsc::Sender<Event>,
+        events: EventQueue,
         serial: u64,
     ) -> MediaResult<Self> {
         let fitted = gst::Caps::builder("video/x-raw")
@@ -73,7 +73,7 @@ impl ScreenCapture {
         limit.set_property("drop-only", true);
         limit.set_property("max-rate", MOST_FRAMES_PER_SECOND);
         let elements = vec![
-            source,
+            source.element().clone(),
             buffered,
             limit,
             element("videoconvert")?,
@@ -82,6 +82,7 @@ impl ScreenCapture {
             sink.upcast(),
         ];
         let branch = Branch::attach(graph, elements, None, None)?;
+        source.disarm();
         Ok(Self {
             input,
             flowed,
@@ -151,7 +152,7 @@ fn square_pixels(pad: &gst::Pad) {
 fn sink(
     input: Arc<Mutex<Option<app::AppSrc>>>,
     flowed: Arc<AtomicBool>,
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     serial: u64,
 ) -> app::AppSink {
     app::AppSink::builder()
@@ -182,8 +183,7 @@ fn sink(
                     input.push_sample(&restamped)
                 })
                 .eos(move |_| {
-                    // A full queue has already ended the call (the engine's overflow).
-                    let _ = events.try_send(Event::ScreenEnded(serial));
+                    events.push(Event::ScreenEnded(serial));
                 })
                 .build(),
         )

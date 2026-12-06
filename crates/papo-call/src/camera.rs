@@ -19,7 +19,7 @@ use crate::{
     camera_capture::{CameraCapture, ReadyCamera, failure_of},
     cpu_video::CpuVideoDestination,
     diagnostics,
-    graph_events::{Event, OpenedCamera},
+    graph_events::{Event, EventQueue, OpenedCamera},
     negotiation::Codec,
     pipeline::MediaResult,
     publication::{Encoder, Feed, Host, Publication, Steps},
@@ -40,7 +40,6 @@ use std::{
     },
     time::Instant,
 };
-use tokio::sync::mpsc;
 
 pub(crate) struct Camera {
     publish: bool,
@@ -56,7 +55,7 @@ pub(crate) struct Camera {
     /// In-flight non-blocking open on a blocking worker, fenced by `serial`.
     opening: Option<PendingOpen>,
     open_serial: u64,
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     publication: Publication,
     /// The capture state last reported.
     reported: CaptureState,
@@ -95,7 +94,7 @@ impl Feed for CameraCapture {
 }
 
 impl Camera {
-    pub fn new(settings: &InitialMediaSettings, events: mpsc::Sender<Event>) -> Self {
+    pub fn new(settings: &InitialMediaSettings, events: EventQueue) -> Self {
         Self {
             publish: settings.camera_on,
             facing: settings.camera_facing,
@@ -224,22 +223,14 @@ impl Camera {
                 tokio::task::spawn_blocking(move || {
                     let result = ReadyCamera::open(source);
                     if task_cancelled.load(Ordering::Acquire) {
-                        if let Ok(ready) = result {
-                            ready.discard();
-                        }
                         return;
                     }
-                    if let Err(err) = events.try_send(Event::CameraOpened(OpenedCamera {
+                    events.push(Event::CameraOpened(OpenedCamera {
                         serial,
                         facing,
                         selection,
                         result,
-                    })) && let Event::CameraOpened(OpenedCamera {
-                        result: Ok(ready), ..
-                    }) = err.into_inner()
-                    {
-                        ready.discard();
-                    }
+                    }));
                 });
             }
             return Ok(());
@@ -271,24 +262,18 @@ impl Camera {
         }) && self.wanted()
             && !self.failed;
         if !current {
-            if let Ok(ready) = opened.result {
-                tokio::task::spawn_blocking(move || ready.discard());
-            }
+            tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         }
         self.opening = None;
         let format = match &self.encoder {
             Encoder::Chosen { encoder, .. } => encoder.raw_format(),
             Encoder::Missing => {
-                if let Ok(ready) = opened.result {
-                    tokio::task::spawn_blocking(move || ready.discard());
-                }
+                tokio::task::spawn_blocking(move || drop(opened));
                 return self.fail(CameraFailure::Unavailable, host.negotiated, steps);
             }
             Encoder::NotYet => {
-                if let Ok(ready) = opened.result {
-                    tokio::task::spawn_blocking(move || ready.discard());
-                }
+                tokio::task::spawn_blocking(move || drop(opened));
                 return steps;
             }
         };
@@ -381,8 +366,15 @@ impl Camera {
             }
         }
         let line_error = self.publication.owns(source);
+        let tail_error = self.publication.owns_tail(source);
         let failure = error.map_or(CameraFailure::Unavailable, failure_of);
-        self.fail_with(failure, line_error, negotiated, Steps::default())
+        self.fail_with(
+            failure,
+            line_error,
+            tail_error,
+            negotiated,
+            Steps::default(),
+        )
     }
 
     /// An element of the capture or the send line failed, with `error` if it said why.
@@ -394,20 +386,22 @@ impl Camera {
     /// Closes the capture and stops publication after a failure, keeping the `steps` made so
     /// far (an offer already due stays due).
     fn fail(&mut self, failure: CameraFailure, negotiated: bool, steps: Steps) -> Steps {
-        self.fail_with(failure, false, negotiated, steps)
+        self.fail_with(failure, false, false, negotiated, steps)
     }
 
     fn fail_with(
         &mut self,
         failure: CameraFailure,
         line_error: bool,
+        tail_error: bool,
         negotiated: bool,
         mut steps: Steps,
     ) -> Steps {
         self.cancel_opening();
         self.capture = None;
         if line_error {
-            self.publication.fail_line(negotiated, &mut steps);
+            self.publication
+                .fail_line(tail_error, negotiated, &mut steps);
         } else {
             self.publication.fail(negotiated, &mut steps);
         }

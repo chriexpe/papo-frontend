@@ -12,7 +12,7 @@
 
 use crate::{
     cpu_video::CpuVideoDestination,
-    pipeline::{Branch, MediaResult, PadProbe, RequestedPad, element, filter, queue},
+    pipeline::{Branch, MediaResult, PadProbe, ReadySource, RequestedPad, element, filter, queue},
     send_rate::Size,
 };
 use gst::prelude::*;
@@ -67,9 +67,10 @@ struct PreviewArm {
 }
 
 /// A camera source already opened in `Ready` with its negotiated capture size, ready to attach
-/// to the call's graph without blocking on hardware startup.
+/// to the call's graph without blocking on hardware startup. Dropping it before attaching returns
+/// the source element to `Null` via [`ReadySource`].
 pub(crate) struct ReadyCamera {
-    pub(crate) source: gst::Element,
+    source: ReadySource,
     size: Size,
 }
 
@@ -78,12 +79,10 @@ impl ReadyCamera {
     pub(crate) fn open(source: gst::Element) -> Result<Self, CameraFailure> {
         open_device(&source)?;
         let size = capture_size(&source);
-        Ok(Self { source, size })
-    }
-
-    /// Releases the opened device without attaching it to a graph.
-    pub(crate) fn discard(self) {
-        let _ = self.source.set_state(gst::State::Null);
+        Ok(Self {
+            source: ReadySource::new(source),
+            size,
+        })
     }
 }
 
@@ -107,13 +106,14 @@ impl CameraCapture {
         ready: ReadyCamera,
         format: &str,
     ) -> Result<Self, CameraFailure> {
-        let ReadyCamera { source, size } = ready;
+        let size = ready.size;
         let raw = raw_caps(format, size);
         let tee = element("tee").map_err(|_| CameraFailure::Unavailable)?;
         tee.set_property("allow-not-linked", true);
+        let source = ready.source.element().clone();
         let chain = || -> MediaResult<Vec<gst::Element>> {
             Ok(vec![
-                source.clone(),
+                source,
                 queue(2, 0)?,
                 element("videoconvert")?,
                 element("videoscale")?,
@@ -122,14 +122,10 @@ impl CameraCapture {
                 tee.clone(),
             ])
         };
-        let Ok(elements) = chain() else {
-            let _ = source.set_state(gst::State::Null);
-            return Err(CameraFailure::Unavailable);
-        };
-        let Ok(branch) = Branch::attach(graph, elements, None, None) else {
-            let _ = source.set_state(gst::State::Null);
-            return Err(CameraFailure::Unavailable);
-        };
+        let elements = chain().map_err(|_| CameraFailure::Unavailable)?;
+        let branch =
+            Branch::attach(graph, elements, None, None).map_err(|_| CameraFailure::Unavailable)?;
+        ready.source.disarm();
         Ok(Self {
             publish: None,
             preview: None,

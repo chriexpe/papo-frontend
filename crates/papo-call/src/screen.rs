@@ -16,7 +16,7 @@
 
 use crate::{
     diagnostics,
-    graph_events::{Event, OpenedScreen},
+    graph_events::{Event, EventQueue, OpenedScreen},
     negotiation::Codec,
     publication::{Encoder, Feed, Host, Publication, Steps},
     screen_capture::{self, ScreenCapture},
@@ -25,7 +25,6 @@ use crate::{
     send_rate::VideoTarget,
     video_encoder::{VideoContent, VideoEncoder},
 };
-use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{MediaReportKind, ScreenShareEnd, ScreenSource};
 use std::{
@@ -35,7 +34,6 @@ use std::{
     },
     time::Instant,
 };
-use tokio::sync::mpsc;
 
 /// A screen's bitrate until the send-rate owner fits it, in bits per second: the owner takes the
 /// share over once an offer publishes it, before its packets leave.
@@ -54,7 +52,7 @@ pub(crate) struct Screen {
     /// In-flight non-blocking source open on a blocking worker, fenced by `serial`.
     opening: Option<PendingOpen>,
     publication: Publication,
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     /// Numbers each capture opened, so the end of an earlier one is ignored.
     serial: u64,
 }
@@ -73,7 +71,7 @@ struct OpenCapture {
 }
 
 impl Screen {
-    pub fn new(events: mpsc::Sender<Event>) -> Self {
+    pub fn new(events: EventQueue) -> Self {
         Self {
             source: None,
             request: 0,
@@ -158,19 +156,9 @@ impl Screen {
                 tokio::task::spawn_blocking(move || {
                     let result = screen_capture::open_source(element);
                     if task_cancelled.load(Ordering::Acquire) {
-                        if let Ok(source) = result {
-                            let _ = source.set_state(gst::State::Null);
-                        }
                         return;
                     }
-                    if let Err(err) =
-                        events.try_send(Event::ScreenOpened(OpenedScreen { serial, result }))
-                        && let Event::ScreenOpened(OpenedScreen {
-                            result: Ok(source), ..
-                        }) = err.into_inner()
-                    {
-                        let _ = source.set_state(gst::State::Null);
-                    }
+                    events.push(Event::ScreenOpened(OpenedScreen { serial, result }));
                 });
             }
             return steps;
@@ -214,39 +202,28 @@ impl Screen {
                     .is_some_and(|source| Arc::ptr_eq(source, &pending.source))
         });
         if !current {
-            if let Ok(source) = opened.result {
-                tokio::task::spawn_blocking(move || {
-                    let _ = source.set_state(gst::State::Null);
-                });
-            }
+            tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         }
         let Some(pending) = self.opening.take() else {
+            tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         };
         let format = match &self.encoder {
             Encoder::Chosen { encoder, .. } => encoder.raw_format(),
             Encoder::Missing => {
-                if let Ok(source) = opened.result {
-                    tokio::task::spawn_blocking(move || {
-                        let _ = source.set_state(gst::State::Null);
-                    });
-                }
+                tokio::task::spawn_blocking(move || drop(opened));
                 return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
             }
             Encoder::NotYet => {
-                if let Ok(source) = opened.result {
-                    tokio::task::spawn_blocking(move || {
-                        let _ = source.set_state(gst::State::Null);
-                    });
-                }
+                tokio::task::spawn_blocking(move || drop(opened));
                 return steps;
             }
         };
         match opened.result {
-            Ok(element) => match ScreenCapture::open(
+            Ok(source) => match ScreenCapture::open(
                 host.graph,
-                element.clone(),
+                source,
                 format,
                 self.events.clone(),
                 pending.serial,
@@ -259,10 +236,7 @@ impl Screen {
                     });
                     steps
                 }
-                Err(_) => {
-                    let _ = element.set_state(gst::State::Null);
-                    self.end(ScreenShareEnd::Failed, host.negotiated, steps)
-                }
+                Err(_) => self.end(ScreenShareEnd::Failed, host.negotiated, steps),
             },
             Err(_) => self.end(ScreenShareEnd::Failed, host.negotiated, steps),
         }
@@ -313,6 +287,7 @@ impl Screen {
             }
         }
         let line_error = self.publication.owns(source);
+        let tail_error = self.publication.owns_tail(source);
         let taken_away = self
             .capture
             .as_ref()
@@ -322,19 +297,20 @@ impl Screen {
         } else {
             ScreenShareEnd::Failed
         };
-        self.end_with(end, line_error, negotiated, Steps::default())
+        self.end_with(end, line_error, tail_error, negotiated, Steps::default())
     }
 
     /// The share ends as `end`: the capture closes, the engine lets go of the source, and
     /// publication stops (offered at once if negotiation allows).
     fn end(&mut self, end: ScreenShareEnd, negotiated: bool, steps: Steps) -> Steps {
-        self.end_with(end, false, negotiated, steps)
+        self.end_with(end, false, false, negotiated, steps)
     }
 
     fn end_with(
         &mut self,
         end: ScreenShareEnd,
         line_error: bool,
+        tail_error: bool,
         negotiated: bool,
         mut steps: Steps,
     ) -> Steps {
@@ -343,7 +319,8 @@ impl Screen {
         self.capture = None;
         self.source = None;
         if line_error {
-            self.publication.fail_line(negotiated, &mut steps);
+            self.publication
+                .fail_line(tail_error, negotiated, &mut steps);
         } else {
             self.publication.fail(negotiated, &mut steps);
         }

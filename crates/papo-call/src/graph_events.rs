@@ -5,7 +5,7 @@ use crate::{
     camera_capture::ReadyCamera,
     diagnostics,
     negotiation::connect_ice,
-    pipeline::{MediaResult, PadProbe},
+    pipeline::{MediaResult, PadProbe, ReadySource},
     transmission_gate::TransmissionGate,
 };
 use gst::prelude::*;
@@ -51,6 +51,29 @@ pub(crate) enum Event {
     BandwidthEstimated,
 }
 
+/// Bounded handle to the engine's event queue that enforces the call's overflow contract:
+/// a full queue cancels `overflow` (ending the call rather than silently dropping events or
+/// leaving an async publication permanently pending).
+#[derive(Clone)]
+pub(crate) struct EventQueue {
+    tx: mpsc::Sender<Event>,
+    overflow: CancellationToken,
+}
+
+impl EventQueue {
+    pub(crate) fn new(tx: mpsc::Sender<Event>, overflow: CancellationToken) -> Self {
+        Self { tx, overflow }
+    }
+
+    /// Pushes `event` without blocking; on `Full`, cancels `overflow` and drops `event` (running
+    /// RAII cleanup on any owned resources such as [`ReadySource`]).
+    pub(crate) fn push(&self, event: Event) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(event) {
+            self.overflow.cancel();
+        }
+    }
+}
+
 /// Result of opening a camera source off the engine's command loop.
 pub(crate) struct OpenedCamera {
     pub serial: u64,
@@ -62,7 +85,7 @@ pub(crate) struct OpenedCamera {
 /// Result of opening a screen source off the engine's command loop.
 pub(crate) struct OpenedScreen {
     pub serial: u64,
-    pub result: MediaResult<gst::Element>,
+    pub result: MediaResult<ReadySource>,
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could
@@ -97,16 +120,11 @@ fn graph_latency(graph: &gst::Pipeline) -> Option<gst::ClockTime> {
 pub(crate) fn connect(
     graph: &gst::Pipeline,
     peer: &gst::Element,
-    tx: mpsc::Sender<Event>,
-    overflow: CancellationToken,
+    queue: EventQueue,
     latency_queued: Arc<AtomicBool>,
     gate: TransmissionGate,
 ) -> Result<(), MediaStartError> {
-    let push = move |event| {
-        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
-            overflow.cancel();
-        }
-    };
+    let push = move |event| queue.push(event);
     let ice = push.clone();
     connect_ice(peer, move |report| ice(Event::Report(report)));
     let state = push.clone();

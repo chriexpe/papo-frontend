@@ -52,7 +52,15 @@ pub(crate) struct LineStart {
     pub max_frames_per_second: Option<u32>,
 }
 
-/// The replaceable encoding chain attached to a [`SendLine`]'s fixed `webrtcbin` pad.
+/// The persistent RTP packetizing tail attached to a [`SendLine`]'s fixed `webrtcbin` pad.
+/// Kept intact across encoder replacement so SSRC, RTP sequence numbers, timestamps, and
+/// picture IDs remain continuous on the negotiated stream.
+struct RtpTail {
+    sink: gst::Pad,
+    branch: Branch,
+}
+
+/// The replaceable upstream encoding chain feeding a [`SendLine`]'s [`RtpTail`].
 struct LineChain {
     input: app::AppSrc,
     /// The size frames are scaled to before the encoder, and the size it asks for; `None` for a
@@ -89,16 +97,17 @@ pub(crate) struct SendLine {
     watch: Option<tokio::task::AbortHandle>,
     /// Automatic in-line encoder recoveries performed on this line.
     recoveries: u8,
-    /// The chain failed and was torn down; the next explicit publish rebuilds it on `target`.
+    /// The chain (or tail) failed and was torn down; the next explicit publish rebuilds it on `target`.
     broken: bool,
     transceiver: rtc::WebRTCRTPTransceiver,
     /// An offer has published the line (its transceiver is `sendonly`).
     introduced: AtomicBool,
     /// The introducing offer was answered: its packets go out.
     open: Arc<AtomicBool>,
-    // On teardown (`Drop`), `target` is released before `chain` stops so an unnegotiated peer
-    // pad that parked a push is flushed before `chain`'s elements transition to `Null`.
+    // On teardown (`Drop`), `target` is released before `tail` and `chain` stop so an
+    // unnegotiated peer pad that parked a push is flushed before elements transition to `Null`.
     chain: Option<LineChain>,
+    tail: Option<RtpTail>,
     target: Option<RequestedPad>,
 }
 
@@ -124,24 +133,7 @@ impl SendLine {
         let ssrc = choose_non_colliding_ssrc(avoid_ssrcs);
         let open = Arc::new(AtomicBool::new(false));
         let capture_format = encoder.raw_format();
-        let chain = build_chain(
-            graph,
-            &target.pad,
-            ChainSpec {
-                codec,
-                encoder,
-                capture_format,
-                raw,
-                size: start.size,
-                max_fps: start.max_frames_per_second,
-                asked_fps: start.max_frames_per_second,
-                bitrate_bps: start.bitrate_bps,
-                content: start.content,
-                ssrc,
-                open: &open,
-            },
-        )?;
-        Ok(Self {
+        let mut line = Self {
             codec,
             content: start.content,
             ssrc,
@@ -156,9 +148,35 @@ impl SendLine {
             transceiver,
             introduced: AtomicBool::new(false),
             open,
-            chain: Some(chain),
+            chain: None,
+            tail: None,
             target: Some(target),
-        })
+        };
+        let target_pad = line
+            .target
+            .as_ref()
+            .ok_or(papo_sdk::MediaFatalError::Internal)?
+            .pad
+            .clone();
+        let tail = build_rtp_tail(graph, &target_pad, codec, ssrc, &line.open)?;
+        let tail_sink = tail.sink.clone();
+        line.tail = Some(tail);
+        let chain = build_encoder_chain(
+            graph,
+            &tail_sink,
+            ChainSpec {
+                encoder,
+                capture_format,
+                raw,
+                size: start.size,
+                max_fps: start.max_frames_per_second,
+                asked_fps: start.max_frames_per_second,
+                bitrate_bps: start.bitrate_bps,
+                content: start.content,
+            },
+        )?;
+        line.chain = Some(chain);
+        Ok(line)
     }
 
     /// Whether an offer has published the line.
@@ -262,13 +280,21 @@ impl SendLine {
         })
     }
 
-    /// Whether the line still has automatic encoder recovery budget remaining.
-    pub fn can_recover_encoder(&self) -> bool {
-        self.recoveries < MAX_ENCODER_RECOVERIES
+    /// Whether `source` belongs to this line's persistent RTP packetizer tail.
+    pub fn owns_tail(&self, source: &gst::Object) -> bool {
+        self.tail
+            .as_ref()
+            .is_some_and(|tail| tail.branch.owns(source))
     }
 
-    /// Rebuilds the encoding chain on the same negotiated `webrtcbin` pad and SSRC using
-    /// `new_encoder`, preserving codec, transceiver, and publication state.
+    /// Whether the line still has automatic encoder recovery budget remaining.
+    pub fn can_recover_encoder(&self) -> bool {
+        self.recoveries < MAX_ENCODER_RECOVERIES && self.tail.is_some()
+    }
+
+    /// Replaces only the upstream encoding chain in front of the persistent RTP payloader tail
+    /// using `new_encoder`, preserving the payloader's RTP sequence numbers, timestamps, SSRC,
+    /// codec, transceiver, and publication state.
     pub fn recover_encoder(
         &mut self,
         graph: &gst::Pipeline,
@@ -276,16 +302,17 @@ impl SendLine {
         raw: Option<&gst::Caps>,
     ) -> MediaResult<()> {
         self.stop_expecting();
-        let target = self
-            .target
+        let tail_sink = self
+            .tail
             .as_ref()
-            .ok_or(papo_sdk::MediaFatalError::Internal)?;
+            .ok_or(papo_sdk::MediaFatalError::Internal)?
+            .sink
+            .clone();
         self.chain = None;
-        let chain = build_chain(
+        let chain = build_encoder_chain(
             graph,
-            &target.pad,
+            &tail_sink,
             ChainSpec {
-                codec: self.codec,
                 encoder: new_encoder,
                 capture_format: self.capture_format,
                 raw,
@@ -294,8 +321,6 @@ impl SendLine {
                 asked_fps: self.current_fps,
                 bitrate_bps: self.asked_bps,
                 content: self.content,
-                ssrc: self.ssrc,
-                open: &self.open,
             },
         )?;
         self.recoveries = self.recoveries.saturating_add(1);
@@ -307,34 +332,54 @@ impl SendLine {
         Ok(())
     }
 
-    /// Tears down a failed encoding chain while keeping the negotiated `webrtcbin` pad intact
-    /// so a later user re-enable can rebuild on the same m-line.
-    pub fn mark_broken(&mut self) {
+    /// Tears down a failed encoding chain (and the RTP tail only if `tail_failed`) while keeping
+    /// the negotiated `webrtcbin` pad intact so a later user re-enable can rebuild on the same
+    /// m-line.
+    pub fn mark_broken(&mut self, tail_failed: bool) {
         self.stop_expecting();
         self.chain = None;
+        if tail_failed {
+            self.tail = None;
+        }
         self.broken = true;
     }
 
-    /// Rebuilds a previously broken chain before attaching a new feed.
+    /// Rebuilds a previously broken chain (and tail if it had failed) before attaching a new feed.
     pub fn rebuild_if_broken(
         &mut self,
         graph: &gst::Pipeline,
         encoder: &VideoEncoder,
         raw: Option<&gst::Caps>,
     ) -> MediaResult<()> {
-        if !self.broken && self.chain.is_some() {
+        if !self.broken && self.chain.is_some() && self.tail.is_some() {
             return Ok(());
         }
-        let target = self
-            .target
+        if self.tail.is_none() {
+            let target_pad = self
+                .target
+                .as_ref()
+                .ok_or(papo_sdk::MediaFatalError::Internal)?
+                .pad
+                .clone();
+            self.tail = Some(build_rtp_tail(
+                graph,
+                &target_pad,
+                self.codec,
+                self.ssrc,
+                &self.open,
+            )?);
+        }
+        let tail_sink = self
+            .tail
             .as_ref()
-            .ok_or(papo_sdk::MediaFatalError::Internal)?;
+            .ok_or(papo_sdk::MediaFatalError::Internal)?
+            .sink
+            .clone();
         self.capture_format = encoder.raw_format();
-        let chain = build_chain(
+        let chain = build_encoder_chain(
             graph,
-            &target.pad,
+            &tail_sink,
             ChainSpec {
-                codec: self.codec,
                 encoder,
                 capture_format: self.capture_format,
                 raw,
@@ -343,8 +388,6 @@ impl SendLine {
                 asked_fps: self.current_fps,
                 bitrate_bps: self.asked_bps,
                 content: self.content,
-                ssrc: self.ssrc,
-                open: &self.open,
             },
         )?;
         self.broken = false;
@@ -385,11 +428,14 @@ impl SendLine {
         self.chain
             .as_ref()
             .is_some_and(|chain| chain.branch.owns(source))
+            || self
+                .tail
+                .as_ref()
+                .is_some_and(|tail| tail.branch.owns(source))
     }
 }
 
 struct ChainSpec<'a> {
-    codec: Codec,
     encoder: &'a VideoEncoder,
     capture_format: &'static str,
     raw: Option<&'a gst::Caps>,
@@ -398,13 +444,63 @@ struct ChainSpec<'a> {
     asked_fps: Option<u32>,
     bitrate_bps: u32,
     content: VideoContent,
-    ssrc: Option<u32>,
-    open: &'a Arc<AtomicBool>,
 }
 
-fn build_chain(
+fn build_rtp_tail(
     graph: &gst::Pipeline,
     target: &gst::Pad,
+    codec: Codec,
+    ssrc: Option<u32>,
+    open: &Arc<AtomicBool>,
+) -> MediaResult<RtpTail> {
+    let caps = codec.caps();
+    let elements = match codec {
+        Codec::Vp8 => {
+            let pay = element("rtpvp8pay")?;
+            pay.set_property("pt", 96u32);
+            if let Some(ssrc) = ssrc {
+                pay.set_property("ssrc", ssrc);
+            }
+            pay.set_property_from_str("picture-id-mode", "15-bit");
+            transport_cc::stamp(&pay)?;
+            vec![pay]
+        }
+        Codec::H264 => {
+            let pay = element("rtph264pay")?;
+            let advertised = element("capssetter")?;
+            advertised.set_property("caps", &caps);
+            pay.set_property("pt", 96u32);
+            if let Some(ssrc) = ssrc {
+                pay.set_property("ssrc", ssrc);
+            }
+            pay.set_property("config-interval", -1i32);
+            pay.set_property_from_str("aggregate-mode", "zero-latency");
+            transport_cc::stamp(&pay)?;
+            vec![
+                element("h264parse")?,
+                filter(
+                    &gst::Caps::builder("video/x-h264")
+                        .field("profile", "main")
+                        .build(),
+                )?,
+                pay,
+                advertised,
+            ]
+        }
+    };
+    let sink = pad(&elements[0], "sink")?;
+    if let Some(sent) = elements.last() {
+        hold_until(&pad(sent, "src")?, open);
+        #[cfg(feature = "benchmark-telemetry")]
+        crate::telemetry::watch_sent_rtp(&pad(sent, "src")?);
+    }
+    let branch = Branch::attach_to_pad(graph, elements, None, target)?;
+    Ok(RtpTail { sink, branch })
+}
+
+fn build_encoder_chain(
+    graph: &gst::Pipeline,
+    tail_sink: &gst::Pad,
     spec: ChainSpec<'_>,
 ) -> MediaResult<LineChain> {
     let input = app::AppSrc::builder()
@@ -417,7 +513,6 @@ fn build_chain(
     if let Some(raw) = spec.raw {
         input.set_caps(Some(raw));
     }
-    let caps = spec.codec.caps();
     let format = spec.encoder.raw_format();
     let rate = spec.encoder.clone();
     let encoder = spec.encoder.build(spec.content, spec.bitrate_bps)?;
@@ -452,46 +547,7 @@ fn build_chain(
         None => None,
     };
     elements.push(encoder.clone());
-    match spec.codec {
-        Codec::Vp8 => {
-            let pay = element("rtpvp8pay")?;
-            pay.set_property("pt", 96u32);
-            if let Some(ssrc) = spec.ssrc {
-                pay.set_property("ssrc", ssrc);
-            }
-            pay.set_property_from_str("picture-id-mode", "15-bit");
-            transport_cc::stamp(&pay)?;
-            elements.push(pay);
-        }
-        Codec::H264 => {
-            let pay = element("rtph264pay")?;
-            let advertised = element("capssetter")?;
-            advertised.set_property("caps", &caps);
-            pay.set_property("pt", 96u32);
-            if let Some(ssrc) = spec.ssrc {
-                pay.set_property("ssrc", ssrc);
-            }
-            pay.set_property("config-interval", -1i32);
-            pay.set_property_from_str("aggregate-mode", "zero-latency");
-            transport_cc::stamp(&pay)?;
-            elements.extend([
-                element("h264parse")?,
-                filter(
-                    &gst::Caps::builder("video/x-h264")
-                        .field("profile", "main")
-                        .build(),
-                )?,
-                pay,
-                advertised,
-            ]);
-        }
-    }
-    if let Some(sent) = elements.last() {
-        hold_until(&pad(sent, "src")?, spec.open);
-        #[cfg(feature = "benchmark-telemetry")]
-        crate::telemetry::watch_sent_rtp(&pad(sent, "src")?);
-    }
-    let branch = Branch::attach_to_pad(graph, elements, None, target)?;
+    let branch = Branch::attach_to_pad(graph, elements, None, tail_sink)?;
     Ok(LineChain {
         input,
         size,
@@ -514,6 +570,7 @@ impl Drop for SendLine {
             }
             drop(target);
         }
+        self.tail = None;
         self.chain = None;
     }
 }

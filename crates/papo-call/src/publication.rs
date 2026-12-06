@@ -24,7 +24,7 @@ mod congestion;
 pub(crate) use confirmation::CONFIRM_TIMEOUT;
 
 use crate::{
-    graph_events::Event,
+    graph_events::{Event, EventQueue},
     negotiation::Codec,
     pipeline::MediaResult,
     platform::MediaDevices,
@@ -35,7 +35,6 @@ use gstreamer as gst;
 use gstreamer_app as app;
 use papo_sdk::MediaReportKind;
 use std::cell::Cell;
-use tokio::sync::mpsc;
 
 /// What hands a publication's frames to its line: attached while it sends, detached while it
 /// doesn't. Neither touches the source itself.
@@ -115,7 +114,7 @@ pub(crate) struct Publication {
     /// The encoder put out a frame from the feed attached under `watch`.
     flowing: bool,
     /// Where the line's watch says the first frame came, and as what.
-    events: mpsc::Sender<Event>,
+    events: EventQueue,
     flowing_event: fn(u64) -> Event,
     stalled_event: fn(u64) -> Event,
     /// The last offer went with this published: a change needs a new offer.
@@ -129,7 +128,7 @@ impl Publication {
     /// A publication whose first frames are told to `events` as `flowing_event(watch)` and whose
     /// first-frame timeouts are told as `stalled_event(watch)`.
     pub fn new(
-        events: mpsc::Sender<Event>,
+        events: EventQueue,
         flowing_event: fn(u64) -> Event,
         stalled_event: fn(u64) -> Event,
     ) -> Self {
@@ -208,11 +207,10 @@ impl Publication {
             let (stalled_events, stalled) = (self.events.clone(), self.stalled_event);
             line.expect_frames(
                 move || {
-                    // A full queue has already ended the call (the engine's overflow).
-                    let _ = events.try_send(flowing(watch));
+                    events.push(flowing(watch));
                 },
                 move || {
-                    let _ = stalled_events.try_send(stalled(watch));
+                    stalled_events.push(stalled(watch));
                 },
             );
         }
@@ -280,11 +278,11 @@ impl Publication {
         }
     }
 
-    /// Tears down the failed encoding chain (preserving the negotiated transceiver) and stops
-    /// publication.
-    pub fn fail_line(&mut self, negotiated: bool, steps: &mut Steps) {
+    /// Tears down the failed encoding chain (and the RTP tail only if `tail_failed`, preserving
+    /// the negotiated transceiver and payloader continuity otherwise) and stops publication.
+    pub fn fail_line(&mut self, tail_failed: bool, negotiated: bool, steps: &mut Steps) {
         if let Some(line) = self.line.as_mut() {
-            line.mark_broken();
+            line.mark_broken(tail_failed);
         }
         self.fail(negotiated, steps);
     }
@@ -309,6 +307,13 @@ impl Publication {
         self.line
             .as_ref()
             .is_some_and(|line| line.owns_encoder(source))
+    }
+
+    /// Whether `source` belongs to this line's persistent RTP packetizer tail.
+    pub fn owns_tail(&self, source: &gst::Object) -> bool {
+        self.line
+            .as_ref()
+            .is_some_and(|line| line.owns_tail(source))
     }
 
     /// Whether this line still has automatic in-line encoder recovery budget.
@@ -352,10 +357,10 @@ impl Publication {
             let (stalled_events, stalled) = (self.events.clone(), self.stalled_event);
             line.expect_frames(
                 move || {
-                    let _ = events.try_send(flowing(watch));
+                    events.push(flowing(watch));
                 },
                 move || {
-                    let _ = stalled_events.try_send(stalled(watch));
+                    stalled_events.push(stalled(watch));
                 },
             );
         }
