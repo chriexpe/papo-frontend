@@ -1,11 +1,12 @@
 //! Video frames drawn by Rune (`docs/papo-desktop.md` §7, D7c "Frames"): each `playback`
 //! frame, NV12 as decoded, handed to a `rune::NativeSurface`, which keeps only the newest and
 //! converts YUV to RGB in its shader. Owns the colour mapping (matrix and range, so SD clips
-//! don't wash out); the frames are `playback`'s, the element that draws the surface the view's.
+//! don't wash out, and the curve, so shadows don't); the frames are `playback`'s, the element
+//! that draws the surface the view's.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use papo_call::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};
+use papo_call::{ColourMatrix, ColourRange, VideoColour};
 use rune::NativeSurface;
 use rune::native_surface::{ByteFrame, ColorInfo, Format, Matrix, Transfer};
 
@@ -56,6 +57,11 @@ pub(crate) fn byte_frame(frame: PackedNv12) -> ByteFrame {
 /// Rune's format and colour for a stream of `colour`, `height_px` tall. Rune knows BT.601 and
 /// BT.709 matrices and the BT.709 and sRGB curves: BT.2020 is drawn with BT.709's matrix (a
 /// slight shift, no tone mapping), and what a stream doesn't state is taken as players take it.
+///
+/// Every stream is drawn on the display's own curve, as players draw SDR video: its values as
+/// encoded, never decoded with BT.709's camera curve. That curve is how light was captured, not
+/// how video is shown (BT.1886); decoding with it lifted the shadows about twice over and
+/// washed the picture out next to mpv or a browser (Christian, 2026-12-06).
 pub(crate) fn rune_colour(colour: VideoColour, height_px: u32) -> (Format, ColorInfo) {
     let sd = match colour.matrix {
         ColourMatrix::Bt601 => true,
@@ -67,16 +73,19 @@ pub(crate) fn rune_colour(colour: VideoColour, height_px: u32) -> (Format, Color
         ColourRange::Full => Format::Nv12Full,
         ColourRange::Limited | ColourRange::Unknown => Format::Nv12Video,
     };
-    let transfer = match colour.transfer {
-        ColourTransfer::Srgb => Transfer::Srgb,
-        ColourTransfer::Bt709 | ColourTransfer::Other => Transfer::Bt709,
-    };
-    (format, ColorInfo { matrix, transfer })
+    (
+        format,
+        ColorInfo {
+            matrix,
+            transfer: Transfer::Srgb,
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use papo_call::ColourTransfer;
 
     fn colour(matrix: ColourMatrix, range: ColourRange) -> VideoColour {
         VideoColour {
@@ -94,6 +103,21 @@ mod tests {
         let (format, color) = rune_colour(colour(ColourMatrix::Bt709, ColourRange::Full), 360);
         assert_eq!(format, Format::Nv12Full);
         assert_eq!(color.matrix, Matrix::Bt709);
+    }
+
+    #[test]
+    fn video_is_drawn_on_the_display_curve_whatever_its_transfer() {
+        for transfer in [
+            ColourTransfer::Bt709,
+            ColourTransfer::Srgb,
+            ColourTransfer::Other,
+        ] {
+            let tagged = VideoColour {
+                transfer,
+                ..colour(ColourMatrix::Bt709, ColourRange::Limited)
+            };
+            assert_eq!(rune_colour(tagged, 1080).1.transfer, Transfer::Srgb);
+        }
     }
 
     #[test]
