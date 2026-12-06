@@ -163,7 +163,7 @@ impl Registry {
                                 reencoded: false,
                                 short_side: None,
                                 source_bytes: original.size_bytes(),
-                                kept_original: false,
+                                compacted: false,
                             })
                     }
                     _ => None,
@@ -232,7 +232,11 @@ impl Registry {
         };
         let kind = self.read_staged(session, source, kind_of).await?;
         match kind {
-            Kind::Image | Kind::Other if edit.exports() => {
+            // A trim or a fit has nothing to cut in a picture or another file; an automatic
+            // size just leaves it as it is.
+            Kind::Image | Kind::Other
+                if edit.trim.is_some() || matches!(edit.size, SizeChoice::FitTo { .. }) =>
+            {
                 Err(AvError::Unsupported(UnsupportedMedia::Trim).into())
             }
             Kind::Image => Ok(Route::Image),
@@ -259,8 +263,9 @@ impl Registry {
                 };
                 Ok(Route::Export(grid))
             }
-            // Audio is never resized: only the SDK's own trims and keep-lists apply.
-            Kind::Media(_) if !matches!(edit.size, SizeChoice::Original) => {
+            // Audio is never resized (an automatic size leaves it alone): only the SDK's own
+            // trims and keep-lists apply.
+            Kind::Media(_) if matches!(edit.size, SizeChoice::FitTo { .. }) => {
                 Err(AvError::Unsupported(UnsupportedMedia::Trim).into())
             }
             Kind::Media(container) => Ok(Route::Media(container)),

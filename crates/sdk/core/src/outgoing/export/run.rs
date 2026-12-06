@@ -26,6 +26,27 @@ pub(super) struct Produced {
     _reservation: SourceReservation,
 }
 
+impl Produced {
+    /// What `ran` came to: `output` to stage, or the original as it is.
+    fn of(
+        scratch: ScratchJob,
+        output: Option<PathBuf>,
+        ran: Ran,
+        reservation: SourceReservation,
+    ) -> Self {
+        let (output, report) = match ran {
+            Ran::Output(report) => (output, report),
+            Ran::Original(report) => (None, report),
+        };
+        Self {
+            _scratch: scratch,
+            output,
+            report,
+            _reservation: reservation,
+        }
+    }
+}
+
 /// What a blocking export needs.
 pub(super) struct Inputs {
     pub(super) exporter: std::sync::Arc<dyn MediaExporter>,
@@ -61,10 +82,21 @@ impl Inputs {
             return Err(ExportError::Failed(ExportFailure::Stopped));
         }
         let capabilities = self.exporter.capabilities();
-        let facts = self
-            .exporter
-            .probe(&source, &self.stop)
-            .map_err(ExportError::Failed)?;
+        let facts = match self.exporter.probe(&source, &self.stop) {
+            Ok(facts) => facts,
+            // An automatic size alone never makes a file fail: unread by the tools (none here,
+            // or a file they don't take), it goes as it is.
+            Err(failure)
+                if failure != ExportFailure::Stopped
+                    && self.edit.trim.is_none()
+                    && matches!(self.edit.size, crate::SizeChoice::Automatic { .. }) =>
+            {
+                log::debug!("a source the tools didn't read ({failure:?}) goes as it is");
+                let ran = as_it_is(self.source.size_bytes, None)?;
+                return Ok(Produced::of(scratch, None, ran, reservation));
+            }
+            Err(failure) => return Err(ExportError::Failed(failure)),
+        };
         let plan = match self.grid {
             Some(grid) => audio_plan(&facts, &self.edit, grid, capabilities)?,
             None => {
@@ -75,16 +107,8 @@ impl Inputs {
             .work()
             .map_err(|_| ExportError::Failed(ExportFailure::Io(std::io::ErrorKind::Other)))?;
         let output = scratch.output();
-        let (output, report) = match self.run_steps(&source, &output, &work, &facts, &plan)? {
-            Ran::Output(report) => (Some(output), report),
-            Ran::Original(report) => (None, report),
-        };
-        Ok(Produced {
-            _scratch: scratch,
-            output,
-            report,
-            _reservation: reservation,
-        })
+        let ran = self.run_steps(&source, &output, &work, &facts, &plan)?;
+        Ok(Produced::of(scratch, Some(output), ran, reservation))
     }
 
     /// Runs the plan's steps: a copy that fits ends it; an encode over the ceiling is corrected
@@ -97,8 +121,6 @@ impl Inputs {
         facts: &MediaFacts,
         plan: &ExportPlan,
     ) -> Result<Ran, ExportError> {
-        // An automatic size's compaction, declined: what follows is sent as it would be.
-        let mut declined = false;
         let mut last = Err(ExportError::Failed(ExportFailure::OverLimit));
         for (index, (step, (from, to))) in plan.steps.iter().zip(shares(plan)).enumerate() {
             let progress = self.progress.part(from, to);
@@ -109,25 +131,32 @@ impl Inputs {
             };
             last = self.run_step(source, output, work, facts, step, ceiling, &progress);
             match &last {
-                // A copy tried before a size's encode, or a compaction, is only an attempt:
-                // over its ceiling, or an output that failed its check, the next step follows.
-                Err(ExportError::Failed(ExportFailure::OverLimit | ExportFailure::BadOutput)) => {
-                    log::debug!("an export step was not kept; trying the next");
-                    declined |= compacting;
-                }
                 Ok(_) => {
                     return last.map(|report| {
                         Ran::Output(PreparedReport {
-                            kept_original: declined,
+                            compacted: compacting,
                             ..report
                         })
                     });
                 }
+                // A compaction is only an attempt: whatever stops it but a stop, the part goes
+                // as it would without one.
+                Err(ExportError::Failed(failure))
+                    if compacting && *failure != ExportFailure::Stopped =>
+                {
+                    log::debug!("a compaction was not kept ({failure:?}); sending without it");
+                }
+                // So is a copy tried before a size's encode: over its ceiling, or an output that
+                // failed its check, the encode from the original follows.
+                Err(ExportError::Failed(ExportFailure::OverLimit | ExportFailure::BadOutput)) => {
+                    log::debug!("an export step was not kept; trying the next");
+                }
                 Err(_) => return last.map(Ran::Output),
             }
         }
-        if plan.steps.is_empty() || declined && plan.steps.len() == 1 {
-            return keep_original(facts, declined || plan.compaction.is_none());
+        // Nothing to run, or only a compaction that was not kept: the original as it is.
+        if plan.steps.is_empty() || plan.compaction.is_some() && plan.steps.len() == 1 {
+            return as_it_is(facts.size_bytes, Some(facts.duration_us));
         }
         last.map(Ran::Output)
     }
@@ -197,7 +226,7 @@ impl Inputs {
                         ExportKind::Remux => None,
                     },
                     source_bytes: facts.size_bytes,
-                    kept_original: false,
+                    compacted: false,
                 });
             }
             if !encode {
@@ -237,6 +266,7 @@ fn shares(plan: &ExportPlan) -> Vec<(u16, u16)> {
 }
 
 /// What running a plan came to.
+#[derive(Clone, Copy)]
 pub(super) enum Ran {
     /// An output, in scratch, and what it holds.
     Output(PreparedReport),
@@ -247,22 +277,22 @@ pub(super) enum Ran {
 
 /// The original kept as it is, when it fits an attachment: an oversized source can only go
 /// trimmed or fitted, and no automatic size makes it fit by itself.
-fn keep_original(facts: &MediaFacts, declined: bool) -> Result<Ran, ExportError> {
-    if facts.size_bytes > crate::MAX_ATTACHMENT_BYTES {
+fn as_it_is(size_bytes: u64, duration_us: Option<u64>) -> Result<Ran, ExportError> {
+    if size_bytes > crate::MAX_ATTACHMENT_BYTES {
         return Err(ExportError::Failed(ExportFailure::OverLimit));
     }
     Ok(Ran::Original(PreparedReport {
         range: None,
-        duration_us: Some(facts.duration_us),
+        duration_us,
         reencoded: false,
         short_side: None,
-        source_bytes: facts.size_bytes,
-        kept_original: declined,
+        source_bytes: size_bytes,
+        compacted: false,
     }))
 }
 
 /// An audio file's trim through the exporter (M4A): a copy cut on its codec frames, which the
-/// SDK's own grid says; never a re-encode or a size.
+/// SDK's own grid says; never a re-encode or a size (an automatic one leaves it as it is).
 fn audio_plan(
     facts: &MediaFacts,
     edit: &AttachmentEdit,
@@ -273,8 +303,23 @@ fn audio_plan(
         return Err(ExportError::Refused(video_plan::ExportRefusal::NoTools));
     }
     let refused = || ExportError::Refused(video_plan::ExportRefusal::NothingToDo);
-    if !matches!(edit.size, crate::SizeChoice::Original) {
-        return Err(refused());
+    // Audio is never compacted: an automatic size leaves it as it is, or only trimmed.
+    match (edit.size, edit.trim) {
+        (crate::SizeChoice::Automatic { .. }, None) => {
+            return Ok(ExportPlan {
+                steps: Vec::new(),
+                max_bytes: crate::MAX_ATTACHMENT_BYTES,
+                compaction: None,
+                expected: video_plan::Expected {
+                    range: None,
+                    bytes: facts.size_bytes,
+                    reencodes: false,
+                    short_side: None,
+                },
+            });
+        }
+        (crate::SizeChoice::Original | crate::SizeChoice::Automatic { .. }, _) => {}
+        _ => return Err(refused()),
     }
     let asked = edit.trim.ok_or_else(refused)?;
     let range = grid.snap(asked).ok_or(ExportError::Refused(

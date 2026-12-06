@@ -36,7 +36,7 @@ fn a_compaction_that_saves_a_fifth_is_sent() -> Result {
         let ready = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
         assert_eq!(ready.size_bytes(), 1_978);
         let report = prepared.report().ok_or("a report")?;
-        assert!(report.reencoded && !report.kept_original, "{report:?}");
+        assert!(report.reencoded && report.compacted, "{report:?}");
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -58,7 +58,7 @@ fn a_compaction_that_saves_too_little_keeps_the_original_bytes() -> Result {
         let ready = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
         assert_eq!(ready.digest(), original.digest(), "the very same bytes");
         let report = prepared.report().ok_or("a report")?;
-        assert!(report.kept_original && !report.reencoded, "{report:?}");
+        assert!(!report.compacted && !report.reencoded, "{report:?}");
         let ceiling = exporter.jobs()[0].max_bytes;
         assert_eq!(
             ceiling,
@@ -91,7 +91,7 @@ fn an_anonymized_original_kept_as_it_is_is_still_cleaned() -> Result {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut queue.open_staged(&ready).await?, &mut bytes)?;
         assert!(!contains(&bytes, SECRET));
-        assert!(prepared.report().is_some_and(|report| report.kept_original));
+        assert!(prepared.report().is_some_and(|report| !report.compacted));
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -121,7 +121,7 @@ fn a_trimmed_compaction_that_saves_too_little_sends_the_lossless_cut() -> Result
             [ExportKind::Encode(_), ExportKind::Remux]
         ));
         let report = prepared.report().ok_or("a report")?;
-        assert!(report.kept_original && !report.reencoded, "{report:?}");
+        assert!(!report.compacted && !report.reencoded, "{report:?}");
         assert_eq!(report.range.map(|range| range.start_us), Some(200_000));
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -147,6 +147,36 @@ fn an_oversized_source_is_never_kept_as_it_is() -> Result {
             ),
             "{failure:?}"
         );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_standing_automatic_size_never_makes_a_file_fail() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        let standing = AttachmentEdit {
+            size: SizeChoice::Automatic {
+                only_if_large: false,
+            },
+            ..AttachmentEdit::default()
+        };
+        // The tools don't read it (nothing probed): it goes as it is.
+        let unread = queue.prepare_attachment(original.clone(), standing)?;
+        let ready = unread.ready().await.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(ready.digest(), original.digest());
+        // The encode fails: the same.
+        exporter.probe_as(video(400_000, 9_454));
+        exporter.then_fail(ExportFailure::Failed);
+        let failed = queue.prepare_attachment(original.clone(), standing)?;
+        let ready = failed.ready().await.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(ready.digest(), original.digest());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()

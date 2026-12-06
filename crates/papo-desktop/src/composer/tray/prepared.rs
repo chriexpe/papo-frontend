@@ -110,17 +110,16 @@ impl Tile {
     pub(crate) fn resized(&self) -> bool {
         match self.edit.size {
             SizeChoice::Original => false,
-            SizeChoice::Automatic { .. } => self
-                .report()
-                .is_some_and(|report| report.reencoded && !report.kept_original),
+            SizeChoice::Automatic { .. } => self.report().is_some_and(|report| report.compacted),
             _ => true,
         }
     }
 
-    /// Whether an automatic size kept the original: compacting it saved too little.
-    pub(crate) fn kept_original(&self) -> bool {
+    /// Whether an automatic size went without compacting: it saved too little, or wasn't
+    /// tried.
+    pub(crate) fn not_compacted(&self) -> bool {
         matches!(self.edit.size, SizeChoice::Automatic { .. })
-            && self.report().is_some_and(|report| report.kept_original)
+            && self.report().is_some_and(|report| !report.compacted)
     }
 
     /// Whether "Use original" applies: a failed trim or size of a file that can go as it is.

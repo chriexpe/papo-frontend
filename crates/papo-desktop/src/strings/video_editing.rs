@@ -67,9 +67,9 @@ pub(crate) fn editor_estimate(bytes: u64, original: u64) -> String {
     template!("editor.estimate", "size" => size(bytes), "original" => size(original))
 }
 
-/// A tile whose automatic size kept the original.
-pub(crate) fn tray_original_kept() -> &'static str {
-    text!("tray.original_kept")
+/// A tile whose automatic size went without compacting.
+pub(crate) fn tray_not_compacted() -> &'static str {
+    text!("tray.not_compacted")
 }
 
 /// Automatic in the editor's Size: what it does.
@@ -92,7 +92,7 @@ pub(crate) fn editor_automatic_efficient() -> &'static str {
     text!("editor.automatic_efficient")
 }
 
-/// Automatic on a video it can't compact faithfully: sent as it is.
+/// Automatic on a video it can't compact faithfully.
 pub(crate) fn editor_automatic_kept() -> &'static str {
     text!("editor.automatic_kept")
 }

@@ -227,12 +227,10 @@ impl Shell {
         true
     }
 
-    /// The edit a new attachment starts with: Anonymize where the SDK can
-    /// clean the file, when "Anonymize new attachments" is on.
     /// A new tile's edit: [`Self::new_attachment_edit`], and for a video Automatic when the
     /// sender asked to compact large videos (not one over the attachment limit: that needs a
     /// trim or a size). `tile_read` takes it back if the file turns out not to be one the SDK
-    /// exports.
+    /// exports; the SDK sends any other unchanged.
     fn new_tile_edit(&self, kind: &TileKind, size_bytes: u64) -> AttachmentEdit {
         let edit = self.new_attachment_edit();
         if *kind == TileKind::Video
@@ -249,6 +247,8 @@ impl Shell {
         edit
     }
 
+    /// The edit a new attachment starts with: Anonymize where the SDK can
+    /// clean the file, when "Anonymize new attachments" is on.
     pub(in crate::shell) fn new_attachment_edit(&self) -> AttachmentEdit {
         let anonymize = if self.general.settings().anonymize_new {
             Anonymize::WhereSupported

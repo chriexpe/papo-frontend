@@ -4,7 +4,7 @@
 
 use super::tests::{MIB, both, phone, replay, trim};
 use super::*;
-use crate::{AudioCoding, VideoCoding};
+use crate::{AudioCoding, FrameRate, VideoCoding};
 
 fn automatic(edit: AttachmentEdit, only_if_large: bool) -> AttachmentEdit {
     AttachmentEdit {
@@ -41,9 +41,74 @@ fn a_trimmed_large_video_is_compacted_once_then_falls_back_to_its_lossless_cut()
         "the fallback is the lossless cut"
     );
     // At most four fifths of the part's own bytes, not of the whole file's.
-    let part = plan.expected.bytes;
+    let part = proportional_bytes(&phone(), edit.trim);
     assert!(part < phone().size_bytes / 3);
     assert_eq!(plan.compaction, Some(part - part / 5));
+    // "Up to" covers the fallback, which starts at an earlier keyframe.
+    assert!(plan.expected.bytes > part);
+}
+
+#[test]
+fn an_exact_cut_keeps_a_compaction_no_larger_than_its_part() {
+    let edit = AttachmentEdit {
+        cut: TrimCut::Exact,
+        ..automatic(trim(4_300_000, 9_000_000), true)
+    };
+    let plan = plan(&phone(), &edit, both()).unwrap();
+    // Its fallback is a visually lossless re-encode, larger still: no fifth to save first.
+    assert_eq!(
+        plan.compaction,
+        Some(proportional_bytes(&phone(), edit.trim))
+    );
+    assert!(matches!(
+        plan.steps[1].kind,
+        ExportKind::Encode(EncodeSettings {
+            video: VideoRate::Quality { crf: 18 },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn an_automatic_size_never_refuses_what_would_go_as_it_is() {
+    let untrimmed = automatic(AttachmentEdit::default(), true);
+    let no_tools = ExportCapabilities::new(false, false);
+    assert_eq!(
+        plan(&phone(), &untrimmed, no_tools).map(|plan| plan.steps),
+        Ok(vec![])
+    );
+    let mut audio_only = phone();
+    audio_only.video = None;
+    assert_eq!(
+        plan(&audio_only, &untrimmed, both()).map(|plan| plan.steps),
+        Ok(vec![])
+    );
+    let mut hdr = phone();
+    if let Some(video) = hdr.video.as_mut() {
+        video.hdr = true;
+    }
+    let by_hand = automatic(AttachmentEdit::default(), false);
+    assert_eq!(
+        plan(&hdr, &by_hand, both()).map(|plan| plan.steps),
+        Ok(vec![])
+    );
+    // A trim it can't do is still refused, as without the size.
+    let trimmed = automatic(trim(4_300_000, 9_000_000), true);
+    assert_eq!(
+        plan(&phone(), &trimmed, no_tools),
+        Err(ExportRefusal::NoTools)
+    );
+}
+
+#[test]
+fn a_picture_just_under_a_resolution_is_judged_as_that_resolution() {
+    let mut nearly = phone();
+    if let Some(video) = nearly.video.as_mut() {
+        (video.display_width, video.display_height) = (1918, 1079);
+        video.frame_rate = FrameRate::new(30, 1);
+        video.bitrate_bps = Some(6_000_000);
+    }
+    assert!(automatic::is_large(&nearly, None), "over 1080p's 5 Mbit/s");
 }
 
 #[test]

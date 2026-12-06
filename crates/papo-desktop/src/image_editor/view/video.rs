@@ -106,7 +106,13 @@ fn rows(
     if video.offers_size() {
         rows = rows.child(size_row(video, look));
     }
-    rows = rows.children(outcome(video, plan, trimmed || fitting, look));
+    rows = rows.children(outcome(
+        video,
+        edit.trim.saved(),
+        plan,
+        trimmed || fitting,
+        look,
+    ));
     rows
 }
 
@@ -221,6 +227,7 @@ fn dropdown(key: &'static str, name: &str, value: &str, open: fn(&mut Shell), lo
 /// agrees to a lower resolution.
 fn outcome(
     video: &VideoChoices,
+    trim: Option<papo_sdk::TrimRange>,
     plan: &Result<ExportPlan, ExportRefusal>,
     changed: bool,
     look: &Look,
@@ -235,25 +242,26 @@ fn outcome(
     let original = video.facts.size_bytes;
     let mut out = Vec::new();
     match plan {
-        // Automatic: at most the part's bytes, or why it won't compact.
-        Ok(plan) if matches!(video.size, SizeChoice::Automatic { .. }) => {
-            let words = match (plan.compaction, video.size) {
-                (Some(_), _) => strings::editor_estimate_automatic(plan.expected.bytes),
-                (
-                    None,
-                    SizeChoice::Automatic {
-                        only_if_large: true,
-                    },
-                ) => strings::editor_automatic_efficient().to_owned(),
-                (None, _) => strings::editor_automatic_kept().to_owned(),
-            };
-            out.push(caption(words, look.palette.text_muted));
-        }
         // Over what the message has left: Save waits (`Editor::video_plannable`).
         Ok(plan) if plan.expected.bytes > video.room_bytes => out.push(caption(
             strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),
             look.palette.danger,
         )),
+        // Automatic: at most what goes without it, or why it won't compact.
+        Ok(plan) if matches!(video.size, SizeChoice::Automatic { .. }) => {
+            let lean = matches!(
+                video.size,
+                SizeChoice::Automatic {
+                    only_if_large: true
+                }
+            ) && !papo_sdk::video_plan::is_large(&video.facts, trim);
+            let words = match plan.compaction {
+                Some(_) => strings::editor_estimate_automatic(plan.expected.bytes),
+                None if lean => strings::editor_automatic_efficient().to_owned(),
+                None => strings::editor_automatic_kept().to_owned(),
+            };
+            out.push(caption(words, look.palette.text_muted));
+        }
         Ok(plan) if changed => {
             out.push(caption(
                 strings::editor_estimate(plan.expected.bytes, original),

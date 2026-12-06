@@ -53,10 +53,10 @@ pub struct PreparedReport {
     pub short_side: Option<u32>,
     /// The original's size, in bytes.
     pub source_bytes: u64,
-    /// An automatic size found compacting not worth it (it saved less than a fifth, or could
-    /// not be done faithfully): the part went as it would without, the original's own bytes
-    /// or its cut.
-    pub kept_original: bool,
+    /// The result is an automatic size's compaction. With an automatic size and `false`, the
+    /// part went as it would without one (the original's own bytes, or its cut): compacting
+    /// saved too little, or wasn't tried.
+    pub compacted: bool,
 }
 
 /// An export's result: staged, cleaned when asked, verified.

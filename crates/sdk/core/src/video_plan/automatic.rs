@@ -7,7 +7,7 @@
 //! The thresholds are the plan's starting points; the planner (`super::plan`) owns the rest.
 
 use super::{
-    Expected, ExportPlan, ExportRefusal, ExportStep, audio_bps, encodable, kept_us,
+    Expected, ExportPlan, ExportRefusal, ExportStep, audio_bps, encodable, kept_range, kept_us,
     proportional_bytes,
 };
 use crate::{
@@ -36,7 +36,7 @@ const TRIGGERS: [(u32, u64, u64); 5] = [
 const HIGH_FRAME_RATE: u32 = 40;
 
 /// Whether `range` of the video carries more bits per second than its picture needs: the
-/// trigger of the nearest resolution at or below its shorter side, scaled by its picture's area
+/// trigger of the resolution nearest its shorter side, scaled by its picture's area
 /// against that resolution's 16:9 one, and raised for codecs that already compress better than
 /// H.264 (a re-encode to H.264 would hardly be smaller).
 #[must_use]
@@ -46,13 +46,15 @@ pub fn is_large(facts: &MediaFacts, range: Option<TrimRange>) -> bool {
     };
     let short = video.display_width.min(video.display_height);
     let long = video.display_width.max(video.display_height);
-    let index = TRIGGERS
+    // The nearest resolution: a 1918 × 1079 picture is 1080p, not 720p.
+    let (side, at_30, at_60) = TRIGGERS
         .iter()
-        .rposition(|(side, _, _)| *side <= short)
-        .unwrap_or(0);
-    let (side, at_30, at_60) = TRIGGERS[index];
+        .copied()
+        .min_by_key(|(side, _, _)| side.abs_diff(short))
+        .unwrap_or(TRIGGERS[0]);
     let fast = video.frame_rate.is_some_and(|rate| {
-        u64::from(rate.numerator) > u64::from(HIGH_FRAME_RATE) * u64::from(rate.denominator)
+        rate.denominator > 0
+            && u64::from(rate.numerator) > u64::from(HIGH_FRAME_RATE) * u64::from(rate.denominator)
     });
     let trigger = if fast { at_60 } else { at_30 };
     let rung_area = u128::from(side) * u128::from(side) * 16 / 9;
@@ -82,13 +84,13 @@ fn bits_per_second(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
 
 /// The plan of an automatic size: a compaction of the part asked, kept only under its
 /// ceiling (`ExportPlan::compaction`), then what the part would be without it. Without a
-/// compaction worth trying (one it can't encode faithfully, or not large while only large ones
-/// are) only the latter; with neither a trim, the original as it is (no steps).
+/// compaction worth trying (no video, one it can't encode faithfully, HDR, or not large while
+/// only large ones are) only the latter; with no trim either, the original as it is (no steps).
+/// It refuses only what the trim alone would refuse: the size never makes a file fail.
 pub(super) fn plan(
     facts: &MediaFacts,
     edit: &AttachmentEdit,
     capabilities: ExportCapabilities,
-    asked: Option<TrimRange>,
     only_if_large: bool,
 ) -> Result<ExportPlan, ExportRefusal> {
     let as_it_is = AttachmentEdit {
@@ -97,26 +99,29 @@ pub(super) fn plan(
     };
     let without = match super::plan(facts, &as_it_is, capabilities) {
         Ok(without) => without,
-        Err(ExportRefusal::NothingToDo) => ExportPlan {
-            steps: Vec::new(),
-            max_bytes: MAX_ATTACHMENT_BYTES,
-            compaction: None,
-            expected: Expected {
-                range: None,
-                bytes: facts.size_bytes,
-                reencodes: false,
-                short_side: None,
-            },
-        },
+        Err(ExportRefusal::NothingToDo) => original(facts),
         Err(refusal) => return Err(refusal),
     };
-    let worth_trying =
-        encodable(facts, edit, capabilities).is_ok() && (!only_if_large || is_large(facts, asked));
+    let Some(video) = facts.video.as_ref() else {
+        return Ok(without);
+    };
+    let asked = kept_range(facts, edit.trim)?;
+    // HDR is left alone even at 8 bits: nothing checks its signalling survives an unattended
+    // re-encode.
+    let worth_trying = encodable(facts, edit, capabilities).is_ok()
+        && !video.hdr
+        && (!only_if_large || is_large(facts, asked));
     if !worth_trying {
         return Ok(without);
     }
     let part_bytes = proportional_bytes(facts, asked);
-    let ceiling = part_bytes - part_bytes / MIN_SAVING_DIVISOR;
+    // Against the part's own bytes; an exact cut re-encodes anyway, so a compaction smaller
+    // than the part beats its visually lossless fallback.
+    let ceiling = if without.expected.reencodes {
+        part_bytes
+    } else {
+        part_bytes - part_bytes / MIN_SAVING_DIVISOR
+    };
     let compact = ExportStep {
         range: asked,
         kind: ExportKind::Encode(EncodeSettings {
@@ -133,10 +138,25 @@ pub(super) fn plan(
         compaction: Some(ceiling),
         expected: Expected {
             range: asked,
-            // At most the part's own bytes: a compaction is measured, never promised.
-            bytes: part_bytes,
+            // At most what goes without it: a compaction is measured, never promised.
+            bytes: part_bytes.max(without.expected.bytes),
             reencodes: true,
             short_side: None,
         },
     })
+}
+
+/// The original sent as it is: no steps.
+fn original(facts: &MediaFacts) -> ExportPlan {
+    ExportPlan {
+        steps: Vec::new(),
+        max_bytes: MAX_ATTACHMENT_BYTES,
+        compaction: None,
+        expected: Expected {
+            range: None,
+            bytes: facts.size_bytes,
+            reencodes: false,
+            short_side: None,
+        },
+    }
 }
