@@ -12,7 +12,7 @@ use std::io::Read;
 
 /// A real MP4 followed by a zero `free` box, `MAX_ATTACHMENT_BYTES + extra` bytes in all,
 /// streamed without holding it in memory.
-fn oversized_mp4(extra: u64) -> impl Read + Send + 'static {
+pub(super) fn oversized_mp4(extra: u64) -> impl Read + Send + 'static {
     let head = fixture("tagged.mp4");
     let total = MAX_ATTACHMENT_BYTES + extra;
     let free_bytes = total - head.len() as u64;

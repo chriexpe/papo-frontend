@@ -15,6 +15,9 @@
 //! The budget arithmetic and the resolution ladder are ported from `DeepShrink` (`budget`,
 //! `ladder`; MIT, see their headers).
 
+pub use automatic::is_large;
+
+mod automatic;
 mod budget;
 mod ladder;
 
@@ -43,6 +46,10 @@ pub struct ExportPlan {
     pub steps: Vec<ExportStep>,
     /// The ceiling every result is held to, in bytes.
     pub max_bytes: u64,
+    /// An automatic size: the first step only compacts, and is kept when it comes to at most
+    /// this many bytes; past them it gives way to the rest, and with no rest the original is
+    /// kept as it is. No steps at all also keeps the original.
+    pub compaction: Option<u64>,
     /// What a client shows before anything runs: the first step's range and size.
     pub expected: Expected,
 }
@@ -163,6 +170,7 @@ pub fn plan(
                 return Ok(ExportPlan {
                     steps: vec![step],
                     max_bytes: MAX_ATTACHMENT_BYTES,
+                    compaction: None,
                     expected: Expected {
                         range: lossless,
                         bytes: proportional_bytes(facts, lossless),
@@ -187,6 +195,7 @@ pub fn plan(
             Ok(ExportPlan {
                 steps: vec![encode],
                 max_bytes: MAX_ATTACHMENT_BYTES,
+                compaction: None,
                 expected: Expected {
                     range: asked,
                     // Of the same order as the source at a visually lossless quality.
@@ -196,36 +205,60 @@ pub fn plan(
                 },
             })
         }
-        SizeChoice::FitTo { max_bytes } => {
-            let max_bytes = max_bytes.min(MAX_ATTACHMENT_BYTES);
-            let copy_bytes = proportional_bytes(facts, lossless);
-            // The copy is tried first when it may fit; it is measured, never trusted.
-            let copy_first = copy_allowed && copy_bytes <= max_bytes;
-            let encode = encode_step(facts, edit, capabilities, asked, max_bytes);
-            let copy = ExportStep {
-                range: lossless,
-                kind: ExportKind::Remux,
-            };
-            match (copy_first, encode) {
-                (true, Ok((step, _))) => Ok(ExportPlan {
-                    steps: vec![copy, step],
-                    max_bytes,
-                    expected: copy_expected(lossless, copy_bytes),
-                }),
-                // The copy may still fit; if it doesn't, the result says it came out too large.
-                (true, Err(_)) => Ok(ExportPlan {
-                    steps: vec![copy],
-                    max_bytes,
-                    expected: copy_expected(lossless, copy_bytes),
-                }),
-                (false, Ok((step, expected))) => Ok(ExportPlan {
-                    steps: vec![step],
-                    max_bytes,
-                    expected,
-                }),
-                (false, Err(refusal)) => Err(refusal),
-            }
+        SizeChoice::Automatic { only_if_large } => {
+            automatic::plan(facts, edit, capabilities, asked, only_if_large)
         }
+        SizeChoice::FitTo { max_bytes } => fit_plan(
+            facts,
+            edit,
+            capabilities,
+            (asked, lossless),
+            copy_allowed,
+            max_bytes,
+        ),
+    }
+}
+
+/// Fit to size: a copy first when the kept part may already fit, then a two-pass encode under
+/// the ceiling (`max_bytes`, held to the attachment limit).
+fn fit_plan(
+    facts: &MediaFacts,
+    edit: &AttachmentEdit,
+    capabilities: ExportCapabilities,
+    (asked, lossless): (Option<TrimRange>, Option<TrimRange>),
+    copy_allowed: bool,
+    max_bytes: u64,
+) -> Result<ExportPlan, ExportRefusal> {
+    let max_bytes = max_bytes.min(MAX_ATTACHMENT_BYTES);
+    let copy_bytes = proportional_bytes(facts, lossless);
+    // The copy is tried first when it may fit; it is measured, never trusted.
+    let copy_first = copy_allowed && copy_bytes <= max_bytes;
+    let encode = encode_step(facts, edit, capabilities, asked, max_bytes);
+    let copy = ExportStep {
+        range: lossless,
+        kind: ExportKind::Remux,
+    };
+    match (copy_first, encode) {
+        (true, Ok((step, _))) => Ok(ExportPlan {
+            steps: vec![copy, step],
+            max_bytes,
+            compaction: None,
+            expected: copy_expected(lossless, copy_bytes),
+        }),
+        // The copy may still fit; if it doesn't, the result says it came out too large.
+        (true, Err(_)) => Ok(ExportPlan {
+            steps: vec![copy],
+            max_bytes,
+            compaction: None,
+            expected: copy_expected(lossless, copy_bytes),
+        }),
+        (false, Ok((step, expected))) => Ok(ExportPlan {
+            steps: vec![step],
+            max_bytes,
+            compaction: None,
+            expected,
+        }),
+        (false, Err(refusal)) => Err(refusal),
     }
 }
 
@@ -277,6 +310,7 @@ pub fn audio_copy(facts: &MediaFacts, range: TrimRange) -> ExportPlan {
             kind: ExportKind::Remux,
         }],
         max_bytes: MAX_ATTACHMENT_BYTES,
+        compaction: None,
         expected: copy_expected(range, proportional_bytes(facts, range)),
     }
 }
@@ -442,3 +476,5 @@ fn proportional_bytes(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_automatic;

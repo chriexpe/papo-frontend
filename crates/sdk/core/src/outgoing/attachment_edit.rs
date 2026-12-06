@@ -115,18 +115,38 @@ impl Registry {
                 let progress = work
                     .progress
                     .unwrap_or_else(|| Arc::new(watch::channel(0).0));
+                let stop = work.stop.clone().unwrap_or_default();
                 let exported = self
-                    .export_staged(
-                        session,
-                        original,
-                        edit,
-                        grid,
-                        work.stop.unwrap_or_default(),
-                        progress,
-                    )
+                    .export_staged(session, original, edit, grid, stop, progress)
                     .await?;
+                let Some(staged) = exported.staged else {
+                    // An automatic size kept the original: it goes as it would without one,
+                    // the report saying why. Not anonymized, its very bytes.
+                    if !edit.anonymize.is_on() {
+                        return Ok(Edited {
+                            staged: original.clone(),
+                            written: None,
+                            anonymized: false,
+                            report: Some(exported.report),
+                        });
+                    }
+                    let as_it_is = AttachmentEdit {
+                        trim: None,
+                        size: SizeChoice::Original,
+                        ..edit
+                    };
+                    let rest = Work {
+                        stop: work.stop,
+                        progress: None,
+                        export: work.export,
+                    };
+                    let mut edited =
+                        Box::pin(self.edit_staged(session, original, as_it_is, rest)).await?;
+                    edited.report = Some(exported.report);
+                    return Ok(edited);
+                };
                 Ok(Edited {
-                    staged: exported.staged,
+                    staged,
                     written: exported.report.reencoded.then_some(Written::Mp4),
                     anonymized: edit.anonymize.is_on(),
                     report: Some(exported.report),
@@ -143,6 +163,7 @@ impl Registry {
                                 reencoded: false,
                                 short_side: None,
                                 source_bytes: original.size_bytes(),
+                                kept_original: false,
                             })
                     }
                     _ => None,

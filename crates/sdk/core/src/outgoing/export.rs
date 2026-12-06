@@ -53,11 +53,16 @@ pub struct PreparedReport {
     pub short_side: Option<u32>,
     /// The original's size, in bytes.
     pub source_bytes: u64,
+    /// An automatic size found compacting not worth it (it saved less than a fifth, or could
+    /// not be done faithfully): the part went as it would without, the original's own bytes
+    /// or its cut.
+    pub kept_original: bool,
 }
 
 /// An export's result: staged, cleaned when asked, verified.
 pub(super) struct Exported {
-    pub(super) staged: StagedAttachment,
+    /// `None` when the original goes as it is (an automatic size that kept it).
+    pub(super) staged: Option<StagedAttachment>,
     pub(super) report: PreparedReport,
 }
 
@@ -110,19 +115,31 @@ impl Registry {
         let (produced, output) = tokio::task::spawn_blocking(move || {
             let (_lease, _active) = (lease, active);
             let produced = inputs.produce()?;
-            let output = std::fs::File::open(&produced.output)
-                .map_err(|error| ExportError::Failed(ExportFailure::Io(error.kind())))?;
+            let output = match &produced.output {
+                Some(path) => Some(
+                    std::fs::File::open(path)
+                        .map_err(|error| ExportError::Failed(ExportFailure::Io(error.kind())))?,
+                ),
+                None => None,
+            };
             Ok::<_, ExportError>((produced, output))
         })
         .await
         .map_err(|_| OutgoingError::InvalidData)??;
         let mut report = produced.report;
         report.source_bytes = original.size_bytes();
+        let Some(output) = output else {
+            drop((permit, token, produced));
+            return Ok(Exported {
+                staged: None,
+                report,
+            });
+        };
         // The slot stays held until the output is staged: the next export waits for it.
         let staged = self.adopt(session, produced, output, edit).await;
         drop((permit, token));
         Ok(Exported {
-            staged: staged?,
+            staged: Some(staged?),
             report,
         })
     }

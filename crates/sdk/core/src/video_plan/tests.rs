@@ -6,13 +6,13 @@ use super::*;
 use crate::{Anonymize, AudioCoding, AudioFacts, Chroma, FrameRate, VideoCoding, VideoFacts};
 use std::sync::Arc;
 
-const MIB: u64 = 1024 * 1024;
+pub(super) const MIB: u64 = 1024 * 1024;
 
-fn both() -> ExportCapabilities {
+pub(super) fn both() -> ExportCapabilities {
     ExportCapabilities::new(true, true)
 }
 
-fn replay() -> MediaFacts {
+pub(super) fn replay() -> MediaFacts {
     let mut facts = MediaFacts::new(ProbedContainer::Mp4, 120_000_000, 295 * MIB);
     let mut video = VideoFacts::new(VideoCoding::H264, 2560, 1440);
     video.frame_rate = FrameRate::new(60, 1);
@@ -27,7 +27,7 @@ fn replay() -> MediaFacts {
     facts
 }
 
-fn phone() -> MediaFacts {
+pub(super) fn phone() -> MediaFacts {
     let mut facts = MediaFacts::new(ProbedContainer::Mp4, 17_188_856, 21_603_933);
     let mut video = VideoFacts::new(VideoCoding::H264, 1440, 1080);
     video.frame_rate = FrameRate::new(337, 12);
@@ -47,7 +47,7 @@ fn phone() -> MediaFacts {
     facts
 }
 
-fn trim(start_us: u64, end_us: u64) -> AttachmentEdit {
+pub(super) fn trim(start_us: u64, end_us: u64) -> AttachmentEdit {
     AttachmentEdit {
         trim: Some(TrimRange { start_us, end_us }),
         ..AttachmentEdit::default()

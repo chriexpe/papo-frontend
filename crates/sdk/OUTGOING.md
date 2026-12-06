@@ -156,7 +156,14 @@ removed when the job ends and swept at collection. The pure planner (`video_plan
   from the original);
 - a lower resolution only with the sender's consent (`allow_height`);
 - frame rate, audio streams and colour never changed, and sources with more than 8 bits or
-  chroma other than 4:2:0 refused for re-encoding.
+  chroma other than 4:2:0 refused for re-encoding;
+- an automatic size (`SizeChoice::Automatic`) compacts once at a constant quality, keeping the
+  resolution, frame rate, colour and audio tracks, and keeps the result only when it saves at
+  least a fifth of the part's own bytes; otherwise the part goes as it would without it (the
+  original's very bytes, or its cut), and the report says so (`kept_original`). With
+  `only_if_large` (a sender's standing preference) it is tried only on video whose bitrate is
+  high for its resolution and frame rate (`video_plan::is_large`), and never on what a
+  re-encode can't keep.
 
 Every result is staged through the 100 MiB sink, cleaned when anonymizing, verified, and measured
 against its ceiling; a failure is a typed `StagingFailure::Export`. An export edit enqueued

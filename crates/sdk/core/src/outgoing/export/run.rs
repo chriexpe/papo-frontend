@@ -6,8 +6,8 @@ use super::{ExportError, PreparedReport, scratch::ScratchJob};
 use crate::outgoing::files::{self, Reference, SourceReservation};
 use crate::video_plan::{self, ExportPlan, ExportStep};
 use crate::{
-    AccountId, AttachmentEdit, ExportFailure, ExportJob, ExportKind, ExportProgress, ExportStop,
-    MediaExporter, MediaFacts, TrimGrid,
+    AccountId, AttachmentEdit, EncodeSettings, ExportFailure, ExportJob, ExportKind,
+    ExportProgress, ExportStop, MediaExporter, MediaFacts, TrimGrid, VideoRate,
 };
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,8 @@ const OVERSHOOT_ROOM_DIVISOR: u64 = 4;
 pub(super) struct Produced {
     /// Removed, with the output, once the output is staged.
     _scratch: ScratchJob,
-    pub(super) output: PathBuf,
+    /// The file written; `None` when the original is sent as it is.
+    pub(super) output: Option<PathBuf>,
     pub(super) report: PreparedReport,
     _reservation: SourceReservation,
 }
@@ -74,7 +75,10 @@ impl Inputs {
             .work()
             .map_err(|_| ExportError::Failed(ExportFailure::Io(std::io::ErrorKind::Other)))?;
         let output = scratch.output();
-        let report = self.run_steps(&source, &output, &work, &facts, &plan)?;
+        let (output, report) = match self.run_steps(&source, &output, &work, &facts, &plan)? {
+            Ran::Output(report) => (Some(output), report),
+            Ran::Original(report) => (None, report),
+        };
         Ok(Produced {
             _scratch: scratch,
             output,
@@ -92,22 +96,40 @@ impl Inputs {
         work: &Path,
         facts: &MediaFacts,
         plan: &ExportPlan,
-    ) -> Result<PreparedReport, ExportError> {
-        let shares = shares(plan.steps.len());
+    ) -> Result<Ran, ExportError> {
+        // An automatic size's compaction, declined: what follows is sent as it would be.
+        let mut declined = false;
         let mut last = Err(ExportError::Failed(ExportFailure::OverLimit));
-        for (step, (from, to)) in plan.steps.iter().zip(shares) {
+        for (index, (step, (from, to))) in plan.steps.iter().zip(shares(plan)).enumerate() {
             let progress = self.progress.part(from, to);
-            last = self.run_step(source, output, work, facts, plan, step, &progress);
+            let compacting = index == 0 && plan.compaction.is_some();
+            let ceiling = match plan.compaction {
+                Some(ceiling) if compacting => ceiling.min(plan.max_bytes),
+                _ => plan.max_bytes,
+            };
+            last = self.run_step(source, output, work, facts, step, ceiling, &progress);
             match &last {
-                // A copy tried before a size's encode is only an attempt: over its ceiling, or
-                // an output that failed its check, the encode from the original follows.
+                // A copy tried before a size's encode, or a compaction, is only an attempt:
+                // over its ceiling, or an output that failed its check, the next step follows.
                 Err(ExportError::Failed(ExportFailure::OverLimit | ExportFailure::BadOutput)) => {
                     log::debug!("an export step was not kept; trying the next");
+                    declined |= compacting;
                 }
-                _ => return last,
+                Ok(_) => {
+                    return last.map(|report| {
+                        Ran::Output(PreparedReport {
+                            kept_original: declined,
+                            ..report
+                        })
+                    });
+                }
+                Err(_) => return last.map(Ran::Output),
             }
         }
-        last
+        if plan.steps.is_empty() || declined && plan.steps.len() == 1 {
+            return keep_original(facts, declined || plan.compaction.is_none());
+        }
+        last.map(Ran::Output)
     }
 
     fn run_step(
@@ -116,15 +138,24 @@ impl Inputs {
         output: &Path,
         work: &Path,
         facts: &MediaFacts,
-        plan: &ExportPlan,
         step: &ExportStep,
+        max_bytes: u64,
         progress: &ExportProgress,
     ) -> Result<PreparedReport, ExportError> {
         let encode = matches!(step.kind, ExportKind::Encode(_));
-        let room = if encode {
-            plan.max_bytes + plan.max_bytes / OVERSHOOT_ROOM_DIVISOR
+        // A two-pass encode may overshoot for its correction to measure; anything else stops
+        // at its ceiling (a compaction past it is already not worth keeping).
+        let correctable = matches!(
+            step.kind,
+            ExportKind::Encode(EncodeSettings {
+                video: VideoRate::TwoPass { .. },
+                ..
+            })
+        );
+        let room = if correctable {
+            max_bytes + max_bytes / OVERSHOOT_ROOM_DIVISOR
         } else {
-            plan.max_bytes
+            max_bytes
         };
         let mut current = *step;
         // One correction at most, always from the original.
@@ -154,7 +185,7 @@ impl Inputs {
                 None => room.saturating_add(1),
             };
             if let Some(exported) = exported
-                && size <= plan.max_bytes
+                && size <= max_bytes
             {
                 return Ok(PreparedReport {
                     // What the file really holds, measured: a lossless cut's edges.
@@ -166,13 +197,14 @@ impl Inputs {
                         ExportKind::Remux => None,
                     },
                     source_bytes: facts.size_bytes,
+                    kept_original: false,
                 });
             }
             if !encode {
                 break;
             }
             let audio = video_plan::audio_bytes(facts, &current);
-            let Some(corrected) = video_plan::correct(&current, plan.max_bytes, size, audio) else {
+            let Some(corrected) = video_plan::correct(&current, max_bytes, size, audio) else {
                 break;
             };
             log::debug!("an encode overshot its ceiling; one corrected pass from the original");
@@ -183,12 +215,50 @@ impl Inputs {
     }
 }
 
-/// How the progress ring is shared between steps: a copy is quick next to an encode.
-fn shares(steps: usize) -> Vec<(u16, u16)> {
-    match steps {
-        2 => vec![(0, 150), (150, 1000)],
-        _ => vec![(0, 1000)],
+/// How the progress ring is shared between a plan's steps, in thousandths: a copy is quick
+/// next to an encode, so it gets a sixth of an encode's share.
+fn shares(plan: &ExportPlan) -> Vec<(u16, u16)> {
+    let weight = |step: &ExportStep| match step.kind {
+        ExportKind::Remux => 1_u32,
+        _ => 6,
+    };
+    let total: u32 = plan.steps.iter().map(weight).sum::<u32>().max(1);
+    let mut from = 0_u32;
+    plan.steps
+        .iter()
+        .map(|step| {
+            let to = from + weight(step);
+            let share = |at: u32| u16::try_from(at * 1000 / total).unwrap_or(1000);
+            let part = (share(from), share(to));
+            from = to;
+            part
+        })
+        .collect()
+}
+
+/// What running a plan came to.
+pub(super) enum Ran {
+    /// An output, in scratch, and what it holds.
+    Output(PreparedReport),
+    /// Nothing written: the original is sent as it is (an automatic size with no trim that
+    /// found nothing worth compacting).
+    Original(PreparedReport),
+}
+
+/// The original kept as it is, when it fits an attachment: an oversized source can only go
+/// trimmed or fitted, and no automatic size makes it fit by itself.
+fn keep_original(facts: &MediaFacts, declined: bool) -> Result<Ran, ExportError> {
+    if facts.size_bytes > crate::MAX_ATTACHMENT_BYTES {
+        return Err(ExportError::Failed(ExportFailure::OverLimit));
     }
+    Ok(Ran::Original(PreparedReport {
+        range: None,
+        duration_us: Some(facts.duration_us),
+        reencoded: false,
+        short_side: None,
+        source_bytes: facts.size_bytes,
+        kept_original: declined,
+    }))
 }
 
 /// An audio file's trim through the exporter (M4A): a copy cut on its codec frames, which the
