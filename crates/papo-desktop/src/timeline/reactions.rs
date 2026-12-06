@@ -24,6 +24,12 @@ use crate::strings;
 
 /// The element key of message `id`'s chip for `emoji`, which its
 /// reactions list opens beside.
+/// The element key of Add reaction after message `id`'s reactions, which the picker grows
+/// from.
+pub(crate) fn chip_add_key(id: Uuid) -> String {
+    format!("chip-add-{id}")
+}
+
 pub(crate) fn chip_key(id: Uuid, emoji: &ReactionEmoji) -> String {
     // By kind: a server's "Unicode" text could be a custom emoji's ID.
     match emoji {
@@ -71,7 +77,7 @@ pub(super) fn chips<S: TimelineHost>(
     if add {
         cells.push(
             row()
-                .key("chip-add")
+                .key(chip_add_key(id))
                 .h(CHIP_HEIGHT_PT)
                 .px(look.space(SPACE_MD))
                 .center()
@@ -84,7 +90,8 @@ pub(super) fn chips<S: TimelineHost>(
                 .help(strings::action_add_reaction())
                 .group_opacity(0.0, 1.0)
                 .on_press_tx(move |host: &mut S, tx| {
-                    host.bar_pressed(key, id, super::hover_bar::BarPress::AddReaction, tx);
+                    let from = crate::emoji_picker::ReactFrom::Chips;
+                    host.bar_pressed(key, id, super::hover_bar::BarPress::AddReaction(from), tx);
                 })
                 .child(
                     icon(&crate::icons::SMILE_PLUS, CHIP_ICON_PT)

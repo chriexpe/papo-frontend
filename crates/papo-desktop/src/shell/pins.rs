@@ -259,12 +259,11 @@ impl Shell {
     }
 
     /// Another conversation shows: what belonged to the one that showed
-    /// (its pins panel, a stretched hover bar) closes.
+    /// (its pins panel, the picker) closes.
     pub(crate) fn conversation_left(&mut self) {
         // An opening still on its way would pull the conversation back.
         self.cancel_opening();
         self.pins_panel = None;
-        self.stretched = None;
         self.drop_emoji_picker();
         self.search_conversation_left();
     }
@@ -272,14 +271,13 @@ impl Shell {
 
 /// What Escape closes, top first (`docs/design.md` §12, Close what is on
 /// top). Menus and dialogs take it themselves, as modals; under them, the
-/// pins panel, then a hover bar stretched into its strip. Only then does
+/// pins panel, then the search. Only then does
 /// Escape do its own work where the keyboard is (end a reply or an edit,
 /// leave a message for the composer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OnTop {
     PinsPanel,
     Search,
-    Strip,
 }
 
 impl Shell {
@@ -288,13 +286,7 @@ impl Shell {
         if self.shown_pins_panel().is_some() {
             return Some(OnTop::PinsPanel);
         }
-        if self.shown_search().is_some() {
-            return Some(OnTop::Search);
-        }
-        let shown = self.tabs.shown()?.key;
-        self.stretched
-            .filter(|stretched| stretched.key == shown)
-            .map(|_| OnTop::Strip)
+        self.shown_search().is_some().then_some(OnTop::Search)
     }
 
     /// Escape where the keyboard is: closes what is on top, keeping the
@@ -306,7 +298,6 @@ impl Shell {
                 self.cancel_opening();
             }
             Some(OnTop::Search) => self.fold_search(),
-            Some(OnTop::Strip) => self.stretched = None,
             None => return false,
         }
         true

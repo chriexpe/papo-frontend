@@ -5,6 +5,9 @@
 //! none under reduced motion) and stays while a control has the keyboard or the person paused
 //! it. Also the play mark and the dark glass the other marks share.
 //!
+//! On a video too narrow for one row (a portrait clip, a narrow window) the seek bar takes a
+//! row of its own over the buttons, and narrower still the time says only where it is.
+//!
 //! Pure: what a control asks for goes to the host as a [`VideoPress`].
 
 use rune::{Color, El, Tx, col, el, icon, row, text};
@@ -23,14 +26,49 @@ use crate::media_store::MediaKey;
 use crate::strings;
 use crate::video_store::VideoShown;
 
-/// The control bar of video `key` at `at`; `shown_always` when it shows without the pointer (a
-/// control has the keyboard, or the person paused it).
+/// A mono caption's advance, as a share of its size (JetBrains Mono's 600 of 1000).
+const MONO_ADVANCE: f32 = 0.6;
+
+/// How the bar fits a video `width_pt` wide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit {
+    /// Play, the time, the seek bar, the sound and full screen in one row.
+    OneRow,
+    /// The seek bar over the buttons' row; `whole_time` while "0:12 / 1:04" fits beside them,
+    /// else only "0:12".
+    TwoRows { whole_time: bool },
+}
+
+/// The width a time text of `words` takes in the bar, its side gaps included.
+fn time_pt(words: &str, look: &Look) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "a few characters")]
+    let chars = words.chars().count() as f32;
+    chars * look.font(TYPE_CAPTION).size * MONO_ADVANCE + 2.0 * VIDEO_BAR_GAP_PT
+}
+
+/// How the bar fits a video `width_pt` wide, its time saying `whole` in full.
+fn fit(width_pt: f32, whole: &str, look: &Look) -> Fit {
+    // Play, sound and full screen, the bar's side padding, and a gap after each control.
+    let buttons_pt = 3.0 * VIDEO_BUTTON_PT + 2.0 * VIDEO_BAR_PAD_PT.1 + 4.0 * VIDEO_BAR_GAP_PT;
+    let whole_pt = time_pt(whole, look);
+    if buttons_pt + whole_pt + VIDEO_SEEK_MIN_PT <= width_pt {
+        Fit::OneRow
+    } else {
+        Fit::TwoRows {
+            whole_time: buttons_pt + whole_pt <= width_pt,
+        }
+    }
+}
+
+/// The control bar of video `key` at `at`, over a box `width_pt` wide; `shown_always` when it
+/// shows without the pointer (a control has the keyboard, or the person paused it).
 pub(super) fn bar<S: MediaHost>(
     at: MediaAt,
     key: MediaKey,
     shown: &VideoShown,
     style: &MediaStyle,
     shown_always: bool,
+    width_pt: f32,
     look: &Look,
 ) -> El {
     let element = media_element_key(at);
@@ -47,30 +85,58 @@ pub(super) fn bar<S: MediaHost>(
         move |host: &mut S, tx| host.video_press(at, key, play_press, tx),
         look,
     );
-    let time = text(strings::video_time(shown.position_ms, shown.duration_ms()))
+    let whole = strings::video_time(shown.position_ms, shown.duration_ms());
+    let fit = fit(width_pt, &whole, look);
+    let words = match fit {
+        Fit::OneRow | Fit::TwoRows { whole_time: true } => whole,
+        Fit::TwoRows { whole_time: false } => strings::clock(shown.position_ms),
+    };
+    let time = text(words)
         .font(look.font(TYPE_CAPTION).mono())
         .color(Color::WHITE)
         .px(VIDEO_BAR_GAP_PT)
         .a11y_hidden();
-    let controls = row()
-        .w_full()
-        .h(VIDEO_BUTTON_PT)
-        .gap(VIDEO_BAR_GAP_PT)
-        .items_center()
-        .child(play)
-        .child(time)
-        .child(seek_bar::<S>(at, key, shown, look))
-        .child(sound::<S>(at, key, shown, style, look))
-        .child(button::<S>(
-            format!("{element}-viewer"),
-            &FULLSCREEN,
-            strings::video_fullscreen(),
-            move |host: &mut S, tx| host.video_press(at, key, VideoPress::Viewer, tx),
-            look,
-        ));
+    let viewer = button::<S>(
+        format!("{element}-viewer"),
+        &FULLSCREEN,
+        strings::video_fullscreen(),
+        move |host: &mut S, tx| host.video_press(at, key, VideoPress::Viewer, tx),
+        look,
+    );
+    let buttons = || {
+        row()
+            .w_full()
+            .h(VIDEO_BUTTON_PT)
+            .gap(VIDEO_BAR_GAP_PT)
+            .items_center()
+    };
+    let seek = seek_bar::<S>(at, key, shown, look);
+    let sound = sound::<S>(at, key, shown, style, look);
+    let (controls, height_pt) = match fit {
+        Fit::OneRow => (
+            buttons()
+                .child(play)
+                .child(time)
+                .child(seek)
+                .child(sound)
+                .child(viewer),
+            VIDEO_BAR_PT,
+        ),
+        Fit::TwoRows { .. } => (
+            col().w_full().child(seek).child(
+                buttons()
+                    .child(play)
+                    .child(time)
+                    .child(el().grow(1.0))
+                    .child(sound)
+                    .child(viewer),
+            ),
+            VIDEO_BAR_PT + VIDEO_BUTTON_PT,
+        ),
+    };
     let bar = el()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .h(VIDEO_BAR_PT)
+        .h(height_pt)
         .pt(VIDEO_BAR_PAD_PT.0)
         .px(VIDEO_BAR_PAD_PT.1)
         .gradient(Color::TRANSPARENT, Color::BLACK.alpha(VIDEO_SCRIM_ALPHA))
@@ -185,8 +251,8 @@ fn sound<S: MediaHost>(
 }
 
 /// The volume slider over the sound button it grew out of, upward, so the button stays where
-/// it is: a vertical track on dark glass, full at the top. A drag or press sets it, the arrows
-/// step it; `set` gets the volume, 0 to 1.
+/// it is: a vertical track on dark glass, full at the top, its gap above the button part of it
+/// for the pointer. A drag or press sets it, the arrows step it; `set` gets the volume, 0 to 1.
 pub(crate) fn volume_slider<S: 'static>(
     key: String,
     volume: f32,
@@ -234,12 +300,12 @@ pub(crate) fn volume_slider<S: 'static>(
                         .fill(Color::WHITE),
                 ),
         );
-    glass(slider).pin(
-        Some(0.0),
-        None,
-        None,
-        Some(VIDEO_BUTTON_PT + VIDEO_VOLUME_GAP_PT),
-    )
+    // The gap over the speaker is the holder's, not empty air: the pointer climbing from the
+    // speaker to the slider never leaves the sound's hover group, so the slider stays open.
+    el().pb(VIDEO_VOLUME_GAP_PT)
+        .on_hover_change_any(|_, _| {})
+        .child(glass(slider))
+        .pin(Some(0.0), None, None, Some(VIDEO_BUTTON_PT))
 }
 
 /// A 4 pt track `share` filled, white on white at 30 %.
@@ -319,4 +385,27 @@ fn u64_f64(value: u64) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "milliseconds of a video")]
     let value = value as f64;
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fit, fit};
+    use crate::design::{Look, Theme};
+
+    #[test]
+    fn a_narrow_video_gives_the_seek_bar_its_own_row_and_then_shortens_the_time() {
+        let look = Look::new(Theme::Graphite);
+        let whole = "0:19 / 0:58";
+        assert_eq!(fit(448.0, whole, &look), Fit::OneRow, "a landscape clip");
+        assert_eq!(
+            fit(220.0, whole, &look),
+            Fit::TwoRows { whole_time: true },
+            "a portrait clip"
+        );
+        assert_eq!(
+            fit(187.0, whole, &look),
+            Fit::TwoRows { whole_time: false },
+            "the Instagram reel's box"
+        );
+    }
 }

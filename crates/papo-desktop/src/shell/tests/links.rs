@@ -64,3 +64,57 @@ fn the_trust_box_is_the_foot_row_s_note_left_of_the_buttons() {
             .is_some_and(|prompt| prompt.always)
     );
 }
+
+#[test]
+fn a_bare_address_in_a_message_is_a_link_that_asks_first() {
+    use std::sync::Arc;
+
+    use papo_sdk_ui::TimelineItem;
+    use papo_sdk_ui::message_content::MessageContent;
+
+    let mut rt = replying::conversation("");
+    let words = "olha https://example.org/page.";
+    rt.update(move |shell, _tx| {
+        let open = shell.tabs.shown_mut().unwrap();
+        let Some(TimelineItem::Message {
+            id,
+            message,
+            reply,
+            pending,
+            ..
+        }) = open.items.get(2).map(|item| item.as_ref().clone())
+        else {
+            panic!("message 3");
+        };
+        open.items.set(
+            2,
+            Arc::new(TimelineItem::Message {
+                id,
+                // A new message, so its row is built again.
+                message: Arc::new(papo_sdk::Message {
+                    content: Some(words.to_owned()),
+                    ..(*message).clone()
+                }),
+                content: Arc::new(MessageContent::parse(words)),
+                reply,
+                pending,
+            }),
+        );
+    });
+    for _ in 0..4 {
+        rt.frame(FRAME_S);
+    }
+    let (x, y) = rt
+        .find("https://example.org/page")
+        .expect("the address is a link, without the full stop");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME_S);
+    let asked = rt
+        .state
+        .content
+        .link
+        .as_ref()
+        .map(|prompt| prompt.url.clone());
+    assert_eq!(asked.as_deref(), Some("https://example.org/page"));
+}

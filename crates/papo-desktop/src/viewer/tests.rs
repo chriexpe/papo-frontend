@@ -151,3 +151,24 @@ fn closing_on_a_card_picture_returns_to_that_card_and_on_an_album_past_its_cells
         "the album's \"+N\" cell"
     );
 }
+
+#[test]
+fn a_pill_button_is_concentric_with_its_pill_at_any_roundness() {
+    use crate::design::{Look, RADIUS_PILL, Scale, Theme};
+    for roundness in [0.0, 0.5, 1.0, 1.6] {
+        let look = Look::scaled(
+            Theme::Graphite,
+            Scale {
+                roundness,
+                ..Scale::default()
+            },
+        );
+        // The actions pill: 36 pt tall, 4 pt in at the sides, its 32 pt buttons 2 pt in.
+        let radius = view::pill_button_radius(&look, 36.0, 32.0, 4.0);
+        assert_eq!(
+            radius,
+            (look.radius(RADIUS_PILL) - 2.0).max(0.0),
+            "{roundness}"
+        );
+    }
+}

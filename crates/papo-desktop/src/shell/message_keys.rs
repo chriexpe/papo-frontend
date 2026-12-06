@@ -51,10 +51,6 @@ impl Shell {
         if mods.cmd || mods.ctrl || mods.alt || mods.logo {
             return false;
         }
-        // A stretched bar takes ← → Enter Space and Escape first.
-        if self.strip_key(key, id, event, tx) {
-            return true;
-        }
         match &event.key {
             Key::Text(letter) if letter.eq_ignore_ascii_case("s") => {
                 self.star_message_gif(key, id, None, tx)
@@ -73,11 +69,10 @@ impl Shell {
                 self.quick_react(key, id, index)
             }
             Key::Text(plus) if plus == "+" => {
-                self.toggle_strip(key, id);
+                self.reaction_picker(key, id, crate::emoji_picker::ReactFrom::Bar, tx);
                 true
             }
             Key::Enter => {
-                self.stretched = None;
                 self.open_message_menu(key, id, Placement::BelowEnd(more_key(id)), message_key(id));
                 true
             }

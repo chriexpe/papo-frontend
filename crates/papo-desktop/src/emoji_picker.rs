@@ -87,8 +87,24 @@ impl EmojiChoice {
 pub(crate) enum PickerFor {
     /// Inserts at the field's caret in this conversation.
     Field(TimelineKey),
-    /// Reacts to `message` in this conversation (More emoji, §10): the tab opens alone.
-    Reaction { key: TimelineKey, message: Uuid },
+    /// Reacts to `message` in this conversation (§10): the tab opens alone, grown from `from`.
+    Reaction {
+        key: TimelineKey,
+        message: Uuid,
+        from: ReactFrom,
+    },
+}
+
+/// The control a reaction's picker grows from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReactFrom {
+    /// The hover bar's Add reaction, or + on the focused message (the bar shows while it has
+    /// the keyboard).
+    Bar,
+    /// Add reaction after the message's reactions.
+    Chips,
+    /// More emoji in the message's menu: the menu is gone, so the message's row.
+    Menu,
 }
 
 impl PickerFor {

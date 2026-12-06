@@ -328,31 +328,3 @@ fn a_custom_emoji_used_most_leads_the_bar_by_its_name_while_the_catalog_has_it()
         ["React with 👍", "React with 😂", "React with ❤️"]
     );
 }
-
-#[test]
-fn a_stretched_bar_folds_when_the_pointer_moves_to_another_message() {
-    let mut rt = conversation("");
-    rt.update(|shell, tx| {
-        let account = shell.tabs.shown().unwrap().key.account;
-        let quick = ["🧀", "👍", "😂"].map(str::to_owned).to_vec();
-        shell.activity_posted(account, Posted::Usage(ranked(&quick)), tx);
-    });
-    let key = rt.state.tabs.shown().unwrap().key;
-    rt.update(move |shell, _tx| shell.toggle_strip(key, message_id(3)));
-    rt.frame(FRAME_S);
-    assert!(rt.state.reacting().stretched.is_some());
-    rt.update(move |shell, _tx| {
-        crate::timeline::TimelineHost::message_hovered(shell, key, message_id(3), true);
-    });
-    assert!(
-        rt.state.reacting().stretched.is_some(),
-        "its own message keeps it"
-    );
-    rt.update(move |shell, _tx| {
-        crate::timeline::TimelineHost::message_hovered(shell, key, message_id(4), true);
-    });
-    assert!(
-        rt.state.reacting().stretched.is_none(),
-        "another message folds it"
-    );
-}

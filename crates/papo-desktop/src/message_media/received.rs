@@ -268,7 +268,7 @@ pub(crate) fn attachments<S: MediaHost>(
                     fit: boxed.fit,
                     ..video
                 };
-                video::single::<S>(single_box(boxed, look), &video, style, look)
+                video::single::<S>(single_box(boxed, look), boxed.width_pt, &video, style, look)
             } else {
                 let boxed = media_box(style.size_of(attachment), style.bounds);
                 let base = single_box(boxed, look);

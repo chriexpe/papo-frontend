@@ -39,7 +39,6 @@ impl Shell {
         };
         let menu = OpenMenu::with_entries(placement, trigger, entries, MESSAGE_MENU_WIDTH_PT);
         self.nav.close_accounts();
-        self.stretched = None;
         self.nav.menu = Some(menu);
     }
 

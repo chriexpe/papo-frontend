@@ -70,7 +70,7 @@ pub(super) fn plain_text(list: &[Block]) -> String {
     out
 }
 
-fn text_runs(inlines: &[Inline]) -> Vec<(&str, TextStyle, Option<&str>)> {
+pub(super) fn text_runs(inlines: &[Inline]) -> Vec<(&str, TextStyle, Option<&str>)> {
     inlines
         .iter()
         .filter_map(|inline| match inline {

@@ -1,11 +1,11 @@
 //! What a timeline's rows read to draw their reactions and hover bars,
 //! beyond the message: the account's outgoing queue (a chip waits on it),
-//! its quick reactions, what it may do in the channel, and the hover bar
-//! Add reaction stretched. The shell fills it once per view.
+//! its quick reactions and what it may do in the channel. The shell fills
+//! it once per view.
 
 use std::sync::Arc;
 
-use papo_sdk::{OutgoingSnapshot, Uuid};
+use papo_sdk::OutgoingSnapshot;
 use papo_sdk_ui::ChannelCapabilities;
 use papo_sdk_ui::operations::ReactionEmoji;
 
@@ -22,9 +22,6 @@ pub(crate) struct Reacting {
     pub(crate) emoji: Option<ReactionEmojiLook>,
     /// What the account may do in the channel; none while unknown.
     pub(crate) capabilities: Option<ChannelCapabilities>,
-    /// The message whose bar Add reaction stretched, and the emoji ← and →
-    /// are on.
-    pub(crate) stretched: Option<(Uuid, crate::quick_strip::StripSpot)>,
 }
 
 impl Reacting {
@@ -51,7 +48,6 @@ impl Reacting {
             quick: Arc::from([]),
             emoji: None,
             capabilities: None,
-            stretched: None,
         }
     }
 }

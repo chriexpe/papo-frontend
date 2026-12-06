@@ -121,7 +121,7 @@ fn with_nothing_opened_a_press_outside_closes_the_panel() {
 }
 
 #[test]
-fn escape_closes_the_panel_then_folds_the_strip_then_goes_back_to_writing() {
+fn escape_closes_the_panel_then_goes_back_to_writing() {
     let mut rt = conversation("");
     rt.update(|shell, tx| {
         let account = shell.tabs.shown().unwrap().key.account;
@@ -135,14 +135,12 @@ fn escape_closes_the_panel_then_folds_the_strip_then_goes_back_to_writing() {
     pin(&mut rt, &[]);
     rt.update(|_shell, tx| tx.focus(message_key(message_id(3)), true));
     rt.frame(FRAME_S);
-    press(&mut rt, Key::Text("+".to_owned()));
     // Opened from the message: the panel takes the keyboard, and gives it
     // back when it closes.
     ctrl_p(&mut rt);
     assert!(rt.state.shown_pins_panel().is_some());
     press(&mut rt, Key::Escape);
     assert!(rt.state.shown_pins_panel().is_none(), "the panel first");
-    assert!(rt.state.reacting().stretched.is_some(), "the strip stays");
     let focused = rt
         .elements()
         .into_iter()
@@ -153,8 +151,6 @@ fn escape_closes_the_panel_then_folds_the_strip_then_goes_back_to_writing() {
         Some(message_id(3)),
         "the keyboard is back on the message"
     );
-    press(&mut rt, Key::Escape);
-    assert!(rt.state.reacting().stretched.is_none(), "then the strip");
     press(&mut rt, Key::Escape);
     let focused = rt
         .elements()

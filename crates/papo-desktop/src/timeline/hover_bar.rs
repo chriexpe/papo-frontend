@@ -3,10 +3,11 @@
 //! shown while the pointer is on the row or the row has the keyboard, at
 //! once and gone at once. Left to right: your three most used emoji, a
 //! divider, Add reaction, Reply, Edit (your own messages), More.
-//! Add reaction stretches the bar to the left into your eight most used,
-//! its own buttons kept where they were. The bar's buttons are not Tab stops: a focused
-//! message's keys reach them (`message_keys`). It never changes the row's
-//! height: it floats over the distance above it.
+//! Add reaction opens the Emoji picker for a reaction, grown from itself
+//! (Christian, 2026-12-06: in place of the strip of eight it stretched
+//! into). The bar's buttons are not Tab stops: a focused message's keys
+//! reach them (`message_keys`). It never changes the row's height: it
+//! floats over the distance above it.
 //!
 //! What the bar offers is `Bar`, read with the row's parts; presses go to
 //! the host.
@@ -21,7 +22,6 @@ use crate::design::{
     Look, PILL_BUTTON_PT, PILL_ICON_PT, PILL_OUTLINE_PT, Radius, SPACE_LG, SPACE_SM, SPACE_XS,
     Surfaces,
 };
-use crate::quick_strip::StripSpot;
 use crate::reaction_emoji::ShownReaction;
 use crate::strings;
 
@@ -41,11 +41,9 @@ pub(crate) const BAR_REACTIONS: usize = 3;
 /// What message `id`'s bar offers.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Bar {
-    /// Quick reactions shown, most used first, and whether each is yours:
-    /// three folded, eight stretched. Empty when you may not react.
+    /// Your three quick reactions, most used first, and whether each is
+    /// yours. Empty when you may not react.
     pub(crate) emoji: Vec<(ShownReaction, bool)>,
-    /// Add reaction stretched the bar: the spot ← and → are on.
-    pub(crate) stretched: Option<StripSpot>,
     pub(crate) reply: bool,
     pub(crate) edit: bool,
 }
@@ -57,10 +55,9 @@ pub(crate) enum BarPress {
     React {
         emoji: ReactionEmoji,
     },
-    /// Add reaction: the bar stretches into the strip, or folds back.
-    AddReaction,
-    /// More emoji, at the stretched strip's left end: the picker, for a reaction.
-    MoreEmoji,
+    /// Add reaction, on the bar or after the reactions: the picker, for a reaction, grown
+    /// from the button.
+    AddReaction(crate::emoji_picker::ReactFrom),
     Reply,
     Edit,
     /// More: the message menu, grown from the bar.
@@ -72,28 +69,15 @@ pub(crate) fn more_key(id: Uuid) -> String {
     format!("more-{id}")
 }
 
+/// The element key of message `id`'s Add reaction on its bar, which the picker grows from.
+pub(crate) fn add_reaction_key(id: Uuid) -> String {
+    format!("bar-add-reaction-{id}")
+}
+
 /// Message `id`'s bar, pinned over the row's top-right and seen while its
 /// hover group (the row) is lit.
 pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: &Look) -> El {
-    let mut buttons = Vec::new();
-    // More emoji joins the strip's left end (§16.2), only while it is stretched.
-    if let Some(spot) = bar.stretched {
-        let mut more = icon_button::<S>(
-            key,
-            id,
-            "bar-more-emoji",
-            &crate::icons::SMILE_WINK_PLUS,
-            strings::more_emoji(),
-            None,
-            BarPress::MoreEmoji,
-            look,
-        );
-        if spot == StripSpot::More {
-            more = more.border(PILL_OUTLINE_PT * 2.0, look.palette.focus_ring);
-        }
-        buttons.push(more);
-    }
-    buttons.extend(emoji_buttons::<S>(key, id, bar, look));
+    let mut buttons = emoji_buttons::<S>(key, id, bar, look);
     if !buttons.is_empty() {
         buttons.push(
             el().w(PILL_OUTLINE_PT)
@@ -105,11 +89,11 @@ pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: 
         buttons.push(icon_button::<S>(
             key,
             id,
-            "bar-add-reaction",
+            &add_reaction_key(id),
             &crate::icons::SMILE_PLUS,
             strings::action_add_reaction(),
-            None,
-            BarPress::AddReaction,
+            Some(strings::shortcut_add_reaction()),
+            BarPress::AddReaction(crate::emoji_picker::ReactFrom::Bar),
             look,
         ));
     }
@@ -175,8 +159,7 @@ pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: 
         .children(buttons)
 }
 
-/// The bar's quick reactions: yours wear your chip's colours, and the one
-/// ← and → are on while it is stretched wears the focus ring.
+/// The bar's quick reactions: yours wear your chip's colours.
 fn emoji_buttons<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: &Look) -> Vec<El> {
     bar.emoji
         .iter()
@@ -197,9 +180,6 @@ fn emoji_buttons<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: &
                 cell = cell
                     .fill(look.palette.accent_soft)
                     .border(PILL_OUTLINE_PT, look.palette.accent);
-            }
-            if bar.stretched == Some(StripSpot::Emoji(index)) {
-                cell = cell.border(PILL_OUTLINE_PT * 2.0, look.palette.focus_ring);
             }
             cell
         })

@@ -91,6 +91,11 @@ pub(crate) fn shortcut_space() -> &'static str {
     text!("shortcut.space")
 }
 
+/// Add reaction's key.
+pub(crate) fn shortcut_add_reaction() -> &'static str {
+    text!("shortcut.add_reaction")
+}
+
 /// Reply's key.
 pub(crate) fn shortcut_reply() -> &'static str {
     text!("shortcut.reply")

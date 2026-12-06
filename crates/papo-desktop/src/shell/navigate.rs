@@ -11,6 +11,7 @@ use rune::{Drag, Key, KeyEvent, Phase, Tx};
 use super::Shell;
 use crate::channel_pane::{SERVER_OPTIONS_KEY, channel_key};
 use crate::composer::COMPOSER_KEY;
+use crate::emoji_picker::ReactFrom;
 use crate::menu::{MenuAction, MenuItem, MessageAction, OpenMenu, PersonAction, Placement};
 use crate::rail::tile_key;
 use crate::remove_server;
@@ -428,7 +429,7 @@ impl Shell {
             MenuAction::React { key, id, emoji } => {
                 self.toggle_reaction(key, id, &emoji);
             }
-            MenuAction::MoreEmoji { key, id } => self.more_emoji_pressed(key, id, tx),
+            MenuAction::MoreEmoji { key, id } => self.reaction_picker(key, id, ReactFrom::Menu, tx),
             MenuAction::FavoriteGif { key, id, embed } => {
                 self.star_message_gif(key, id, embed, tx);
             }

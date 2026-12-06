@@ -54,9 +54,10 @@ pub(crate) struct VideoCell {
     pub(crate) hidden: bool,
 }
 
-/// A video alone in its box (`base`), with its marks and controls.
+/// A video alone in its box (`base`, `width_pt` wide), with its marks and controls.
 pub(crate) fn single<S: MediaHost>(
     base: El,
+    width_pt: f32,
     cell: &VideoCell,
     style: &MediaStyle,
     look: &Look,
@@ -129,7 +130,8 @@ pub(crate) fn single<S: MediaHost>(
             }
             if !waiting {
                 let paused = shown.pressed && !shown.playing;
-                built = built.child(bar::<S>(at, key, &shown, style, attention || paused, look));
+                let always = attention || paused;
+                built = built.child(bar::<S>(at, key, &shown, style, always, width_pt, look));
             }
             built
         }
