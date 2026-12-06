@@ -251,8 +251,8 @@ fn sound<S: MediaHost>(
 }
 
 /// The volume slider over the sound button it grew out of, upward, so the button stays where
-/// it is: a vertical track on dark glass, full at the top. A drag or press sets it, the arrows
-/// step it; `set` gets the volume, 0 to 1.
+/// it is: a vertical track on dark glass, full at the top, its gap above the button part of it
+/// for the pointer. A drag or press sets it, the arrows step it; `set` gets the volume, 0 to 1.
 pub(crate) fn volume_slider<S: 'static>(
     key: String,
     volume: f32,
@@ -300,12 +300,12 @@ pub(crate) fn volume_slider<S: 'static>(
                         .fill(Color::WHITE),
                 ),
         );
-    glass(slider).pin(
-        Some(0.0),
-        None,
-        None,
-        Some(VIDEO_BUTTON_PT + VIDEO_VOLUME_GAP_PT),
-    )
+    // The gap over the speaker is the holder's, not empty air: the pointer climbing from the
+    // speaker to the slider never leaves the sound's hover group, so the slider stays open.
+    el().pb(VIDEO_VOLUME_GAP_PT)
+        .on_hover_change_any(|_, _| {})
+        .child(glass(slider))
+        .pin(Some(0.0), None, None, Some(VIDEO_BUTTON_PT))
 }
 
 /// A 4 pt track `share` filled, white on white at 30 %.

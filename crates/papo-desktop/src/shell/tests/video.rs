@@ -202,3 +202,47 @@ fn video_size_and_autoplay_videos_sit_in_the_media_group() {
         "the pictures keep theirs"
     );
 }
+
+#[test]
+fn the_volume_slider_stays_open_as_the_pointer_climbs_from_the_speaker_to_it() {
+    let mut rt = with_video(60_000);
+    let key = video_key(&rt);
+    focus_message(&mut rt);
+    press(&mut rt, Key::Text("k".to_owned()));
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let sound = |rt: &Runtime<Shell>| {
+        rt.elements()
+            .into_iter()
+            .find(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.ends_with("-sound"))
+            })
+            .map(|element| element.rect)
+            .expect("the speaker")
+    };
+    let [x, y, w, _] = sound(&rt);
+    let centre_x = x + w / 2.0;
+    rt.pointer_move(centre_x, y + 4.0);
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.videos.volume_open,
+        Some(key),
+        "open on the speaker"
+    );
+    // Up through the gap between the speaker and the slider, then onto the slider.
+    for step in 1..=12 {
+        #[expect(clippy::cast_precision_loss, reason = "a few steps")]
+        let up = step as f32 * 2.0;
+        rt.pointer_move(centre_x, y - up);
+        rt.frame(FRAME_S);
+        assert_eq!(
+            rt.state.videos.volume_open,
+            Some(key),
+            "{up} pt above the speaker"
+        );
+    }
+}
