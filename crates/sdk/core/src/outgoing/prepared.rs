@@ -78,21 +78,17 @@ impl PreparedAttachment {
         self.output.ended()
     }
 
-    /// Resolves at the next progress step after this call, or when the work ends, without
-    /// keeping it alive, for a client to redraw its ring. A step taken before the call doesn't
-    /// count: read [`Self::progress_permille`] after each wake.
-    pub fn changed(&self) -> impl Future<Output = ()> + Send + 'static {
+    /// The work's progress steps from now on, for a client to redraw its ring, without keeping
+    /// the work alive: the handle a client's tile holds stays the only thing that does.
+    #[must_use]
+    pub fn steps(&self) -> PreparationSteps {
         let mut progress = self.progress.clone();
         // What is there now is seen: only a later step wakes. A clone would otherwise inherit
         // the handle's never-updated view and wake at once, every time.
         progress.mark_unchanged();
-        let ended = self.output.ended();
-        async move {
-            tokio::select! {
-                // A step; once the progress is gone (the work ended), only the end wakes.
-                Ok(()) = progress.changed() => {}
-                () = ended => {}
-            }
+        PreparationSteps {
+            progress,
+            ended: Some(Box::pin(self.output.ended())),
         }
     }
 
@@ -220,5 +216,41 @@ impl Registry {
             attachment.set_prepared(&prepared);
         }
         Ok(())
+    }
+}
+
+/// A preparation's progress steps, watched without keeping it alive
+/// ([`PreparedAttachment::steps`]).
+pub struct PreparationSteps {
+    progress: watch::Receiver<u16>,
+    /// Until the work ends; then every wait says so at once.
+    ended: Option<std::pin::Pin<Box<dyn Future<Output = ()> + Send>>>,
+}
+
+impl std::fmt::Debug for PreparationSteps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparationSteps")
+            .field("ended", &self.ended.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparationSteps {
+    /// Waits for the next step: `true` at a step (read
+    /// [`PreparedAttachment::progress_permille`]), `false` once the work has ended or was
+    /// abandoned, then always.
+    pub async fn next(&mut self) -> bool {
+        let Self { progress, ended } = self;
+        let Some(end) = ended.as_mut() else {
+            return false;
+        };
+        tokio::select! {
+            // A step; once the progress is gone (the work ended), only the end wakes.
+            Ok(()) = progress.changed() => true,
+            () = end => {
+                *ended = None;
+                false
+            }
+        }
     }
 }

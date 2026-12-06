@@ -95,7 +95,8 @@ pub use outgoing::{
     AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
     OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
     OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
+    PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure,
+    UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
