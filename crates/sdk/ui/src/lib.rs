@@ -79,10 +79,11 @@ pub use activity::{
     AccountActivity, ActivityService, ActivitySubscription, PresenceMark, TypingItem,
 };
 pub use calls::{
-    ActiveCallView, CallParticipantItem, CallParticipantKey, CallService, CallSubscription,
-    CallView, ClientCall, ClientCallService, ClientCallSubscription, MAX_RECENT_TALKERS,
-    ParticipantVideoBinding, RECENT_TALKER_WINDOW, RoomParticipantItem, TALKING_RING_HOLD, Talkers,
-    VoiceCapability, VoiceRoomView,
+    ActiveCallView, CallParticipantItem, CallParticipantKey, CallService, CallSlots,
+    CallSubscription, CallView, ClientCall, ClientCallService, ClientCallSubscription, Contender,
+    MAX_RECENT_TALKERS, ParticipantVideoBinding, Placed, RECENT_TALKER_WINDOW, RoomParticipantItem,
+    SLOT_SWAP_HOLD, SlotKind, Spoke, TALKING_RING_HOLD, Talkers, VOICE_SLOT_HOLD, VoiceCapability,
+    VoiceRoomView,
 };
 pub use expressions::{
     ExpressionId, ExpressionItem, ExpressionLibraryService, ExpressionLibrarySubscription,

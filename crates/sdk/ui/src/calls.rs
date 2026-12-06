@@ -10,12 +10,14 @@ use std::{collections::BTreeMap, pin::Pin, sync::Arc};
 
 mod capability;
 mod client_call;
+mod slots;
 mod talkers;
 mod views;
 
 pub use capability::VoiceCapability;
 pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription};
-pub use talkers::{MAX_RECENT_TALKERS, RECENT_TALKER_WINDOW, TALKING_RING_HOLD, Talkers};
+pub use slots::{CallSlots, Contender, Placed, SLOT_SWAP_HOLD, SlotKind, VOICE_SLOT_HOLD};
+pub use talkers::{MAX_RECENT_TALKERS, RECENT_TALKER_WINDOW, Spoke, TALKING_RING_HOLD, Talkers};
 pub use views::{
     ActiveCallView, CallParticipantItem, CallParticipantKey, CallView, ParticipantVideoBinding,
     RoomParticipantItem, VoiceRoomView,
