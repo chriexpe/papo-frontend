@@ -26,7 +26,7 @@ pub struct FakeMediaExporter {
 struct Script {
     capabilities: ExportCapabilities,
     facts: Option<MediaFacts>,
-    outputs: VecDeque<Vec<u8>>,
+    outputs: VecDeque<Result<Vec<u8>, ExportFailure>>,
     held: bool,
     jobs: Vec<FakeJob>,
     stopped: usize,
@@ -74,7 +74,12 @@ impl FakeMediaExporter {
 
     /// What the next job writes; jobs with nothing left to write fail.
     pub fn then_write(&self, bytes: Vec<u8>) {
-        self.script().outputs.push_back(bytes);
+        self.script().outputs.push_back(Ok(bytes));
+    }
+
+    /// How the next job fails.
+    pub fn then_fail(&self, failure: ExportFailure) {
+        self.script().outputs.push_back(Err(failure));
     }
 
     /// Holds every job from now on until [`Self::release`] (or its stop).
@@ -144,7 +149,7 @@ impl MediaExporter for FakeMediaExporter {
             script.stopped += 1;
             return Err(ExportFailure::Stopped);
         }
-        let output = script.outputs.pop_front().ok_or(ExportFailure::Failed)?;
+        let output = script.outputs.pop_front().ok_or(ExportFailure::Failed)??;
         let duration_us = match (job.range, &script.facts) {
             (Some(range), _) => range.end_us - range.start_us,
             (None, Some(facts)) => facts.duration_us,
