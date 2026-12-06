@@ -14,6 +14,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 struct Synthetic;
 
@@ -76,10 +78,38 @@ fn host_screen() -> (Arc<dyn ScreenSource>, Arc<AtomicBool>) {
 }
 
 fn sharing() -> (Screen, mpsc::Receiver<Event>) {
-    let (events, flowing) = mpsc::channel(8);
+    let (tx, flowing) = mpsc::channel(8);
+    let events = EventQueue::new(tx, CancellationToken::new());
     let mut screen = Screen::new(events);
     screen.set_codec(Codec::Vp8);
     (screen, flowing)
+}
+
+/// Reconciles `screen` and completes any off-loop source open it started.
+async fn reconcile_open(
+    screen: &mut Screen,
+    events: &mut mpsc::Receiver<Event>,
+    host: &Host<'_>,
+) -> Steps {
+    let mut steps = screen.reconcile(host).await;
+    while screen.opening.is_some() {
+        let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .expect("the screen open within 3 s")
+            .expect("the events go on");
+        match event {
+            Event::ScreenOpened(opened) => {
+                let opened_steps = screen.finish_open(opened, host);
+                steps.reports.extend(opened_steps.reports);
+                steps.offer |= opened_steps.offer;
+                let after = screen.reconcile(host).await;
+                steps.reports.extend(after.reports);
+                steps.offer |= after.offer;
+            }
+            _ => panic!("expected Event::ScreenOpened while opening"),
+        }
+    }
+    steps
 }
 
 /// The next event, within 3 s: the first frame of a feed just attached.
@@ -99,7 +129,11 @@ async fn publish(
     request: u64,
 ) {
     screen.set_share(Some(Arc::clone(source)), request);
-    assert!(!screen.reconcile(&graph.host(true)).await.offer);
+    assert!(
+        !reconcile_open(screen, events, &graph.host(true))
+            .await
+            .offer
+    );
     let Event::ScreenFlowing(watch) = first_frame(events).await else {
         panic!("expected the screen's first frame");
     };
@@ -134,17 +168,28 @@ async fn a_share_offers_after_its_first_frame_and_stopping_lets_go_of_its_source
 #[tokio::test]
 async fn one_offer_introduces_one_new_line() {
     let graph = Graph::new();
-    let (camera_events, _camera_flowing) = mpsc::channel(8);
-    let mut camera = Camera::new(&InitialMediaSettings::default(), camera_events);
+    let (camera_tx, mut camera_rx) = mpsc::channel(8);
+    let mut camera = Camera::new(
+        &InitialMediaSettings::default(),
+        EventQueue::new(camera_tx, CancellationToken::new()),
+    );
     camera.set_codec(Codec::Vp8);
-    let (mut screen, _events) = sharing();
+    let (mut screen, mut screen_rx) = sharing();
     let (source, _released) = host_screen();
 
     camera.set_publish(true, 1);
     screen.set_share(Some(Arc::clone(&source)), 1);
     let host = graph.host(true);
     camera.reconcile(&host).await;
-    screen.reconcile(&host).await;
+    if let Some(Event::CameraOpened(opened)) =
+        tokio::time::timeout(Duration::from_secs(3), camera_rx.recv())
+            .await
+            .unwrap()
+    {
+        camera.finish_open(opened, &host);
+        camera.reconcile(&host).await;
+    }
+    reconcile_open(&mut screen, &mut screen_rx, &host).await;
     // Two first frames at one unnegotiated peer: the first parks there and can hold the other
     // line's encoder, so each first attach (watch 1) is said to flow here.
     assert!(camera.frames_flowing(1));
@@ -171,7 +216,7 @@ async fn another_screen_replaces_the_share_on_its_line_without_an_offer() {
 
     let (second, second_released) = host_screen();
     screen.set_share(Some(Arc::clone(&second)), 2);
-    let steps = screen.reconcile(&graph.host(true)).await;
+    let steps = reconcile_open(&mut screen, &mut events, &graph.host(true)).await;
     assert!(!steps.offer, "the server keeps the publication");
     assert!(screen.published());
     assert!(first_released.load(Ordering::Acquire));
@@ -210,8 +255,8 @@ async fn a_screen_this_engine_cannot_capture_fails_the_share_at_once() {
 #[tokio::test]
 async fn a_share_asked_for_before_the_codec_waits_for_it() {
     let graph = Graph::new();
-    let (events, _flowing) = mpsc::channel(8);
-    let mut screen = Screen::new(events);
+    let (tx, _flowing) = mpsc::channel(8);
+    let mut screen = Screen::new(EventQueue::new(tx, CancellationToken::new()));
     let (source, _released) = host_screen();
     screen.set_share(Some(source), 1);
     let steps = screen.reconcile(&graph.host(false)).await;
@@ -240,14 +285,16 @@ async fn an_unannounced_share_fails_after_its_answer() {
 
 #[tokio::test]
 async fn a_capture_whose_source_runs_out_tells_its_end() {
-    let graph = Graph::new();
-    let (events, mut told) = mpsc::channel(8);
+    crate::init_gstreamer().unwrap();
+    let (tx, mut told) = mpsc::channel(8);
+    let events = EventQueue::new(tx, CancellationToken::new());
     let source = gst::ElementFactory::make("videotestsrc")
         .property("is-live", true)
         .property("num-buffers", 3i32)
         .build()
         .unwrap();
-    let capture = ScreenCapture::open(&graph.graph, source, "I420", events, 4).unwrap();
+    let capture =
+        ScreenCapture::open(source, "I420", events, 4, Arc::new(AtomicBool::new(false))).unwrap();
     let event = tokio::time::timeout(Duration::from_secs(3), told.recv())
         .await
         .expect("the end within 3 s")
@@ -258,8 +305,9 @@ async fn a_capture_whose_source_runs_out_tells_its_end() {
 
 #[tokio::test]
 async fn a_screen_saying_its_pixels_arent_square_is_taken_as_square() {
-    let graph = Graph::new();
-    let (events, _told) = mpsc::channel(8);
+    crate::init_gstreamer().unwrap();
+    let (tx, mut told) = mpsc::channel(8);
+    let events = EventQueue::new(tx, CancellationToken::new());
     // KWin's screen-cast caps (2026-12-02): an unset aspect, a variable rate.
     let source = gst::parse::bin_from_description(
         "videotestsrc is-live=true ! capsfilter caps=\"video/x-raw,format=BGRA,width=2560,\
@@ -267,14 +315,221 @@ async fn a_screen_saying_its_pixels_arent_square_is_taken_as_square() {
         true,
     )
     .unwrap();
-    let capture = ScreenCapture::open(&graph.graph, source.upcast(), "I420", events, 1).unwrap();
-    let bus = graph.graph.bus().unwrap();
+    let capture = ScreenCapture::open(
+        source.upcast(),
+        "I420",
+        events,
+        1,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while !capture.flowed() {
         assert!(std::time::Instant::now() < deadline, "no frame within 3 s");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // A scaler that can't size the picture still lets frames by, and says so on the bus.
-    let failed = bus.pop_filtered(&[gst::MessageType::Error]);
-    assert!(failed.is_none(), "{failed:?}");
+    // A scaler that can't size the picture still lets frames by, and posts an error on the bus.
+    assert!(
+        !matches!(
+            told.try_recv(),
+            Ok(Event::Failure(..) | Event::ScreenCaptureFailed { .. })
+        ),
+        "unexpected pipeline error"
+    );
+}
+
+#[tokio::test]
+async fn screen_open_cancellation_teardown_and_overflow_return_source_to_null() {
+    crate::init_gstreamer().unwrap();
+
+    // 1. Dropping an unconsumed queued Event::ScreenOpened returns the capture to Null and
+    //    releases the host screen.
+    let src1 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let (tx1, _rx1) = mpsc::channel(8);
+    let capture1 = ScreenCapture::open(
+        src1.clone(),
+        "I420",
+        EventQueue::new(tx1, CancellationToken::new()),
+        1,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    assert_eq!(src1.current_state(), gst::State::Playing);
+    let (host1, released1) = host_screen();
+    let queued = Event::ScreenOpened(OpenedScreen {
+        serial: 1,
+        result: Ok(capture1),
+        source: host1,
+    });
+    drop(queued);
+    assert_eq!(src1.current_state(), gst::State::Null);
+    assert!(released1.load(Ordering::Acquire));
+
+    // 2. Pushing ScreenOpened into a full EventQueue cancels overflow, returns capture to Null,
+    //    and releases the host screen.
+    let (tx, _rx) = mpsc::channel(1);
+    tx.try_send(Event::LatencyChanged).unwrap();
+    let overflow = CancellationToken::new();
+    let queue = EventQueue::new(tx, overflow.clone());
+    let src2 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let capture2 = ScreenCapture::open(
+        src2.clone(),
+        "I420",
+        queue.clone(),
+        2,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    assert_eq!(src2.current_state(), gst::State::Playing);
+    let (host2, released2) = host_screen();
+    queue.push(Event::ScreenOpened(OpenedScreen {
+        serial: 2,
+        result: Ok(capture2),
+        source: host2,
+    }));
+    assert!(overflow.is_cancelled());
+    assert_eq!(src2.current_state(), gst::State::Null);
+    assert!(released2.load(Ordering::Acquire));
+
+    // 3. Cancellation after successful open before finish_open consumption returns source to Null
+    //    and releases the host screen.
+    let graph = Graph::new();
+    let (mut screen, mut events) = sharing();
+    let src3 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let released3 = Arc::new(AtomicBool::new(false));
+    let flag3 = Arc::clone(&released3);
+    let source: Arc<dyn ScreenSource> =
+        Arc::new(HostScreen::from_element(src3.clone(), move || {
+            flag3.store(true, Ordering::Release);
+        }));
+    screen.set_share(Some(source), 1);
+    screen.reconcile(&graph.host(true)).await;
+    let opened = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("event channel open");
+    let Event::ScreenOpened(opened) = opened else {
+        panic!("expected Event::ScreenOpened");
+    };
+    assert_eq!(src3.current_state(), gst::State::Playing);
+    screen.set_share(None, 2);
+    screen.reconcile(&graph.host(true)).await;
+    let late = screen.finish_open(opened, &graph.host(true));
+    assert!(!late.offer && late.reports.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src3.current_state() != gst::State::Null || !released3.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "screen source did not return to Null and release"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn screen_eos_and_error_before_opened_completion_are_preserved_by_serial() {
+    let graph = Graph::new();
+
+    // 1. EOS arriving before ScreenOpened ends the share cleanly as Ended and releases the source.
+    let (mut screen, mut events) = sharing();
+    let src1 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let released1 = Arc::new(AtomicBool::new(false));
+    let flag1 = Arc::clone(&released1);
+    let host1: Arc<dyn ScreenSource> =
+        Arc::new(HostScreen::from_element(src1.clone(), move || {
+            flag1.store(true, Ordering::Release);
+        }));
+    screen.set_share(Some(host1), 1);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    // Deliver EOS before finish_open consumes ScreenOpened: retained on PendingOpen.
+    assert!(screen.source_ended(opened.serial, true).is_none());
+    let steps = screen.finish_open(opened, &graph.host(true));
+    assert_eq!(ended(&steps), Some((ScreenShareEnd::Ended, 1)));
+    assert!(!screen.sharing());
+    assert!(screen.capture.is_none());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src1.current_state() != gst::State::Null || !released1.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "screen source did not release");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 2. Capture error arriving before ScreenOpened fails the share (without frames) and releases.
+    let (mut screen, mut events) = sharing();
+    let src2 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let released2 = Arc::new(AtomicBool::new(false));
+    let flag2 = Arc::clone(&released2);
+    let host2: Arc<dyn ScreenSource> =
+        Arc::new(HostScreen::from_element(src2.clone(), move || {
+            flag2.store(true, Ordering::Release);
+        }));
+    screen.set_share(Some(host2), 2);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    // Retained until finish_open; even if opened capture already produced a frame, flowed=true maps
+    // to Ended and flowed=false on a non-flowed capture maps to Failed.
+    assert!(screen.capture_failed(opened.serial, false, true).is_none());
+    let expected = if opened.result.as_ref().is_ok_and(ScreenCapture::flowed) {
+        ScreenShareEnd::Ended
+    } else {
+        ScreenShareEnd::Failed
+    };
+    let steps = screen.finish_open(opened, &graph.host(true));
+    assert_eq!(ended(&steps), Some((expected, 2)));
+    assert!(!screen.sharing());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src2.current_state() != gst::State::Null || !released2.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "screen source did not release");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 3. Cancellation after pre-completion EOS discards the retained terminal state cleanly.
+    let (mut screen, mut events) = sharing();
+    let (host3, released3) = host_screen();
+    screen.set_share(Some(host3), 3);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    assert!(screen.source_ended(opened.serial, true).is_none());
+    screen.set_share(None, 4);
+    screen.reconcile(&graph.host(true)).await;
+    let late = screen.finish_open(opened, &graph.host(true));
+    assert!(late.reports.is_empty() && !late.offer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !released3.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "canceled source did not release");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
