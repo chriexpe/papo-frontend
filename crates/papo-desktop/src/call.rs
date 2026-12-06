@@ -89,6 +89,15 @@ pub(crate) struct CallState {
     /// Who the call pill shows as talking, held while the pointer is on it or its card is
     /// open, so it doesn't grow or shrink under the pointer; their rings stay live.
     held_talkers: Option<Vec<Uuid>>,
+    /// The order of a list of the call's people, held while the pointer is on it.
+    held_order: Option<Vec<Uuid>>,
+}
+
+impl CallState {
+    /// Whether a list of the call's people holds its order (`Event::OrderHeld`).
+    pub(crate) fn order_held(&self) -> bool {
+        self.held_order.is_some()
+    }
 }
 
 /// A Join on its way.
@@ -136,6 +145,7 @@ impl CallState {
             },
             warned: None,
             held_talkers: None,
+            held_order: None,
         }
     }
 
@@ -182,6 +192,11 @@ impl CallState {
                     (true, Some(held)) => Some(held),
                     (true, None) => Some(self.talkers.recent(self.now)),
                 };
+                Effects::none()
+            }
+            Event::OrderHeld(order) => {
+                // A list held already keeps its first order.
+                self.held_order = order.map(|order| self.held_order.take().unwrap_or(order));
                 Effects::none()
             }
             Event::VoiceSet(prefs) => self.voice_set(prefs),

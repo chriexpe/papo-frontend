@@ -1,7 +1,8 @@
 //! The people list (`docs/design.md` §17.12): everyone in a call, opened by the "+n" that ends
 //! the stage's strip, as a menu grown beside it. Its rows are the ones under a call channel
 //! (`participant_row`, 28 pt), in the list's order (`call::shown::listed`: those talking first,
-//! then A–Z), scrolling past ten. A row turns the list into that person's menu (§17.6), in the
+//! then A–Z; held while the pointer is on it, so a row never moves under it), scrolling past
+//! ten. A row turns the list into that person's menu (§17.6), in the
 //! call you're in, or their profile card outside it (as a row under a call channel opens it);
 //! yours opens nothing.
 //!
@@ -40,9 +41,14 @@ pub(crate) fn body(list: CallPeople, people: &[Person], photos: &AvatarPhotos, l
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .role("list")
-        .label(strings::call_people())
-        .children(people.iter().map(|person| row(list, person, photos, look)))
+        .on_hover_change(|shell: &mut Shell, on, _| shell.call_list_hovered(on))
+        .child(
+            col()
+                .w_full()
+                .role("list")
+                .label(strings::call_people())
+                .children(people.iter().map(|person| row(list, person, photos, look))),
+        )
 }
 
 /// One person's row: a press opens what they offer here; yours is only read.

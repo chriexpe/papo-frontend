@@ -131,3 +131,76 @@ fn the_call_pill_says_how_many_are_in_the_call_after_its_name() {
         rt.state.calls.slots
     );
 }
+
+/// The middle of element `key`.
+fn centre_of(rt: &Runtime<Shell>, key: &str) -> (f32, f32) {
+    let rect = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .expect("the element is drawn")
+        .rect;
+    (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0)
+}
+
+/// Hangout's room seen from Lumen, with `talking` among persons 2 to 12.
+fn room_talking(rt: &mut Runtime<Shell>, talking: &[u128]) {
+    let members = (2..=12)
+        .map(|n| crate::call::fixtures::member(n, talking.contains(&n), n % 2 == 0))
+        .collect();
+    let view = crate::call::fixtures::account_view(
+        &[(hangout(), members)],
+        &[(hangout(), papo_sdk_ui::VoiceCapability::Allowed)],
+    );
+    rt.update(move |shell, tx| {
+        shell.call_account_posted(lumen(), Some(view), tx);
+    });
+    rt.frame(FRAME_S);
+}
+
+#[test]
+fn the_list_holds_its_order_under_the_pointer_and_takes_it_up_once_the_pointer_leaves() {
+    let mut rt = crowded();
+    click(&mut rt, STRIP_MORE_KEY);
+    rt.frame(FRAME_S);
+    let everyone: Vec<u128> = (2..=12).collect();
+    let (x, y) = centre_of(&rt, &people_row_key(user(10)));
+    rt.pointer_move(x, y);
+    rt.frame(FRAME_S);
+    // Person 5 starts talking: under the pointer, nobody moves.
+    room_talking(&mut rt, &[9, 5]);
+    let held = listed_rows(&rt, &everyone);
+    assert_eq!(held.get(..2), Some(&[9, 10][..]), "{held:?}");
+    // The pointer leaves: talkers first again.
+    rt.pointer_move(1.0, 1.0);
+    rt.frame(FRAME_S);
+    assert!(!rt.state.call.order_held(), "let go");
+    rt.frame(FRAME_S);
+    let rows = listed_rows(&rt, &everyone);
+    assert_eq!(rows.get(..2), Some(&[5, 9][..]), "{rows:?}");
+}
+
+#[test]
+fn the_list_closes_once_its_more_goes() {
+    let mut rt = crowded();
+    click(&mut rt, STRIP_MORE_KEY);
+    rt.frame(FRAME_S);
+    let few = crate::call::fixtures::account_view(
+        &[(
+            hangout(),
+            vec![
+                crate::call::fixtures::member(2, false, false),
+                crate::call::fixtures::member(3, false, false),
+            ],
+        )],
+        &[(hangout(), papo_sdk_ui::VoiceCapability::Allowed)],
+    );
+    rt.poll = Some(Shell::poll);
+    rt.update(move |shell, tx| {
+        shell.call_account_posted(lumen(), Some(few), tx);
+    });
+    for _ in 0..3 {
+        rt.frame(FRAME_S);
+    }
+    assert!(rt.state.nav.menu.is_none(), "everyone fits: the list went");
+}

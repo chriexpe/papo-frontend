@@ -45,11 +45,7 @@ pub(super) fn strip_row(
         .padding(STRIP_RING_REACH_PT)
         .clip_rounded(0.0)
         .role("list");
-    let shown_people = if people.len() > fit {
-        fit.saturating_sub(1)
-    } else {
-        people.len()
-    };
+    let shown_people = people.len() - folded(people.len(), fit).unwrap_or(0);
     for person in &people[..shown_people] {
         strip = strip.child(strip_person(shown, person, ink, look));
     }
@@ -102,6 +98,12 @@ pub(super) fn fitting(widths: StageWidths, people: usize, line: bool, controls: 
     )]
     let fits = ((room_pt + STRIP_GAP_PT) / column_pt).floor().max(1.0) as usize;
     fits.min(people)
+}
+
+/// How many of `people` fold into "+n" when `fit` columns fit: none while all fit, else all
+/// but the columns before "+n".
+pub(super) fn folded(people: usize, fit: usize) -> Option<usize> {
+    (people > fit).then(|| people - fit.saturating_sub(1))
 }
 
 /// One person on the strip: their avatar, ringed while they talk, their one badge (microphone

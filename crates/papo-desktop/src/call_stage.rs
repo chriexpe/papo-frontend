@@ -126,6 +126,26 @@ pub(crate) enum StagePart {
     Controls,
 }
 
+/// How many the strip of `stage` folds into its "+n" with the parts as last measured: none
+/// while it shows everyone, or while no strip shows (nobody there, the video stage). The view
+/// draws the strip by this, and the shell closes the people list once its "+n" went.
+pub(crate) fn strip_rest(
+    stage: &Stage,
+    here: bool,
+    shrunk: bool,
+    widths: StageWidths,
+) -> Option<usize> {
+    let (people, line, controls) = match stage {
+        Stage::Outside { people, join, .. } if !people.is_empty() => (people, true, join.is_some()),
+        Stage::Outside { .. } => return None,
+        Stage::Joining { people } => (people, false, true),
+        Stage::Inside { .. } if stage.has_video() && !shrunk => return None,
+        Stage::Inside { people, .. } => (people, false, !here),
+    };
+    let fit = strip::fitting(widths, people.len(), line, controls);
+    strip::folded(people.len(), fit)
+}
+
 /// The stage.
 pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
     let ink = StageInk::of(look);

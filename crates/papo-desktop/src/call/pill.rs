@@ -180,7 +180,7 @@ impl CallState {
         let active = self.active()?;
         Some(CallCard {
             round_trip_ms: active.round_trip_ms,
-            people: super::shown::listed(self.people(active.account, active.channel)),
+            people: self.listed(active.account, active.channel),
         })
     }
 }

@@ -208,6 +208,7 @@ fn people(shown: &ShownCard<'_>, look: &Look) -> El {
     let people = col()
         .w_full()
         .max_h(CARD_PEOPLE_MAX_PT)
+        .on_hover_change(|shell: &mut Shell, on, _| shell.call_list_hovered(on))
         .scroll(ScrollSpec {
             stick_bottom: false,
         })

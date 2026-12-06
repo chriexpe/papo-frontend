@@ -296,6 +296,21 @@ impl CallState {
         people
     }
 
+    /// Who is in `channel`'s room as `account` sees it, in the people list's order
+    /// ([`listed`]), or in the order held while the pointer is on a list (newcomers after).
+    pub(crate) fn listed(&self, account: AccountId, channel: Uuid) -> Vec<Person> {
+        let mut people = listed(self.people(account, channel));
+        if let Some(held) = &self.held_order {
+            // Stable: those not in the held order keep the list's order, after it.
+            people.sort_by_key(|person| {
+                held.iter()
+                    .position(|user| *user == person.user)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        people
+    }
+
     /// How many are in `channel`'s room as `account` sees it (the call's own view while you are
     /// in it): [`CallState::people`]'s length, without building them.
     pub(crate) fn count(&self, account: AccountId, channel: Uuid) -> usize {

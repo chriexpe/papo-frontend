@@ -59,6 +59,10 @@ pub(crate) enum Event {
     /// The pointer came onto the call pill or its card opened (`true`), or both are over: who
     /// it shows as talking holds until then.
     TalkersHeld(bool),
+    /// The pointer came onto a list of the call's people (the people list, the card's people)
+    /// showing this order (`Some`), or left it (`None`): the order holds until then, so a row
+    /// never moves under the pointer.
+    OrderHeld(Option<Vec<Uuid>>),
     /// A person's voice's or share's sound's volume for you, set in their menu.
     VolumeSet {
         target: AudioTarget,
