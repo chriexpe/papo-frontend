@@ -15,7 +15,8 @@
 //! - **One swap at a time:** someone waiting who starts talking (or a waiting kind above a
 //!   place's own) takes, in place, the place of whoever spoke longest ago among those of their
 //!   kind or below; nobody else moves. At most one swap every [`SLOT_SWAP_HOLD`], so the
-//!   places never shuffle between words; a share swaps in at once.
+//!   places never shuffle between words; a share swaps in at once. A swap still wanted after
+//!   one is made says when it comes due.
 //!
 //! Pure and clock-injected, like [`Talkers`], which it reads for who spoke when and who arrived
 //! first; it starts over when the call [`Talkers`] follows changes. Which people contend, and
@@ -206,15 +207,36 @@ impl<K: Copy + Eq> CallSlots<K> {
             .max_by_key(|contender| rank(contender, talkers))
     }
 
-    /// At most one swap: the best waiting takes, in place, the place of whoever spoke longest
-    /// ago among those of their kind or below, when they talk and that one doesn't, or are of a
-    /// wanted kind above it. Returns when a swap waits for the hold.
+    /// The swaps due at `now`: the best waiting takes, in place, the place of whoever spoke
+    /// longest ago among those of their kind or below, when they talk and that one doesn't, or
+    /// are of a wanted kind above it. At most one such swap every [`SLOT_SWAP_HOLD`], a share's
+    /// at once. Returns when the next swap still wanted comes due, if one is.
     fn swap(
         &mut self,
         contenders: &[Contender<K>],
         talkers: &Talkers,
         now: Instant,
     ) -> Option<Instant> {
+        // Each swap places someone better kept than who it replaces, so this ends; the bound
+        // only guards it.
+        for _ in 0..=contenders.len() {
+            let (index, waiting) = self.wanted_swap(contenders, talkers)?;
+            let due = self.last_swap.map(|at| at + SLOT_SWAP_HOLD);
+            if waiting.kind != SlotKind::Share && due.is_some_and(|due| now < due) {
+                return due;
+            }
+            self.placed[index] = waiting.key;
+            self.last_swap = Some(now);
+        }
+        None
+    }
+
+    /// The swap wanted now, if any: where, and who takes the place.
+    fn wanted_swap<'a>(
+        &self,
+        contenders: &'a [Contender<K>],
+        talkers: &Talkers,
+    ) -> Option<(usize, &'a Contender<K>)> {
         let waiting = self.best_waiting(contenders, talkers)?;
         let (index, victim) = self
             .placed
@@ -227,17 +249,7 @@ impl<K: Copy + Eq> CallSlots<K> {
             .min_by_key(|(_, contender)| kept(contender, talkers))?;
         let wanted =
             waiting.kind > victim.kind || (talking(waiting, talkers) && !talking(victim, talkers));
-        if !wanted {
-            return None;
-        }
-        let due = self.last_swap.map(|at| at + SLOT_SWAP_HOLD);
-        if waiting.kind == SlotKind::Share || due.is_none_or(|due| now >= due) {
-            self.placed[index] = waiting.key;
-            self.last_swap = Some(now);
-            None
-        } else {
-            due
-        }
+        wanted.then_some((index, waiting))
     }
 }
 

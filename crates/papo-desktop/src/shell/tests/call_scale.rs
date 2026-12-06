@@ -2,7 +2,11 @@
 //! than the call receives, the rest as avatars in a row whose "+n" opens the people list, and
 //! an idle crowded call asks for no frame.
 
-use papo_sdk_ui::ClientCall;
+use std::cell::Cell;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use papo_sdk_ui::{ClientCall, SLOT_SWAP_HOLD};
 use rune::Runtime;
 
 use super::call_camera::{post, said, with_camera};
@@ -195,4 +199,70 @@ fn picture_in_picture_shows_who_talks_off_the_picture_in_its_corner() {
     post(&mut rt, two_with_camera(&[3]));
     assert!(rt.find(&talker).is_some(), "person 3 talks off the picture");
     assert!(tree(&rt).contains("u3, speaking"), "{}", tree(&rt));
+}
+
+thread_local! {
+    /// This test's clock, in milliseconds past a fixed start.
+    static CLOCK_MS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn fake_now() -> Instant {
+    static BASE: OnceLock<Instant> = OnceLock::new();
+    *BASE.get_or_init(Instant::now) + Duration::from_millis(CLOCK_MS.with(Cell::get))
+}
+
+/// The window's clock now, in seconds.
+fn clock_s(rt: &mut Runtime<Shell>) -> f64 {
+    let clock = Cell::new(0.0);
+    rt.update(|_, tx| clock.set(tx.clock()));
+    clock.get()
+}
+
+#[test]
+fn two_folded_into_a_channel_s_strip_who_start_together_come_up_one_hold_apart() {
+    CLOCK_MS.with(|clock| clock.set(60_000));
+    let people: Vec<u128> = (2..=30).collect();
+    let (mut rt, _inbox) = super::calls::with_room(&people, &[]);
+    rt.state.instants = fake_now;
+    open_hangout(&mut rt);
+    for _ in 0..5 {
+        rt.frame(FRAME_S);
+    }
+    let [first, second] = [27, 29].map(crate::call::fixtures::user);
+    let placed = rt.state.calls.places.strip.placed().expect("placed");
+    assert!(placed.more > 0 && !placed.people.contains(&first) && !placed.people.contains(&second));
+    // Persons 27 and 29 (heard: odd), both folded into "+n", start talking in the same view of
+    // a room you haven't joined.
+    let members = people
+        .iter()
+        .map(|&n| crate::call::fixtures::member(n, n == 27 || n == 29, n % 2 == 0))
+        .collect();
+    let view = crate::call::fixtures::account_view(
+        &[(hangout(), members)],
+        &[(hangout(), papo_sdk_ui::VoiceCapability::Allowed)],
+    );
+    rt.update(move |shell, tx| {
+        shell.call_account_posted(lumen(), Some(view), tx);
+    });
+    rt.frame(FRAME_S);
+    let placed = rt.state.calls.places.strip.placed().expect("placed");
+    let up = [first, second]
+        .iter()
+        .filter(|each| placed.people.contains(each))
+        .count();
+    assert_eq!(up, 1, "one swap now: {placed:?}");
+    // The other's swap is a wake the window keeps, the hold from now; nothing else comes.
+    let now_s = clock_s(&mut rt);
+    let wake_s = rt.wake_deadline().expect("a wake for the next swap");
+    let hold_s = SLOT_SWAP_HOLD.as_secs_f64();
+    assert!((wake_s - now_s - hold_s).abs() < 0.1, "{wake_s} {now_s}");
+    let swap_ms = u64::try_from(SLOT_SWAP_HOLD.as_millis()).expect("seconds");
+    CLOCK_MS.with(|clock| clock.set(clock.get() + swap_ms));
+    rt.frame(wake_s - now_s);
+    rt.frame(FRAME_S);
+    let placed = rt.state.calls.places.strip.placed().expect("placed");
+    assert!(
+        placed.people.contains(&first) && placed.people.contains(&second),
+        "{placed:?}"
+    );
 }

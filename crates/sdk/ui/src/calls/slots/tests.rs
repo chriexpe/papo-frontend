@@ -265,3 +265,69 @@ fn a_voice_holds_its_place_while_it_talks_and_for_the_hold_after() {
         VoiceHold::Gone
     );
 }
+
+#[test]
+fn two_starting_together_swap_one_now_and_say_when_the_other_comes() {
+    let t0 = Instant::now();
+    let mut talkers = Talkers::new();
+    let everyone = [2, 3, 4, 5];
+    talkers.observe_room(&room(&everyone, &[]), t0);
+    let people = contenders(&everyone, SlotKind::Anyone);
+    let mut slots = CallSlots::new();
+    assert_eq!(keys(&slots.place(&people, 2, &talkers, t0)), [2, 3]);
+    // 4 and 5 start in the same view: one swaps in now, the other's swap is due after the hold.
+    let t1 = t0 + Duration::from_secs(1);
+    talkers.observe_room(&room(&everyone, &[4, 5]), t1);
+    let placed = slots.place(&people, 2, &talkers, t1);
+    assert_eq!(placed.keys.len(), 2);
+    assert_eq!(
+        placed
+            .keys
+            .iter()
+            .filter(|key| [4, 5].contains(*key))
+            .count(),
+        1
+    );
+    assert_eq!(placed.next_change, Some(t1 + SLOT_SWAP_HOLD));
+    // At that time the other swaps in, in place; nothing more is due.
+    let placed = slots.place(&people, 2, &talkers, t1 + SLOT_SWAP_HOLD);
+    let mut sorted = placed.keys.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, [4, 5]);
+    assert_eq!(placed.next_change, None);
+}
+
+#[test]
+fn nothing_is_due_when_no_swap_is_wanted() {
+    let t0 = Instant::now();
+    let mut talkers = Talkers::new();
+    let everyone = [2, 3, 4];
+    talkers.observe_room(&room(&everyone, &[2]), t0);
+    let people = contenders(&everyone, SlotKind::Anyone);
+    let mut slots = CallSlots::new();
+    let placed = slots.place(&people, 2, &talkers, t0);
+    assert_eq!(placed.next_change, None, "{placed:?}");
+}
+
+#[test]
+fn shares_still_swap_in_at_once_after_a_swap() {
+    let t0 = Instant::now();
+    let mut talkers = Talkers::new();
+    talkers.observe_room(&room(&[2, 3, 4, 5], &[]), t0);
+    let mut people = contenders(&[2, 3], SlotKind::Camera);
+    people.extend(contenders(&[4], SlotKind::Camera));
+    let mut slots = CallSlots::new();
+    assert_eq!(keys(&slots.place(&people, 2, &talkers, t0)), [2, 3]);
+    // 4 starts talking: a camera swap now.
+    let t1 = t0 + Duration::from_secs(1);
+    talkers.observe_room(&room(&[2, 3, 4, 5], &[4]), t1);
+    let placed = slots.place(&people, 2, &talkers, t1);
+    assert!(placed.keys.contains(&4));
+    // A moment later 5 shares: in at once, the hold notwithstanding.
+    people.extend(contenders(&[5], SlotKind::Share));
+    let placed = slots.place(&people, 2, &talkers, t1 + Duration::from_millis(500));
+    assert!(
+        placed.keys.contains(&5) && placed.keys.contains(&4),
+        "{placed:?}"
+    );
+}
