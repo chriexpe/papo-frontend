@@ -93,3 +93,63 @@ fn an_idle_crowded_call_asks_for_no_frame() {
     }
     assert!(!rt.frame(FRAME_S), "no frame asked for");
 }
+
+#[test]
+fn a_voice_call_s_stage_grows_into_a_room_of_avatars_and_back() {
+    let (mut rt, _inbox) = super::calls::with_room(&[2, 3, 4], &[]);
+    open_hangout(&mut rt);
+    super::calls::post_call(
+        &mut rt,
+        7,
+        papo_sdk::CallPhase::Connected,
+        papo_sdk::LocalAudio::Live,
+    );
+    for _ in 0..3 {
+        rt.frame(FRAME_S);
+    }
+    assert!(rt.find("call-strip").is_some(), "the strip, inline");
+    click(&mut rt, crate::call_stage::SHRINK_KEY);
+    for _ in 0..3 {
+        rt.frame(FRAME_S);
+    }
+    assert!(rt.find("call-voice-room").is_some(), "grown into its room");
+    assert!(
+        rt.find(&format!("call-voice-{}", crate::call::fixtures::user(2)))
+            .is_some()
+    );
+    click(&mut rt, crate::call_stage::SHRINK_KEY);
+    for _ in 0..3 {
+        rt.frame(FRAME_S);
+    }
+    assert!(rt.find("call-strip").is_some(), "the strip again");
+}
+
+#[test]
+fn someone_folded_into_the_strip_s_more_who_starts_talking_comes_up() {
+    let people: Vec<u128> = (2..=30).collect();
+    let (mut rt, _inbox) = super::calls::with_room(&people, &[]);
+    open_hangout(&mut rt);
+    for _ in 0..5 {
+        rt.frame(FRAME_S);
+    }
+    let last = crate::call::fixtures::user(29);
+    let placed = rt.state.calls.places.strip.placed().expect("placed");
+    assert!(placed.more > 0 && !placed.people.contains(&last));
+    // Person 29 (heard, odd) starts talking: they take the place of who spoke longest ago.
+    let members = people
+        .iter()
+        .map(|&n| crate::call::fixtures::member(n, n == 29, n % 2 == 0))
+        .collect();
+    let view = crate::call::fixtures::account_view(
+        &[(hangout(), members)],
+        &[(hangout(), papo_sdk_ui::VoiceCapability::Allowed)],
+    );
+    rt.update(move |shell, tx| {
+        shell.call_account_posted(lumen(), Some(view), tx);
+    });
+    for _ in 0..3 {
+        rt.frame(FRAME_S);
+    }
+    let placed = rt.state.calls.places.strip.placed().expect("placed");
+    assert!(placed.people.contains(&last), "{placed:?}");
+}

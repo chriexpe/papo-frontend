@@ -17,7 +17,7 @@ use rune::{El, col, el, icon, row, text};
 
 use crate::avatar_photos::AvatarPhotos;
 use crate::call::Setback;
-use crate::call::shown::{JoinControls, Stage};
+use crate::call::shown::{JoinControls, Person, Stage};
 use crate::call_videos::CallVideos;
 use crate::design::Surfaces;
 use crate::design::{
@@ -39,6 +39,7 @@ mod tile_buttons;
 pub(crate) mod tiles;
 pub(crate) mod video;
 pub(crate) mod viewer;
+pub(crate) mod voice_room;
 pub(crate) mod your_share;
 
 use controls::{call_controls, connecting, join_controls, leave, status};
@@ -87,12 +88,17 @@ pub(crate) struct Shown<'a> {
     /// Who is where, as last placed (`call_places`); none before the first placement, or
     /// where nothing is placed (the strip).
     pub(crate) placement: Option<&'a crate::call_places::Placement>,
+    /// Who shows on the strip, and in the voice call's room of avatars, as last placed.
+    pub(crate) strip: Option<&'a crate::call_places::PeoplePlacement>,
+    pub(crate) voice: Option<&'a crate::call_places::PeoplePlacement>,
     /// Where the stage is drawn.
     pub(crate) place: StagePlace,
     /// How a spotlight arranges everyone else (`call_arrangement`).
     pub(crate) layout: crate::call_arrangement::CallLayout,
     /// The video stage is shrunk to its strip.
     pub(crate) shrunk: bool,
+    /// The voice-only stage is grown into its room of avatars.
+    pub(crate) voice_grown: bool,
     /// The chat is hidden: the video stage takes the conversation.
     pub(crate) chat_hidden: bool,
 }
@@ -130,24 +136,35 @@ pub(crate) enum StagePart {
     Controls,
 }
 
-/// How many the strip of `stage` folds into its "+n" with the parts as last measured: none
-/// while it shows everyone, or while no strip shows (nobody there, the video stage). The view
-/// draws the strip by this, and the shell closes the people list once its "+n" went.
-pub(crate) fn strip_rest(
-    stage: &Stage,
-    here: bool,
-    shrunk: bool,
-    widths: StageWidths,
-) -> Option<usize> {
-    let (people, line, controls) = match stage {
-        Stage::Outside { people, join, .. } if !people.is_empty() => (people, true, join.is_some()),
-        Stage::Outside { .. } => return None,
-        Stage::Joining { people } => (people, false, true),
-        Stage::Inside { .. } if stage.has_video() && !shrunk => return None,
-        Stage::Inside { people, .. } => (people, false, !here),
-    };
-    let fit = strip::fitting(widths, people.len(), line, controls);
-    strip::folded(people.len(), fit)
+/// How the stage is drawn beyond what it shows: brought here, shrunk to its strip (video), or
+/// grown into its room of avatars (voice).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StageState {
+    pub(crate) here: bool,
+    pub(crate) shrunk: bool,
+    pub(crate) voice_grown: bool,
+}
+
+/// The strip `stage` shows, if it shows one (none with nobody there, as the video stage or as
+/// a voice call's room of avatars): its people, and whether the line ("{n} in the call") and
+/// controls sit beside them.
+pub(crate) fn strip_of(stage: &Stage, drawn: StageState) -> Option<(&[Person], bool, bool)> {
+    match stage {
+        Stage::Outside { people, join, .. } if !people.is_empty() => {
+            Some((people, true, join.is_some()))
+        }
+        Stage::Outside { .. } => None,
+        Stage::Joining { people } => Some((people, false, true)),
+        Stage::Inside { .. } if stage.has_video() && !drawn.shrunk => None,
+        Stage::Inside { .. } if !stage.has_video() && drawn.voice_grown && !drawn.here => None,
+        Stage::Inside { people, .. } => Some((people, false, !drawn.here)),
+    }
+}
+
+/// How many avatar columns the strip of `stage` has with its parts as last measured.
+pub(crate) fn strip_fits(stage: &Stage, drawn: StageState, widths: StageWidths) -> Option<usize> {
+    let (people, line, controls) = strip_of(stage, drawn)?;
+    Some(strip::fitting(widths, people.len(), line, controls))
 }
 
 /// The stage.
@@ -177,6 +194,9 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
             }
             (false, true) => {
                 return video::stage(shown, people, *problem, *mic, *camera, &ink, look);
+            }
+            (false, false) if shown.voice_grown && !shown.stage.has_video() => {
+                return voice_room::stage(shown, people, *problem, *mic, *camera, &ink, look);
             }
             (false, false) => {}
         }
@@ -226,7 +246,8 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
                     *camera,
                     crate::call::shown::you_share(people),
                     ControlsExtra {
-                        resize: (shown.shrunk && shown.stage.has_video()).then_some(false),
+                        // ⌄: grow the video stage back, or a voice call's into its room.
+                        resize: (shown.shrunk || !shown.stage.has_video()).then_some(false),
                         chat_hidden: None,
                         layout: None,
                         full_screen: false,

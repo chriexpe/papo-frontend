@@ -4,7 +4,7 @@
 //! `channel_pane`'s.
 
 use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ScreenTransmission, ServerId, Uuid};
-use papo_sdk_ui::{ActiveCallView, VoiceCapability};
+use papo_sdk_ui::{ActiveCallView, Talkers, VoiceCapability};
 
 use super::pill::Problem;
 use super::{CallState, Setback};
@@ -343,6 +343,15 @@ impl CallState {
     }
 
     /// The call under way on `account` and `channel`, if that is where it is.
+    /// Who talks in `channel`'s room as `account` sees it, and who arrived when: the call's own
+    /// while you are in it, else the room's as watched.
+    pub(crate) fn talkers_of(&self, account: AccountId, channel: Uuid) -> Option<&Talkers> {
+        if self.active_on(account, channel).is_some() {
+            return Some(&self.talkers);
+        }
+        self.room_talkers.get(&(account, channel))
+    }
+
     fn active_on(&self, account: AccountId, channel: Uuid) -> Option<&ActiveCallView> {
         self.active()
             .filter(|active| active.account == account && active.channel == channel)

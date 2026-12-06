@@ -112,3 +112,11 @@ pub(crate) const COMPACT_CHIP_RADIUS: Radius = Radius(6.0);
 /// A short tile's mic-off badge at its bottom right, in from its corner.
 pub(crate) const CALL_BADGE_PT: f32 = 18.0;
 pub(crate) const CALL_BADGE_INSET_PT: f32 = 5.0;
+
+/// The room of avatars a voice call's stage grows into (§17.12, the tall stage's): cells of
+/// 104 pt, each a 64 pt avatar with the name under it.
+pub(crate) const VOICE_ROOM_CELL_PT: f32 = 104.0;
+pub(crate) const VOICE_ROOM_AVATAR_PT: f32 = 64.0;
+/// Between a room avatar's top and its cell's, and between it and its name.
+pub(crate) const VOICE_ROOM_INSET_PT: f32 = 6.0;
+pub(crate) const VOICE_ROOM_NAME_GAP_PT: f32 = 8.0;

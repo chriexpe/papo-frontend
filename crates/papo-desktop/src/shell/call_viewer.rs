@@ -205,20 +205,7 @@ impl Shell {
             Some(_) if viewer.layout != CallLayout::Grid => viewer.layout,
             _ => CallLayout::Grid,
         };
-        let shown = crate::call_stage::Shown {
-            stage: &stage,
-            account: active.account,
-            channel,
-            photos: &photos,
-            widths: crate::call_stage::StageWidths::default(),
-            videos: &self.calls.videos,
-            video_height_pt: 0.0,
-            placement: self.calls.places.viewer.placed(),
-            place: crate::call_stage::StagePlace::Viewer,
-            layout,
-            shrunk: false,
-            chat_hidden: false,
-        };
+        let shown = self.viewer_shown(&stage, active.account, channel, &photos, layout);
         let controls = crate::call_stage::viewer::controls(&shown, !viewer.controls_shown(), &look);
         let window_full_screen = cx.is_full_screen();
         let heading = picked.map_or_else(
@@ -293,6 +280,35 @@ impl Shell {
             },
             &look,
         ))
+    }
+
+    /// What the viewer draws of the call's stage: its tiles as the viewer placed them, and its
+    /// controls.
+    fn viewer_shown<'a>(
+        &'a self,
+        stage: &'a crate::call::shown::Stage,
+        account: papo_sdk::AccountId,
+        channel: &'a str,
+        photos: &'a crate::avatar_photos::AvatarPhotos,
+        layout: CallLayout,
+    ) -> crate::call_stage::Shown<'a> {
+        crate::call_stage::Shown {
+            stage,
+            account,
+            channel,
+            photos,
+            widths: crate::call_stage::StageWidths::default(),
+            videos: &self.calls.videos,
+            video_height_pt: 0.0,
+            placement: self.calls.places.viewer.placed(),
+            place: crate::call_stage::StagePlace::Viewer,
+            layout,
+            shrunk: false,
+            voice_grown: false,
+            strip: None,
+            voice: None,
+            chat_hidden: false,
+        }
     }
 
     /// `tile`'s presenter while it has a picture: yours is your preview.

@@ -15,7 +15,7 @@ use crate::call_card::person_menu::{self, CallPerson};
 use crate::call_people::{self, CallPeople, people_row_key};
 use crate::call_stage::avatar_row::{ROW_MORE_KEY, VIEWER_ROW_MORE_KEY};
 use crate::call_stage::strip::STRIP_MORE_KEY;
-use crate::call_stage::strip_rest;
+use crate::call_stage::voice_room::VOICE_MORE_KEY;
 use crate::design::{Look, PERSON_MENU_WIDTH_PT};
 use crate::menu::{CardView, OpenMenu, Placement};
 use crate::timeline::TimelineKey;
@@ -149,17 +149,19 @@ impl Shell {
         };
         let there = match trigger {
             STRIP_MORE_KEY => self
-                .drawn_stage()
-                .and_then(|drawn| {
-                    let stage = self.call.stage(drawn.key.account, drawn.key.channel);
-                    let shrunk = self.is_client_call(drawn.key)
-                        && !drawn.here
-                        && self.calls.presentation.shrunk();
-                    strip_rest(&stage, drawn.here, shrunk, self.calls.stage_widths)
-                })
-                .is_some(),
+                .calls
+                .places
+                .strip
+                .placed()
+                .is_some_and(|placed| placed.more > 0),
             ROW_MORE_KEY => folded(self.calls.places.stage.placed()),
             VIEWER_ROW_MORE_KEY => folded(self.calls.places.viewer.placed()),
+            VOICE_MORE_KEY => self
+                .calls
+                .places
+                .voice
+                .placed()
+                .is_some_and(|placed| placed.more > 0),
             _ => return false,
         };
         if there {

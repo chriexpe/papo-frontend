@@ -54,7 +54,17 @@ impl Shell {
 
     /// The stage's ⌃ (or its way back): shrunk to the strip, receiving no video, or grown.
     pub(crate) fn call_shrink_pressed(&mut self) {
-        self.calls.presentation.shrink_pressed();
+        // A voice-only stage has no video to shrink: the button grows it into its room of
+        // avatars, or puts the strip back.
+        let voice = self
+            .call
+            .active()
+            .is_some_and(|active| !self.call.stage(active.account, active.channel).has_video());
+        if voice {
+            self.calls.presentation.voice_grow_pressed();
+        } else {
+            self.calls.presentation.shrink_pressed();
+        }
         self.follow_call_videos();
     }
 

@@ -71,6 +71,10 @@ pub(crate) struct CallPlaces {
     pub(crate) stage: SurfacePlaces,
     /// The call viewer.
     pub(crate) viewer: SurfacePlaces,
+    /// The stage's strip of avatars (any call channel's, joined or not).
+    pub(crate) strip: PeoplePlaces,
+    /// The voice-only stage grown into its room of avatars.
+    pub(crate) voice: PeoplePlaces,
 }
 
 /// One surface's places, kept between placements.
@@ -361,6 +365,10 @@ fn costs(tile: TileKey, people: &[Person]) -> bool {
             }
     })
 }
+
+mod people;
+
+pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]
 #[path = "call_places_tests.rs"]

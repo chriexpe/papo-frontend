@@ -871,6 +871,7 @@
   "call.more_people": "Mais {{n}}, abre a lista de pessoas",
   "call.people": "Pessoas na chamada",
   "call.others": "Outros na chamada, {{n}}",
+  "call.everyone": "Todos",
   "call.stage_label.one": "Chamada em {{channel}}, {{count}} pessoa",
   "call.stage_label.other": "Chamada em {{channel}}, {{count}} pessoas",
   "call.person_talking": "{{name}}, falando",

@@ -10,16 +10,26 @@
 
 use std::time::Instant;
 
+use papo_sdk_ui::Talkers;
 use rune::Tx;
 
 use super::Shell;
 use crate::call_arrangement::CallLayout;
 use crate::call_layout::Room;
 use crate::call_layouts::LayoutSurface;
-use crate::call_places::{Input, Placement};
-use crate::call_scene::Surface;
+use crate::call_places::{Input, PeoplePlacement, Placement};
+use crate::call_scene::{Surface, voice_room_fits};
 use crate::call_spotlight::on_stage;
 use crate::call_stage::video::tile_room;
+use crate::call_stage::{strip_fits, strip_of};
+
+/// What the call's surfaces placed: the stage, the viewer, the strip and the room of avatars.
+type Placements = (
+    Option<Placement>,
+    Option<Placement>,
+    Option<PeoplePlacement>,
+    Option<PeoplePlacement>,
+);
 
 impl Shell {
     /// The window's poll: places the surfaces drawn (a room measured since, a held reading or
@@ -43,17 +53,75 @@ impl Shell {
     /// themselves.
     pub(super) fn place_calls(&mut self) -> Option<Instant> {
         let now = (self.instants)();
-        [self.place_stage(now), self.place_viewer(now)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.place_stage(now),
+            self.place_viewer(now),
+            self.place_strip(now),
+            self.place_voice_room(now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
-    fn placements(&self) -> (Option<Placement>, Option<Placement>) {
+    fn placements(&self) -> Placements {
+        let places = &self.calls.places;
         (
-            self.calls.places.stage.placed().cloned(),
-            self.calls.places.viewer.placed().cloned(),
+            places.stage.placed().cloned(),
+            places.viewer.placed().cloned(),
+            places.strip.placed().cloned(),
+            places.voice.placed().cloned(),
         )
+    }
+
+    /// Places the strip of the stage drawn, joined or not, while it shows one.
+    fn place_strip(&mut self, now: Instant) -> Option<Instant> {
+        let Some(drawn) = self.drawn_stage() else {
+            self.calls.places.strip.forget();
+            return None;
+        };
+        let stage = self.call.stage(drawn.key.account, drawn.key.channel);
+        let drawn_as = self.stage_state(drawn);
+        let shown =
+            strip_of(&stage, drawn_as).zip(strip_fits(&stage, drawn_as, self.calls.stage_widths));
+        let Some(((people, _, _), fits)) = shown else {
+            self.calls.places.strip.forget();
+            return None;
+        };
+        // A room nobody has talked in yet has no talkers of its own: nobody spoke, all arrived.
+        let quiet = Talkers::new();
+        let talkers = self
+            .call
+            .talkers_of(drawn.key.account, drawn.key.channel)
+            .unwrap_or(&quiet);
+        self.calls.places.strip.place(people, fits, talkers, now)
+    }
+
+    /// Places the voice-only stage grown into its room of avatars, while it shows.
+    fn place_voice_room(&mut self, now: Instant) -> Option<Instant> {
+        let drawn = self.drawn_stage();
+        let active = self.call.active();
+        let (Some(drawn), Some(active)) = (drawn, active) else {
+            self.calls.places.voice.forget();
+            return None;
+        };
+        let stage = self.call.stage(active.account, active.channel);
+        let grown = self.is_client_call(drawn.key)
+            && self.stage_state(drawn).voice_grown
+            && !stage.has_video()
+            && matches!(stage, crate::call::shown::Stage::Inside { .. });
+        if !grown {
+            self.calls.places.voice.forget();
+            return None;
+        }
+        let look = self.look(false);
+        let height_pt = self.stage_height_pt(drawn, false, &look);
+        let [columns, rows] =
+            voice_room_fits(tile_room(self.calls.stage_widths.stage, height_pt, false));
+        self.calls
+            .places
+            .voice
+            .place(stage.people(), columns * rows, self.call.talkers(), now)
     }
 
     /// Places the client's call's video stage while it is drawn whole; else forgets it.

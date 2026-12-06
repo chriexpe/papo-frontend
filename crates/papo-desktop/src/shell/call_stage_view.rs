@@ -69,6 +69,18 @@ impl Shell {
             .is_some_and(|active| active.account == key.account && active.channel == key.channel)
     }
 
+    /// How `drawn` is drawn beyond what it shows: brought here, shrunk to its strip, or grown
+    /// into its room of avatars (only the client's call's own stage shrinks or grows).
+    pub(super) fn stage_state(&self, drawn: DrawnStage) -> crate::call_stage::StageState {
+        let own = self.is_client_call(drawn.key);
+        let presentation = &self.calls.presentation;
+        crate::call_stage::StageState {
+            here: drawn.here,
+            shrunk: own && !drawn.here && presentation.shrunk(),
+            voice_grown: own && !drawn.here && presentation.voice_grown(),
+        }
+    }
+
     /// The client's call's stage is drawn whole (not shrunk to its strip): its videos show.
     pub(super) fn client_stage_drawn(&self) -> bool {
         self.drawn_stage().is_some_and(|drawn| {
@@ -143,6 +155,9 @@ impl Shell {
             },
             layout,
             shrunk: own_call && !drawn.here && self.calls.presentation.shrunk(),
+            voice_grown: self.stage_state(drawn).voice_grown,
+            strip: self.calls.places.strip.placed(),
+            voice: self.calls.places.voice.placed(),
             chat_hidden,
         };
         Some(
@@ -189,6 +204,10 @@ impl Shell {
         // It grows for the tiles that earn one (§17.12), as many videos as are received; the
         // rest are avatars in the row, which grow nothing.
         let tiles = earning(people, crate::call_engine::received_videos());
+        // Nobody earns a tile (a voice call's room of avatars): nothing to grow for.
+        if tiles.is_empty() {
+            return default_pt;
+        }
         let aspects: Vec<f32> = tiles
             .iter()
             .map(|&tile| {

@@ -65,6 +65,9 @@ pub(crate) struct Presentation {
     elsewhere: Elsewhere,
     /// The stage is shrunk back to its strip.
     shrunk: bool,
+    /// The voice-only stage is grown from its strip into a room of avatars (§17.12; Christian,
+    /// 2026-12-06: inline as the strip, or a grid when extended, nothing fancier).
+    voice_grown: bool,
     /// The call channel's chat is hidden: the video stage takes the conversation.
     chat_hidden: bool,
     /// The call viewer, while open.
@@ -101,6 +104,16 @@ impl Presentation {
     /// Whether the stage is shrunk to its strip.
     pub(crate) fn shrunk(&self) -> bool {
         self.shrunk
+    }
+
+    /// Whether the voice-only stage is grown into its room of avatars.
+    pub(crate) fn voice_grown(&self) -> bool {
+        self.voice_grown
+    }
+
+    /// The voice-only stage's ⌄ (grow it into its room of avatars) or ⌃ (back to the strip).
+    pub(crate) fn voice_grow_pressed(&mut self) {
+        self.voice_grown = !self.voice_grown;
     }
 
     /// Whether the call channel's chat is hidden.

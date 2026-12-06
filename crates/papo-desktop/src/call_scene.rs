@@ -19,7 +19,7 @@ use crate::call_arrangement::Arrangement;
 use crate::call_layout::Room;
 use crate::design::{
     AVATAR_ROW_GAP_PT, BELOW_ROW_SHARE, PLANNED_ASPECT, SCALE_HERE, SCALE_STAGE, SCALE_TALL,
-    SCALE_VIEWER, ScaleMeasures, TILE_GAP_PT,
+    SCALE_VIEWER, ScaleMeasures, TILE_GAP_PT, VOICE_ROOM_CELL_PT,
 };
 
 /// Where a call is laid out.
@@ -261,6 +261,16 @@ fn over_row(room: Room, measures: ScaleMeasures) -> Room {
         width_pt: room.width_pt,
         height_pt: (room.height_pt - measures.avatar_band_pt - TILE_GAP_PT).max(0.0),
     }
+}
+
+/// How many avatars the room of avatars (a voice call's grown stage, §17.12) holds in `room`:
+/// its cells' columns and rows, at least one of each.
+pub(crate) fn voice_room_fits(room: Room) -> [usize; 2] {
+    let cell = VOICE_ROOM_CELL_PT + TILE_GAP_PT;
+    [
+        whole((room.width_pt + TILE_GAP_PT) / cell).max(1),
+        whole((room.height_pt + TILE_GAP_PT) / cell).max(1),
+    ]
 }
 
 /// How tall `count` 16 : 9 tiles are in `room` in their best grid (as the mock plans them).

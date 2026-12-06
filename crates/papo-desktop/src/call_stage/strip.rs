@@ -45,12 +45,24 @@ pub(super) fn strip_row(
         .padding(STRIP_RING_REACH_PT)
         .clip_rounded(0.0)
         .role("list");
-    let shown_people = people.len() - folded(people.len(), fit).unwrap_or(0);
-    for person in &people[..shown_people] {
+    // Who shows is the slot rule's (`call_places`); before the first placement, the first who
+    // fit.
+    let (who, rest): (Vec<&Person>, usize) = if let Some(placed) = shown.strip {
+        let who = placed
+            .people
+            .iter()
+            .filter_map(|user| people.iter().find(|person| person.user == *user))
+            .collect();
+        (who, placed.more)
+    } else {
+        let rest = folded(people.len(), fit).unwrap_or(0);
+        (people[..people.len() - rest].iter().collect(), rest)
+    };
+    for person in who {
         strip = strip.child(strip_person(shown, person, ink, look));
     }
-    if people.len() > shown_people {
-        strip = strip.child(more(people.len() - shown_people, ink, look));
+    if rest > 0 {
+        strip = strip.child(more(rest, ink, look));
     }
     row()
         .w_full()
