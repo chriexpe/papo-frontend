@@ -16,16 +16,7 @@ use rune::Tx;
 use super::Shell;
 use crate::live_watch::Posted;
 use crate::notice::{Notice, Refusal};
-use crate::timeline::{Reacting, TimelineKey};
-
-/// A hover bar Add reaction stretched into the quick-reaction strip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stretched {
-    pub(crate) key: TimelineKey,
-    pub(crate) id: Uuid,
-    /// The spot ← and → are on.
-    pub(crate) chosen: crate::quick_strip::StripSpot,
-}
+use crate::timeline::Reacting;
 
 /// One account's live state, as its watch last posted it.
 #[derive(Default)]
@@ -240,10 +231,6 @@ impl Shell {
             quick: self.quick_reactions(account),
             emoji: Some(self.reaction_emoji(account)),
             capabilities: super::replies::channel_capabilities(open),
-            stretched: self
-                .stretched
-                .filter(|stretched| stretched.key == open.key)
-                .map(|stretched| (stretched.id, stretched.chosen)),
         }
     }
 

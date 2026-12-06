@@ -16,7 +16,7 @@ use super::Shell;
 use crate::composer::{COMPOSER_KEY, COMPOSER_PILL_KEY};
 use crate::design::Look;
 use crate::emoji_picker::view::{EMOJI_SEARCH_KEY, PickerLook};
-use crate::emoji_picker::{EmojiChoice, EmojiPicker, PickerFor, Section, Step};
+use crate::emoji_picker::{EmojiChoice, EmojiPicker, PickerFor, ReactFrom, Section, Step};
 use crate::picker::OpenPicker;
 use crate::timeline::TimelineKey;
 
@@ -46,13 +46,24 @@ impl Shell {
         self.open_emoji_picker(PickerFor::Field(key), tx);
     }
 
-    /// More emoji on message `id`'s strip (the bar's or the menu's): the Emoji tab opens alone,
-    /// and a pick reacts.
-    pub(crate) fn more_emoji_pressed(&mut self, key: TimelineKey, id: Uuid, tx: &mut Tx) {
+    /// Add reaction on message `id` (its bar's, the one after its reactions, +) or More emoji
+    /// in its menu: the Emoji tab opens alone, grown from `from`, and a pick reacts.
+    pub(crate) fn reaction_picker(
+        &mut self,
+        key: TimelineKey,
+        id: Uuid,
+        from: ReactFrom,
+        tx: &mut Tx,
+    ) {
         if !self.may_react(key, id) {
             return;
         }
-        self.open_emoji_picker(PickerFor::Reaction { key, message: id }, tx);
+        let target = PickerFor::Reaction {
+            key,
+            message: id,
+            from,
+        };
+        self.open_emoji_picker(target, tx);
     }
 
     /// Opens the Emoji tab for `target`, from the account's catalog and its emoji count as they
@@ -68,7 +79,6 @@ impl Shell {
         self.gif.cancel_opening();
         self.worked_outside();
         self.nav.menu = None;
-        self.stretched = None;
         self.picker = Some(OpenPicker::Emoji(EmojiPicker::new(
             target,
             catalog.as_deref(),
@@ -80,7 +90,7 @@ impl Shell {
     /// A picker for a reaction whose message went away (deleted, or its conversation no longer
     /// shown) closes; the keyboard goes back to the field. Returns whether it closed.
     pub(super) fn poll_emoji_picker(&mut self, tx: &mut Tx) -> bool {
-        let Some(PickerFor::Reaction { key, message }) =
+        let Some(PickerFor::Reaction { key, message, .. }) =
             self.emoji_picker().map(|picker| picker.target)
         else {
             return false;
@@ -244,7 +254,7 @@ impl Shell {
                     self.close_emoji_picker(tx);
                 }
             }
-            PickerFor::Reaction { key, message } => {
+            PickerFor::Reaction { key, message, .. } => {
                 let emoji = choice.reaction();
                 if self.reacts_with(key, message, &emoji) == Some(false) {
                     self.react(key, message, emoji, true);
@@ -277,15 +287,25 @@ impl Shell {
     }
 }
 
-/// The Emoji tab drawn (§16.1, §16.2): grown from the text pill, or for a reaction from its
-/// message's row, where the hover bar sits; as wide as the pill at most.
+/// The Emoji tab drawn (§16.1, §16.2): grown from the text pill, or for a reaction from the
+/// button it was opened with (else its message's row); as wide as the pill at most.
 pub(super) fn view(shell: &Shell, picker: &EmojiPicker, look: &Look, cx: &Cx<Shell>) -> El {
     let account = picker.target.key().account;
-    // A reaction's message row may be scrolled out of the list: the picker then grows from the
-    // pill, so it never stands unseen holding the keyboard.
+    // A reaction's button may not be laid out (the bar hidden again), and its message row may be
+    // scrolled out of the list: the picker then grows from the row, else from the pill, so it
+    // never stands unseen holding the keyboard.
+    let shown = |anchor: String| cx.layout_size(&anchor).is_some().then_some(anchor);
     let anchor = match picker.target {
-        PickerFor::Reaction { message, .. } => Some(crate::timeline::rows::message_key(message))
-            .filter(|row| cx.layout_size(row).is_some()),
+        PickerFor::Reaction { message, from, .. } => {
+            let button = match from {
+                ReactFrom::Bar => Some(crate::timeline::hover_bar::add_reaction_key(message)),
+                ReactFrom::Chips => Some(crate::timeline::reactions::chip_add_key(message)),
+                ReactFrom::Menu => None,
+            };
+            button
+                .and_then(shown)
+                .or_else(|| shown(crate::timeline::rows::message_key(message)))
+        }
         PickerFor::Field(_) => None,
     }
     .unwrap_or_else(|| COMPOSER_PILL_KEY.to_owned());

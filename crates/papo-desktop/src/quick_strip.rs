@@ -1,6 +1,6 @@
 //! Where ← and → are on a quick-reaction strip (`docs/design.md` §10, §16.2): More emoji at its
-//! left end, then the quick reactions. Shared by the stretched hover bar and the message menu's
-//! strip; what each spot does and how it draws is theirs.
+//! left end, then the quick reactions: the message menu's strip; what each spot does and how
+//! it draws is the menu's.
 
 /// A spot on the strip.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]

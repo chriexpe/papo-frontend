@@ -216,8 +216,6 @@ pub(crate) struct Shell {
     pub(crate) avatar_reads: avatar_reads::AvatarReads,
     /// Pins and unpins on their way.
     pinning: reacting::Pinning,
-    /// The hover bar stretched into its strip, while one is.
-    stretched: Option<activity::Stretched>,
     /// The server card's waiting and failed rows and its "Copied".
     card: server_card::CardState,
     /// The system tray's icon and whether a tray shows it.
@@ -429,7 +427,6 @@ impl Default for Shell {
             profile_pictures: profile_pictures::ProfilePictures::default(),
             avatar_reads: avatar_reads::AvatarReads::default(),
             pinning: reacting::Pinning::default(),
-            stretched: None,
             picker: None,
             picker_spare: rune::TextEdit::new(""),
             gif: gif_picker::GifSide::new(crate::has_giphy_key()),

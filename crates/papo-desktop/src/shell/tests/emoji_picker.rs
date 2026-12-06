@@ -13,8 +13,8 @@ use super::replying::{conversation, message_id};
 use super::{FRAME_S, Shell, press, type_text};
 use crate::composer::COMPOSER_KEY;
 use crate::composer::view::EMOJI_BUTTON_KEY;
-use crate::emoji_picker::PickerFor;
 use crate::emoji_picker::view::EMOJI_SEARCH_KEY;
+use crate::emoji_picker::{PickerFor, ReactFrom};
 use crate::live_watch::Posted;
 use crate::picker::PICKER_KEY as EMOJI_PICKER_KEY;
 
@@ -132,7 +132,7 @@ fn the_emoji_button_again_or_a_press_outside_closes_it() {
 }
 
 #[test]
-fn more_emoji_leads_a_stretched_strip_and_opens_the_tab_for_a_reaction() {
+fn add_reaction_and_plus_open_the_tab_for_a_reaction_from_the_bar() {
     let mut rt = conversation("");
     rt.update(|shell, tx| {
         let account = shell.tabs.shown().unwrap().key.account;
@@ -141,31 +141,27 @@ fn more_emoji_leads_a_stretched_strip_and_opens_the_tab_for_a_reaction() {
     });
     let at = rt.state.tabs.shown().unwrap().key;
     let id = message_id(3);
+    let for_bar = Some(PickerFor::Reaction {
+        key: at,
+        message: id,
+        from: ReactFrom::Bar,
+    });
+    // The bar's Add reaction opens the picker at once: no strip in between.
     rt.update(move |shell, tx| {
-        shell.toggle_strip(at, id);
-        let left = KeyEvent {
-            key: Key::Left,
-            mods: Mods::default(),
-        };
-        assert!(shell.strip_key(at, id, &left, tx), "← from the first emoji");
-        let enter = KeyEvent {
-            key: Key::Enter,
-            mods: Mods::default(),
-        };
-        assert!(shell.strip_key(at, id, &enter, tx));
+        let press = crate::timeline::hover_bar::BarPress::AddReaction(ReactFrom::Bar);
+        shell.bar_press(at, id, press, tx);
     });
     rt.frame(FRAME_S);
-    let target = rt.state.emoji_picker().map(|picker| picker.target);
-    assert_eq!(
-        target,
-        Some(PickerFor::Reaction {
-            key: at,
-            message: id
-        })
-    );
+    assert_eq!(rt.state.emoji_picker().map(|picker| picker.target), for_bar);
     rt.update(|shell, tx| shell.emoji_cell_pressed(0, false, tx));
     rt.frame(FRAME_S);
     assert!(rt.state.picker.is_none(), "a pick reacts and closes");
+    // + on the focused message does the same.
+    rt.update(move |_shell, tx| tx.focus(crate::timeline::rows::message_key(id), true));
+    rt.frame(FRAME_S);
+    press(&mut rt, Key::Text("+".to_owned()));
+    assert_eq!(rt.state.emoji_picker().map(|picker| picker.target), for_bar);
+    assert_eq!(focused(&rt).as_deref(), Some(EMOJI_SEARCH_KEY));
 }
 
 #[test]

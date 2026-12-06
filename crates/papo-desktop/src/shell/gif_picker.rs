@@ -114,7 +114,6 @@ impl Shell {
         self.drop_emoji_picker();
         self.worked_outside();
         self.nav.menu = None;
-        self.stretched = None;
         let mut picker =
             GifPicker::new(self.gif.keyed, favorites, recent).tags_from(self.gif.first_tag());
         let first = picker.choose(picker.shelf.clone());

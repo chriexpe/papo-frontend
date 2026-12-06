@@ -260,21 +260,11 @@ fn bar(
         open.key.account.user(),
         reacting.capabilities,
     );
-    // A message you may not react to has no strip, so no More emoji either.
-    let stretched = reacting
-        .stretched
-        .filter(|_| actions.react)
-        .and_then(|(on, chosen)| (on == id).then_some(chosen));
     let emoji = if actions.react {
-        let shown = if stretched.is_some() {
-            reacting.quick.len()
-        } else {
-            BAR_REACTIONS
-        };
         reacting
             .quick
             .iter()
-            .take(shown)
+            .take(BAR_REACTIONS)
             .filter_map(|emoji| {
                 let mine = chips.iter().any(|chip| chip.mine && chip.emoji == *emoji);
                 Some((reacting.shown(emoji)?.drawn(open.key.account, looks), mine))
@@ -285,7 +275,6 @@ fn bar(
     };
     Bar {
         emoji,
-        stretched,
         reply: actions.reply,
         edit: actions.edit,
     }
