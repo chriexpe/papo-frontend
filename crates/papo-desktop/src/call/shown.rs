@@ -4,7 +4,7 @@
 //! `channel_pane`'s.
 
 use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ScreenTransmission, ServerId, Uuid};
-use papo_sdk_ui::{ActiveCallView, VoiceCapability};
+use papo_sdk_ui::{ActiveCallView, Talkers, VoiceCapability};
 
 use super::pill::Problem;
 use super::{CallState, Setback};
@@ -31,6 +31,19 @@ pub(crate) struct Person {
     /// They share their screen (yours: as you asked, starting or sent; others': as the server
     /// announces it). Only in the call you are in.
     pub(crate) sharing: bool,
+}
+
+/// `people` in the people list's order (§17.12), which the call card keeps too: those talking
+/// first, then A–Z by name (case aside), anyone without a name before them; ties by ID.
+pub(crate) fn listed(mut people: Vec<Person>) -> Vec<Person> {
+    people.sort_by_cached_key(|person| {
+        (
+            !person.talking,
+            person.name.as_deref().map(str::to_lowercase),
+            person.user,
+        )
+    });
+    people
 }
 
 /// Whether you share your screen in the call `people` are in.
@@ -283,6 +296,21 @@ impl CallState {
         people
     }
 
+    /// Who is in `channel`'s room as `account` sees it, in the people list's order
+    /// ([`listed`]), or in the order held while the pointer is on a list (newcomers after).
+    pub(crate) fn listed(&self, account: AccountId, channel: Uuid) -> Vec<Person> {
+        let mut people = listed(self.people(account, channel));
+        if let Some(held) = &self.held_order {
+            // Stable: those not in the held order keep the list's order, after it.
+            people.sort_by_key(|person| {
+                held.iter()
+                    .position(|user| *user == person.user)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        people
+    }
+
     /// How many are in `channel`'s room as `account` sees it (the call's own view while you are
     /// in it): [`CallState::people`]'s length, without building them.
     pub(crate) fn count(&self, account: AccountId, channel: Uuid) -> usize {
@@ -315,6 +343,15 @@ impl CallState {
     }
 
     /// The call under way on `account` and `channel`, if that is where it is.
+    /// Who talks in `channel`'s room as `account` sees it, and who arrived when: the call's own
+    /// while you are in it, else the room's as watched.
+    pub(crate) fn talkers_of(&self, account: AccountId, channel: Uuid) -> Option<&Talkers> {
+        if self.active_on(account, channel).is_some() {
+            return Some(&self.talkers);
+        }
+        self.room_talkers.get(&(account, channel))
+    }
+
     fn active_on(&self, account: AccountId, channel: Uuid) -> Option<&ActiveCallView> {
         self.active()
             .filter(|active| active.account == account && active.channel == channel)
@@ -336,34 +373,5 @@ impl CallState {
 }
 
 #[cfg(test)]
-mod tests {
-    use papo_sdk::{CallPhase, InputMode, LocalAudio, MicTransmission};
-    use papo_sdk_ui::ClientCall;
-
-    use super::YourMic;
-    use crate::call::fixtures::{active, channel, me};
-
-    #[test]
-    fn the_microphone_wears_the_ring_only_while_push_to_talk_sends_it() {
-        let ClientCall::Active(mut call) = active(
-            me(),
-            1,
-            channel(1),
-            CallPhase::Connected,
-            LocalAudio::Live,
-            &[2],
-            &[],
-        ) else {
-            panic!("an active call");
-        };
-        call.mic_transmission = MicTransmission::Sending;
-        assert!(
-            !YourMic::of(&call).pushing,
-            "voice activity sends whenever it's on"
-        );
-        call.settings.input.mode = InputMode::PushToTalk;
-        assert!(YourMic::of(&call).pushing);
-        call.mic_transmission = MicTransmission::Waiting;
-        assert!(!YourMic::of(&call).pushing);
-    }
-}
+#[path = "shown_tests.rs"]
+mod tests;

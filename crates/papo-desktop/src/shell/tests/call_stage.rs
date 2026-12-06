@@ -117,10 +117,21 @@ fn a_screen_share_is_received_takes_the_spotlight_and_is_named_for_whose_it_is()
         tree_now.contains("p2's screen") || tree_now.contains("u2's screen"),
         "{tree_now}"
     );
-    let theirs = format!("call-tile-{}", Uuid::from_u128(2));
-    assert!(
-        width_of(&rt, &screen) > width_of(&rt, &theirs),
+    let placed = rt.state.calls.places.stage.placed().expect("placed");
+    assert_eq!(
+        placed.spotlit,
+        Some(crate::call_spotlight::TileKey::screen(Uuid::from_u128(2))),
         "the newest share is spotlit"
+    );
+    assert!(width_of(&rt, &screen) > 0.0);
+    // Their camera is off and they are quiet: no tile of their own, an avatar in the row.
+    assert!(
+        rt.find(&format!("call-tile-{}", Uuid::from_u128(2)))
+            .is_none()
+    );
+    assert!(
+        rt.find(&format!("call-row-{}", Uuid::from_u128(2)))
+            .is_some()
     );
 }
 
@@ -557,21 +568,23 @@ fn here_in(count: u128, layout: &str) -> (f32, f32, f32) {
 
 #[test]
 fn shown_here_the_layout_picked_is_usable_growing_the_stage_when_it_must() {
-    // Four below: compact as it is, the faces and the picture both usable.
+    // Four below, one of them in the avatar row: the stage grows until the picture is 240 pt
+    // over a row of faces at least the smallest tile (72 pt).
     let (stage_pt, faces_pt, picture_pt) = here_in(4, "below");
-    assert!((stage_pt - 360.0).abs() < 1.0, "{stage_pt}");
+    assert!(stage_pt > 360.0, "{stage_pt}");
     assert!(
         faces_pt >= 72.0 && picture_pt >= 240.0,
         "{faces_pt} {picture_pt}"
     );
-    // Eight beside: the column can't hold them at 360 pt, so the stage grows.
+    // Eight beside: the stage grows until the column holds every video received (§17.2, §17.12:
+    // it grows first), each face at least the smallest tile.
     let (stage_pt, faces_pt, _) = here_in(8, "beside");
     assert!(stage_pt > 360.0, "{stage_pt}");
-    assert!(faces_pt > 49.0, "{faces_pt}");
-    // The grid doesn't need to.
+    assert!(faces_pt >= 72.0, "{faces_pt}");
+    // A grid of sixteen cameras: as many tiles as are received, the rest in the row.
     let (stage_pt, faces_pt, _) = here_in(16, "grid");
     assert!(
-        (stage_pt - 360.0).abs() < 1.0 && faces_pt >= 96.0,
+        (stage_pt - 360.0).abs() < 1.0 && faces_pt >= 72.0,
         "{stage_pt} {faces_pt}"
     );
 }
@@ -751,7 +764,7 @@ fn call_notice_stays_visible_while_settings_panel_is_open() {
 }
 
 #[test]
-fn spotlight_column_caps_tiny_tiles_with_overflow_badge() {
+fn a_crowd_around_a_share_waits_in_the_avatar_row_not_in_tiny_tiles() {
     let (mut rt, _inbox) = with_camera(true);
     open_hangout(&mut rt);
     let others: Vec<u128> = (2..=16).collect();
@@ -776,8 +789,25 @@ fn spotlight_column_caps_tiny_tiles_with_overflow_badge() {
     for _ in 0..60 {
         rt.frame(FRAME_S);
     }
-    assert!(
-        rt.find("call-tiles-more").is_some(),
-        "expected +n overflow tile when 15 non-spotlit tiles would shrink below 48 pt"
-    );
+    // Fifteen with the camera off and nobody talking earn no tile (§17.12): the share takes
+    // the picture, and they wait in the avatar row instead of shrinking into tiny tiles.
+    assert!(rt.find("call-row").is_some(), "{}", tree(&rt));
+    let smallest_pt = crate::design::SCALE_STAGE
+        .smallest_pt
+        .min(crate::design::SCALE_HERE.smallest_pt);
+    for element in rt.elements() {
+        let Some(key) = element.key.as_deref() else {
+            continue;
+        };
+        let id = key
+            .strip_prefix("call-tile-")
+            .or_else(|| key.strip_prefix("call-screen-"));
+        if id.is_some_and(|id| Uuid::parse_str(id).is_ok()) {
+            assert!(
+                element.rect[3] >= smallest_pt - 0.5,
+                "{key}: {:?}",
+                element.rect
+            );
+        }
+    }
 }

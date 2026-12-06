@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use papo_sdk::{VideoKind, VideoTarget};
+use papo_sdk::VideoTarget;
 use rune::Tx;
 
 use super::{Presence, Shell};
@@ -27,6 +27,14 @@ impl Shell {
     /// Brings the call's presenters in step with the call and the screen, and asks the SDK for
     /// what changed. Cheap when nothing did: it asks nothing then.
     pub(crate) fn follow_call_videos(&mut self) {
+        // What is received follows who is placed: place first, so both agree at once.
+        self.place_calls();
+        self.follow_placed_videos();
+    }
+
+    /// Asks the SDK for the videos of what is placed now, without placing again (the poll has
+    /// just placed).
+    pub(super) fn follow_placed_videos(&mut self) {
         let wanted = self.wanted_videos();
         let commands = self.calls.videos.reconcile(self.call.active(), &wanted);
         for (account, attempt, video) in commands {
@@ -60,20 +68,32 @@ impl Shell {
         // alike, §17.7), so only what it shows is wanted.
         let shown: Vec<TileKey> = if !on_screen {
             Vec::new()
-        } else if self.calls.presentation.viewer().is_some() {
-            self.call_viewer_tiles()
+        } else if let Some(tiles) = self.call_viewer_tiles() {
+            tiles
         } else {
+            // Only the tiles placed: a camera waiting in the avatar row isn't received.
             let mut tiles = if self.client_stage_drawn() && stage.has_video() {
-                self.stage_visible_tiles(people)
+                self.calls
+                    .places
+                    .stage
+                    .placed()
+                    .map(crate::call_places::Placement::drawn)
+                    .unwrap_or_default()
             } else {
                 Vec::new()
             };
+            // The floating picture, and the talker in its corner by the viewer's rule (the one
+            // talking now, and one recent, so a quick back-and-forth doesn't resubscribe).
             if let Some(floating) = self
                 .floating_tile()
                 .filter(|tile| tile.user != active.account.user())
-                && !tiles.contains(&floating)
             {
-                tiles.push(floating);
+                let recent = self.call.recent_talkers();
+                for tile in super::call_viewer::alone_tiles(floating, people, &recent) {
+                    if !tiles.contains(&tile) {
+                        tiles.push(tile);
+                    }
+                }
             }
             tiles
         };
@@ -81,7 +101,7 @@ impl Shell {
         for tile in shown
             .iter()
             .copied()
-            .filter(|tile| has_video(people, *tile))
+            .filter(|tile| crate::call_places::received(*tile, people))
         {
             let target = VideoTarget {
                 participant: tile.user,
@@ -127,16 +147,4 @@ impl Shell {
         }
         refresh.changed || test_changed
     }
-}
-
-/// Whether `tile` is someone else's video that is on: their camera, or a screen they share.
-fn has_video(people: &[crate::call::shown::Person], tile: TileKey) -> bool {
-    people.iter().any(|person| {
-        person.user == tile.user
-            && !person.you
-            && match tile.kind {
-                VideoKind::Screen => person.sharing,
-                VideoKind::Camera => person.camera,
-            }
-    })
 }

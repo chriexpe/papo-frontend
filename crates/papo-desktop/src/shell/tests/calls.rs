@@ -42,6 +42,8 @@ pub(super) fn with_room(
         &[(hangout(), members)],
         &[(hangout(), VoiceCapability::Allowed)],
     );
+    // The app's poll: the call's places come from it, as in the window.
+    rt.poll = Some(Shell::poll);
     rt.update(move |shell, tx| {
         shell.calls.commands = Some(commands);
         shell.call_account_posted(lumen(), Some(view), tx);
@@ -267,6 +269,6 @@ fn a_crowded_room_folds_its_last_avatars_and_never_pushes_join_off_the_stage() {
         "Join inside the stage: {join:?} in {stage:?}"
     );
     let tree = tree(&rt);
-    let folded = (1..=11).any(|n| tree.contains(&format!("\"{n} more\"")));
+    let folded = (1..=11).any(|n| tree.contains(&format!("\"{n} more, opens the people list\"")));
     assert!(folded, "{tree}");
 }

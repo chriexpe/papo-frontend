@@ -350,7 +350,8 @@ impl Shell {
         let flash_ended = self.poll_flash(clock_s);
         let description_ended = self.poll_description(clock_s, tx);
         let notice_ended = self.poll_notice(clock_s) | self.poll_microphone_test();
-        let pill_ended = self.poll_saved_pill(clock_s);
+        let pill_ended =
+            self.poll_saved_pill(clock_s) | self.release_unseen_order() | self.close_without_more();
         let ring_shown = self.poll_viewer_ring(clock_s);
         let video_clock = self.poll_videos(clock_s, tx)
             | self.poll_viewer_video(clock_s, tx)
@@ -366,6 +367,7 @@ impl Shell {
             | self.poll_call_videos(clock_s, tx)
             | self.poll_call_viewer(clock_s, tx)
             | self.poll_speaker(tx)
+            | self.poll_call_places(tx)
             | self.poll_camera_test();
         restored
             || copied_ended

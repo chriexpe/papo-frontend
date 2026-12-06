@@ -87,6 +87,22 @@ pub(crate) fn call_more(people: usize) -> String {
     template!("call.more", "n" => people.to_string())
 }
 
+/// The strip's or the avatar row's last place, "+n", as it is spoken: "{n} more, opens the
+/// people list" (§17.12).
+pub(crate) fn call_more_people(people: usize) -> String {
+    template!("call.more_people", "n" => people.to_string())
+}
+
+/// The avatar row under a call's tiles, as a group (§17.12): "Others in the call, {n}".
+pub(crate) fn call_others(people: usize) -> String {
+    template!("call.others", "n" => people.to_string())
+}
+
+/// The people list (§17.12), as a menu.
+pub(crate) fn call_people() -> &'static str {
+    text!("call.people")
+}
+
 /// The stage, as a region: "Call in {channel}, {n} people".
 pub(crate) fn call_stage_label(channel: &str, people: usize) -> String {
     const KEY: PluralKey = PluralKey::named(catalog::PLURALS, "call.stage_label");

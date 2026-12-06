@@ -51,6 +51,8 @@ pub(crate) struct CallSide {
     pub(super) stuck_wake_s: Option<f64>,
     /// When a speaker waiting their turn is featured (`call_spotlight`), to wake for it.
     pub(super) speaker_due: Option<Instant>,
+    /// Who is where on the stage and in the viewer (`call_places`).
+    pub(super) places: crate::call_places::CallPlaces,
     /// Which picture the stage spotlights (`call_spotlight`).
     pub(super) spotlight: crate::call_spotlight::Spotlight,
     /// How the call shows besides its stage (`call_presentation`).
@@ -138,6 +140,7 @@ impl Shell {
         let question_gone = self.call_ended_while_asking(tx);
         self.card_follows_pill();
         self.close_gone_person_menu();
+        self.close_empty_people_list();
         // A notice the call raised is drawn too, and a question the call's end took away.
         question_gone || before != self.call_drawn() || notice_before != self.notice
     }
@@ -201,6 +204,7 @@ impl Shell {
             }
         }
         self.call_step(Event::AccountPosted(account, view), tx);
+        self.close_empty_people_list();
         changed || pill_before.is_some_and(|before| before != self.call_pill())
     }
 
@@ -421,15 +425,16 @@ impl Shell {
         notice
     }
 
-    /// Asks to wake when a ring on screen next goes by itself, or, while the pill shows who
-    /// talked lately, when one of them goes.
+    /// Asks to wake when a ring on screen next goes by itself, or, while the pill, Picture alone
+    /// or picture in picture shows who talked lately, when one of them goes.
     pub(super) fn schedule_call_wake(&mut self, tx: &mut Tx) {
-        // The floating pill shows who talked lately; Picture alone keeps the most recent talker's
-        // corner camera until `Talkers`'s recency window runs out.
+        // The floating pill shows who talked lately; Picture alone and picture in picture keep
+        // the most recent talker's corner camera until `Talkers`'s recency window runs out.
         let recent_shown = matches!(
             self.floating_pill(),
             Some(Pill::Call(call)) if call.problem.is_none()
-        ) || self.call_viewer_alone();
+        ) || self.call_viewer_alone()
+            || self.floating_video_shown();
         let Some(at) = self.call.next_change(self.shown_account(), recent_shown) else {
             return;
         };

@@ -8,7 +8,7 @@
 use rune::{El, row};
 
 use super::controls::{camera_toggle, divider, leave, mic_button, sound_button};
-use super::{Shown, tiles};
+use super::{Shown, arrangement};
 use crate::call::shown::Stage;
 use crate::call_layout::Room;
 use crate::design::{CONTROL_GAP_PT, Look, StageInk};
@@ -26,7 +26,7 @@ pub(crate) fn grid(shown: &Shown<'_>, room: Room, look: &Look) -> Option<El> {
     let Stage::Inside { people, camera, .. } = shown.stage else {
         return None;
     };
-    Some(tiles::arrangement(shown, people, *camera, room, look))
+    Some(arrangement::arrangement(shown, people, *camera, room, look))
 }
 
 /// The call's controls on the viewer, on `look` (its dark one): microphone, camera, sound and

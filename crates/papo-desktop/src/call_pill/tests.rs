@@ -27,6 +27,7 @@ fn call(talkers: usize) -> PillCall {
                 sharing: false,
             })
             .collect(),
+        people: 16,
         ringed: talkers > 0,
         problem: None,
         mic: crate::call::shown::YourMic {
@@ -52,7 +53,7 @@ fn room(available: f32, look: &Look) -> PillRoom {
 }
 
 fn slots(look: &Look) -> HashMap<String, f32> {
-    HashMap::from([(super::slot_key("Hangout", look), 70.0)])
+    HashMap::from([(super::slot_key(&call(0), "Hangout", look), 70.0)])
 }
 
 #[test]

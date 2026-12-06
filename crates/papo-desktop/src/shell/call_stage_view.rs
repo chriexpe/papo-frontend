@@ -10,17 +10,18 @@
 use rune::{El, el};
 
 use super::Shell;
-use crate::call_arrangement::{CallLayout, grown_height};
-use crate::call_layout::{Room, tile_aspect};
-use crate::call_layouts::LayoutSurface;
+use crate::call_arrangement::CallLayout;
+use crate::call_growth::{Planned, grown_height};
+use crate::call_layout::NO_PICTURE_ASPECT;
+use crate::call_layout::Room;
+use crate::call_places::{VideoShape, counts, videos_of, wanted, with_spotlit, without_too_wide};
 use crate::call_presentation::Elsewhere;
+use crate::call_scene::{Surface, reading};
 use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::StagePlace;
-use crate::call_video::CallVideo;
 use crate::design::{
-    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, VIDEO_CONTROLS_ROW_PT,
-    VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT, VIDEO_STAGE_PAD_PT, video_stage_height,
-    video_stage_height_at,
+    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, VIDEO_STAGE_MAX_SHARE,
+    VIDEO_STAGE_MIN_PT, video_stage_height, video_stage_height_at,
 };
 use crate::timeline::TimelineKey;
 
@@ -70,6 +71,18 @@ impl Shell {
             .is_some_and(|active| active.account == key.account && active.channel == key.channel)
     }
 
+    /// How `drawn` is drawn beyond what it shows: brought here, shrunk to its strip, or grown
+    /// into its room of avatars (only the client's call's own stage shrinks or grows).
+    pub(super) fn stage_state(&self, drawn: DrawnStage) -> crate::call_stage::StageState {
+        let own = self.is_client_call(drawn.key);
+        let presentation = &self.calls.presentation;
+        crate::call_stage::StageState {
+            here: drawn.here,
+            shrunk: own && !drawn.here && presentation.shrunk(),
+            voice_grown: own && !drawn.here && presentation.voice_grown(),
+        }
+    }
+
     /// The client's call's stage is drawn whole (not shrunk to its strip): its videos show.
     pub(super) fn client_stage_drawn(&self) -> bool {
         self.drawn_stage().is_some_and(|drawn| {
@@ -82,18 +95,11 @@ impl Shell {
     /// speaker's), unless Show everyone was the last choice.
     pub(super) fn stage_spotlight(&self, drawn: DrawnStage) -> (Option<TileKey>, CallLayout) {
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
-        let tiles = on_stage(stage.people());
-        let spotlight = &self.calls.spotlight;
-        let chosen = self.calls.layouts.get(LayoutSurface::Stage);
-        if chosen == CallLayout::Grid {
-            return (spotlight.by_hand(&tiles), chosen);
-        }
-        let spotlit = spotlight.spotlit(&tiles);
-        // The featured picture (the speaker's, by default) unless everyone was asked for.
-        let spotlit = if spotlight.everyone_chosen() {
-            spotlit
+        let (chosen, pinned, featured) = self.stage_pictures(stage.people());
+        let spotlit = if chosen == CallLayout::Grid {
+            pinned
         } else {
-            spotlit.or_else(|| spotlight.featured(&tiles))
+            pinned.or(featured)
         };
         (spotlit, chosen)
     }
@@ -119,8 +125,14 @@ impl Shell {
         if drawn.here && !matches!(stage, crate::call::shown::Stage::Inside { .. }) {
             return None;
         }
-        let (spotlit, layout) = self.stage_spotlight(drawn);
+        let (_, layout) = self.stage_spotlight(drawn);
         let own_call = self.is_client_call(key);
+        let placement = self
+            .calls
+            .places
+            .stage
+            .placed()
+            .filter(|_| own_call && self.client_stage_drawn());
         let chat_hidden = !drawn.here && self.call_chat_hidden_here();
         let shown = crate::call_stage::Shown {
             stage: &stage,
@@ -130,7 +142,7 @@ impl Shell {
             widths: self.calls.stage_widths,
             videos: &self.calls.videos,
             video_height_pt: self.stage_height_pt(drawn, chat_hidden, look),
-            spotlit,
+            placement,
             place: if drawn.here {
                 StagePlace::Here
             } else {
@@ -138,6 +150,9 @@ impl Shell {
             },
             layout,
             shrunk: own_call && !drawn.here && self.calls.presentation.shrunk(),
+            voice_grown: self.stage_state(drawn).voice_grown,
+            strip: self.calls.places.strip.placed(),
+            voice: self.calls.places.voice.placed(),
             chat_hidden,
         };
         Some(
@@ -154,7 +169,7 @@ impl Shell {
     /// How tall `drawn`'s video stage is: the whole conversation with its chat hidden, else
     /// its channel's dragged height, else the default (360 pt brought here), grown by itself
     /// while its tiles would be too small.
-    fn stage_height_pt(&self, drawn: DrawnStage, chat_hidden: bool, look: &Look) -> f32 {
+    pub(super) fn stage_height_pt(&self, drawn: DrawnStage, chat_hidden: bool, look: &Look) -> f32 {
         let conversation_pt = self.conversation_rect[3];
         if chat_hidden {
             // Under the header's pills (their row and its gap above and below), down to the
@@ -173,81 +188,84 @@ impl Shell {
         self.grown_stage_pt(drawn, default_pt, conversation_pt)
     }
 
-    /// The tiles of `people` visibly drawn in `room` with `spotlit` and `chosen` (excluding any
-    /// non-spotlit tiles collapsed into a spotlight "+n" overflow badge).
-    pub(super) fn visible_arranged_tiles(
-        &self,
-        people: &[crate::call::shown::Person],
-        spotlit: Option<TileKey>,
-        chosen: CallLayout,
-        room: Room,
-    ) -> Vec<TileKey> {
-        let tiles = on_stage(people);
-        let aspects = self.tile_aspects(people, &tiles);
-        let spotlit_index = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
-        crate::call_arrangement::visible_tile_indices(&aspects, spotlit_index, chosen, room)
-            .into_iter()
-            .filter_map(|index| tiles.get(index).copied())
-            .collect()
-    }
-
-    /// The tiles visibly drawn on the client's active stage (in its channel or brought here).
-    pub(super) fn stage_visible_tiles(
-        &self,
-        people: &[crate::call::shown::Person],
-    ) -> Vec<TileKey> {
-        let Some(drawn) = self.drawn_stage() else {
-            return Vec::new();
-        };
-        let (spotlit, chosen) = self.stage_spotlight(drawn);
-        let under_pt = if drawn.here {
-            VIDEO_STAGE_PAD_PT
-        } else {
-            VIDEO_CONTROLS_ROW_PT
-        };
-        let room = Room {
-            width_pt: self.calls.stage_widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
-            height_pt: self.calls.stage_drawn_pt - VIDEO_STAGE_PAD_PT - under_pt,
-        };
-        self.visible_arranged_tiles(people, spotlit, chosen, room)
-    }
-
-    fn tile_aspects(&self, people: &[crate::call::shown::Person], tiles: &[TileKey]) -> Vec<f32> {
-        tiles
-            .iter()
-            .map(|&tile| {
-                let picture = people
-                    .iter()
-                    .find(|person| person.user == tile.user)
-                    .and_then(|person| self.picture_of(tile, person));
-                tile_aspect(picture.and_then(CallVideo::picture_aspect))
-            })
-            .collect()
-    }
-
-    /// The stage at `default_pt`, grown by itself until its tiles are usable (Christian,
-    /// 2026-12-02), at most its largest share of the conversation.
+    /// The stage at `default_pt`, grown by itself until its videos have usable tiles
+    /// (`call_growth`), at most its largest share of the conversation.
     fn grown_stage_pt(&self, drawn: DrawnStage, default_pt: f32, conversation_pt: f32) -> f32 {
         let Some(width_pt) = self.calls.stage_widths.stage else {
             return default_pt;
         };
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let people = stage.people();
-        let tiles = on_stage(people);
-        let aspects = self.tile_aspects(people, &tiles);
-        let (spotlit, chosen) = self.stage_spotlight(drawn);
-        let spotlit = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
-        // Brought here, no controls row; in the channel, the controls' own row.
-        let under_pt = if drawn.here {
-            VIDEO_STAGE_PAD_PT
-        } else {
-            VIDEO_CONTROLS_ROW_PT
+        let (counts, _) = counts(people, crate::call_engine::received_videos(), None);
+        // No video (a voice call's room of avatars): nothing to grow for.
+        if counts.earners == 0 {
+            return default_pt;
+        }
+        let (chosen, pinned, featured) = self.stage_pictures(people);
+        let videos = &self.calls.videos;
+        let shape_of = |tile: TileKey| {
+            people
+                .iter()
+                .find(|person| person.user == tile.user)
+                .map_or(NO_PICTURE_ASPECT, |person| videos.tile_shape(tile, person))
         };
-        let room_of = |height_pt: f32| Room {
-            width_pt: width_pt - 2.0 * VIDEO_STAGE_PAD_PT,
-            height_pt: height_pt - VIDEO_STAGE_PAD_PT - under_pt,
+        let shown = videos_of(people);
+        let received = crate::call_engine::received_videos();
+        let surface_of = |room: Room| {
+            if drawn.here {
+                Surface::Here
+            } else {
+                Surface::of_channel(room)
+            }
+        };
+        let room_of = |height_pt: f32| {
+            crate::call_stage::video::tile_room(Some(width_pt), height_pt, drawn.here)
+        };
+        let planned = |room: Room| {
+            let surface = surface_of(room);
+            let (wanted, spotlit) =
+                wanted(chosen, pinned, featured, || reading(surface, room, counts));
+            // A picture pinned by hand that is no video still takes a tile (as placed); the
+            // featured one is always a video, so talking never moves the height.
+            let counts = with_spotlit(counts, spotlit, people, None);
+            let others: Vec<VideoShape> = shown
+                .iter()
+                .filter(|(tile, _)| Some(*tile) != spotlit)
+                .map(|&(tile, yours)| VideoShape {
+                    shape: shape_of(tile),
+                    yours,
+                })
+                .collect();
+            let received_left = received.saturating_sub(usize::from(
+                spotlit.is_some_and(|tile| crate::call_places::received(tile, people)),
+            ));
+            let (plan, counts, holds) =
+                without_too_wide(surface, room, wanted, counts, &others, received_left);
+            // What would take a place: those that fit the band, yours all, others' as far as
+            // they are received.
+            let mut others_left = received_left;
+            let videos = others
+                .iter()
+                .zip(holds)
+                .filter(|(_, holds)| *holds)
+                .filter(|(video, _)| {
+                    video.yours || {
+                        let counted = others_left > 0;
+                        others_left = others_left.saturating_sub(1);
+                        counted
+                    }
+                })
+                .map(|(video, _)| video.shape)
+                .collect();
+            Planned {
+                surface,
+                plan,
+                counts,
+                spotlit: spotlit.map(shape_of),
+                videos,
+            }
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);
-        grown_height(&aspects, spotlit, chosen, [default_pt, largest_pt], room_of)
+        grown_height([default_pt, largest_pt], room_of, planned)
     }
 }

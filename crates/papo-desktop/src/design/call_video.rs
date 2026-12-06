@@ -44,18 +44,11 @@ pub(crate) const TILE_CHIP_RADIUS: Radius = Radius(7.0);
 pub(crate) const TILE_BUTTON_PT: f32 = 28.0;
 pub(crate) const TILE_BUTTON_ICON_PT: f32 = 16.0;
 pub(crate) const TILE_BUTTON_GAP_PT: f32 = 4.0;
-/// The column the others go to while a tile is spotlit.
-pub(crate) const SPOTLIGHT_COLUMN_PT: f32 = 128.0;
-/// The least a tile is tall before the stage grows by itself for it (Christian, 2026-12-02):
-/// in the grid, and in the column or row beside a spotlight.
+/// The least a grid's tiles and the spotlit picture are tall before the stage grows by itself
+/// for them (Christian, 2026-12-02; the faces beside or below a spotlight are never shorter
+/// than their surface's smallest tile, §17.12).
 pub(crate) const MIN_GRID_TILE_PT: f32 = 96.0;
-pub(crate) const MIN_SIDE_TILE_PT: f32 = 72.0;
-/// The least the spotlit picture is tall before the stage grows for it.
 pub(crate) const MIN_SPOTLIT_PT: f32 = 240.0;
-/// The row under a spotlit picture (people below): its share of the room's height, and its
-/// largest height.
-pub(crate) const SPOTLIGHT_ROW_SHARE: f32 = 0.25;
-pub(crate) const SPOTLIGHT_ROW_MAX_PT: f32 = 160.0;
 /// A stuck picture's opacity: the last frame dims (§17.2).
 pub(crate) const STUCK_PICTURE_OPACITY: f32 = 0.45;
 /// A mark leading the name on the chip (microphone off).

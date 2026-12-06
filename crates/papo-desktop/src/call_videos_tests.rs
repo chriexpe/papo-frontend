@@ -184,3 +184,66 @@ fn a_new_call_starts_with_new_presenters_and_no_call_has_none() {
             .is_none()
     );
 }
+
+/// Person `n` with their camera on or off, as a tile names them.
+fn person(n: u128, camera: bool) -> Person {
+    Person {
+        user: user(n),
+        name: None,
+        you: false,
+        talking: false,
+        audio: crate::call::shown::PersonAudio::Heard,
+        camera,
+        sharing: false,
+    }
+}
+
+#[test]
+fn a_tile_keeps_its_picture_s_shape_while_its_camera_stays_on_in_the_call() {
+    let tile = crate::call_spotlight::TileKey::camera(user(2));
+    let wide = tile_aspect(Some(21.0 / 9.0));
+    let square = NO_PICTURE_ASPECT;
+    let mut videos = CallVideos::default();
+    videos.reconcile(Some(&call(7, &[2, 3], &[2])), &showing(&[camera(2)]));
+    assert_eq!(
+        videos.tile_shape(tile, &person(2, true)),
+        square,
+        "no frame yet"
+    );
+    let video = videos
+        .video(VideoKey::Person(user(2), VideoKind::Camera))
+        .unwrap();
+    video.show_test_frame(840, 360);
+    videos.refresh(Instant::now());
+    assert_eq!(videos.tile_shape(tile, &person(2, true)), wide);
+    // Not received any more: the picture goes, its shape stays (no frame is kept).
+    videos.reconcile(Some(&call(7, &[2, 3], &[2])), &showing(&[]));
+    let video = videos
+        .video(VideoKey::Person(user(2), VideoKind::Camera))
+        .unwrap();
+    video.drop_test_picture();
+    assert!(!video.has_picture());
+    assert!(videos.refresh(Instant::now()).changed);
+    assert_eq!(videos.tile_shape(tile, &person(2, true)), wide);
+    // Their camera turned off: the next one may be another shape.
+    videos.reconcile(Some(&call(7, &[2, 3], &[])), &showing(&[]));
+    assert_eq!(videos.tile_shape(tile, &person(2, true)), square);
+    // Back on, shown, and then they leave: nothing of it stays.
+    videos.reconcile(Some(&call(7, &[2, 3], &[2])), &showing(&[camera(2)]));
+    let video = videos
+        .video(VideoKey::Person(user(2), VideoKind::Camera))
+        .unwrap();
+    video.show_test_frame(840, 360);
+    videos.refresh(Instant::now());
+    videos.reconcile(Some(&call(7, &[3], &[])), &showing(&[]));
+    assert_eq!(videos.tile_shape(tile, &person(2, true)), square);
+    // And a new call starts with no shapes at all.
+    videos.reconcile(Some(&call(7, &[2, 3], &[2])), &showing(&[camera(2)]));
+    let video = videos
+        .video(VideoKey::Person(user(2), VideoKind::Camera))
+        .unwrap();
+    video.show_test_frame(840, 360);
+    videos.refresh(Instant::now());
+    videos.reconcile(Some(&call(8, &[2, 3], &[2])), &showing(&[]));
+    assert_eq!(videos.tile_shape(tile, &person(2, true)), square);
+}

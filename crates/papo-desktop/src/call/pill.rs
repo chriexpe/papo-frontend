@@ -47,6 +47,8 @@ pub(crate) struct PillCall {
     pub(crate) channel: Uuid,
     /// Who talks now (ringed), then who spoke in the last 8 s; never you, three at most.
     pub(crate) talkers: Vec<Person>,
+    /// How many are in the call, you included: said after its name (§17.12).
+    pub(crate) people: usize,
     /// Someone's talking ring shows: the collapsed pill's ring.
     pub(crate) ringed: bool,
     /// What replaces the talkers and the name, if anything.
@@ -118,7 +120,7 @@ pub(crate) struct PillEnding {
 pub(crate) struct CallCard {
     /// The connection's round trip, once measured.
     pub(crate) round_trip_ms: Option<u32>,
-    /// Everyone in the call, you last.
+    /// Everyone in the call, in the people list's order (`shown::listed`).
     pub(crate) people: Vec<Person>,
 }
 
@@ -146,6 +148,7 @@ impl CallState {
                 attempt: active.attempt,
                 channel: active.channel,
                 talkers,
+                people: people.len(),
                 ringed: people.iter().any(|person| person.talking && !person.you),
                 problem,
                 mic: super::shown::YourMic::of(active),
@@ -177,7 +180,7 @@ impl CallState {
         let active = self.active()?;
         Some(CallCard {
             round_trip_ms: active.round_trip_ms,
-            people: self.people(active.account, active.channel),
+            people: self.listed(active.account, active.channel),
         })
     }
 }

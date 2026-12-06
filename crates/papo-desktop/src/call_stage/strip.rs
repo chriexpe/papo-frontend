@@ -1,6 +1,6 @@
 //! The stage's strip (`docs/design.md` §17.2): the avatars of the people in the room, ringed
 //! while they talk, with their one badge and their name; as many as fit beside what is said and
-//! the controls, then "+n".
+//! the controls, then "+n", which opens the people list (`call_people`).
 //!
 //! Owns the strip's row and its people; the stage around it is `call_stage`'s.
 
@@ -9,8 +9,9 @@ use rune::{El, col, el, icon, row, text};
 use super::{CONTROLS_KEY, Shown, StagePart, StageWidths};
 use crate::call::shown::{Person, PersonAudio};
 use crate::design::{
-    AVATAR_STRIP, Look, STAGE_PAD_PT, STRIP_COLUMN_PT, STRIP_GAP_PT, STRIP_NAME_GAP_PT,
-    STRIP_RING_PT, STRIP_RING_REACH_PT, StageInk, TYPE_BODY_STRONG, TYPE_CAPTION,
+    AVATAR_STRIP, FOCUS_RING_PT, Look, STAGE_PAD_PT, STRIP_COLUMN_PT, STRIP_GAP_PT,
+    STRIP_NAME_GAP_PT, STRIP_RING_PT, STRIP_RING_REACH_PT, StageInk, TYPE_BODY_STRONG,
+    TYPE_CAPTION,
 };
 use crate::icons::MIC_OFF;
 use crate::person_avatar::person_avatar;
@@ -44,16 +45,24 @@ pub(super) fn strip_row(
         .padding(STRIP_RING_REACH_PT)
         .clip_rounded(0.0)
         .role("list");
-    let shown_people = if people.len() > fit {
-        fit.saturating_sub(1)
+    // Who shows is the slot rule's (`call_places`); before the first placement, the first who
+    // fit.
+    let (who, rest): (Vec<&Person>, usize) = if let Some(placed) = shown.strip {
+        let who = placed
+            .people
+            .iter()
+            .filter_map(|user| people.iter().find(|person| person.user == *user))
+            .collect();
+        (who, placed.more)
     } else {
-        people.len()
+        let rest = folded(people.len(), fit).unwrap_or(0);
+        (people[..people.len() - rest].iter().collect(), rest)
     };
-    for person in &people[..shown_people] {
+    for person in who {
         strip = strip.child(strip_person(shown, person, ink, look));
     }
-    if people.len() > shown_people {
-        strip = strip.child(more(people.len() - shown_people, ink, look));
+    if rest > 0 {
+        strip = strip.child(more(rest, ink, look));
     }
     row()
         .w_full()
@@ -101,6 +110,12 @@ pub(super) fn fitting(widths: StageWidths, people: usize, line: bool, controls: 
     )]
     let fits = ((room_pt + STRIP_GAP_PT) / column_pt).floor().max(1.0) as usize;
     fits.min(people)
+}
+
+/// How many of `people` fold into "+n" when `fit` columns fit: none while all fit, else all
+/// but the columns before "+n".
+pub(super) fn folded(people: usize, fit: usize) -> Option<usize> {
+    (people > fit).then(|| people - fit.saturating_sub(1))
 }
 
 /// One person on the strip: their avatar, ringed while they talk, their one badge (microphone
@@ -163,23 +178,31 @@ pub(super) fn strip_person(shown: &Shown<'_>, person: &Person, ink: &StageInk, l
         )
 }
 
-/// The last place on a strip with no room for everyone: "+n".
+/// The element key of the strip's "+n".
+pub(crate) const STRIP_MORE_KEY: &str = "call-strip-more";
+
+/// The last place on a strip with no room for everyone: "+n", which opens the people list
+/// beside it (§17.12).
 pub(super) fn more(rest: usize, ink: &StageInk, look: &Look) -> El {
-    col()
-        .w(STRIP_COLUMN_PT)
-        .items_center()
-        .role("listitem")
-        .label(strings::call_more(rest))
-        .child(
-            el().size(AVATAR_STRIP.side_pt, AVATAR_STRIP.side_pt)
-                .radius(look.radius(AVATAR_STRIP.radius))
-                .fill(ink.tile)
-                .center()
-                .child(
-                    text(format!("+{rest}"))
-                        .font(look.font(TYPE_BODY_STRONG))
-                        .color(look.palette.text_primary)
-                        .a11y_hidden(),
-                ),
-        )
+    col().w(STRIP_COLUMN_PT).items_center().child(
+        el().key(STRIP_MORE_KEY)
+            .size(AVATAR_STRIP.side_pt, AVATAR_STRIP.side_pt)
+            .radius(look.radius(AVATAR_STRIP.radius))
+            .fill(ink.tile)
+            .hover(look.on_pill(look.palette.surface_pill_hover))
+            .role("button")
+            .label(strings::call_more_people(rest))
+            .focusable(true)
+            .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
+            .on_press_tx(|shell: &mut Shell, tx| {
+                shell.call_more_pressed(STRIP_MORE_KEY.to_owned(), tx);
+            })
+            .center()
+            .child(
+                text(format!("+{rest}"))
+                    .font(look.font(TYPE_BODY_STRONG))
+                    .color(look.palette.text_primary)
+                    .a11y_hidden(),
+            ),
+    )
 }

@@ -289,5 +289,39 @@ fn pack_even(planes: &Nv12Planes<'_>) -> Result<PackedNv12, papo_call::VideoPixe
 }
 
 #[cfg(test)]
+impl CallVideo {
+    /// Hands the presenter one blank `width` × `height` frame on a new route, as the engine's
+    /// decoder would, and waits until it shows.
+    pub(crate) fn show_test_frame(&self, width: i32, height: i32) {
+        gstreamer::init().expect("GStreamer");
+        let caps = gstreamer::Caps::builder("video/x-raw")
+            .field("format", "NV12")
+            .field("width", width)
+            .field("height", height)
+            .field("colorimetry", "bt709")
+            .build();
+        let info = gstreamer_video::VideoInfo::from_caps(&caps).expect("NV12 caps");
+        let buffer = gstreamer::Buffer::with_size(info.size()).expect("a buffer");
+        let sample = gstreamer::Sample::builder()
+            .caps(&caps)
+            .buffer(&buffer)
+            .build();
+        let route = self.destination.start_route();
+        assert!(self.destination.offer(route, &sample), "frame taken");
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while !self.has_picture() {
+            assert!(Instant::now() < until, "the frame never showed");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// A new route with no frame yet: the picture is gone, as when its video stops being
+    /// received.
+    pub(crate) fn drop_test_picture(&self) {
+        self.destination.start_route();
+    }
+}
+
+#[cfg(test)]
 #[path = "call_video_tests.rs"]
 mod tests;

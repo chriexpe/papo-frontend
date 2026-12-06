@@ -37,10 +37,11 @@ impl Shell {
     /// The stage's Full screen: the viewer on what the stage spotlights, or on everyone when it
     /// spotlights nobody (the Grid).
     pub(crate) fn call_stage_full_screen_pressed(&mut self, from: String, tx: &mut Tx) {
-        // What the stage shows: its spotlight, or everyone with the Grid chosen.
+        // What the stage shows: the picture it spotlights, or everyone in a grid (chosen, or read
+        // from the room by Automatic).
         let featured = self
             .drawn_stage()
-            .and_then(|drawn| self.stage_spotlight(drawn).0);
+            .and_then(|drawn| self.displayed_spotlit(drawn));
         self.open_call_viewer(featured, from, tx);
     }
 
@@ -169,34 +170,27 @@ impl Shell {
                 .is_some_and(|viewer| viewer.layout == CallLayout::Alone && viewer.tile.is_some())
     }
 
-    /// The tiles the viewer shows: its picture and the talker's (plus at most one recent talker
-    /// in Picture alone), or everyone's.
-    pub(super) fn call_viewer_tiles(&self) -> Vec<TileKey> {
-        let Some(viewer) = self.calls.presentation.viewer() else {
-            return Vec::new();
-        };
+    /// The tiles the viewer shows, while it is open: its picture and the talker's (plus at most
+    /// one recent talker in Picture alone), or those placed; `Some` empty without a call, `None`
+    /// while closed or not placed yet.
+    pub(super) fn call_viewer_tiles(&self) -> Option<Vec<TileKey>> {
+        let viewer = self.calls.presentation.viewer()?;
         let Some(active) = self.call.active() else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let stage = self.call.stage(active.account, active.channel);
         let people = stage.people();
         match viewed(viewer.tile, people) {
             Some((tile, _)) if viewer.layout == CallLayout::Alone => {
-                alone_tiles(tile, people, &self.call.recent_talkers())
+                Some(alone_tiles(tile, people, &self.call.recent_talkers()))
             }
-            picked => {
-                let (spotlit, layout) = match picked {
-                    Some((tile, _)) if viewer.layout != CallLayout::Grid => {
-                        (Some(tile), viewer.layout)
-                    }
-                    _ => (None, CallLayout::Grid),
-                };
-                let room = Room {
-                    width_pt: self.calls.viewer_room[0],
-                    height_pt: self.calls.viewer_room[1],
-                };
-                self.visible_arranged_tiles(people, spotlit, layout, room)
-            }
+            // Not placed before its room is laid out: none yet, so what is received holds.
+            _ => self
+                .calls
+                .places
+                .viewer
+                .placed()
+                .map(crate::call_places::Placement::drawn),
         }
     }
 
@@ -213,24 +207,11 @@ impl Shell {
         let room = self.calls.viewer_room;
         let picked = viewed(viewer.tile, people);
         // The Grid, or nothing to show alone: everyone.
-        let (spotlit, layout) = match picked {
-            Some((tile, _)) if viewer.layout != CallLayout::Grid => (Some(tile), viewer.layout),
-            _ => (None, CallLayout::Grid),
+        let layout = match picked {
+            Some(_) if viewer.layout != CallLayout::Grid => viewer.layout,
+            _ => CallLayout::Grid,
         };
-        let shown = crate::call_stage::Shown {
-            stage: &stage,
-            account: active.account,
-            channel,
-            photos: &photos,
-            widths: crate::call_stage::StageWidths::default(),
-            videos: &self.calls.videos,
-            video_height_pt: 0.0,
-            spotlit,
-            place: crate::call_stage::StagePlace::Viewer,
-            layout,
-            shrunk: false,
-            chat_hidden: false,
-        };
+        let shown = self.viewer_shown(&stage, active.account, channel, &photos, layout);
         let controls = crate::call_stage::viewer::controls(&shown, !viewer.controls_shown(), &look);
         let window_full_screen = cx.is_full_screen();
         let heading = picked.map_or_else(
@@ -307,19 +288,38 @@ impl Shell {
         ))
     }
 
+    /// What the viewer draws of the call's stage: its tiles as the viewer placed them, and its
+    /// controls.
+    fn viewer_shown<'a>(
+        &'a self,
+        stage: &'a crate::call::shown::Stage,
+        account: papo_sdk::AccountId,
+        channel: &'a str,
+        photos: &'a crate::avatar_photos::AvatarPhotos,
+        layout: CallLayout,
+    ) -> crate::call_stage::Shown<'a> {
+        crate::call_stage::Shown {
+            stage,
+            account,
+            channel,
+            photos,
+            widths: crate::call_stage::StageWidths::default(),
+            videos: &self.calls.videos,
+            video_height_pt: 0.0,
+            placement: self.calls.places.viewer.placed(),
+            place: crate::call_stage::StagePlace::Viewer,
+            layout,
+            shrunk: false,
+            voice_grown: false,
+            strip: None,
+            voice: None,
+            chat_hidden: false,
+        }
+    }
+
     /// `tile`'s presenter while it has a picture: yours is your preview.
     pub(super) fn picture_of(&self, tile: TileKey, person: &Person) -> Option<&CallVideo> {
-        let (key, on) = match tile.kind {
-            VideoKind::Screen => (
-                VideoKey::Person(tile.user, VideoKind::Screen),
-                person.sharing,
-            ),
-            VideoKind::Camera if person.you => (VideoKey::Preview, person.camera),
-            VideoKind::Camera => (
-                VideoKey::Person(tile.user, VideoKind::Camera),
-                person.camera,
-            ),
-        };
+        let (key, on) = VideoKey::of(tile, person);
         self.calls
             .videos
             .video(key)
@@ -338,7 +338,7 @@ fn viewed(tile: Option<TileKey>, people: &[Person]) -> Option<(TileKey, &Person)
 /// The tiles wanted in Picture alone: `tile`, plus the camera of whoever the corner shows now
 /// (`talking`), plus at most one most recent eligible talker from `recent` (`Talkers` recency) so
 /// a quick back-and-forth between two speakers doesn't resubscribe on every turn.
-fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey> {
+pub(super) fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey> {
     let mut tiles = vec![tile];
     let corner = talking(tile, people)
         .filter(|person| person.camera)
@@ -362,7 +362,7 @@ fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey
 }
 
 /// The person talking, when it isn't the one `tile` shows (nor you).
-fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
+pub(super) fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
     people.iter().find(|person| {
         person.talking
             && !person.you

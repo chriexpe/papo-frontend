@@ -1,7 +1,5 @@
-//! The video stage's tiles (`docs/design.md` §17.2): everyone's camera tile, then a tile for each
-//! screen shared, laid out by `call_layout` (rows at one height, each tile shaped by its picture,
-//! square without one). While a tile is spotlit it fills the stage's room and everyone else goes
-//! to a 128 pt column on its right.
+//! A call's tiles (`docs/design.md` §17.2): a person's camera tile, or a screen shared. Where
+//! they go is `arrangement`'s.
 //!
 //! A tile shows its picture only once its presenter holds a frame of the current route
 //! (`CallVideo::has_picture`), fitted, never cropped; else, for a camera, the person's avatar at
@@ -16,31 +14,25 @@
 //! (`tile_buttons`). A press on a tile, or Enter or Space on it, spotlights it, or puts everyone
 //! back from the spotlit one; F opens the call viewer on it.
 //!
-//! Owns a tile's look and the arrangement; what each tile shows is `call::shown`'s and the
-//! presenters' (`call_videos`), which tile is spotlit `call_spotlight`'s.
+//! Owns a tile's look; what each tile shows is `call::shown`'s and the presenters'
+//! (`call_videos`), which tiles show and which is spotlit `call_places`'.
 
 use papo_sdk::{CameraTransmission, ScreenTransmission, VideoKind};
-use rune::{El, SurfaceFit, el, icon, row, text};
+use rune::{El, SurfaceFit, el};
 
 use super::Shown;
 use super::StagePlace;
+use super::name_chip::{ChipSize, centre_chip, mic_off_badge, name_chip};
 use super::tile_buttons::buttons;
 use crate::call::pill::Problem;
 use crate::call::shown::{Person, PersonAudio, Stage, YourCamera};
-use crate::call_arrangement::{
-    Arrangement, arrange, below_room, beside_room, visible_others_count,
-};
-use crate::call_layout::{Room, layout, tile_aspect};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
 use crate::design::{
-    FOCUS_RING_PT, Look, SPOTLIGHT_COLUMN_PT, STUCK_PICTURE_OPACITY, TILE_CHIP_GAP_PT,
-    TILE_CHIP_INSET_PT, TILE_CHIP_MARK_PT, TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS,
-    TILE_RADIUS, TILE_RING_PT, TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
+    FOCUS_RING_PT, Look, STUCK_PICTURE_OPACITY, TILE_RADIUS, TILE_RING_PT, TileInk, tile_avatar,
 };
 use crate::icons::{MIC_OFF, SCREEN_SHARE, WARNING};
-use crate::message_media::video_bar::glass;
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -53,169 +45,6 @@ pub(crate) fn tile_key(tile: TileKey) -> String {
     }
 }
 
-/// Places `others` in a spotlight side column or bottom row (`area` is `[x, y, width, height]`),
-/// capping visible tiles via [`visible_others_count`] and placing a "+n" overflow tile when more
-/// remain.
-fn place_others(
-    shown: &Shown<'_>,
-    others: &[&Tile<'_>],
-    camera: YourCamera,
-    area: [f32; 4],
-    aspect_of: impl Fn(&Tile<'_>) -> f32,
-    ink: &TileInk,
-    look: &Look,
-) -> Vec<El> {
-    let origin = [area[0], area[1]];
-    let room = Room {
-        width_pt: area[2],
-        height_pt: area[3],
-    };
-    let all_aspects: Vec<f32> = others.iter().map(|t| aspect_of(t)).collect();
-    let visible = visible_others_count(&all_aspects, room);
-    let overflow = others.len().saturating_sub(visible);
-    let mut aspects: Vec<f32> = all_aspects[..visible].to_vec();
-    if overflow > 0 {
-        aspects.push(crate::call_layout::NO_PICTURE_ASPECT);
-    }
-    let laid = layout(&aspects, room);
-    let places = laid.places(&aspects, room);
-    let mut els: Vec<El> = places
-        .iter()
-        .take(visible)
-        .zip(&others[..visible])
-        .map(|(&[x, y, width, height], drawn)| {
-            tile(shown, drawn, camera, [width, height], ink, look).pin(
-                Some(origin[0] + x),
-                Some(origin[1] + y),
-                None,
-                None,
-            )
-        })
-        .collect();
-    if overflow > 0
-        && let Some(&[x, y, width, height]) = places.get(visible)
-    {
-        let radius = look.radius(TILE_RADIUS);
-        let more_tile = el()
-            .key("call-tiles-more")
-            .size(width, height)
-            .radius(radius)
-            .fill(ink.surface)
-            .center()
-            .role("listitem")
-            .label(strings::call_more(overflow))
-            .child(
-                text(format!("+{overflow}"))
-                    .font(look.font(TYPE_SMALL_MEDIUM))
-                    .color(look.palette.text_primary)
-                    .a11y_hidden(),
-            )
-            .pin(Some(origin[0] + x), Some(origin[1] + y), None, None);
-        els.push(more_tile);
-    }
-    els
-}
-
-/// The tiles of `people` in `room`, spotlit or in the grid; `camera` is yours.
-pub(super) fn arrangement(
-    shown: &Shown<'_>,
-    people: &[Person],
-    camera: YourCamera,
-    room: Room,
-    look: &Look,
-) -> El {
-    let ink = TileInk::of(look);
-    let tiles = crate::call_spotlight::on_stage(people);
-    let drawn: Vec<Tile<'_>> = tiles
-        .iter()
-        .filter_map(|&key| {
-            let person = people.iter().find(|person| person.user == key.user)?;
-            Some(Tile {
-                key,
-                person,
-                spotlit: shown.spotlit == Some(key),
-            })
-        })
-        .collect();
-    // Every tile is the stage's own child wherever it goes (the grid, the spotlight, the
-    // column or row), so the keyboard stays on a tile that moves: focus follows an element's
-    // path.
-    let aspect_of =
-        |tile: &Tile<'_>| tile_aspect(picture(shown, tile).and_then(CallVideo::picture_aspect));
-    let place = |drawn: &[&Tile<'_>], room: Room, [left_pt, top_pt]: [f32; 2]| -> Vec<El> {
-        let aspects: Vec<f32> = drawn.iter().map(|tile| aspect_of(tile)).collect();
-        let laid = layout(&aspects, room);
-        laid.places(&aspects, room)
-            .into_iter()
-            .zip(drawn)
-            .map(|([x, y, width, height], drawn)| {
-                tile(shown, drawn, camera, [width, height], &ink, look).pin(
-                    Some(left_pt + x),
-                    Some(top_pt + y),
-                    None,
-                    None,
-                )
-            })
-            .collect()
-    };
-    let main: Vec<&Tile<'_>> = drawn.iter().filter(|tile| tile.spotlit).collect();
-    let others: Vec<&Tile<'_>> = drawn.iter().filter(|tile| !tile.spotlit).collect();
-    let spotlit_aspect = main.first().map(|tile| aspect_of(tile));
-    let tiles: Vec<El> = match arrange(shown.layout, spotlit_aspect, others.len(), room) {
-        Arrangement::Grid => place(&drawn.iter().collect::<Vec<_>>(), room, [0.0, 0.0]),
-        // Alone, or nobody else beside or below it: the picture takes the room.
-        Arrangement::Alone | Arrangement::Beside | Arrangement::Below if others.is_empty() => {
-            place(&main, room, [0.0, 0.0])
-        }
-        Arrangement::Alone => place(&main, room, [0.0, 0.0]),
-        Arrangement::Beside => {
-            let mut tiles = place(&main, beside_room(room), [0.0, 0.0]);
-            tiles.extend(place_others(
-                shown,
-                &others,
-                camera,
-                [
-                    room.width_pt - SPOTLIGHT_COLUMN_PT,
-                    0.0,
-                    SPOTLIGHT_COLUMN_PT,
-                    room.height_pt,
-                ],
-                aspect_of,
-                &ink,
-                look,
-            ));
-            tiles
-        }
-        Arrangement::Below => {
-            let (main_room, row_room) = below_room(room);
-            let mut tiles = place(&main, main_room, [0.0, 0.0]);
-            tiles.extend(place_others(
-                shown,
-                &others,
-                camera,
-                [
-                    0.0,
-                    room.height_pt - row_room.height_pt,
-                    row_room.width_pt,
-                    row_room.height_pt,
-                ],
-                aspect_of,
-                &ink,
-                look,
-            ));
-            tiles
-        }
-    };
-    el().key(if shown.place == StagePlace::Viewer {
-        "call-viewer-tiles"
-    } else {
-        "call-tiles"
-    })
-    .size(room.width_pt.max(0.0), room.height_pt.max(0.0))
-    .role("list")
-    .children(tiles)
-}
-
 /// One tile to draw: whose, which of their videos, and whether it is the spotlit one.
 pub(super) struct Tile<'a> {
     pub(super) key: TileKey,
@@ -224,18 +53,8 @@ pub(super) struct Tile<'a> {
 }
 
 /// The presenter of `tile`, while it has a picture to draw.
-fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
-    let (key, on) = match tile.key.kind {
-        VideoKind::Screen => (
-            VideoKey::Person(tile.key.user, VideoKind::Screen),
-            tile.person.sharing,
-        ),
-        VideoKind::Camera if tile.person.you => (VideoKey::Preview, tile.person.camera),
-        VideoKind::Camera => (
-            VideoKey::Person(tile.key.user, VideoKind::Camera),
-            tile.person.camera,
-        ),
-    };
+pub(super) fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
+    let (key, on) = VideoKey::of(tile.key, tile.person);
     shown
         .videos
         .video(key)
@@ -243,7 +62,7 @@ fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
 }
 
 /// One tile, `size` points.
-fn tile(
+pub(super) fn tile(
     shown: &Shown<'_>,
     drawn: &Tile<'_>,
     camera: YourCamera,
@@ -310,24 +129,22 @@ fn tile(
         && !screen
         && let Some(said) = your_camera_said(camera)
     {
-        tile = tile.child(centred(chip(None, said, ink.chip_ink, look).role("status")));
+        tile = tile.child(centred(
+            centre_chip(None, said, ink.chip_ink, look).role("status"),
+        ));
     }
     let mark = if screen {
         Some((&SCREEN_SHARE, ink.chip_ink))
     } else {
         person.audio.mic_off().then_some((&MIC_OFF, ink.chip_off))
     };
-    tile = tile
-        .child(
-            el().pin(
-                Some(TILE_CHIP_INSET_PT),
-                None,
-                None,
-                Some(TILE_CHIP_INSET_PT),
-            )
-            .child(chip(mark, &name, ink.chip_ink, look).a11y_hidden()),
-        )
-        .child(buttons(drawn, &element_key, own_name, in_viewer, ink));
+    let size = ChipSize::of(height_pt, screen);
+    tile = tile.child(name_chip(size, mark, &name, ink, look));
+    // A short tile shows no chip at rest: its microphone off is a badge, so it is still seen.
+    if size == ChipSize::OnHover && !screen && person.audio.mic_off() {
+        tile = tile.child(mic_off_badge(ink));
+    }
+    tile = tile.child(buttons(drawn, &element_key, own_name, in_viewer, ink));
     if person.talking && !screen {
         tile = tile.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -387,7 +204,7 @@ fn face(
                     } => strings::call_reconnecting(),
                     _ => strings::call_weak(),
                 };
-                tile.child(centred(chip(
+                tile.child(centred(centre_chip(
                     Some((&WARNING, ink.chip_warning)),
                     words,
                     ink.chip_warning,
@@ -454,32 +271,4 @@ fn tile_label(
         PersonAudio::Heard if !person.talking && person.camera => strings::call_person_camera(name),
         _ => strings::call_person(name, person.talking, person.audio),
     }
-}
-
-/// A chip on dark glass: `mark` in its colour, then `words` in `colour`.
-fn chip(
-    mark: Option<(&'static rune::Icon, rune::Color)>,
-    words: &str,
-    colour: rune::Color,
-    look: &Look,
-) -> El {
-    glass(
-        row()
-            .h(TILE_CHIP_PT)
-            .px(TILE_CHIP_PAD_PT)
-            .gap(TILE_CHIP_GAP_PT)
-            .center_y()
-            .radius(look.radius(TILE_CHIP_RADIUS))
-            .children(mark.map(|(mark, mark_colour)| {
-                icon(mark, TILE_CHIP_MARK_PT)
-                    .color(mark_colour)
-                    .a11y_hidden()
-            }))
-            .child(
-                text(words.to_owned())
-                    .font(look.font(TYPE_SMALL_MEDIUM))
-                    .color(colour)
-                    .max_lines(1),
-            ),
-    )
 }

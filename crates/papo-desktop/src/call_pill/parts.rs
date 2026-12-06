@@ -16,8 +16,9 @@ use crate::call_presentation::Elsewhere;
 use crate::design::STRIP_RING_PT;
 use crate::design::{
     AVATAR_PILL_TALKER, FOCUS_RING_PT, Look, PILL_BODY_GAP_PT, PILL_BODY_PAD_PT, PILL_BUTTON_PT,
-    PILL_CALL_ICON_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT, PILL_TALKER_GAP_PT,
-    PILL_TALKER_RING_PT, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG,
+    PILL_CALL_ICON_PT, PILL_COUNT_GAP_PT, PILL_HAIRLINE_MARGIN_PT, PILL_HAIRLINE_PT,
+    PILL_TALKER_GAP_PT, PILL_TALKER_RING_PT, SPINNER_PERIOD_S, StageInk, TYPE_BODY_STRONG,
+    TYPE_HINT,
 };
 use crate::icons::{
     CAMERA, CAMERA_OFF, HEADPHONES_OFF, JUMP, LEAVE_CALL, MIC, MIC_OFF, SPEAKER, SPINNER,
@@ -71,6 +72,12 @@ pub(crate) fn name_slot(call: &PillCall, channel: &str) -> String {
         Some(Problem::Weak) => strings::call_weak().to_owned(),
         None => channel.to_owned(),
     }
+}
+
+/// The count after the call's name (§17.12): everyone in it, you included; none while a
+/// problem takes the name's place.
+pub(crate) fn slot_count(call: &PillCall) -> Option<usize> {
+    call.problem.is_none().then_some(call.people)
 }
 
 /// The body's width showing `parts`, its name slot `slot_pt` wide.
@@ -156,17 +163,28 @@ fn body(
         );
     }
     if parts.name {
-        let slot = name_slot(call, channel);
         let colour = call.problem.map_or(look.palette.text_primary, |problem| {
             problem_colour(problem, look)
         });
-        let measured = super::slot_key(&slot, look);
+        let measured = super::slot_key(call, channel, look);
+        // The name and its count shed together, so they are measured as one slot.
         inner.push(
-            text(slot)
-                .font(look.font(TYPE_BODY_STRONG))
-                .color(colour)
-                .max_lines(1)
+            row()
+                .gap(PILL_COUNT_GAP_PT)
+                .center_y()
                 .a11y_hidden()
+                .child(
+                    text(name_slot(call, channel))
+                        .font(look.font(TYPE_BODY_STRONG))
+                        .color(colour)
+                        .max_lines(1),
+                )
+                .children(slot_count(call).map(|count| {
+                    text(count.to_string())
+                        .font(look.font(TYPE_HINT))
+                        .color(look.palette.text_muted)
+                        .max_lines(1)
+                }))
                 .on_layout(move |shell: &mut Shell, rect: [f32; 4]| {
                     shell.call_slot_measured(&measured, rect[2]);
                 }),

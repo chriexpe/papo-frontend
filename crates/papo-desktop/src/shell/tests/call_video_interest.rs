@@ -37,22 +37,22 @@ fn base_instant() -> Instant {
     *BASE.get_or_init(Instant::now)
 }
 
-fn fake_now() -> Instant {
+pub(super) fn fake_now() -> Instant {
     base_instant() + Duration::from_millis(CLOCK_MS.with(Cell::get))
 }
 
-fn set_clock_ms(ms: u64) {
+pub(super) fn set_clock_ms(ms: u64) {
     CLOCK_MS.with(|clock| clock.set(ms));
 }
 
-fn camera(n: u128) -> VideoTarget {
+pub(super) fn camera(n: u128) -> VideoTarget {
     VideoTarget {
         participant: Uuid::from_u128(n),
         kind: VideoKind::Camera,
     }
 }
 
-fn screen(n: u128) -> VideoTarget {
+pub(super) fn screen(n: u128) -> VideoTarget {
     VideoTarget {
         participant: Uuid::from_u128(n),
         kind: VideoKind::Screen,
@@ -70,7 +70,7 @@ fn pick_viewer_layout(rt: &mut Runtime<Shell>, name: &str) {
 
 /// Active call with `others`, whose `cameras`, `screens`, `screen_audio`, and `talking` sets are
 /// configured explicitly.
-fn call_view(
+pub(super) fn call_view(
     attempt: u64,
     your_camera: bool,
     others: &[u128],
@@ -112,7 +112,7 @@ fn call_view(
 }
 
 /// Video commands emitted since the last drain.
-fn video_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<VideoCommand> {
+pub(super) fn video_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<VideoCommand> {
     sent(inbox)
         .into_iter()
         .filter_map(|command| match command {
@@ -138,7 +138,7 @@ fn share_sound_commands(inbox: &mut mpsc::UnboundedReceiver<Command>) -> Vec<Vec
 
 /// Asserts that `commands` contains no Bind/Unbind and at most one Interest update matching
 /// `expected` (as a set), and returns that Interest target list.
-fn expect_interest(commands: &[VideoCommand], expected: &[VideoTarget]) {
+pub(super) fn expect_interest(commands: &[VideoCommand], expected: &[VideoTarget]) {
     let mut interests = Vec::new();
     for command in commands {
         match command {
@@ -330,8 +330,11 @@ fn picture_alone_talker_transitions_keep_current_and_one_recent_without_churn() 
     );
     sent(&mut inbox);
 
-    // Open viewer on F=2's camera in Picture alone.
+    // Open viewer on F=2's camera, placed once its room is laid out, then in Picture alone.
     click(&mut rt, &format!("{}-full-screen", tile_key(2)));
+    rt.frame(FRAME_S);
+    rt.frame(FRAME_S);
+    sent(&mut inbox);
     pick_viewer_layout(&mut rt, "alone");
     let videos = video_commands(&mut inbox);
     expect_interest(&videos, &[camera(2)]);
@@ -558,7 +561,7 @@ fn returning_from_tray_after_recency_expiry_never_subscribes_to_expired_talker()
 }
 
 #[test]
-fn spotlight_overflow_hidden_tiles_are_excluded_from_video_interest() {
+fn cameras_waiting_in_the_avatar_row_are_excluded_from_video_interest() {
     let (mut rt, mut inbox) = with_camera(true);
     open_hangout(&mut rt);
     let others: Vec<u128> = (2..=16).collect();
@@ -569,12 +572,50 @@ fn spotlight_overflow_hidden_tiles_are_excluded_from_video_interest() {
     for _ in 0..30 {
         rt.frame(FRAME_S);
     }
+    // More cameras than fit (or are received): the rest wait in the avatar row (§17.12).
+    assert!(rt.find("call-row").is_some(), "expected the avatar row");
+
+    let rendered_targets = rendered(&rt);
     assert!(
-        rt.find("call-tiles-more").is_some(),
-        "expected +n overflow badge on crowded spotlight stage"
+        rendered_targets.contains(&screen(2)),
+        "spotlit screen must be rendered"
+    );
+    assert!(
+        rendered_targets.len() < others.len() + 1,
+        "overflow must hide some remote cameras: rendered {}",
+        rendered_targets.len()
     );
 
-    // Collect the exact remote video tiles actually rendered in the scene.
+    // Latest VideoCommand::Interest must match the exact set of rendered remote tiles.
+    let latest_interest: BTreeSet<VideoTarget> = video_commands(&mut inbox)
+        .into_iter()
+        .rev()
+        .find_map(|cmd| match cmd {
+            VideoCommand::Interest(targets) => Some(targets.into_iter().collect()),
+            _ => None,
+        })
+        .expect("expected VideoCommand::Interest");
+    assert_eq!(
+        latest_interest, rendered_targets,
+        "video interest must match rendered tiles and exclude the avatar row's"
+    );
+
+    // The Grid: as many videos as the call receives (§17.12), the interest still the tiles drawn.
+    click(&mut rt, crate::call_stage::LAYOUT_KEY);
+    click(&mut rt, "call-layout-grid");
+    for _ in 0..30 {
+        rt.frame(FRAME_S);
+    }
+    let rendered_targets = rendered(&rt);
+    assert!(rendered_targets.len() <= crate::call_engine::received_videos());
+    expect_interest(
+        &video_commands(&mut inbox),
+        &rendered_targets.into_iter().collect::<Vec<_>>(),
+    );
+}
+
+/// The remote videos drawn as tiles now.
+fn rendered(rt: &Runtime<Shell>) -> BTreeSet<VideoTarget> {
     let mut rendered_targets: BTreeSet<VideoTarget> = BTreeSet::new();
     for el in rt.elements() {
         let Some(key) = el.key.as_deref() else {
@@ -597,38 +638,5 @@ fn spotlight_overflow_hidden_tiles_are_excluded_from_video_interest() {
             });
         }
     }
-    assert!(
-        rendered_targets.contains(&screen(2)),
-        "spotlit screen must be rendered"
-    );
-    assert!(
-        rendered_targets.len() < others.len() + 1,
-        "overflow must hide some remote cameras: rendered {}",
-        rendered_targets.len()
-    );
-
-    // Latest VideoCommand::Interest must match the exact set of rendered remote tiles.
-    let latest_interest: BTreeSet<VideoTarget> = video_commands(&mut inbox)
-        .into_iter()
-        .rev()
-        .find_map(|cmd| match cmd {
-            VideoCommand::Interest(targets) => Some(targets.into_iter().collect()),
-            _ => None,
-        })
-        .expect("expected VideoCommand::Interest");
-    assert_eq!(
-        latest_interest, rendered_targets,
-        "video interest must match rendered tiles and exclude +n overflow tiles"
-    );
-
-    // Switching to Grid renders all tiles again and restores full interest.
-    click(&mut rt, crate::call_stage::LAYOUT_KEY);
-    click(&mut rt, "call-layout-grid");
-    for _ in 0..30 {
-        rt.frame(FRAME_S);
-    }
-    assert!(rt.find("call-tiles-more").is_none());
-    let mut all_expected: Vec<VideoTarget> = others.iter().map(|&n| camera(n)).collect();
-    all_expected.push(screen(2));
-    expect_interest(&video_commands(&mut inbox), &all_expected);
+    rendered_targets
 }
