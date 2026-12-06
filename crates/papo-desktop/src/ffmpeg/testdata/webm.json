@@ -1,0 +1,39 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "vp9",
+            "codec_type": "video",
+            "width": 1440,
+            "height": 1080,
+            "sample_aspect_ratio": "1:1",
+            "display_aspect_ratio": "4:3",
+            "pix_fmt": "yuv420p",
+            "color_transfer": "smpte170m",
+            "color_primaries": "bt470bg",
+            "r_frame_rate": "337/12",
+            "avg_frame_rate": "337/12",
+            "disposition": {
+                "attached_pic": 0
+            }
+        },
+        {
+            "index": 1,
+            "codec_name": "opus",
+            "codec_type": "audio",
+            "sample_rate": "48000",
+            "channels": 2,
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "disposition": {
+                "attached_pic": 0
+            }
+        }
+    ],
+    "format": {
+        "format_name": "matroska,webm",
+        "start_time": "0.000000",
+        "duration": "5.021000",
+        "bit_rate": "1099500"
+    }
+}
