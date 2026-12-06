@@ -396,7 +396,10 @@ fn viewer_seek_click_and_drag_seek_once_per_target() {
             tx,
         );
         assert_eq!(*seeks.lock().unwrap(), vec![8_000]);
-        assert_eq!(shell.viewer_video.as_ref().unwrap().status.position_ms, 8_000);
+        assert_eq!(
+            shell.viewer_video.as_ref().unwrap().status.position_ms,
+            8_000
+        );
 
         shell.viewer_video_press(crate::message_media::video::VideoPress::SeekBy(5_000), tx);
         assert_eq!(*seeks.lock().unwrap(), vec![8_000, 13_000]);

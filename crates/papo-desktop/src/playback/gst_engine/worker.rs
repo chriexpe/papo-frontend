@@ -11,9 +11,7 @@ use gstreamer::prelude::*;
 use super::super::pipeline::{self, Graph, Mode, UNSUPPORTED, frame_caps};
 use super::super::sound_output::SoundOutputs;
 use super::super::source::ByteSource;
-use super::super::{
-    Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, fitted_frame,
-};
+use super::super::{Changed, FrameSink, PlaybackFailure, PlayerSetup, PlayerState, fitted_frame};
 use super::{Command, Shared, failure_of, init};
 
 /// A player's thread.
@@ -138,6 +136,7 @@ impl Worker {
     fn commands(&self, graph: &Graph, steering: &mut Steering) -> bool {
         // Seeks come fast from a dragged seek bar: only the last of a batch is made.
         let mut seek_to = None;
+        let mut replay_from_start = false;
         while let Ok(command) = self.inbox.try_recv() {
             match command {
                 Command::Stop => return false,
@@ -145,11 +144,7 @@ impl Worker {
                     steering.playing = true;
                     if steering.ended {
                         steering.ended = false;
-                        self.lock().position_ms = 0;
-                        seek_to = Some(PendingSeek {
-                            position_ms: 0,
-                            seq: None,
-                        });
+                        replay_from_start = true;
                     }
                 }
                 Command::Pause => steering.playing = false,
@@ -175,6 +170,22 @@ impl Worker {
                 Command::FrameBox(box_px) => refit(graph, box_px),
                 Command::Reroute => steering.reroute = true,
             }
+        }
+        // Only replay from 0 on Play-after-EOS when no explicit seek is queued or in flight.
+        if seek_to.is_none()
+            && replay_from_start
+            && steering.pending_seek.is_none()
+            && steering.in_flight_seek.is_none()
+        {
+            let mut shared = self.lock();
+            if !shared.seeking {
+                shared.position_ms = 0;
+            }
+            drop(shared);
+            seek_to = Some(PendingSeek {
+                position_ms: 0,
+                seq: None,
+            });
         }
         if steering.reroute
             && steering.ready
@@ -258,9 +269,9 @@ impl Worker {
                 let finished = steering.in_flight_seek.take();
                 if !steering.ready {
                     steering.ready = true;
-                    if !steering.playing {
-                        self.set_state(PlayerState::Paused);
-                    }
+                }
+                if !steering.playing && !steering.ended {
+                    self.set_state(PlayerState::Paused);
                 }
                 if let Some(next) = steering.pending_seek.take() {
                     self.start_seek(graph, steering, next);
