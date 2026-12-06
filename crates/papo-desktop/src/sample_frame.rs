@@ -24,6 +24,10 @@ use crate::strings;
 
 /// The key of a preview's frame.
 pub(crate) const SAMPLE_FRAME_KEY: &str = "sample-frame";
+/// The key of the role example's name, drawn in the role's colour.
+pub(crate) const ROLE_EXAMPLE_NAME_KEY: &str = "role-example-name";
+/// The key of the role example's chip, filled with the role's colour.
+pub(crate) const ROLE_EXAMPLE_CHIP_KEY: &str = "role-example-chip";
 
 /// What a frame shows.
 pub(crate) struct Sample<'a> {
@@ -221,6 +225,7 @@ pub(crate) fn notification(title: &str, body: &str, icon_image: Option<&Image>, 
 /// A role's example: a sample author's name in the role's colour as messages draw it, a line of
 /// text, and the role's chip as cards draw it; neutral without a colour.
 pub(crate) fn role_example(role: &str, rgb: Option<[u8; 3]>, look: &Look) -> El {
+    let author = crate::showroom::name_of(crate::showroom::BIA).map_or("", |(name, _)| name);
     let name_colour = rgb.map_or(look.palette.text_primary, |rgb| {
         crate::design::role_ink(rgb, &look.palette)
     });
@@ -232,6 +237,7 @@ pub(crate) fn role_example(role: &str, rgb: Option<[u8; 3]>, look: &Look) -> El 
         },
     );
     let chip = el()
+        .key(ROLE_EXAMPLE_CHIP_KEY)
         .px(look.space(SPACE_SM))
         .py(look.space(SPACE_SM) / 2.0)
         .radius(look.radius(RADIUS_CONTROL))
@@ -260,7 +266,7 @@ pub(crate) fn role_example(role: &str, rgb: Option<[u8; 3]>, look: &Look) -> El 
                 .fill(look.palette.surface_hover)
                 .a11y_hidden()
                 .child(
-                    text("B")
+                    text(crate::rail::initial(author))
                         .font(look.font(TYPE_CAPTION_MEDIUM))
                         .color(look.palette.text_secondary),
                 ),
@@ -271,7 +277,8 @@ pub(crate) fn role_example(role: &str, rgb: Option<[u8; 3]>, look: &Look) -> El 
                 .min_w(0.0)
                 .gap(look.space(SPACE_SM) / 2.0)
                 .child(
-                    text("Bia")
+                    text(author.to_owned())
+                        .key(ROLE_EXAMPLE_NAME_KEY)
                         .font(look.font(TYPE_BODY_STRONG))
                         .color(name_colour),
                 )

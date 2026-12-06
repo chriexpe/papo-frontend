@@ -75,6 +75,10 @@ impl Shell {
         if !panel.query().is_empty() {
             return Vec::new();
         }
+        // A page too short for its preview shows none.
+        if self.sample_placement(panel.page()).is_none() {
+            return Vec::new();
+        }
         super::previews::sample_rows(panel.page())
     }
 

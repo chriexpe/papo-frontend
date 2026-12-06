@@ -5,7 +5,9 @@
 //! being chosen, a drag's included.
 //!
 //! On Appearance's sub-pages the preview stays above the rows, so a change shows while its
-//! control is in use; elsewhere it leads the page and scrolls with it.
+//! control is in use; elsewhere it leads the page and scrolls with it. A short window keeps the
+//! controls first: a preview stays above the rows only while they keep room of their own, else
+//! it scrolls with them, and where even that would fill the view the page shows none.
 
 use rune::El;
 
@@ -26,6 +28,38 @@ const PINNED_FRAME_PT: f32 = 220.0;
 /// Conversations' frame: taller, as it holds media at the sizes being chosen (larger ones scroll
 /// inside it).
 const MEDIA_FRAME_PT: f32 = 380.0;
+
+/// What a pinned preview leaves the rows under it at least, in points: a few rows in view, so
+/// the control being used stays reachable and visible as it changes the preview. Less room, and
+/// the preview scrolls with the rows instead.
+const PINNED_LEAVES_PT: f32 = 200.0;
+/// What a preview leading the rows leaves under it at least when the page opens, in points:
+/// the first row. Less room, and the page shows no preview (its controls are what matter).
+const LEADING_LEAVES_PT: f32 = 80.0;
+
+/// Page `page`'s sample preview: its frame's height in points and whether it is meant to stay
+/// above the rows; none for a page without sample rows.
+fn sample_frame_of(page: PageId) -> Option<(f32, bool)> {
+    match page {
+        PageId::Appearance => Some((PAGE_FRAME_PT, false)),
+        PageId::Background | PageId::Shape | PageId::Highlights => Some((PINNED_FRAME_PT, true)),
+        PageId::Conversations => Some((MEDIA_FRAME_PT, false)),
+        _ => None,
+    }
+}
+
+/// Where a preview `height_pt` tall, meant to stay above the rows when `pinned`, goes in `room_pt`
+/// under the page's head (none before the page was measured: where it is meant to): `Some(true)`
+/// above the rows, `Some(false)` scrolling with them, none when it would leave them no room.
+fn placed(height_pt: f32, pinned: bool, room_pt: Option<f32>) -> Option<bool> {
+    let Some(room_pt) = room_pt else {
+        return Some(pinned);
+    };
+    if pinned && room_pt >= height_pt + PINNED_LEAVES_PT {
+        return Some(true);
+    }
+    (room_pt >= height_pt + LEADING_LEAVES_PT).then_some(false)
+}
 
 /// `#RRGGBB` as 8-bit sRGB; none for anything else.
 fn rgb_of(colour: &str) -> Option<[u8; 3]> {
@@ -67,6 +101,31 @@ pub(super) fn sample_rows(page: PageId) -> Vec<SampleRows> {
 }
 
 impl Shell {
+    /// Where page `page`'s sample preview goes in the room the page has: above the rows
+    /// (`true`), scrolling with them (`false`), or nowhere (none, also for a page without one).
+    /// What shows and what holds media (`shown_samples`) both follow it.
+    pub(super) fn sample_placement(&self, page: PageId) -> Option<bool> {
+        let (height_pt, pinned) = sample_frame_of(page)?;
+        placed(height_pt, pinned, self.settings_room_pt)
+    }
+
+    /// The room under the Settings page's head is `height_pt` tall. Returns whether that moved a
+    /// preview (above the rows, with them, or away), which asks for its media again.
+    pub(crate) fn settings_room_measured(&mut self, height_pt: f32) -> bool {
+        let page = self
+            .settings
+            .as_ref()
+            .map(crate::settings::SettingsPanel::page);
+        let before = page.map(|page| self.sample_placement(page));
+        self.settings_room_pt = Some(height_pt);
+        let after = page.map(|page| self.sample_placement(page));
+        if before == after {
+            return false;
+        }
+        self.poll_samples();
+        true
+    }
+
     /// The preview page `page` opens with, at `look`; none for a page without one.
     pub(crate) fn page_preview(
         &self,
@@ -82,18 +141,18 @@ impl Shell {
                     pinned: false,
                 })
             }
-            PageId::Appearance => Some(PagePreview {
-                el: self.sample_preview(page, PAGE_FRAME_PT, look, reduced_motion)?,
-                pinned: false,
-            }),
-            PageId::Background | PageId::Shape | PageId::Highlights => Some(PagePreview {
-                el: self.sample_preview(page, PINNED_FRAME_PT, look, reduced_motion)?,
-                pinned: true,
-            }),
-            PageId::Conversations => Some(PagePreview {
-                el: self.sample_preview(page, MEDIA_FRAME_PT, look, reduced_motion)?,
-                pinned: false,
-            }),
+            PageId::Appearance
+            | PageId::Background
+            | PageId::Shape
+            | PageId::Highlights
+            | PageId::Conversations => {
+                let pinned = self.sample_placement(page)?;
+                let (height_pt, _) = sample_frame_of(page)?;
+                Some(PagePreview {
+                    el: self.sample_preview(page, height_pt, look, reduced_motion)?,
+                    pinned,
+                })
+            }
             PageId::Notifications => Some(PagePreview {
                 el: self.notification_example(look)?,
                 pinned: false,
@@ -167,10 +226,17 @@ impl Shell {
 
     /// A role's page and its Colour page: the role's chip and a name in its colour, as messages
     /// and cards draw them (fitted to the floors), so a colour's effect reads before it is kept.
+    /// While this role's dot is dragged (its colour draft), the draft's colour, as it would be
+    /// saved; the saved colour again once the draft is dropped or answered.
     fn role_colour_example(&self, role: papo_sdk::Uuid, look: &Look) -> Option<El> {
         let facts = self.server_facts()?;
         let role = facts.role(role)?;
-        let rgb = role.colour.as_deref().and_then(rgb_of);
+        let drafted = facts
+            .colour_draft
+            .filter(|(drafted, _)| *drafted == role.id)
+            .map(|(_, colour)| crate::settings::role_colour::hex_of(colour));
+        let colour = drafted.or_else(|| role.colour.clone());
+        let rgb = colour.as_deref().and_then(rgb_of);
         Some(crate::sample_frame::role_example(&role.name, rgb, look))
     }
 

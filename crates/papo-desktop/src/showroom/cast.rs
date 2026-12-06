@@ -27,7 +27,7 @@ pub(crate) const SERVER: Uuid = id(0x001);
 /// Cecília: the server's owner, who keeps the archive.
 pub(crate) const CECILIA: Uuid = id(0x101);
 /// Bia: design.
-pub(super) const BIA: Uuid = id(0x102);
+pub(crate) const BIA: Uuid = id(0x102);
 /// Nando: implementation.
 pub(crate) const NANDO: Uuid = id(0x103);
 /// Íris: Android and testing.

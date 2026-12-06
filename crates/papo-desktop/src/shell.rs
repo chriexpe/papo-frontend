@@ -108,6 +108,9 @@ pub(crate) struct Shell {
     /// The visible part of the surface that scrolls a Settings preview (its page's body), in
     /// window points: a sample scrolled out of it shows nothing.
     sample_clip: Option<(f32, f32)>,
+    /// The height of the room under the Settings page's head, in points, as last measured: where
+    /// a page's preview fits (`previews`). Kept across pages and openings, as the window is.
+    settings_room_pt: Option<f32>,
     /// The top and bottom of the sample rows' viewport that shows now, in window points: a
     /// sample GIF or video plays by how much of it shows there, as the conversation's do in its
     /// own. None while no sample rows show.
@@ -371,6 +374,7 @@ impl Default for Shell {
             showroom: None,
             showroom_entry: None,
             sample_clip: None,
+            settings_room_pt: None,
             sample_span: None,
             samples_shown: Vec::new(),
             first_run: crate::first_run::FirstRun::default(),

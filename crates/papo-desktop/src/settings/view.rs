@@ -63,6 +63,9 @@ pub(crate) struct PanelView<'a> {
     pub(crate) server: Option<&'a rows::server::ServerFacts>,
 }
 
+/// The key of the room under a page's head: its pinned preview and its scrolling rows.
+pub(crate) const PAGE_ROOM_KEY: &str = "settings-page-room";
+
 /// What a page opens with over its rows (§8: an optional preview).
 pub(crate) struct PagePreview {
     pub(crate) el: El,
@@ -200,7 +203,6 @@ fn main(
         Host::Panel => panel.query(),
         Host::FirstRun => "",
     };
-    let (sides_top, sides, bottom) = BODY_PADDING_PT;
     // A pinned preview stays over the rows; another leads them. The search shows none.
     let (pinned, leading) = match preview.filter(|_| query.is_empty()) {
         Some(PagePreview { el, pinned: true }) => (Some(el), None),
@@ -234,45 +236,63 @@ fn main(
             search_blocks(query, context, &cx),
         )
     };
-    let top = sides_top;
     col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(head(&title, &scope, back, host == Host::Panel, look))
-        .children(pinned.map(|preview| {
-            col()
-                .key("settings-pinned-preview")
-                .w_full()
-                .pt(top)
-                .px(sides)
-                .child(preview)
-        }))
-        .child(
-            col()
-                .key("settings-body")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                // A leading preview plays only what of it this body shows.
-                .on_layout_tx(|shell: &mut Shell, rect, tx| {
-                    if !shell.sample_clip_moved(rect[1], rect[3]) {
-                        tx.live_only();
-                    }
-                })
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(
-                    col()
-                        .w_full()
-                        .pt(top)
-                        .px(sides)
-                        .pb(bottom)
-                        .gap(look.space(GROUP_GAP))
-                        .children(blocks),
-                ),
-        )
+        .child(room(pinned, blocks, host, look))
+}
+
+/// The room under a page's head: its pinned preview, if any, over its scrolling `blocks`. The
+/// panel's reports its height whatever its preview, so a preview is kept above the rows only
+/// while they keep room of their own (`Shell::page_preview`).
+fn room(pinned: Option<El>, blocks: Vec<El>, host: Host, look: &Look) -> El {
+    let (top, sides, bottom) = BODY_PADDING_PT;
+    let room = col().w_full().grow(1.0).min_h(0.0);
+    let room = match host {
+        Host::Panel => room
+            .key(PAGE_ROOM_KEY)
+            .on_layout_tx(|shell: &mut Shell, rect, tx| {
+                if !shell.settings_room_measured(rect[3]) {
+                    tx.live_only();
+                }
+            }),
+        Host::FirstRun => room,
+    };
+    room.children(pinned.map(|preview| {
+        col()
+            .key("settings-pinned-preview")
+            .w_full()
+            .pt(top)
+            .px(sides)
+            .child(preview)
+    }))
+    .child(
+        col()
+            .key("settings-body")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            // A leading preview plays only what of it this body shows.
+            .on_layout_tx(|shell: &mut Shell, rect, tx| {
+                if !shell.sample_clip_moved(rect[1], rect[3]) {
+                    tx.live_only();
+                }
+            })
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .pt(top)
+                    .px(sides)
+                    .pb(bottom)
+                    .gap(look.space(GROUP_GAP))
+                    .children(blocks),
+            ),
+    )
 }
 
 /// The search's results: each matching row as it works on its page, under

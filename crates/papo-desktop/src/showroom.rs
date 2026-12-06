@@ -26,7 +26,7 @@ use papo_sdk::{AccountId, ResourceSnapshot, ServerAddress, Uuid};
 
 pub(crate) use self::assets::bytes_of;
 pub(crate) use self::cast::{
-    ARCHIVE, CECILIA, DANI, DEVELOPMENT, GENERAL, NANDO, PEOPLE, SOUND_CHECK, TESTING, name_of,
+    ARCHIVE, BIA, CECILIA, DANI, DEVELOPMENT, GENERAL, NANDO, PEOPLE, SOUND_CHECK, TESTING, name_of,
 };
 use crate::timeline::local_time::LocalTime;
 use crate::timeline::{OpenTimeline, TimelineKey};
