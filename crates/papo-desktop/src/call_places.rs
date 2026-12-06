@@ -117,11 +117,12 @@ impl SurfacePlaces {
         talkers: &Talkers,
         now: Instant,
     ) -> Option<Instant> {
-        let (mut counts, voice_due) = counts(input.people, input.received, Some((talkers, now)));
+        let voices = self.voices_at(talkers, now);
+        let (mut counts, voice_due) = counts(input.people, input.received, Some(&voices));
         let (wanted, spotlit, hold_due) = self.wanted_held(input, counts, now);
         // A picture spotlit by hand that earns no tile of its own still takes one.
         if let Some(spotlit) = spotlit
-            && !earns(spotlit, input.people, talkers, now)
+            && !earns(spotlit, input.people, &self.voices_at(talkers, now))
         {
             counts.earners += 1;
             counts.quiet = counts.quiet.saturating_sub(1);
@@ -150,6 +151,15 @@ impl SurfacePlaces {
             more,
         });
         due
+    }
+
+    /// The voices to count at `now`, by the places they hold here.
+    fn voices_at<'a>(&'a self, talkers: &'a Talkers, now: Instant) -> Voices<'a> {
+        Voices {
+            talkers,
+            now,
+            held: &self.voices,
+        }
     }
 
     /// The spotlight changed hands: the picture it left takes the new one's place, nobody else
@@ -345,6 +355,7 @@ pub(crate) fn wanted(
 mod contenders;
 mod people;
 
+use contenders::Voices;
 pub(crate) use contenders::{counts, received};
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 

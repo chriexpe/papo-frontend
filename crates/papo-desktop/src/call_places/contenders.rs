@@ -7,20 +7,38 @@
 
 use std::time::Instant;
 
-use papo_sdk::VideoKind;
-use papo_sdk_ui::{Contender, SlotKind, Talkers, VoiceHold, voice_hold};
+use papo_sdk::{Uuid, VideoKind};
+use papo_sdk_ui::{CallSlots, Contender, SlotKind, Talkers, VoiceHold, voice_hold};
 
 use crate::call::shown::Person;
 use crate::call_scene::Counts;
 use crate::call_spotlight::TileKey;
 
+/// The voices to count: the call's talkers at a time, and the places voices hold.
+pub(crate) struct Voices<'a> {
+    pub(crate) talkers: &'a Talkers,
+    pub(crate) now: Instant,
+    pub(crate) held: &'a CallSlots<TileKey>,
+}
+
+impl Voices<'_> {
+    /// How `user`'s voice counts: while it talks, and once quiet only while the place it took
+    /// still holds (a voice that stopped before it was placed never will be).
+    fn hold(&self, user: Uuid) -> VoiceHold {
+        match voice_hold(self.talkers, user, self.now) {
+            VoiceHold::Until(_) if !self.held.holds(TileKey::camera(user)) => VoiceHold::Gone,
+            hold => hold,
+        }
+    }
+}
+
 /// `people` counted for the plan, `received` videos received at once, and when a voice's place
-/// runs out (to count again then). Voices are counted by `talkers` at `now`; without them,
-/// only videos are (what a stage grows for).
+/// runs out (to count again then). A voice counts while it talks, and after that while its
+/// place holds; without `voices`, only videos count (what a stage grows for).
 pub(crate) fn counts(
     people: &[Person],
     received: usize,
-    voices: Option<(&Talkers, Instant)>,
+    voices: Option<&Voices<'_>>,
 ) -> (Counts, Option<Instant>) {
     let count =
         |each: &dyn Fn(&Person) -> bool| people.iter().filter(|person| each(person)).count();
@@ -31,10 +49,10 @@ pub(crate) fn counts(
     let your_camera = count(&|person| person.you && person.camera);
     let your_share = count(&|person| person.you && person.sharing);
     let holds: Vec<VoiceHold> = match voices {
-        Some((talkers, now)) => people
+        Some(voices) => people
             .iter()
             .filter(|person| !person.camera)
-            .map(|person| voice_hold(talkers, person.user, now))
+            .map(|person| voices.hold(person.user))
             .collect(),
         None => Vec::new(),
     };
@@ -60,16 +78,13 @@ pub(crate) fn counts(
     (counts, voice_due)
 }
 
-/// Whether `tile` earns a tile of its own at `now`: a camera or a share on, or a voice whose
-/// place holds.
-pub(super) fn earns(tile: TileKey, people: &[Person], talkers: &Talkers, now: Instant) -> bool {
+/// Whether `tile` earns a tile of its own: a camera or a share on, or a voice that counts.
+pub(super) fn earns(tile: TileKey, people: &[Person], voices: &Voices<'_>) -> bool {
     people.iter().any(|person| {
         person.user == tile.user
             && match tile.kind {
                 VideoKind::Screen => person.sharing,
-                VideoKind::Camera => {
-                    person.camera || voice_hold(talkers, person.user, now) != VoiceHold::Gone
-                }
+                VideoKind::Camera => person.camera || voices.hold(person.user) != VoiceHold::Gone,
             }
     })
 }

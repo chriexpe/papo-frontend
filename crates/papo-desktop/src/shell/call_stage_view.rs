@@ -13,7 +13,6 @@ use super::Shell;
 use crate::call_arrangement::CallLayout;
 use crate::call_growth::grown_height;
 use crate::call_layout::{Room, tile_aspect};
-use crate::call_layouts::LayoutSurface;
 use crate::call_places::{counts, wanted};
 use crate::call_presentation::Elsewhere;
 use crate::call_scene::{Surface, plan, reading};
@@ -96,18 +95,11 @@ impl Shell {
     /// speaker's), unless Show everyone was the last choice.
     pub(super) fn stage_spotlight(&self, drawn: DrawnStage) -> (Option<TileKey>, CallLayout) {
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
-        let tiles = on_stage(stage.people());
-        let spotlight = &self.calls.spotlight;
-        let chosen = self.calls.layouts.get(LayoutSurface::Stage);
-        if chosen == CallLayout::Grid {
-            return (spotlight.by_hand(&tiles), chosen);
-        }
-        let spotlit = spotlight.spotlit(&tiles);
-        // The featured picture (the speaker's, by default) unless everyone was asked for.
-        let spotlit = if spotlight.everyone_chosen() {
-            spotlit
+        let (chosen, pinned, featured) = self.stage_pictures(stage.people());
+        let spotlit = if chosen == CallLayout::Grid {
+            pinned
         } else {
-            spotlit.or_else(|| spotlight.featured(&tiles))
+            pinned.or(featured)
         };
         (spotlit, chosen)
     }

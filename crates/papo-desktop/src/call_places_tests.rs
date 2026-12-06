@@ -266,3 +266,57 @@ fn a_new_spotlit_picture_swaps_places_with_the_old_one_and_nobody_else_moves() {
     assert_eq!(placement.spotlit, Some(camera(4)));
     assert_eq!(placement.tiles, [camera(3), camera(2), camera(5)]);
 }
+
+/// Whether `n` shows anywhere: a tile, spotlit, or in the avatar row.
+fn shown(placement: &super::Placement, n: u128) -> bool {
+    placement.drawn().contains(&TileKey::camera(user(n))) || placement.row.contains(&user(n))
+}
+
+#[test]
+fn someone_who_stopped_talking_before_any_tile_still_shows_somewhere() {
+    let t0 = Instant::now();
+    let people = people(4, &[2, 3]);
+    let mut talkers = talkers(4);
+    observe(&mut talkers, 4, &[4], t0);
+    observe(&mut talkers, 4, &[], t0 + Duration::from_secs(1));
+    let pinned = Input {
+        chosen: CallLayout::Beside,
+        pinned: Some(TileKey::camera(user(2))),
+        ..input(&people, 6)
+    };
+    let at = t0 + Duration::from_secs(2);
+    let mut fresh = SurfacePlaces::default();
+    fresh.place(&pinned, &talkers, at);
+    let placement = fresh.placed().expect("placed");
+    assert!(shown(placement, 4), "{placement:?}");
+    // The same, from a grid of everyone with a tile then pinned.
+    let mut from_grid = SurfacePlaces::default();
+    from_grid.place(&input(&people, 6), &talkers, at);
+    from_grid.place(&pinned, &talkers, at);
+    let placement = from_grid.placed().expect("placed");
+    assert!(shown(placement, 4), "{placement:?}");
+}
+
+#[test]
+fn a_quiet_person_spotlit_by_hand_costs_no_camera_its_tile() {
+    let people = people(6, &[2, 3, 4]);
+    let talkers = talkers(6);
+    let mut places = SurfacePlaces::default();
+    places.place(
+        &Input {
+            chosen: CallLayout::Beside,
+            pinned: Some(TileKey::camera(user(5))),
+            ..input(&people, 6)
+        },
+        &talkers,
+        Instant::now(),
+    );
+    let placement = places.placed().expect("placed");
+    assert_eq!(placement.spotlit, Some(TileKey::camera(user(5))));
+    for n in [2, 3, 4] {
+        assert!(
+            placement.tiles.contains(&TileKey::camera(user(n))),
+            "{placement:?}"
+        );
+    }
+}
