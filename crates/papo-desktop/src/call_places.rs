@@ -5,8 +5,9 @@
 //!
 //! - **Video tiles** (cameras and shares) are at most as many as the call receives at once (the
 //!   engine's receive slots), the spotlit picture among them; yours cost nothing (your camera is
-//!   your own preview, your share a card). Voices (talking with the camera off) take the places
-//!   left.
+//!   your own preview, your share a card) and come first. Voices (talking with the camera off)
+//!   take the places left, counted for as long as the slot rule holds theirs.
+//! - **A new spotlit picture** swaps places with the one it replaces; nobody else moves.
 //! - **The avatar row** holds everyone else, as many as fit, the last place "+n" past that.
 //! - **Automatic's reading** (grid or spotlight) holds [`SLOT_SWAP_HOLD`] once changed, so it
 //!   never flips between words; a new room or a layout picked reads it again at once.
@@ -19,6 +20,8 @@ use std::time::Instant;
 
 use papo_sdk::{Uuid, VideoKind};
 use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, SlotKind, Talkers};
+
+use contenders::{counts, earns, everyone_in_order, video_contenders, voice_contenders};
 
 use crate::call::shown::Person;
 use crate::call_arrangement::{Arrangement, CallLayout};
@@ -114,15 +117,20 @@ impl SurfacePlaces {
         talkers: &Talkers,
         now: Instant,
     ) -> Option<Instant> {
-        let counts = counts(input);
+        let (mut counts, voice_due) = counts(input, talkers, now);
         let (wanted, spotlit, hold_due) = self.wanted(input, counts, now);
+        // A picture spotlit by hand that earns no tile of its own still takes one.
+        if let Some(spotlit) = spotlit
+            && !earns(spotlit, input.people, talkers, now)
+        {
+            counts.earners += 1;
+            counts.quiet = counts.quiet.saturating_sub(1);
+        }
+        self.hand_over_spotlight(spotlit, input.people);
         let plan = plan(input.surface, input.room, wanted, counts);
-        let mut due = hold_due;
+        let mut due = [hold_due, voice_due].into_iter().flatten().min();
         let mut sooner = |at: Option<Instant>| {
-            due = match (due, at) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            due = [due, at].into_iter().flatten().min();
         };
         let tiles = if plan.everyone {
             everyone_in_order(input.people, talkers)
@@ -142,6 +150,30 @@ impl SurfacePlaces {
             more,
         });
         due
+    }
+
+    /// The spotlight changed hands: the picture it left takes the new one's place, nobody else
+    /// moving, when both contend in the same places (videos, or voices).
+    fn hand_over_spotlight(&mut self, spotlit: Option<TileKey>, people: &[Person]) {
+        let before = self.placed.as_ref().and_then(|placed| placed.spotlit);
+        let (Some(old), Some(new)) = (before, spotlit) else {
+            return;
+        };
+        if old == new {
+            return;
+        }
+        let video = |tile: TileKey| received(tile, people);
+        let voice = |tile: TileKey| {
+            tile.kind == VideoKind::Camera
+                && people
+                    .iter()
+                    .any(|person| person.user == tile.user && !person.camera)
+        };
+        if video(old) && video(new) {
+            self.videos.hand_over(new, old);
+        } else if voice(old) && voice(new) {
+            self.voices.hand_over(new, old);
+        }
     }
 
     /// How the tiles go, which picture is spotlit, and when a held reading would change.
@@ -218,8 +250,9 @@ impl SurfacePlaces {
         (held.reading, Some(held.since + SLOT_SWAP_HOLD))
     }
 
-    /// The tiles besides the spotlit picture: videos first, as many as are received, then
-    /// voices in the places left.
+    /// The tiles besides the spotlit picture: yours first (your camera is your own preview, your
+    /// share a card: neither is received, so neither takes a received video's place), then
+    /// others' videos as far as they are received, then voices in the places left.
     fn place_tiles(
         &mut self,
         input: &Input<'_>,
@@ -229,34 +262,30 @@ impl SurfacePlaces {
         now: Instant,
     ) -> (Vec<TileKey>, Option<Instant>) {
         let received_left = input.received.saturating_sub(usize::from(
-            spotlit.is_some_and(|tile| costs(tile, input.people)),
+            spotlit.is_some_and(|tile| received(tile, input.people)),
         ));
-        let videos: Vec<Contender<TileKey>> = video_contenders(input.people)
-            .filter(|contender| Some(contender.key) != spotlit)
-            .collect();
-        let yours = videos.iter().filter(|contender| contender.yours).count();
-        let video_places = plan.places.min(received_left + yours);
-        let videos = self.videos.place(&videos, video_places, talkers, now);
-        let voices: Vec<Contender<TileKey>> = input
-            .people
+        let (yours, others): (Vec<Contender<TileKey>>, Vec<Contender<TileKey>>) =
+            video_contenders(input.people)
+                .filter(|contender| Some(contender.key) != spotlit)
+                .partition(|contender| contender.yours);
+        let mut tiles: Vec<TileKey> = yours
             .iter()
-            .filter(|person| !person.camera)
-            .map(|person| Contender {
-                key: TileKey::camera(person.user),
-                user: person.user,
-                kind: SlotKind::Voice,
-                yours: person.you,
-            })
+            .map(|contender| contender.key)
+            .take(plan.places)
+            .collect();
+        let video_places = plan.places.saturating_sub(tiles.len()).min(received_left);
+        let videos = self.videos.place(&others, video_places, talkers, now);
+        tiles.extend(&videos.keys);
+        let voices: Vec<Contender<TileKey>> = voice_contenders(input.people)
             .filter(|contender| Some(contender.key) != spotlit)
             .collect();
-        let voice_places = plan.places.saturating_sub(videos.keys.len());
+        let voice_places = plan.places.saturating_sub(tiles.len());
         let voices = self.voices.place(&voices, voice_places, talkers, now);
+        tiles.extend(&voices.keys);
         let due = [videos.next_change, voices.next_change]
             .into_iter()
             .flatten()
             .min();
-        let mut tiles = videos.keys;
-        tiles.extend(voices.keys);
         (tiles, due)
     }
 
@@ -300,74 +329,10 @@ impl SurfacePlaces {
     }
 }
 
-/// The room counted for the plan: others' videos as far as they are received (shares first),
-/// yours always.
-fn counts(input: &Input<'_>) -> Counts {
-    let people = input.people;
-    let count =
-        |each: &dyn Fn(&Person) -> bool| people.iter().filter(|person| each(person)).count();
-    let others_shares = count(&|person| !person.you && person.sharing);
-    let others_cameras = count(&|person| !person.you && person.camera);
-    let received_shares = others_shares.min(input.received);
-    let received_cameras = others_cameras.min(input.received - received_shares);
-    let your_camera = count(&|person| person.you && person.camera);
-    let your_share = count(&|person| person.you && person.sharing);
-    let talkers = count(&|person| !person.camera && person.talking);
-    Counts {
-        everyone: people.len() + others_shares + your_share,
-        earners: received_shares + received_cameras + your_camera + your_share + talkers,
-        quiet: people.len() - received_cameras - your_camera - talkers,
-        cameras: others_cameras,
-        share: others_shares + your_share > 0,
-    }
-}
-
-/// Everyone's tiles, people in the order they arrived, each share after its person's tile.
-fn everyone_in_order(people: &[Person], talkers: &Talkers) -> Vec<TileKey> {
-    let mut ordered: Vec<&Person> = people.iter().collect();
-    ordered.sort_by_key(|person| talkers.arrival(person.user).unwrap_or(usize::MAX));
-    ordered
-        .into_iter()
-        .flat_map(|person| {
-            let share = person.sharing.then(|| TileKey::screen(person.user));
-            std::iter::once(TileKey::camera(person.user)).chain(share)
-        })
-        .collect()
-}
-
-/// The videos that contend for a tile: shares, then cameras on.
-fn video_contenders(people: &[Person]) -> impl Iterator<Item = Contender<TileKey>> + '_ {
-    people.iter().flat_map(|person| {
-        let share = person.sharing.then(|| Contender {
-            key: TileKey::screen(person.user),
-            user: person.user,
-            kind: SlotKind::Share,
-            yours: person.you,
-        });
-        let camera = person.camera.then(|| Contender {
-            key: TileKey::camera(person.user),
-            user: person.user,
-            kind: SlotKind::Camera,
-            yours: person.you,
-        });
-        share.into_iter().chain(camera)
-    })
-}
-
-/// Whether `tile` is a video the call receives (someone else's camera or share).
-fn costs(tile: TileKey, people: &[Person]) -> bool {
-    people.iter().any(|person| {
-        person.user == tile.user
-            && !person.you
-            && match tile.kind {
-                VideoKind::Screen => person.sharing,
-                VideoKind::Camera => person.camera,
-            }
-    })
-}
-
+mod contenders;
 mod people;
 
+pub(crate) use contenders::received;
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]

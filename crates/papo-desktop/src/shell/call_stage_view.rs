@@ -201,8 +201,9 @@ impl Shell {
         };
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let people = stage.people();
-        // It grows for the tiles that earn one (§17.12), as many videos as are received; the
-        // rest are avatars in the row, which grow nothing.
+        // It grows for the videos (§17.12), as many as are received; someone talking with the
+        // camera off only takes a spare tile, and the rest are avatars in the row: neither
+        // grows it, so it never moves between words.
         let tiles = earning(people, crate::call_engine::received_videos());
         // Nobody earns a tile (a voice call's room of avatars): nothing to grow for.
         if tiles.is_empty() {
@@ -256,8 +257,8 @@ impl Shell {
     }
 }
 
-/// The tiles that earn a place on the stage: shares and cameras (others' as far as they are
-/// received, yours always), then talkers with the camera off.
+/// The videos the stage grows for: shares and cameras, others' as far as they are received,
+/// yours always.
 fn earning(people: &[crate::call::shown::Person], received: usize) -> Vec<TileKey> {
     let mut left = received;
     let mut tiles = Vec::new();
@@ -269,15 +270,16 @@ fn earning(people: &[crate::call::shown::Person], received: usize) -> Vec<TileKe
             papo_sdk::VideoKind::Screen => true,
             papo_sdk::VideoKind::Camera => person.camera,
         };
-        if video && !person.you {
+        if !video {
+            continue;
+        }
+        if !person.you {
             if left == 0 {
                 continue;
             }
             left -= 1;
         }
-        if video || person.talking {
-            tiles.push(tile);
-        }
+        tiles.push(tile);
     }
     tiles
 }

@@ -36,6 +36,7 @@ fn most_cameras(people: usize) -> Counts {
         quiet: people - cameras,
         cameras: cameras - 1,
         share: false,
+        capped: false,
     }
 }
 
@@ -48,10 +49,33 @@ fn a_few_cameras_that_fit_make_a_grid_of_everyone() {
         quiet: 2,
         cameras: 2,
         share: false,
+        capped: false,
     };
     let plan = automatic(Surface::Stage, counts);
     assert_eq!(plan.arrangement, Arrangement::Grid);
     assert!(plan.everyone && plan.row.is_none(), "{plan:?}");
+}
+
+#[test]
+fn cameras_past_what_is_received_never_make_a_grid_of_everyone() {
+    // Eight cameras would fit the viewer as a grid of everyone, but only six are received.
+    let counts = Counts {
+        everyone: 8,
+        earners: 6,
+        quiet: 2,
+        cameras: 8,
+        share: false,
+        capped: true,
+    };
+    let plan = plan(
+        Surface::Viewer,
+        room_of(Surface::Viewer),
+        Wanted::Grid,
+        counts,
+    );
+    assert!(!plan.everyone, "{plan:?}");
+    assert_eq!(plan.places, 6);
+    assert!(plan.row.is_some());
 }
 
 #[test]
@@ -96,6 +120,7 @@ fn a_share_on_the_tall_stage_puts_its_talkers_below_it() {
         quiet: 14,
         cameras: 0,
         share: true,
+        capped: false,
     };
     let plan = automatic(Surface::Tall, counts);
     assert_eq!((plan.arrangement, plan.places), (Arrangement::Below, 2));
@@ -113,6 +138,7 @@ fn one_camera_takes_the_room_alone_and_everyone_else_is_in_the_row() {
         quiet: 47,
         cameras: 1,
         share: false,
+        capped: false,
     };
     let plan = automatic(Surface::Viewer, counts);
     assert_eq!(plan.places, 0);
@@ -130,6 +156,7 @@ fn every_earner_that_fits_beside_needs_no_row() {
         quiet: 0,
         cameras: 2,
         share: true,
+        capped: false,
     };
     let plan = automatic(Surface::Stage, counts);
     assert_eq!((plan.arrangement, plan.places), (Arrangement::Beside, 2));

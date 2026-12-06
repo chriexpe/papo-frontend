@@ -1,7 +1,7 @@
 //! How a call's room is laid out at scale (`docs/design.md` §17.12): one planner for every
 //! surface. It reads the room (how many people, who earns a tile, cameras, shares) and the room
 //! it has, and says how the tiles go, how many places they have, and whether an avatar row runs
-//! under them. Who fills the places is `call_slots`' (the SDK's slot rule), the tiles' look
+//! under them. Who fills the places is `call_places`' (by the SDK's slot rule), the tiles' look
 //! `call_stage`'s.
 //!
 //! - **Tiles go to video:** a camera or a share earns a tile, someone talking with the camera
@@ -10,8 +10,8 @@
 //! - **Automatic reads the room:** a grid when several cameras fit at the surface's "grid
 //!   from" height (never brought here), else the spotlight with people beside it (a wide, short
 //!   room) or below it.
-//! - **A grid holds everyone** (camera off included) when everyone fits at "grid from", else the
-//!   tiles that earn one, as many as fit at the smallest.
+//! - **A grid holds everyone** (camera off included) when everyone fits at "grid from" and every
+//!   video is received, else the tiles that earn one, as many as fit at the smallest.
 //!
 //! Pure: counts and rooms in, a plan out. Tiles in a column or row are planned at 16 : 9.
 
@@ -74,6 +74,9 @@ pub(crate) struct Counts {
     pub(crate) cameras: usize,
     /// A share is on.
     pub(crate) share: bool,
+    /// Others' videos are more than the call receives: some of them can't be tiles, so the grid
+    /// never holds everyone.
+    pub(crate) capped: bool,
 }
 
 /// What Automatic makes of the room; held by the shell so it never flips between words.
@@ -170,7 +173,8 @@ fn grid(surface: Surface, room: Room, counts: Counts) -> Plan {
         side_pt: 0.0,
         row: None,
     };
-    if planned_height(counts.everyone, room) >= everyone_from {
+    let everyone_fits = !counts.capped;
+    if everyone_fits && planned_height(counts.everyone, room) >= everyone_from {
         return all;
     }
     let tiles = over_row(room, measures);
@@ -178,7 +182,7 @@ fn grid(surface: Surface, room: Room, counts: Counts) -> Plan {
     while places > 1 && planned_height(places, tiles) < measures.smallest_pt {
         places -= 1;
     }
-    if places >= counts.everyone {
+    if everyone_fits && places >= counts.everyone {
         return all;
     }
     Plan {

@@ -122,3 +122,147 @@ fn automatic_holds_its_reading_through_a_change_then_takes_it_up() {
     let (arrangement, _) = place(&mut places, &one, t0 + Duration::from_secs(3));
     assert_ne!(arrangement, Arrangement::Grid);
 }
+
+/// `talkers` sees persons 2 to `last` at `at`, the ones in `talking` talking.
+fn observe(talkers: &mut Talkers, last: u128, talking: &[u128], at: Instant) {
+    talkers.observe_room(
+        &VoiceRoomView {
+            channel: Uuid::from_u128(100),
+            participants: (2..=last)
+                .map(|n| member(n, talking.contains(&n), false))
+                .collect(),
+        },
+        at,
+    );
+}
+
+/// The others' videos among the tiles drawn.
+fn others_videos(placement: &super::Placement, people: &[Person]) -> usize {
+    placement
+        .drawn()
+        .into_iter()
+        .filter(|tile| super::received(*tile, people))
+        .count()
+}
+
+#[test]
+fn a_grid_of_everyone_holds_no_more_cameras_than_are_received() {
+    // Eight cameras fit the viewer's grid at its grid height, but the call receives fewer.
+    let cameras: Vec<u128> = (2..=9).collect();
+    let people = people(9, &cameras);
+    let talkers = talkers(9);
+    let received = 6;
+    let mut places = SurfacePlaces::default();
+    places.place(&input(&people, received), &talkers, Instant::now());
+    let placement = places.placed().expect("placed");
+    assert!(
+        others_videos(placement, &people) <= received,
+        "{placement:?}"
+    );
+    assert!(!placement.plan.everyone, "{placement:?}");
+    assert_eq!(placement.row.len() + placement.more, 8 - received);
+}
+
+#[test]
+fn your_camera_s_place_never_goes_to_one_more_received_video() {
+    let t0 = Instant::now();
+    let cameras: Vec<u128> = (2..=11).collect();
+    let mut people = people(40, &cameras);
+    people.push(Person {
+        user: user(1),
+        name: Some("you".to_owned()),
+        you: true,
+        talking: false,
+        audio: PersonAudio::Heard,
+        camera: true,
+        sharing: false,
+    });
+    let received = 3;
+    let mut talkers = talkers(40);
+    // Persons 2 to 4 spoke a while ago; you never did.
+    observe(&mut talkers, 40, &[2, 3, 4], t0);
+    observe(&mut talkers, 40, &[], t0 + Duration::from_secs(1));
+    let mut places = SurfacePlaces::default();
+    let at = t0 + Duration::from_secs(2);
+    places.place(&input(&people, received), &talkers, at);
+    let placement = places.placed().expect("placed");
+    assert!(placement.tiles.contains(&TileKey::camera(user(1))));
+    assert!(others_videos(placement, &people) <= received);
+    // Person 9, waiting with the camera on, starts talking: they take someone else's place, never
+    // yours.
+    let later = at + Duration::from_secs(4);
+    observe(&mut talkers, 40, &[9], later);
+    people[7].talking = true;
+    places.place(&input(&people, received), &talkers, later);
+    let placement = places.placed().expect("placed");
+    assert!(
+        placement.tiles.contains(&TileKey::camera(user(9))),
+        "{placement:?}"
+    );
+    assert!(
+        placement.tiles.contains(&TileKey::camera(user(1))),
+        "{placement:?}"
+    );
+    assert!(
+        others_videos(placement, &people) <= received,
+        "{placement:?}"
+    );
+}
+
+#[test]
+fn a_talker_s_tile_outlasts_their_ring_by_the_voice_hold() {
+    let t0 = Instant::now();
+    let mut people = people(40, &[2, 3]);
+    let mut talkers = talkers(40);
+    let voice = TileKey::camera(user(10));
+    let place = |places: &mut SurfacePlaces, people: &[Person], talkers: &Talkers, at| {
+        let due = places.place(&input(people, 6), talkers, at);
+        (places.placed().expect("placed").tiles.contains(&voice), due)
+    };
+    let mut places = SurfacePlaces::default();
+    // Person 10, camera off, talks: a tile.
+    observe(&mut talkers, 40, &[10], t0);
+    people[8].talking = true;
+    assert!(place(&mut places, &people, &talkers, t0).0);
+    // They stop; a moment later their ring is gone, but the tile holds 3 s from the stop.
+    let stop = t0 + Duration::from_secs(1);
+    observe(&mut talkers, 40, &[], stop);
+    people[8].talking = false;
+    let (kept, due) = place(
+        &mut places,
+        &people,
+        &talkers,
+        stop + Duration::from_secs(1),
+    );
+    assert!(kept, "held through the pause");
+    assert_eq!(due, Some(stop + papo_sdk_ui::VOICE_SLOT_HOLD));
+    let (kept, _) = place(
+        &mut places,
+        &people,
+        &talkers,
+        stop + papo_sdk_ui::VOICE_SLOT_HOLD,
+    );
+    assert!(!kept, "gone once the hold ran out");
+}
+
+#[test]
+fn a_new_spotlit_picture_swaps_places_with_the_old_one_and_nobody_else_moves() {
+    let people = people(5, &[2, 3, 4, 5]);
+    let talkers = talkers(5);
+    let spotlit = |user_n: u128| Input {
+        chosen: CallLayout::Beside,
+        pinned: Some(TileKey::camera(user(user_n))),
+        ..input(&people, 6)
+    };
+    let mut places = SurfacePlaces::default();
+    places.place(&spotlit(2), &talkers, Instant::now());
+    let camera = |n: u128| TileKey::camera(user(n));
+    assert_eq!(
+        places.placed().expect("placed").tiles,
+        [camera(3), camera(4), camera(5)]
+    );
+    places.place(&spotlit(4), &talkers, Instant::now());
+    let placement = places.placed().expect("placed");
+    assert_eq!(placement.spotlit, Some(camera(4)));
+    assert_eq!(placement.tiles, [camera(3), camera(2), camera(5)]);
+}

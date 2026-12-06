@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use papo_sdk::{VideoKind, VideoTarget};
+use papo_sdk::VideoTarget;
 use rune::Tx;
 
 use super::{Presence, Shell};
@@ -95,7 +95,7 @@ impl Shell {
         for tile in shown
             .iter()
             .copied()
-            .filter(|tile| has_video(people, *tile))
+            .filter(|tile| crate::call_places::received(*tile, people))
         {
             let target = VideoTarget {
                 participant: tile.user,
@@ -138,16 +138,4 @@ impl Shell {
         self.voice.camera_test_drawn = test;
         refresh.changed || test_changed
     }
-}
-
-/// Whether `tile` is someone else's video that is on: their camera, or a screen they share.
-fn has_video(people: &[crate::call::shown::Person], tile: TileKey) -> bool {
-    people.iter().any(|person| {
-        person.user == tile.user
-            && !person.you
-            && match tile.kind {
-                VideoKind::Screen => person.sharing,
-                VideoKind::Camera => person.camera,
-            }
-    })
 }
