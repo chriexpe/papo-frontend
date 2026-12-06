@@ -78,6 +78,13 @@ pub(in crate::outgoing) fn verify(
         if cancelled() {
             return Err(crate::ClientError::Closed.into());
         }
+        // An oversized editable source (a draft's) is checked by its length and permissions:
+        // hashing a gigabyte at every load would stall it, and it is never uploaded as it is;
+        // what is sent is its prepared result, verified then.
+        if reference.size_bytes > MAX_FILE_BYTES {
+            open_validated_file(&directory, *reference, MAX_SOURCE_BYTES)?;
+            continue;
+        }
         let mut source = open_validated_file(&directory, *reference, MAX_FILE_BYTES)?;
         let Some((digest, size_bytes)) = hash_file(&mut source, &mut cancelled)? else {
             return Err(crate::ClientError::Closed.into());

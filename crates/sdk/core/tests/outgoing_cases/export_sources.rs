@@ -51,14 +51,13 @@ fn an_oversized_video_is_kept_for_its_edit_and_never_sent_as_it_is() -> Result {
         let source = queue.stage_attachment(oversized_mp4(1)).await?;
         assert!(source.needs_preparation());
         assert_eq!(source.size_bytes(), MAX_ATTACHMENT_BYTES + 1);
-        // As it is: refused by the draft and by Send.
+        // As it is: kept by the draft (it survives a relaunch), refused by Send.
         let unedited = OutgoingAttachment::from_staged("big.mp4", source.clone());
-        assert!(matches!(
-            queue
-                .save_draft(channel, draft_with(unedited.clone()), UnixMicros(0), None)
-                .await,
-            Err(OutgoingError::InvalidInput)
-        ));
+        queue
+            .save_draft(channel, draft_with(unedited.clone()), UnixMicros(0), None)
+            .await?;
+        let draft = queue.draft(channel).await?.ok_or("no draft")?;
+        assert_eq!(draft.body.message.attachments[0].staged(), Some(&source));
         assert!(matches!(
             queue
                 .enqueue(channel, id(1), message_with(unedited), UnixMicros(0))

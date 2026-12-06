@@ -314,6 +314,16 @@ pub enum OperationKind {
 
 impl OutgoingMessage {
     pub(crate) fn validate(&self) -> Result<(), super::OutgoingError> {
+        self.validate_holding(Holding::Message)
+    }
+
+    /// [`Self::validate`] for a draft: it may also keep an oversized video source before its
+    /// trim or size is chosen, so the attachment survives a relaunch; Send still needs one.
+    pub(crate) fn validate_draft(&self) -> Result<(), super::OutgoingError> {
+        self.validate_holding(Holding::Draft)
+    }
+
+    fn validate_holding(&self, holding: Holding) -> Result<(), super::OutgoingError> {
         if let Some(gif) = &self.gif {
             gif.validate()
                 .map_err(|_| super::OutgoingError::InvalidInput)?;
@@ -323,8 +333,17 @@ impl OutgoingMessage {
         }
         validate_text(&self.content)?;
         validate_emoji(&self.emoji)?;
-        validate_attachments(&self.attachments)
+        validate_attachments(&self.attachments, holding)
     }
+}
+
+/// What holds the attachments being validated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holding {
+    /// A message to send: an oversized source only with an edit that trims or fits it.
+    Message,
+    /// A draft: an oversized source with or without its edit yet.
+    Draft,
 }
 
 /// A message's counted emoji: at most [`MAX_EMOJI_PER_MESSAGE`], each a short nonempty key.
@@ -343,7 +362,10 @@ fn validate_text(content: &str) -> Result<(), super::OutgoingError> {
     Ok(())
 }
 
-fn validate_attachments(attachments: &[OutgoingAttachment]) -> Result<(), super::OutgoingError> {
+fn validate_attachments(
+    attachments: &[OutgoingAttachment],
+    holding: Holding,
+) -> Result<(), super::OutgoingError> {
     if attachments.len() > MAX_ATTACHMENTS_PER_MESSAGE {
         return Err(super::OutgoingError::InvalidInput);
     }
@@ -356,13 +378,14 @@ fn validate_attachments(attachments: &[OutgoingAttachment]) -> Result<(), super:
             return Err(super::OutgoingError::InvalidInput);
         }
         let size = file.size_bytes();
-        // An oversized video source is held only with an edit that trims or fits it, and counts
-        // once prepared: the message's own validation then sees the prepared file's size.
+        // An oversized video source goes in a message only with an edit that trims or fits it
+        // (a draft keeps it either way), and counts once prepared: the message's own
+        // validation then sees the prepared file's size.
         if size > MAX_ATTACHMENT_BYTES {
             let source = file
                 .staged()
                 .is_some_and(StagedAttachment::needs_preparation)
-                && file.edit.exports()
+                && (file.edit.exports() || holding == Holding::Draft)
                 && size <= super::files::MAX_SOURCE_BYTES;
             if !source {
                 return Err(super::OutgoingError::InvalidInput);
