@@ -1,6 +1,8 @@
 //! An export's private scratch directory: created owner-only beside the account's staging,
-//! removed with everything in it when the job ends, however it ends. A directory left by an
-//! earlier run (a crash mid-export) is swept before the next job and at collection.
+//! removed with everything in it when the job ends, however it ends. Its name carries this
+//! run's own token (the staging copies' `temp_prefix`), so a sweep (before a job, at collection)
+//! removes only what an earlier run left after a crash, never a job of this run still writing
+//! or still being staged.
 
 use crate::{AccountId, DataRoot, StorageError};
 use std::{
@@ -19,14 +21,13 @@ pub(super) struct ScratchJob {
 
 impl ScratchJob {
     /// Creates a new private directory for one job of `account`, after sweeping what earlier
-    /// runs left. The caller holds the client's export slot, so no other job of this process is
-    /// writing there.
+    /// runs left.
     pub(super) fn create(root: &Path, account: AccountId) -> Result<Self, StorageError> {
         let base = DataRoot::new(root).outgoing_scratch(account);
         sweep(&base)?;
         crate::private_fs::staging_directory(&base)?;
         let job = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
-        let path = base.join(format!("job-{}-{job}", std::process::id()));
+        let path = base.join(format!("job{}{job}", this_run()));
         crate::private_fs::staging_directory(&path)?;
         Ok(Self { path })
     }
@@ -62,8 +63,14 @@ impl Drop for ScratchJob {
     }
 }
 
-/// Removes every job directory under `base`: only called while no job of this account runs.
+/// This run's own part of a job directory's name.
+fn this_run() -> &'static str {
+    crate::outgoing::files::temp_prefix()
+}
+
+/// Removes what earlier runs left under `base`; this run's jobs stay.
 pub(super) fn sweep(base: &Path) -> Result<(), StorageError> {
+    let ours = format!("job{}", this_run());
     let entries = match fs::read_dir(base) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
@@ -71,6 +78,9 @@ pub(super) fn sweep(base: &Path) -> Result<(), StorageError> {
     };
     for entry in entries {
         let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            continue;
+        }
         let removed = if entry.file_type()?.is_dir() {
             fs::remove_dir_all(entry.path())
         } else {
@@ -114,6 +124,16 @@ mod tests {
         let path = job.path().to_path_buf();
         drop(job);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_sweep_leaves_this_runs_jobs_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let first = ScratchJob::create(root.path(), account()).unwrap();
+        fs::write(first.output(), b"being staged").unwrap();
+        let second = ScratchJob::create(root.path(), account()).unwrap();
+        sweep(&DataRoot::new(root.path()).outgoing_scratch(account())).unwrap();
+        assert!(first.output().exists() && second.path().exists());
     }
 
     #[test]

@@ -37,15 +37,15 @@ impl Registry {
     /// it as the edit asks and clears the edit. A failure leaves nothing half applied: the caller
     /// has not committed anything yet.
     ///
-    /// `export` allows an export edit to run here: only off the queue's serial lock, while a
-    /// Preparing message resolves. An enqueue turns those into preparations first
-    /// ([`Self::outgoing_prepare_exports`]).
+    /// `export` allows an export edit to run here, stopped when it is cancelled: only off the
+    /// queue's serial lock, while a Preparing message resolves (its Discard cancels). An enqueue
+    /// turns those into preparations first ([`Self::outgoing_prepare_exports`]).
     pub(super) async fn outgoing_apply_edits(
         &self,
         session: &Session,
         message: &mut OutgoingMessage,
         identity: Uuid,
-        export: bool,
+        export: Option<&CancellationToken>,
     ) -> Result<(), OutgoingError> {
         for index in 0..message.attachments.len() {
             // A prepared file already went through its edit (`prepared`); only the name is
@@ -73,9 +73,9 @@ impl Registry {
                     .staged_original(session, &mut message.attachments[index], identity)
                     .await?;
                 let work = Work {
-                    stop: None,
+                    stop: export.cloned(),
                     progress: None,
-                    export,
+                    export: export.is_some(),
                 };
                 let edited = self.edit_staged(session, &original, edit, work).await?;
                 if !edited.anonymized {
@@ -222,8 +222,18 @@ impl Registry {
                 if edit.exports() =>
             {
                 // An M4A's own grid says where its trim cuts; a video's comes from its probe.
+                // Read from the movie box alone: a video is never walked here.
                 let grid = match container {
-                    MediaContainer::Mp4 => self.trim_grid(session, original, container).await?,
+                    MediaContainer::Mp4 => {
+                        let source = Reference {
+                            digest: *original.digest(),
+                            size_bytes: original.size_bytes(),
+                        };
+                        self.read_staged(session, source, |reader| {
+                            Ok(av_containers::audio_only_grid(reader))
+                        })
+                        .await?
+                    }
                     _ => None,
                 };
                 Ok(Route::Export(grid))

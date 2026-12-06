@@ -11,6 +11,9 @@ pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_MESSAGE_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 /// Most files one message may carry.
 pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
+/// Largest video the SDK stages as an editable source, in bytes (1 GiB): over
+/// [`MAX_ATTACHMENT_BYTES`] it is sent only as the result of an edit that trims or fits it.
+pub const MAX_EDITABLE_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// An authoritative remote ID or an earlier operation's eventual message ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

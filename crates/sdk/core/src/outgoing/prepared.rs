@@ -144,6 +144,10 @@ impl OutgoingService {
         if self.session.is_closed() {
             return Err(ClientError::Closed.into());
         }
+        // Pinned while the preparation lives: a draft that held the original may be sent and
+        // cleared meanwhile, and collection must not take the file being read.
+        let pin = self.session.inner.outgoing.pin_staged(source.digest_hex());
+        let source = source.pinned(pin);
         let stop = CancellationToken::new();
         let (progress_sender, progress) = watch::channel(0);
         let progress_sender = Arc::new(progress_sender);

@@ -19,11 +19,18 @@ use std::{
 };
 
 /// The largest editable source the SDK stages, in bytes (1 GiB).
-pub(in crate::outgoing) const MAX_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
+pub(in crate::outgoing) const MAX_SOURCE_BYTES: u64 =
+    crate::outgoing::content::MAX_EDITABLE_VIDEO_BYTES;
 
 /// What all of a profile's oversized sources and export scratch space may take, in bytes
 /// (2 GiB).
 pub(in crate::outgoing) const MAX_PROFILE_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The scratch space one export may take: its output up to a quarter past the attachment limit
+/// (an encode's overshoot is measured, not cut), and its work files. Sources leave this much of
+/// the profile's budget free, so an export always has room.
+pub(in crate::outgoing) const EXPORT_ROOM_BYTES: u64 =
+    MAX_FILE_BYTES + MAX_FILE_BYTES / 4 + 32 * 1024 * 1024;
 
 /// How many leading bytes [`is_video_head`] needs: an ISO media brand after a 64-bit box size.
 pub(super) const HEAD_BYTES: usize = 24;
@@ -78,7 +85,12 @@ pub(in crate::outgoing) fn oversized_on_disk(root: &Path) -> std::io::Result<u64
                 continue;
             }
             for blob in fs::read_dir(account.path())? {
-                let metadata = blob?.metadata()?;
+                let blob = blob?;
+                // A copy still being written is counted by its reservation.
+                if blob.file_name().to_string_lossy().starts_with(".tmp-") {
+                    continue;
+                }
+                let metadata = blob.metadata()?;
                 if metadata.is_file() && metadata.len() > MAX_FILE_BYTES {
                     total = total.saturating_add(metadata.len());
                 }
@@ -99,14 +111,15 @@ impl SourceReservation {
         Self { reserved, taken: 0 }
     }
 
-    /// Holds `bytes` more if the profile, with `on_disk` already used, stays within
-    /// [`MAX_PROFILE_SOURCE_BYTES`]; false (and nothing held) otherwise.
-    pub(in crate::outgoing) fn take(&mut self, bytes: u64, on_disk: u64) -> bool {
+    /// Holds `bytes` more if the profile, with `on_disk` already used, stays within `limit`;
+    /// false (and nothing held) otherwise. A source takes up to
+    /// [`MAX_PROFILE_SOURCE_BYTES`] less one export's room, an export up to the whole budget.
+    pub(in crate::outgoing) fn take(&mut self, bytes: u64, on_disk: u64, limit: u64) -> bool {
         let fits = self
             .reserved
             .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
                 let after = held.checked_add(bytes)?;
-                (after.checked_add(on_disk)? <= MAX_PROFILE_SOURCE_BYTES).then_some(after)
+                (after.checked_add(on_disk)? <= limit).then_some(after)
             })
             .is_ok();
         if fits {
@@ -168,7 +181,8 @@ impl SourceGate {
         } else {
             after - before
         };
-        self.reservation.take(added, on_disk)
+        self.reservation
+            .take(added, on_disk, MAX_PROFILE_SOURCE_BYTES - EXPORT_ROOM_BYTES)
     }
 }
 
@@ -226,17 +240,36 @@ mod tests {
     #[test]
     fn the_profile_budget_counts_other_copies_in_flight() {
         let reserved = Arc::new(AtomicU64::new(0));
+        let limit = MAX_PROFILE_SOURCE_BYTES;
         let mut first = SourceReservation::new(Arc::clone(&reserved));
         let mut second = SourceReservation::new(Arc::clone(&reserved));
-        assert!(first.take(MAX_SOURCE_BYTES, 0));
-        assert!(second.take(MAX_SOURCE_BYTES, 0));
+        assert!(first.take(MAX_SOURCE_BYTES, 0, limit));
+        assert!(second.take(MAX_SOURCE_BYTES, 0, limit));
         let mut third = SourceReservation::new(Arc::clone(&reserved));
-        assert!(!third.take(1, 0), "2 GiB already held");
+        assert!(!third.take(1, 0, limit), "2 GiB already held");
         drop(first);
-        assert!(third.take(1, 0));
+        assert!(third.take(1, 0, limit));
+        let on_disk = MAX_SOURCE_BYTES;
         assert!(
-            !third.take(MAX_SOURCE_BYTES, MAX_SOURCE_BYTES),
+            !third.take(MAX_SOURCE_BYTES, on_disk, limit),
             "on disk counts too"
         );
+    }
+
+    #[test]
+    fn sources_always_leave_an_exports_room() {
+        let root = tempfile::tempdir().unwrap();
+        let reserved = Arc::new(AtomicU64::new(0));
+        let mut others = SourceReservation::new(Arc::clone(&reserved));
+        let held = MAX_PROFILE_SOURCE_BYTES - EXPORT_ROOM_BYTES - MAX_FILE_BYTES;
+        assert!(others.take(held, 0, u64::MAX));
+        let mut gate = SourceGate::new(root.path(), Arc::clone(&reserved));
+        gate.observe(b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2");
+        assert!(
+            !gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1),
+            "it would eat the export's room"
+        );
+        let mut export = SourceReservation::new(reserved);
+        assert!(export.take(EXPORT_ROOM_BYTES, 0, MAX_PROFILE_SOURCE_BYTES));
     }
 }

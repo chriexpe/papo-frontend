@@ -373,3 +373,32 @@ fn an_overshoot_is_corrected_once_from_the_plan() {
     };
     assert_eq!(correct(&copy, MIB, 2 * MIB, 0), None);
 }
+
+#[test]
+fn a_low_bitrate_source_keeps_its_resolution_when_the_size_has_room() {
+    // 720p30 at 1 Mbit/s, under the ladder's 1.2 Mbit/s floor for 720p: it already looks as it
+    // does at that rate, so an exact cut in a roomy size neither asks nor downscales.
+    let mut facts = phone();
+    if let Some(video) = facts.video.as_mut() {
+        *video = VideoFacts::new(VideoCoding::H264, 1280, 720);
+        video.frame_rate = FrameRate::new(30, 1);
+        video.bitrate_bps = Some(1_000_000);
+    }
+    let edit = AttachmentEdit {
+        size: SizeChoice::FitTo {
+            max_bytes: 50 * MIB,
+        },
+        cut: TrimCut::Exact,
+        ..trim(4_000_000, 9_000_000)
+    };
+    let plan = plan(&facts, &edit, both()).unwrap();
+    assert_eq!(plan.expected.short_side, None);
+    let ExportKind::Encode(EncodeSettings {
+        video: VideoRate::TwoPass { bps },
+        ..
+    }) = plan.steps[plan.steps.len() - 1].kind
+    else {
+        panic!("an encode");
+    };
+    assert_eq!(bps, 1_000_000);
+}

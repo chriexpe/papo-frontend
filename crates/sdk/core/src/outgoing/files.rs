@@ -5,7 +5,8 @@ mod source;
 mod verify;
 use sink::StagingSink;
 pub(super) use source::{
-    MAX_SOURCE_BYTES, SourceGate, SourceReservation, blob_path, oversized_on_disk,
+    EXPORT_ROOM_BYTES, MAX_PROFILE_SOURCE_BYTES, MAX_SOURCE_BYTES, SourceGate, SourceReservation,
+    blob_path, oversized_on_disk,
 };
 pub(super) use verify::{open_for_upload, open_source, verify, verify_staged_metadata};
 
@@ -186,7 +187,7 @@ pub(super) fn stage_stream<P>(
 /// Names this process gives its copies in progress; collection leaves them alone, while
 /// leftovers of an earlier run are collected. A process id alone is not enough: after a crash
 /// the next run can get the same one, so each run adds its own random token.
-fn temp_prefix() -> &'static str {
+pub(super) fn temp_prefix() -> &'static str {
     static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PREFIX.get_or_init(|| {
         let mut token = [0_u8; 8];

@@ -377,3 +377,42 @@ fn without_an_exporter_video_edits_fail_typed_and_m4a_has_no_grid() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn collection_during_an_export_leaves_its_scratch_and_source_alone() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        exporter.probe_as(video(200_000, 1_000_000));
+        exporter.then_write(fixture("tagged.mp4"));
+        exporter.hold();
+        let prepared = queue.prepare_attachment(original, fit(20_000))?;
+        while exporter.jobs().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+        // A draft save runs collection, which sweeps old scratch space and unreferenced blobs:
+        // the running job and the original it reads (referenced by nothing now) must stay.
+        queue
+            .save_draft(
+                channel,
+                DraftBody {
+                    message: OutgoingMessage {
+                        content: "typing".to_owned(),
+                        ..Default::default()
+                    },
+                    mentions: Vec::new(),
+                },
+                UnixMicros(0),
+                None,
+            )
+            .await?;
+        exporter.release();
+        prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

@@ -38,8 +38,7 @@ impl Registry {
                 return Err(OutgoingError::Session(ClientError::Closed));
             }
             files::collect(&root, account, &names)?;
-            // No export of this account runs while collection holds the files lock and an
-            // export holds the account's files open; what a crashed run left goes now.
+            // What a crashed run's exports left goes too; this run's jobs are never swept.
             super::export::sweep_scratch(&root, account).map_err(OutgoingError::from)
         })
         .await
@@ -287,7 +286,7 @@ impl Registry {
         let lease = self.lease.clone();
         tokio::task::spawn_blocking(move || {
             let (_token, _lease) = (token, lease);
-            files::open_for_upload(&root, account, reference).map_err(|error| match error {
+            files::open_source(&root, account, reference).map_err(|error| match error {
                 crate::StorageError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
                     OutgoingError::NotFound
                 }

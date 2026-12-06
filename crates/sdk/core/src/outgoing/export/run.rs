@@ -7,15 +7,13 @@ use crate::outgoing::files::{self, Reference, SourceReservation};
 use crate::video_plan::{self, ExportPlan, ExportStep};
 use crate::{
     AccountId, AttachmentEdit, ExportFailure, ExportJob, ExportKind, ExportProgress, ExportStop,
-    MAX_ATTACHMENT_BYTES, MediaExporter, MediaFacts, TrimGrid,
+    MediaExporter, MediaFacts, TrimGrid,
 };
 use std::path::{Path, PathBuf};
 
-/// Scratch space a job may take beyond its output: two-pass logs and the muxer's own.
-const WORK_MARGIN_BYTES: u64 = 32 * 1024 * 1024;
-
-/// An encode may run this far past its ceiling (a quarter) before it is stopped, so an
-/// overshoot is measured for its correction rather than cut off at the limit.
+/// An encode may run this far past its ceiling (a quarter, within the scratch room the source
+/// budget keeps free) before it is stopped, so an overshoot is measured for its correction
+/// rather than cut off at the limit.
 const OVERSHOOT_ROOM_DIVISOR: u64 = 4;
 
 /// A finished job's output, still in its scratch directory.
@@ -50,8 +48,8 @@ impl Inputs {
         let source = files::blob_path(&staging, &self.source.digest);
         let mut reservation = SourceReservation::new(std::sync::Arc::clone(&self.reserved));
         let on_disk = files::oversized_on_disk(&self.root).map_err(io_failure)?;
-        let room = MAX_ATTACHMENT_BYTES + MAX_ATTACHMENT_BYTES / OVERSHOOT_ROOM_DIVISOR;
-        if !reservation.take(room + WORK_MARGIN_BYTES, on_disk) {
+        let budget = files::MAX_PROFILE_SOURCE_BYTES;
+        if !reservation.take(files::EXPORT_ROOM_BYTES, on_disk, budget) {
             return Err(ExportError::Failed(ExportFailure::Io(
                 std::io::ErrorKind::StorageFull,
             )));

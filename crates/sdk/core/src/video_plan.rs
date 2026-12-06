@@ -294,9 +294,16 @@ fn encode_step(
     let bps = budget::video_bitrate_bps(max_bytes, kept, audio)
         .filter(|bps| *bps >= budget::MIN_VIDEO_BPS)
         .ok_or(ExportRefusal::TooSmall)?;
+    // The resolution the budget carries: the source's own when its bitrate fits (it already
+    // looks as it does at that rate), else the ladder's.
+    let source_fits = video.bitrate_bps.is_some_and(|source| source <= bps);
+    let feasible = if source_fits {
+        video.short_side()
+    } else {
+        ladder::highest_feasible(video, bps).ok_or(ExportRefusal::TooSmall)?
+    };
     // Never above the source's own bitrate: a ceiling, not a goal.
     let bps = video.bitrate_bps.map_or(bps, |source| bps.min(source));
-    let feasible = ladder::highest_feasible(video, bps).ok_or(ExportRefusal::TooSmall)?;
     let short_side = if feasible < video.short_side() {
         if edit.allow_height.is_none_or(|allowed| allowed > feasible) {
             return Err(ExportRefusal::NeedsLowerResolution {

@@ -139,6 +139,14 @@ pub(crate) fn inspect<R: BufRead + Seek>(src: &mut R) -> Result<Option<MediaInfo
     }))
 }
 
+/// The trim grid of an audio-only MP4 (an M4A of one AAC track), read from its movie box alone
+/// without walking the file; `None` for anything else, a video or a file it can't read included.
+pub(crate) fn audio_only_grid<R: Read + Seek>(src: &mut R) -> Option<TrimGrid> {
+    let grid = iso_bmff::grid(src).ok().flatten();
+    let _ = stream::rewind(src);
+    grid
+}
+
 /// Streams `src` into `out` keeping only `range`, cut between the file's codec frames
 /// ([`TrimGrid::snap`]); the file's own metadata stays.
 pub(crate) fn trim<R: BufRead + Seek>(

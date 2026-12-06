@@ -180,7 +180,7 @@ impl OutgoingService {
         abort: CancellationToken,
     ) {
         let outcome = match self.gather(slots, &abort).await {
-            Some(Ok(files)) => self.prepare(local, message, files).await,
+            Some(Ok(files)) => self.prepare(local, message, files, &abort).await,
             Some(Err(failure)) => Err(failure),
             // Discarded, or the account closed: the row already says what it is.
             None => return,
@@ -235,6 +235,7 @@ impl OutgoingService {
         local: Uuid,
         mut message: OutgoingMessage,
         files: Vec<StagedAttachment>,
+        abort: &CancellationToken,
     ) -> Result<Resolved, OperationFailure> {
         if message.attachments.len() != files.len() {
             return Err(OperationFailure::AttachmentLost);
@@ -244,7 +245,7 @@ impl OutgoingService {
         }
         let registry = &self.session.client.inner.registry;
         registry
-            .outgoing_apply_edits(&self.session, &mut message, local, true)
+            .outgoing_apply_edits(&self.session, &mut message, local, Some(abort))
             .await
             .map_err(|error| match error {
                 // Reading or writing failed: that says nothing of the file.

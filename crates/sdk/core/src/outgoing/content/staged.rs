@@ -66,6 +66,14 @@ impl StagedAttachment {
         }
     }
 
+    /// The same blob, held by `pin` against collection.
+    pub(in crate::outgoing) fn pinned(self, pin: std::sync::Arc<super::super::StagedPin>) -> Self {
+        Self {
+            _pin: Some(pin),
+            ..self
+        }
+    }
+
     /// Account whose private staging directory owns this immutable blob.
     #[must_use]
     pub const fn account(&self) -> AccountId {

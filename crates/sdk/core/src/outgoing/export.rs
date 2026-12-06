@@ -103,15 +103,24 @@ impl Registry {
             reserved: session.client.inner.outgoing_source_reserved.clone(),
         };
         let lease = self.lease.clone();
-        let produced = tokio::task::spawn_blocking(move || {
-            let (_guard, _token, _lease) = (guard, token, lease);
-            inputs.produce()
+        let (produced, output) = tokio::task::spawn_blocking(move || {
+            let _lease = lease;
+            let produced = inputs.produce()?;
+            let output = std::fs::File::open(&produced.output)
+                .map_err(|error| ExportError::Failed(ExportFailure::Io(error.kind())))?;
+            Ok::<_, ExportError>((produced, output))
         })
         .await
         .map_err(|_| OutgoingError::InvalidData)??;
-        let report = produced.report;
-        let staged = self.adopt(session, produced, edit).await?;
-        Ok(Exported { staged, report })
+        let mut report = produced.report;
+        report.source_bytes = original.size_bytes();
+        // The slot stays held until the output is staged: the next export waits for it.
+        let staged = self.adopt(session, produced, output, edit).await;
+        drop((guard, token));
+        Ok(Exported {
+            staged: staged?,
+            report,
+        })
     }
 
     /// Stages an export's output through the 100 MiB sink, then cleans it when anonymizing and
@@ -120,10 +129,9 @@ impl Registry {
         &self,
         session: &Session,
         produced: run::Produced,
+        output: std::fs::File,
         edit: AttachmentEdit,
     ) -> Result<StagedAttachment, OutgoingError> {
-        let output = std::fs::File::open(&produced.output)
-            .map_err(|error| OutgoingError::Source(error.kind()))?;
         let exported = self
             .stage_reader(session, output, uuid::Uuid::nil())
             .await
@@ -132,8 +140,8 @@ impl Registry {
                 OutgoingError::InvalidInput => ExportError::Failed(ExportFailure::OverLimit).into(),
                 other => other,
             })?;
-        // The scratch copy goes once its bytes are staged.
-        drop(produced);
+        // The scratch copy goes once its bytes are staged, off the async workers.
+        let _ = tokio::task::spawn_blocking(move || drop(produced)).await;
         let container = self
             .read_staged(
                 session,
@@ -216,7 +224,7 @@ impl Registry {
     }
 }
 
-/// Removes what exports of `account` left after a crash, at collection: no job runs then.
+/// Removes what exports of `account` left after a crash in an earlier run, at collection.
 pub(super) fn sweep_scratch(
     root: &std::path::Path,
     account: crate::AccountId,
