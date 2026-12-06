@@ -11,7 +11,7 @@
 //! SDK signals and are not here.
 
 mod address;
-mod controls;
+pub(crate) mod controls;
 mod events;
 mod feedback;
 mod header;

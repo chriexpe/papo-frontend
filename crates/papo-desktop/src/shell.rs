@@ -100,6 +100,34 @@ pub(crate) struct Shell {
     saving_row: Option<crate::settings::RowId>,
     /// The time zone and clock message times are read in.
     local_time: LocalTime,
+    /// The sample server the first-run step and Settings' previews show (`crate::showroom`),
+    /// built in the language in effect; none before the window starts.
+    pub(crate) showroom: Option<crate::showroom::Showroom>,
+    /// The showroom's server as the rail and the channel pane take one, built with it.
+    pub(crate) showroom_entry: Option<server_list::ServerEntry>,
+    /// The visible part of the surface that scrolls a Settings preview (its page's body), in
+    /// window points: a sample scrolled out of it shows nothing.
+    sample_clip: Option<(f32, f32)>,
+    /// The height of the room under the Settings page's head, in points, as last measured: where
+    /// a page's preview fits (`previews`). Kept across pages and openings, as the window is.
+    settings_room_pt: Option<f32>,
+    /// The top and bottom of the sample rows' viewport that shows now, in window points: a
+    /// sample GIF or video plays by how much of it shows there, as the conversation's do in its
+    /// own. None while no sample rows show.
+    pub(crate) sample_span: Option<(f32, f32)>,
+    /// The sample rows shown at the last poll (`poll_samples`).
+    samples_shown: Vec<samples::SampleRows>,
+    /// Whether this device finished the first run, and where that is saved.
+    first_run: crate::first_run::FirstRun,
+    /// Where the first run is.
+    first_run_step: crate::first_run::Step,
+    /// The Appearance step's panel, set aside while the server step shows, so "← Appearance"
+    /// returns to its page as it was.
+    first_run_panel: Option<crate::settings::SettingsPanel>,
+    /// How much of the showroom the window has room for.
+    first_run_room: crate::first_run::Room,
+    /// The showroom's server icon (Papo's own), decoded when the window starts.
+    pub(crate) showroom_icon: Option<Image>,
     /// When the shown timeline's place is next saved, on the window's
     /// clock; set while it moves.
     save_due_s: Option<f64>,
@@ -343,6 +371,17 @@ impl Default for Shell {
             floating_insets_pt: [0.0, 0.0],
             saving_row: None,
             local_time: LocalTime::system(),
+            showroom: None,
+            showroom_entry: None,
+            sample_clip: None,
+            settings_room_pt: None,
+            sample_span: None,
+            samples_shown: Vec::new(),
+            first_run: crate::first_run::FirstRun::default(),
+            first_run_step: crate::first_run::Step::Off,
+            first_run_panel: None,
+            first_run_room: crate::first_run::Room::Full,
+            showroom_icon: None,
             save_due_s: None,
             save_wake_s: None,
             today: LocalTime::system().today(),
@@ -499,6 +538,7 @@ impl Shell {
         self.calls.videos.set_waker(Arc::clone(&waker));
         let images = ImageCache::new(waker);
         self.grain = Some(crate::grain::GrainTiles::new(&images));
+        self.showroom_icon = Some(images.load(crate::showroom::SERVER_ICON));
         self.images = Some(Arc::new(images));
         let prefs = crate::device_settings::SettingsFile::read();
         self.content.trusted = crate::trusted_domains::Trusted::read(&prefs);
@@ -521,6 +561,7 @@ impl Shell {
         self.read_voice(&prefs);
         self.call_tray_notice = crate::tray_call_notice::TrayCallNotice::read(&prefs);
         self.players.settings = crate::embedded_players::EmbeddedPlayers::read(&prefs);
+        self.first_run = crate::first_run::FirstRun::read(&prefs);
     }
 
     /// Takes the account watch's summary, and opens the screens it calls for.
@@ -545,6 +586,14 @@ impl Shell {
                 offered.retain(|id| accounts.signed_out.iter().any(|out| out.id == *id));
                 *current = accounts;
             }
+        }
+        let saved = match &self.stage {
+            Stage::Running { accounts, .. } => accounts.saved,
+            _ => 0,
+        };
+        // A device that never saved an account starts at Appearance (§7).
+        if self.first_run_accounts(saved) {
+            return true;
         }
         let first_run = matches!(&self.stage, Stage::Running { accounts, flow: None, .. } if accounts.saved == 0);
         if first_run {
@@ -602,6 +651,8 @@ mod editing;
 mod emoji_decode;
 mod emoji_images;
 mod emoji_picker;
+mod first_run;
+mod first_run_view;
 mod gif_favorites;
 mod gif_picker;
 mod gif_tiles;
@@ -636,6 +687,7 @@ mod player_viewer;
 mod players;
 mod prepared_tiles;
 mod preview_wants;
+mod previews;
 mod profile_card;
 mod profile_pane;
 mod profile_pictures;
@@ -648,6 +700,7 @@ mod received_media;
 mod recording;
 mod recording_results;
 mod replies;
+mod samples;
 mod search;
 mod search_field;
 mod search_hits;

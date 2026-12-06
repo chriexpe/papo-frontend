@@ -64,6 +64,9 @@ pub(crate) enum MediaSurface {
     Confirm,
     /// The search results.
     Search,
+    /// A sample message in a preview or the showroom (`crate::showroom`): it plays and animates
+    /// as in a conversation, while its surface shows, and takes no press.
+    Preview,
 }
 
 /// Which attachment of which message, in the view that draws it.
@@ -187,6 +190,7 @@ pub(crate) fn media_element_key(at: MediaAt) -> String {
         MediaSurface::Pins => format!("media-pin-{}-{}", at.message, at.index),
         MediaSurface::Confirm => format!("media-confirm-{}-{}", at.message, at.index),
         MediaSurface::Search => format!("media-search-{}-{}", at.message, at.index),
+        MediaSurface::Preview => format!("media-preview-{}-{}", at.message, at.index),
     }
 }
 

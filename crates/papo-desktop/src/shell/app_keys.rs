@@ -91,6 +91,15 @@ impl Shell {
         if !running || composing {
             return false;
         }
+        // The first run's steps show none of the app's overlays: only the text size (one of the
+        // choices the Appearance step is for) is heard.
+        if self.first_run_step() != crate::first_run::Step::Off {
+            let Some(step) = text_size_key(key) else {
+                return false;
+            };
+            self.step_text_size(step, tx);
+            return true;
+        }
         // Anywhere in Papo during a call, the viewer and dialogs included.
         if self.call_audio_key(key) {
             return true;

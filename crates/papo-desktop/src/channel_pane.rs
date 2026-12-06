@@ -147,7 +147,11 @@ fn channels(
             _ => Vec::new(),
         };
         let is_selected = selected == Some(channel.id.as_str());
-        rows.push(channel_row(channel, people.len(), is_selected, look));
+        let id = channel.id.clone();
+        rows.push(
+            channel_row(channel, people.len(), is_selected, look)
+                .on_press_tx(move |shell: &mut Shell, tx| shell.select_channel(&id, tx)),
+        );
         if let Some(account) = account.filter(|_| !people.is_empty()) {
             rows.extend(participants::rows(
                 account,
@@ -204,9 +208,14 @@ fn group_label(label: &str, look: &Look) -> El {
         )
 }
 
-/// A channel's row; a call channel's counts everyone in it after its name.
-fn channel_row(channel: &ChannelEntry, in_call: usize, selected: bool, look: &Look) -> El {
-    let id = channel.id.clone();
+/// A channel's row; a call channel's counts everyone in it after its name. What a press does
+/// is the caller's.
+pub(crate) fn channel_row(
+    channel: &ChannelEntry,
+    in_call: usize,
+    selected: bool,
+    look: &Look,
+) -> El {
     let mark = channel_mark(channel);
     let (style, color) = row_name(channel.badge, selected, look);
     let mark_color = if selected {
@@ -228,7 +237,6 @@ fn channel_row(channel: &ChannelEntry, in_call: usize, selected: bool, look: &Lo
         .focusable(true)
         .focus_selected(selected)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
-        .on_press_tx(move |shell: &mut Shell, tx| shell.select_channel(&id, tx))
         .child(icon(mark, ROW_ICON_PT).color(mark_color).a11y_hidden())
         .child(
             text(channel.name.as_str())
@@ -286,4 +294,81 @@ pub(crate) fn row_badge(badge: Badge, look: &Look) -> Option<El> {
             .fill(look.palette.text_primary)
             .a11y_hidden()
     })
+}
+
+/// The showroom's channel pane (`docs/design.md` §7, the first-run step): the pane's own server
+/// pill, channel rows and account pill for the sample server, in the look being chosen. Only its
+/// text channels take a press, and it switches the showroom's channel (`selected`); the rest is
+/// an example, inert.
+pub(crate) fn sample(
+    server: &ServerEntry,
+    icon: Option<&Image>,
+    selected: &str,
+    look: &Look,
+) -> El {
+    let server_pill = chrome(
+        server_row(server, icon, Grown::Nothing, Badge::default(), false, look),
+        look,
+    )
+    .inert();
+    let rows = server.channels.iter().map(|channel| {
+        let row = channel_row(channel, 0, channel.id == selected, look);
+        match Uuid::parse_str(&channel.id) {
+            Ok(id) if !channel.call => {
+                row.on_press(move |shell: &mut Shell| shell.showroom_channel(id))
+            }
+            _ => row.inert(),
+        }
+    });
+    let label = strings::channels_group();
+    let list = col()
+        .key("channels")
+        .w_full()
+        .role("listbox")
+        .label(strings::channels_label())
+        .focus_group()
+        .child(
+            col()
+                .w_full()
+                .role("group")
+                .label(label)
+                .child(group_label(label, look))
+                .children(rows),
+        );
+    let mut pane = col()
+        .key("channel-pane")
+        .role("navigation")
+        .label(strings::channels_label())
+        .w(SIDEBAR_WIDTH_PT)
+        .h_full()
+        .padding(look.space(SPACE_MD))
+        .gap(look.space(SPACE_SM))
+        .chrome_fill(&look.palette.sidebar_fill)
+        .child(server_pill)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        );
+    if let Some(account) = &server.account {
+        pane = pane.child(account_pill(account, &AvatarPhotos::default(), None, look).inert());
+    }
+    pane
+}
+
+/// Server settings › Overview's preview (§8): server `server`'s card as the pill grows it, with
+/// its pill on top, read-only.
+pub(crate) fn card_preview(
+    server: &ServerEntry,
+    icon: Option<&Image>,
+    card: &CardFacts,
+    look: &Look,
+) -> El {
+    let pill = server_row(server, icon, Grown::Card, Badge::default(), false, look);
+    crate::server_card::preview(server, pill, card, look)
 }

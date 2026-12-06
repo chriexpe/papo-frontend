@@ -55,6 +55,10 @@ impl AudioSource {
         cached_first: bool,
     ) -> Option<Arc<[u8]>> {
         match self {
+            // A sample's sound is bundled (`crate::showroom`).
+            AudioSource::Received(key) if crate::showroom::is_sample(key.account) => {
+                crate::showroom::bytes_of(key.id).map(Arc::from)
+            }
             AudioSource::Received(key) => {
                 let session = client.session(key.account).ok()?;
                 let media = session.media();

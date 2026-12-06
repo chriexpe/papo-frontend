@@ -26,6 +26,21 @@ impl Shell {
             return;
         };
         for job in jobs {
+            // A sample's bytes are bundled (`crate::showroom`): no session, no download.
+            if crate::showroom::is_sample(job.key.account) {
+                let (cancel, cancelled) = watch::channel(false);
+                self.gif_places.cancels.insert((job.key, job.fetch), cancel);
+                let updates = sdk.updates();
+                let (images, scale) = (Arc::clone(&images), self.scale);
+                sdk.run(move |_client| async move {
+                    let outcome = match crate::showroom::bytes_of(job.key.id) {
+                        Some(bytes) => decode(job, bytes, &images, scale, &cancelled).await,
+                        None => Read::Decoded(None, 0),
+                    };
+                    updates.send(move |shell| shell.media_read(job, outcome));
+                });
+                continue;
+            }
             let Some(source) = self.media_source(job) else {
                 self.media.dropped(&[job]);
                 continue;
@@ -136,7 +151,17 @@ async fn read(
     let Ok(held) = session.media().cached(source).await else {
         return Read::NotHeld;
     };
-    let bytes = held.value.bytes;
+    decode(job, held.value.bytes, images, scale, cancelled).await
+}
+
+/// Decodes `bytes`, `job`'s picture, at the job's box; an animation only when it is one.
+async fn decode(
+    job: Job,
+    bytes: impl Into<Arc<[u8]>>,
+    images: &rune::ImageCache,
+    scale: f32,
+    cancelled: &watch::Receiver<bool>,
+) -> Read {
     let image = match job.fetch {
         Fetch::Animation => images.load_scaled_animated(bytes, job.box_pt, scale),
         Fetch::Thumbnail | Fetch::Original => images.load_scaled(bytes, job.box_pt, scale),

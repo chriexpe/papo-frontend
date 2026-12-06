@@ -16,10 +16,12 @@ use rune::Tx;
 use tokio::sync::watch;
 
 use super::Shell;
+use crate::audio_store::AudioKey;
 use crate::avatar_photos::AvatarOwner;
 use crate::design::{Lead, Look, MESSAGE_ROW_INSET, TIMELINE_INSET};
 use crate::media_store::{Fetch, MediaKey, Want};
 use crate::message_media::received::{MediaAt, MediaStyle, attachment_id, is_hidden, split};
+use crate::video_store::VideoWant;
 
 /// Rows beyond the visible ones, on each side, whose media load ahead of being seen.
 const NEAR_ROWS: usize = 6;
@@ -124,9 +126,6 @@ impl Shell {
     pub(super) fn want_media(&mut self) {
         // Sizes are the same in every theme.
         let look = self.look(false);
-        let bounds = self.media_bounds(&look);
-        let video_bounds = self.video_bounds(&look);
-        let scale = self.scale;
         let mut audio = Vec::new();
         // Your messages the timeline shows sent before their queue said so.
         let mut sent_audio = Vec::new();
@@ -162,34 +161,24 @@ impl Shell {
         let mut videos = Vec::new();
         if let Some(account) = account {
             self.want_shown_avatars(account, &shown);
-            for (message, still) in &shown {
-                let attachments = message.attachments.as_deref().unwrap_or_default();
-                audio.extend(super::audio::audio_wanted(account, attachments));
-                wants.extend(pictures_wanted(
-                    account,
-                    attachments,
-                    &self.own_sizes,
-                    &self.revealed,
-                    bounds,
-                    scale,
-                ));
-                videos.extend(super::videos::videos_wanted(
-                    attachments,
-                    &super::videos::Wanting {
-                        account,
-                        own_sizes: &self.own_sizes,
-                        revealed: &self.revealed,
-                        bounds: video_bounds,
-                        album_bounds: bounds,
-                        scale,
-                        still: *still,
-                    },
-                ));
-            }
-            let (pictures, clips) = self.previews_wanted(account, &shown, &look);
-            wants.extend(pictures);
-            videos.extend(clips);
+            self.media_of_shown(
+                account,
+                &shown,
+                &look,
+                (&mut wants, &mut videos, &mut audio),
+            );
             self.want_gif_tiles(&mut wants);
+        }
+        // The sample rows a preview or the showroom shows, under their own account.
+        let samples = self.shown_sample_messages();
+        if !samples.is_empty() {
+            let account = crate::showroom::account();
+            self.media_of_shown(
+                account,
+                &samples,
+                &look,
+                (&mut wants, &mut videos, &mut audio),
+            );
         }
         self.want_videos(videos);
         for (from, to) in sent_audio {
@@ -205,6 +194,47 @@ impl Shell {
         self.mark_warm_dirty();
         self.run_media_jobs(jobs);
         self.want_emoji();
+    }
+
+    /// What `shown` (`account`'s messages, each with whether only its still shows) want of
+    /// pictures, videos and audio, added to `wants`.
+    fn media_of_shown(
+        &mut self,
+        account: AccountId,
+        shown: &[(Arc<papo_sdk::Message>, bool)],
+        look: &Look,
+        (wants, videos, audio): (&mut Vec<Want>, &mut Vec<VideoWant>, &mut Vec<AudioKey>),
+    ) {
+        let bounds = self.media_bounds(look);
+        let video_bounds = self.video_bounds(look);
+        let scale = self.scale;
+        for (message, still) in shown {
+            let attachments = message.attachments.as_deref().unwrap_or_default();
+            audio.extend(super::audio::audio_wanted(account, attachments));
+            wants.extend(pictures_wanted(
+                account,
+                attachments,
+                &self.own_sizes,
+                &self.revealed,
+                bounds,
+                scale,
+            ));
+            videos.extend(super::videos::videos_wanted(
+                attachments,
+                &super::videos::Wanting {
+                    account,
+                    own_sizes: &self.own_sizes,
+                    revealed: &self.revealed,
+                    bounds: video_bounds,
+                    album_bounds: bounds,
+                    scale,
+                    still: *still,
+                },
+            ));
+        }
+        let (pictures, clips) = self.previews_wanted(account, shown, look);
+        wants.extend(pictures);
+        videos.extend(clips);
     }
 
     /// Marks the warm received-media expiry schedule dirty so `poll_media` re-scans once.
@@ -277,6 +307,14 @@ impl Shell {
         self.show_gifs()
     }
 
+    /// The top and bottom of the shown timeline's viewport that its rows show in, in window
+    /// points; none while no timeline shows.
+    pub(super) fn timeline_span(&self) -> Option<(f32, f32)> {
+        self.tabs
+            .shown()
+            .and_then(|open| open.tracker.shown_span_pt())
+    }
+
     /// The GIFs showing enough to animate, most shown first, to the store. Returns whether any
     /// started or stopped animating.
     pub(super) fn show_gifs(&mut self) -> bool {
@@ -284,17 +322,26 @@ impl Shell {
             .conversations
             .settings()
             .animates_gifs(self.gif_places.reduced_motion);
-        let span = self
-            .tabs
-            .shown()
-            .and_then(|open| open.tracker.shown_span_pt());
         let hovered = self.gif_places.hovered;
-        let mut showing: Vec<(f32, MediaKey)> = match span {
-            None => Vec::new(),
-            Some(edges) => shown_gifs(self.gif_places.rects.values().copied(), edges, |key| {
-                animate || hovered == Some(key)
-            }),
-        };
+        let mut showing: Vec<(f32, MediaKey)> = Vec::new();
+        // The conversation's GIFs by its viewport, the sample rows' by theirs.
+        let (samples, conversation): (Vec<_>, Vec<_>) = self
+            .gif_places
+            .rects
+            .values()
+            .copied()
+            .partition(|(key, _)| crate::showroom::is_sample(key.account));
+        let spans = [
+            (conversation, self.timeline_span()),
+            (samples, self.shown_sample_span()),
+        ];
+        for (places, span) in spans {
+            if let Some(edges) = span {
+                showing.extend(shown_gifs(places, edges, |key| {
+                    animate || hovered == Some(key)
+                }));
+            }
+        }
         // The GIF tab's tiles that show, as the conversation's do.
         showing.extend(self.gif_tiles_showing(animate));
         showing.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.order().cmp(&b.1.order())));
@@ -600,7 +647,7 @@ impl crate::message_media::received::MediaHost for Shell {
     fn audio_press(
         &mut self,
         at: MediaAt,
-        key: crate::audio_store::AudioKey,
+        key: AudioKey,
         press: crate::message_media::audio::AudioPress,
         tx: &mut Tx,
     ) {

@@ -383,7 +383,7 @@ fn awaits_attachments(echo: &super::echoes::Echo, style: &Style) -> bool {
     !message.attachments.is_empty() && !style.unsent.contains(operation.id)
 }
 
-fn date_row(day: i64, before: Uuid, style: &Style) -> El {
+pub(super) fn date_row(day: i64, before: Uuid, style: &Style) -> El {
     let look = style.look;
     let label = day_label(day, style.today);
     let between_groups_pt = look.row_spacing(style.layout).between_groups_pt;

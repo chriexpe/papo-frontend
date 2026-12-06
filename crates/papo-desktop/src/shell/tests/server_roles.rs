@@ -7,11 +7,13 @@ use papo_sdk::{Channel, Generation, ResourceSnapshot, Role, RoleSummary, UserSum
 
 use super::navigation::click;
 use super::replying::conversation;
+use super::settings;
 use super::*;
 use crate::channel_pane::SERVER_OPTIONS_KEY;
 use crate::settings::scope::{PeopleList, RolePerm};
 use crate::settings::{PageId, RowId};
 use crate::timeline::TimelineKey;
+use rune::{Key, KeyEvent, Mods};
 
 fn shown(rt: &Runtime<Shell>, key: &str) -> bool {
     rt.elements()
@@ -299,4 +301,60 @@ fn a_lone_at_sign_or_a_short_piece_of_an_id_finds_nobody() {
             "{query}"
         );
     }
+}
+
+/// The role example's name and chip colours as drawn.
+fn example_colours(rt: &Runtime<Shell>) -> (Option<rune::Color>, rune::Color) {
+    let element = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no {key}"))
+    };
+    (
+        element(crate::sample_frame::ROLE_EXAMPLE_NAME_KEY).text_color,
+        element(crate::sample_frame::ROLE_EXAMPLE_CHIP_KEY).fill,
+    )
+}
+
+#[test]
+fn the_role_example_follows_its_own_colour_drag_and_goes_back_when_cancelled() {
+    let role = moderator();
+    let mut rt = on(PageId::ServerRoleColour(role));
+    let saved = example_colours(&rt);
+    // Another role's draft leaves this example alone.
+    rt.update(move |shell, _tx| {
+        shell.settings.as_mut().unwrap().role_colour.draft = Some((
+            old_role(),
+            crate::design::BackgroundColour {
+                hue_degrees: 300.0,
+                vividness: 1.0,
+            },
+        ));
+    });
+    settles(&mut rt);
+    assert_eq!(example_colours(&rt), saved, "another role's draft");
+    rt.update(|shell, _tx| shell.settings.as_mut().unwrap().role_colour.draft = None);
+    rt.frame(FRAME_S);
+    // A press on the disc's field away from the dot, then a drag: drawn before it lets go.
+    let field = format!("settings-role-colour-{role}-field");
+    let [x, y, w, h] = settings::rect(&rt, &field);
+    rt.pointer_down(x + w / 2.0 - 40.0, y + h / 2.0 + 30.0);
+    rt.frame(FRAME_S);
+    rt.pointer_move(x + w / 2.0 - 60.0, y + h / 2.0 + 50.0);
+    rt.frame(FRAME_S);
+    assert!(rt.state.settings().unwrap().role_colour.draft.is_some());
+    let dragged = example_colours(&rt);
+    assert_ne!(dragged.0, saved.0, "the name follows the drag");
+    assert_ne!(dragged.1, saved.1, "the chip follows the drag");
+    // Escape cancels the drag: back to the saved colour, nothing sent.
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(FRAME_S);
+    assert!(rt.state.settings().unwrap().role_colour.draft.is_none());
+    // The colour eases back.
+    settles(&mut rt);
+    assert_eq!(example_colours(&rt), saved, "back to the saved colour");
 }

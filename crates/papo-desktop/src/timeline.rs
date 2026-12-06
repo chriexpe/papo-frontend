@@ -35,6 +35,7 @@ mod row_handlers;
 mod row_media;
 mod row_parts;
 pub(crate) mod rows;
+pub(crate) mod sample;
 pub(crate) mod send_mark;
 pub(crate) mod standalone;
 #[cfg(test)]
@@ -222,8 +223,21 @@ impl OpenTimeline {
         open
     }
 
+    /// A sample timeline (the showroom's, `crate::showroom`): `items`, open, with `resources`
+    /// for names, at the fictional generation, with no SDK window or watch behind it. Its key's
+    /// account is no session's, so nothing it reports reaches the SDK.
+    pub(crate) fn sample(
+        key: TimelineKey,
+        items: Vector<Arc<TimelineItem>>,
+        resources: Arc<ResourceSnapshot>,
+    ) -> OpenTimeline {
+        let mut open = OpenTimeline::with_items(key, items);
+        open.generation = Some(Generation::FICTIONAL);
+        open.resources = Some(resources);
+        open
+    }
+
     /// `items`, open, read as far as they go.
-    #[cfg(test)]
     fn with_items(key: TimelineKey, items: Vector<Arc<TimelineItem>>) -> OpenTimeline {
         let (mut open, _stopped) = OpenTimeline::opening(key, 0, None);
         open.items = items;

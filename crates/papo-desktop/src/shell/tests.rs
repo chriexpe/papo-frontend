@@ -39,6 +39,7 @@ mod direct_lists;
 mod editing;
 mod emoji_picker;
 mod emoji_suggestions;
+mod first_run;
 mod gif_favorites;
 mod gif_picker;
 mod last_place;
@@ -70,6 +71,7 @@ mod settings_conversations;
 mod settings_diagnostics;
 mod settings_general;
 mod settings_notifications;
+mod settings_previews;
 mod shortcuts_anywhere;
 mod system_tray;
 mod timeline;
@@ -87,6 +89,11 @@ const FRAME_S: f64 = 1.0 / 60.0;
 
 /// The shell once the SDK said which accounts are saved.
 fn runtime_with(accounts: Accounts) -> Runtime<Shell> {
+    runtime_sized(accounts, SIZE_PT)
+}
+
+/// `runtime_with` in a window `size_pt` big.
+fn runtime_sized(accounts: Accounts, size_pt: (f32, f32)) -> Runtime<Shell> {
     let mut shell = Shell {
         // No randomness in tests: every send takes the same identity.
         local_ids: || Uuid::from_u128(1),
@@ -97,7 +104,7 @@ fn runtime_with(accounts: Accounts) -> Runtime<Shell> {
         system_dark: true,
         scale: 1.0,
     };
-    let mut rt = Runtime::with_text(shell, view, SIZE_PT, env, crate::fonts::text_system());
+    let mut rt = Runtime::with_text(shell, view, size_pt, env, crate::fonts::text_system());
     // The window's keys, as `window::spec` hands them to Rune.
     rt.on_key = Some(Shell::on_key);
     rt.frame(0.0);
@@ -112,8 +119,17 @@ fn app() -> Runtime<Shell> {
     })
 }
 
-/// First run: no account saved.
+/// First run, on the server step: no account saved, and Continue pressed on the Appearance
+/// step (`first_run_appearance`).
 fn first_run() -> Runtime<Shell> {
+    let mut rt = first_run_appearance();
+    rt.update(|shell, _tx| shell.first_run_continue());
+    rt.frame(FRAME_S);
+    rt
+}
+
+/// First run, on the Appearance step: no account saved on a device that never had one.
+fn first_run_appearance() -> Runtime<Shell> {
     runtime_with(Accounts::default())
 }
 

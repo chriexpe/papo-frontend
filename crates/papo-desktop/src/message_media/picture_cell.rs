@@ -80,9 +80,14 @@ pub(crate) fn picture_cell<S: MediaHost>(
     }
     if shown.gif {
         cell = cell.child(gif_badge(look));
-        // Only the conversation's GIFs animate by their place in it.
-        let timeline = style.interactive && at.surface == MediaSurface::Timeline && !hidden;
-        if let Some(key) = key.filter(|_| timeline) {
+        // Only the conversation's GIFs (and a preview's, which plays as one but takes no press)
+        // animate by their place in it.
+        let in_place = match at.surface {
+            MediaSurface::Timeline => style.interactive,
+            MediaSurface::Preview => true,
+            MediaSurface::Pins | MediaSurface::Confirm | MediaSurface::Search => false,
+        };
+        if let Some(key) = key.filter(|_| in_place && !hidden) {
             let reduced = style.reduced_motion;
             cell = cell
                 .on_layout_tx(move |host: &mut S, rect, tx| {

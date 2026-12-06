@@ -389,7 +389,8 @@ impl VideoStore {
     }
 
     /// The live pipelines the conversation should have, and how each should be, at most
-    /// [`MAX_LIVE`]: what plays (what the person played first, then what shows most), then
+    /// [`MAX_LIVE`]: the conversation's before a preview's samples; what plays (what the person
+    /// played first, then what shows most), then
     /// what the person paused while it still shows (suspended: it resumes at once). The rest
     /// are released; their last frame stays drawn.
     pub(crate) fn desired(&self) -> HashMap<MediaKey, Desired> {
@@ -415,8 +416,11 @@ impl VideoStore {
                 (playing || suspended).then_some((key, entry, playing))
             })
             .collect();
+        // A preview's sample plays only where the conversation's videos leave room.
         live.sort_by(|a, b| {
-            b.2.cmp(&a.2)
+            crate::showroom::is_sample(a.0.account)
+                .cmp(&crate::showroom::is_sample(b.0.account))
+                .then(b.2.cmp(&a.2))
                 .then(b.1.intent.by_person.cmp(&a.1.intent.by_person))
                 .then(b.1.shown.total_cmp(&a.1.shown))
                 .then(a.0.id.cmp(&b.0.id))

@@ -346,7 +346,10 @@ impl Shell {
         if new_day {
             // "today" and "2d" mean other days now.
             self.search_now();
+            // The samples are dated from today.
+            self.refresh_showroom();
         }
+        let samples_moved = self.poll_samples();
         let flash_ended = self.poll_flash(clock_s);
         let description_ended = self.poll_description(clock_s, tx);
         let notice_ended = self.poll_notice(clock_s) | self.poll_microphone_test();
@@ -370,6 +373,7 @@ impl Shell {
             | self.poll_call_places(tx)
             | self.poll_camera_test();
         restored
+            || samples_moved
             || copied_ended
             || new_day
             || flash_ended

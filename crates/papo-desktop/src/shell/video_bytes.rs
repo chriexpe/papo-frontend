@@ -1,7 +1,7 @@
 //! A video's bytes as the SDK streams them (`MediaService::stream`), for a pipeline's source: read
 //! by ranges on GStreamer's thread, waiting on the SDK's runtime, so a video plays while it
 //! downloads and is never held whole in memory. Opening and the download are the SDK's; playing
-//! is `playback`'s.
+//! is `playback`'s. A sample's clip comes from the showroom's bundled bytes instead.
 
 use std::sync::Arc;
 
@@ -36,6 +36,14 @@ pub(super) async fn streamed(
     account: AccountId,
     source: MediaSource,
 ) -> Option<Arc<dyn ByteSource>> {
+    // A sample's clip is bundled (`crate::showroom`): held whole, a few dozen kilobytes.
+    if crate::showroom::is_sample(account) {
+        let (MediaSource::Attachment(id) | MediaSource::EmbedVideo(id)) = source else {
+            return None;
+        };
+        return crate::showroom::bytes_of(id)
+            .map(|bytes| crate::playback::in_memory(Arc::from(bytes)));
+    }
     let session = client.session(account).ok()?;
     let stream = session
         .media()

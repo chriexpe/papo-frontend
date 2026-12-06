@@ -51,6 +51,8 @@ fn a_press_on_the_empty_field_adds_a_colour_there() {
     let mut rt = app();
     open(&mut rt);
     click(&mut rt, &RowId::Background.key());
+    // The rows slide in under the page's preview first.
+    settles(&mut rt);
     let [fx, fy, fw, fh] = rect(&rt, "settings-colour-field");
     // Right of the centre: hue 0°.
     let (px, py) = (fx + fw / 2.0 + 50.0, fy + fh / 2.0);

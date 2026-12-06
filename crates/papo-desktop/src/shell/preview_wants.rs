@@ -17,7 +17,8 @@ use crate::video_store::VideoWant;
 impl Shell {
     /// What the link previews of `messages` (each with whether its clip may only show its
     /// first frame) want: their relayed pictures, kept with their exact sources in `relayed`,
-    /// and their clips.
+    /// and their clips. For the showroom's account only the wants: the conversation's drawn
+    /// players and relayed sources stay as its own pass left them.
     pub(super) fn previews_wanted(
         &mut self,
         account: AccountId,
@@ -61,15 +62,20 @@ impl Shell {
                 })
             })
             .collect();
-        self.players_drawn(&drawn);
         let pictures: Vec<(Want, MediaSource)> = previews
             .iter()
             .flat_map(|(previews, _)| pictures_of_previews(account, previews, &boxes))
             .collect();
-        self.relayed = pictures
-            .iter()
-            .map(|(want, source)| (want.key, source.clone()))
-            .collect();
+        // The shell's record of drawn players and relayed sources is the conversation's: a
+        // sample's previews never play a provider and take their pictures from the bundle
+        // (`crate::showroom`), so they leave both as they are.
+        if !crate::showroom::is_sample(account) {
+            self.players_drawn(&drawn);
+            self.relayed = pictures
+                .iter()
+                .map(|(want, source)| (want.key, source.clone()))
+                .collect();
+        }
         let video_bounds = self.video_bounds(look);
         let clips = previews
             .iter()

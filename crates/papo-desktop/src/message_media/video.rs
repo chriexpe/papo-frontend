@@ -84,7 +84,6 @@ pub(crate) fn single<S: MediaHost>(
             MediaPress::Open
         };
         let (playing, muted) = shown.map_or((false, true), |shown| (shown.playing, shown.muted));
-        let reduced = style.reduced_motion;
         built = built
             .focusable(true)
             .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -97,11 +96,19 @@ pub(crate) fn single<S: MediaHost>(
             })
             .on_focus_change(move |host: &mut S, on, tx| host.video_attention(key, on, tx))
             .on_hover_change(move |host: &mut S, on, tx| host.video_attention(key, on, tx));
-        if at.surface == super::received::MediaSurface::Timeline {
-            built = built.on_layout_tx(move |host: &mut S, rect, tx| {
-                host.video_moved(key, rect, reduced, tx);
-            });
-        }
+    }
+    // Only the conversation's videos (and a preview's, which plays as one but takes no press)
+    // play by their place in it.
+    let in_place = match at.surface {
+        super::received::MediaSurface::Timeline => style.interactive,
+        super::received::MediaSurface::Preview => true,
+        _ => false,
+    };
+    if in_place {
+        let reduced = style.reduced_motion;
+        built = built.on_layout_tx(move |host: &mut S, rect, tx| {
+            host.video_moved(key, rect, reduced, tx);
+        });
     }
     let Some(shown) = shown else {
         return built;

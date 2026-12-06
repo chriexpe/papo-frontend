@@ -42,6 +42,8 @@ impl Shell {
     fn language_in_effect(&mut self, tx: &mut Tx) {
         if crate::strings::use_language(self.general.settings().language) {
             tx.set_title(crate::strings::window_title());
+            // The samples speak it too.
+            self.refresh_showroom();
             // The tray's tooltip and menu speak it too.
             self.tray_language_changed();
         }
