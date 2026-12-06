@@ -83,7 +83,7 @@ pub use calls::{
     CallSubscription, CallView, ClientCall, ClientCallService, ClientCallSubscription, Contender,
     MAX_RECENT_TALKERS, ParticipantVideoBinding, Placed, RECENT_TALKER_WINDOW, RoomParticipantItem,
     SLOT_SWAP_HOLD, SlotKind, Spoke, TALKING_RING_HOLD, Talkers, VOICE_SLOT_HOLD, VoiceCapability,
-    VoiceRoomView,
+    VoiceHold, VoiceRoomView, voice_hold,
 };
 pub use expressions::{
     ExpressionId, ExpressionItem, ExpressionLibraryService, ExpressionLibrarySubscription,

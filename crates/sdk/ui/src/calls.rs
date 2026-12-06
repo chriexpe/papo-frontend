@@ -16,7 +16,9 @@ mod views;
 
 pub use capability::VoiceCapability;
 pub use client_call::{ClientCall, ClientCallService, ClientCallSubscription};
-pub use slots::{CallSlots, Contender, Placed, SLOT_SWAP_HOLD, SlotKind, VOICE_SLOT_HOLD};
+pub use slots::{
+    CallSlots, Contender, Placed, SLOT_SWAP_HOLD, SlotKind, VOICE_SLOT_HOLD, VoiceHold, voice_hold,
+};
 pub use talkers::{MAX_RECENT_TALKERS, RECENT_TALKER_WINDOW, Spoke, TALKING_RING_HOLD, Talkers};
 pub use views::{
     ActiveCallView, CallParticipantItem, CallParticipantKey, CallView, ParticipantVideoBinding,

@@ -1,7 +1,9 @@
 //! A call's places over time: who is placed first and where, that places hold still, the one
 //! swap at a time to someone who starts talking, and growing or shrinking without a reshuffle.
 
-use super::{CallSlots, Contender, Placed, SLOT_SWAP_HOLD, SlotKind, VOICE_SLOT_HOLD};
+use super::{
+    CallSlots, Contender, Placed, SLOT_SWAP_HOLD, SlotKind, VOICE_SLOT_HOLD, VoiceHold, voice_hold,
+};
 use crate::calls::{RoomParticipantItem, Talkers, VoiceRoomView};
 use papo_sdk::{SpeakingState, Uuid, VoiceDeviceState};
 use std::time::{Duration, Instant};
@@ -226,4 +228,40 @@ fn a_voice_is_placed_only_while_it_talks_and_a_pause_between_words_moves_nothing
     let placed = slots.place(&people, 3, &talkers, t2 + VOICE_SLOT_HOLD);
     assert_eq!(keys(&placed), [2]);
     assert_eq!(placed.next_change, None);
+}
+
+#[test]
+fn a_handed_over_place_moves_nobody_else() {
+    let t0 = Instant::now();
+    let mut talkers = Talkers::new();
+    talkers.observe_room(&room(&[2, 3, 4, 5], &[]), t0);
+    let mut slots = CallSlots::new();
+    let all = contenders(&[2, 3, 4, 5], SlotKind::Camera);
+    assert_eq!(keys(&slots.place(&all[1..], 3, &talkers, t0)), [3, 4, 5]);
+    // 4 is spotlit instead of 2: 2 takes 4's place.
+    slots.hand_over(4, 2);
+    let without_4: Vec<_> = all.iter().copied().filter(|each| each.key != 4).collect();
+    assert_eq!(keys(&slots.place(&without_4, 3, &talkers, t0)), [3, 2, 5]);
+    // Handing over to someone already placed changes nothing.
+    slots.hand_over(3, 5);
+    assert_eq!(keys(&slots.place(&without_4, 3, &talkers, t0)), [3, 2, 5]);
+}
+
+#[test]
+fn a_voice_holds_its_place_while_it_talks_and_for_the_hold_after() {
+    let t0 = Instant::now();
+    let mut talkers = Talkers::new();
+    talkers.observe_room(&room(&[2, 3], &[2]), t0);
+    assert_eq!(voice_hold(&talkers, user(2), t0), VoiceHold::Talking);
+    assert_eq!(voice_hold(&talkers, user(3), t0), VoiceHold::Gone);
+    let stop = t0 + Duration::from_secs(1);
+    talkers.observe_room(&room(&[2, 3], &[]), stop);
+    assert_eq!(
+        voice_hold(&talkers, user(2), stop + Duration::from_secs(1)),
+        VoiceHold::Until(stop + VOICE_SLOT_HOLD)
+    );
+    assert_eq!(
+        voice_hold(&talkers, user(2), stop + VOICE_SLOT_HOLD),
+        VoiceHold::Gone
+    );
 }

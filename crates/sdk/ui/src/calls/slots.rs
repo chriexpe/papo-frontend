@@ -112,7 +112,10 @@ impl<K: Copy + Eq> CallSlots<K> {
         }
         let find = |key: K| contenders.iter().find(|contender| contender.key == key);
         self.placed.retain(|key| {
-            find(*key).is_some_and(|contender| hold(contender, talkers, now) != Hold::Lost)
+            find(*key).is_some_and(|contender| {
+                contender.kind != SlotKind::Voice
+                    || voice_hold(talkers, contender.user, now) != VoiceHold::Gone
+            })
         });
         self.shrink_to(room, contenders, talkers);
         let first = self.placed.is_empty();
@@ -124,7 +127,7 @@ impl<K: Copy + Eq> CallSlots<K> {
         }
         if first {
             self.placed
-                .sort_by_key(|key| find(*key).map(|contender| arrival(contender, talkers)));
+                .sort_by_cached_key(|key| find(*key).map(|contender| arrival(contender, talkers)));
         }
         let swap_due = if self.placed.len() == room {
             self.swap(contenders, talkers, now)
@@ -136,14 +139,26 @@ impl<K: Copy + Eq> CallSlots<K> {
             .placed
             .iter()
             .filter_map(|key| find(*key))
-            .filter_map(|contender| match hold(contender, talkers, now) {
-                Hold::Until(until) => Some(until),
-                Hold::Kept | Hold::Lost => None,
+            .filter(|contender| contender.kind == SlotKind::Voice)
+            .filter_map(|contender| match voice_hold(talkers, contender.user, now) {
+                VoiceHold::Until(until) => Some(until),
+                VoiceHold::Talking | VoiceHold::Gone => None,
             })
             .min();
         Placed {
             keys: self.placed.clone(),
             next_change: [swap_due, voice_due].into_iter().flatten().min(),
+        }
+    }
+
+    /// `to` takes `from`'s place, nobody else moving, when `from` is placed and `to` isn't:
+    /// the spotlight changed hands, and the picture it left goes where the new one was.
+    pub fn hand_over(&mut self, from: K, to: K) {
+        if self.placed.contains(&to) {
+            return;
+        }
+        if let Some(place) = self.placed.iter_mut().find(|key| **key == from) {
+            *place = to;
         }
     }
 
@@ -218,26 +233,25 @@ impl<K: Copy + Eq> CallSlots<K> {
     }
 }
 
-/// How a placed contender holds its place.
+/// How someone talking with the camera off holds a place at a given time (§17.12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Hold {
-    /// For as long as they contend.
-    Kept,
-    /// Until then: a voice gone quiet.
+pub enum VoiceHold {
+    /// While they talk.
+    Talking,
+    /// Until then: [`VOICE_SLOT_HOLD`] after they stopped.
     Until(Instant),
-    /// No longer: a voice quiet for [`VOICE_SLOT_HOLD`], or one that never talked.
-    Lost,
+    /// Not at all: quiet for [`VOICE_SLOT_HOLD`], or never talked.
+    Gone,
 }
 
-/// How `contender` holds a place at `now`: only a voice's hold runs out.
-fn hold<K>(contender: &Contender<K>, talkers: &Talkers, now: Instant) -> Hold {
-    if contender.kind != SlotKind::Voice {
-        return Hold::Kept;
-    }
-    match talkers.spoke(contender.user) {
-        Spoke::Talking(_) => Hold::Kept,
-        Spoke::Stopped(at) if now < at + VOICE_SLOT_HOLD => Hold::Until(at + VOICE_SLOT_HOLD),
-        Spoke::Stopped(_) | Spoke::Never => Hold::Lost,
+/// How `user`, with the camera off, holds a place at `now`: a client that counts the places
+/// its voices need asks this, so its count and [`CallSlots`] agree.
+#[must_use]
+pub fn voice_hold(talkers: &Talkers, user: Uuid, now: Instant) -> VoiceHold {
+    match talkers.spoke(user) {
+        Spoke::Talking(_) => VoiceHold::Talking,
+        Spoke::Stopped(at) if now < at + VOICE_SLOT_HOLD => VoiceHold::Until(at + VOICE_SLOT_HOLD),
+        Spoke::Stopped(_) | Spoke::Never => VoiceHold::Gone,
     }
 }
 
