@@ -103,8 +103,12 @@ impl Registry {
             reserved: session.client.inner.outgoing_source_reserved.clone(),
         };
         let lease = self.lease.clone();
+        // The slot's permit stays until the output is staged; the hold on the account's files
+        // goes with the job, since staging takes its own (a second read hold could wait behind
+        // a shutdown waiting for this one).
+        let (permit, active) = guard;
         let (produced, output) = tokio::task::spawn_blocking(move || {
-            let _lease = lease;
+            let (_lease, _active) = (lease, active);
             let produced = inputs.produce()?;
             let output = std::fs::File::open(&produced.output)
                 .map_err(|error| ExportError::Failed(ExportFailure::Io(error.kind())))?;
@@ -116,7 +120,7 @@ impl Registry {
         report.source_bytes = original.size_bytes();
         // The slot stays held until the output is staged: the next export waits for it.
         let staged = self.adopt(session, produced, output, edit).await;
-        drop((guard, token));
+        drop((permit, token));
         Ok(Exported {
             staged: staged?,
             report,

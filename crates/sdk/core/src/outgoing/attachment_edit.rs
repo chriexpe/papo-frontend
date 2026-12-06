@@ -287,22 +287,22 @@ impl Registry {
             digest: *staged.digest(),
             size_bytes: staged.size_bytes(),
         };
-        let mut inspection = self.read_staged(session, source, inspect).await?;
-        // An M4A is cut by the platform's exporter: without one, it has nowhere to be cut.
-        let can_copy = session
-            .client
-            .inner
-            .config
-            .media_exporter
-            .as_ref()
-            .is_some_and(|exporter| exporter.capabilities().remux);
-        if let AttachmentInspection::Media(info) = &mut inspection
-            && info.container == MediaContainer::Mp4
-            && !can_copy
-        {
-            info.trimming = None;
-        }
-        Ok(inspection)
+        let exporter = session.client.inner.config.media_exporter.clone();
+        self.read_staged(session, source, move |reader| {
+            let mut inspection = inspect(reader)?;
+            // An M4A is cut by the platform's exporter: without one, it has nowhere to be cut.
+            // Asked here, on the blocking worker: its first answer may run its tools.
+            if let AttachmentInspection::Media(info) = &mut inspection
+                && info.container == MediaContainer::Mp4
+                && !exporter
+                    .as_ref()
+                    .is_some_and(|exporter| exporter.capabilities().remux)
+            {
+                info.trimming = None;
+            }
+            Ok(inspection)
+        })
+        .await
     }
 
     /// Reads a staged file's format, displayed size and animation without decoding its pixels.
