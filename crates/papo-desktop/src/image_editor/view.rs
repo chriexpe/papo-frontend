@@ -346,9 +346,14 @@ impl OptionRow {
 /// What will be sent, then Cancel and Save.
 fn foot(shown: &Shown<'_>, look: &Look) -> El {
     let ready = shown.editor.can_save() && !shown.held;
-    let save = crate::confirm::action_button("editor-save", strings::editor_save(), false, look)
-        .disabled(!ready)
-        .on_press_tx(Shell::editor_save);
+    let save = crate::confirm::action_button("editor-save", strings::editor_save(), false, look);
+    // Unavailable, it looks it and does nothing; `editor_save` still checks.
+    let save = if ready {
+        save.on_press_tx(Shell::editor_save)
+    } else {
+        save.disabled(true)
+            .opacity(crate::design::BUTTON_DISABLED_OPACITY)
+    };
     let cancel = crate::confirm::plain_button("editor-cancel", strings::editor_cancel(), look)
         .on_press(Shell::editor_cancel);
     row()

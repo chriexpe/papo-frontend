@@ -156,6 +156,24 @@ pub(super) fn remux(job: &Job<'_>) -> Vec<OsString> {
     args
 }
 
+/// How much of a frame interval a kept frame may come early by: a source's timestamps jitter,
+/// and 60 → 30 must keep every other frame, not drift into dropping two in a row.
+const FRAME_CAP_TOLERANCE_PERMILLE: u64 = 980;
+
+/// At most `cap` frames a second: a frame is kept only when it comes at least one output
+/// interval after the last kept, at its own time. Nothing is duplicated (a slow stretch of a
+/// variable-rate recording keeps its own rate) and nothing is retimed, so the length and the
+/// sync with the audio hold. `-fps_mode passthrough` then writes each at its time.
+fn frame_cap(cap: papo_sdk::FrameRate) -> String {
+    let interval_us = u64::from(cap.denominator) * 1_000_000 * FRAME_CAP_TOLERANCE_PERMILLE
+        / (u64::from(cap.numerator.max(1)) * 1000);
+    format!(
+        "select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,{}.{:06})'",
+        interval_us / 1_000_000,
+        interval_us % 1_000_000
+    )
+}
+
 /// One pass of a re-encode: `pass` 1 of a two-pass encode writes only its log (no audio, no
 /// file), 2 (or 0 for a constant-quality encode) the result.
 pub(super) fn encode(
@@ -193,13 +211,20 @@ pub(super) fn encode(
         .map(OsString::from),
     );
     args.extend(["-threads".into(), threads.to_string().into()]);
+    // Fewer frames first, so the scaler sees only those kept.
+    let mut filters = Vec::new();
+    if let Some(cap) = settings.frame_rate {
+        filters.push(frame_cap(cap));
+    }
     if let Some(side) = settings.short_side {
-        let scale = if landscape {
+        filters.push(if landscape {
             format!("scale=-2:{side}")
         } else {
             format!("scale={side}:-2")
-        };
-        args.extend(["-vf".into(), scale.into()]);
+        });
+    }
+    if !filters.is_empty() {
+        args.extend(["-vf".into(), filters.join(",").into()]);
     }
     match settings.video {
         VideoRate::TwoPass { bps } => {
@@ -276,6 +301,34 @@ mod tests {
         args.iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn a_frame_cap_keeps_frames_an_interval_apart_and_comes_before_the_scale() {
+        let cap = papo_sdk::FrameRate::new(60_000, 2002).unwrap();
+        let settings =
+            EncodeSettings::new(VideoRate::Quality { crf: 24 }, Some(1080), 128_000).at_most(cap);
+        let joined = strings(&encode(
+            &job(None),
+            settings,
+            0,
+            true,
+            0,
+            Path::new("/s/x264"),
+            4,
+        ))
+        .join(" ");
+        // 98 % of 1/29.97 s: every other frame of 59.94 is kept, never two dropped in a row.
+        assert!(
+            joined.contains(
+                "-vf select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,0.032699)',scale=-2:1080"
+            ),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("-fps_mode passthrough"),
+            "each frame at its own time"
+        );
     }
 
     #[test]

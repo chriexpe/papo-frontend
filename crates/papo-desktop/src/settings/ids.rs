@@ -159,7 +159,7 @@ pub(crate) enum RowId {
     AnimateGifs,
     /// Media › Autoplay videos.
     AutoplayVideos,
-    /// Media › Automatically compact large videos.
+    /// Media › Compact videos.
     CompactVideos,
     /// Media › Keep playing when hidden.
     KeepPlaying,
@@ -291,6 +291,8 @@ pub(crate) enum Change {
     Presence(Presence),
     /// Keep playing when hidden's menu.
     KeepPlaying(crate::keep_playing::KeepPlaying),
+    /// Compact videos' menu.
+    CompactVideos(crate::compact_videos::CompactVideos),
     /// Noise suppression level's menu.
     NoiseSuppressionLevel(papo_sdk::NoiseSuppressionLevel),
     /// Call controls' menu.
@@ -313,6 +315,7 @@ impl Change {
             Change::MediaSize(size) => size.media().row(),
             Change::Presence(_) => RowId::Presence,
             Change::KeepPlaying(_) => RowId::KeepPlaying,
+            Change::CompactVideos(_) => RowId::CompactVideos,
             Change::NoiseSuppressionLevel(_) => RowId::NoiseSuppressionLevel,
             Change::CallControls(_) => RowId::CallControls,
             Change::LeavingCall(_) => RowId::LeavingCall,

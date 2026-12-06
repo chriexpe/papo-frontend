@@ -5,7 +5,7 @@
 //! first seconds decode, so a copy cut on a keyframe flag that was not a clean entry point is
 //! caught rather than sent.
 
-use papo_sdk::{MediaFacts, TrimRange};
+use papo_sdk::{EncodeSettings, MediaFacts, TrimRange};
 
 /// How far an output's length may stray from the range asked, in microseconds, at least: a copy
 /// keeps whole frames and audio packets at both ends.
@@ -55,6 +55,35 @@ pub(super) enum Mismatch {
     LateStart,
     /// A packet is discarded by an edit list, or comes before the start: a player hides it.
     Discarded,
+    /// More frames a second than the encode was held to.
+    FrameRate,
+    /// Not the shorter side the encode scaled to.
+    Size,
+}
+
+/// How far over its cap an output's average frame rate may read, in thousandths: a capped
+/// variable-rate recording averages at or under it, and rounding adds a little.
+const FRAME_RATE_SLACK_PERMILLE: u64 = 1_030;
+/// How far a scaled side may be from the one asked, in pixels: kept even for 4:2:0.
+const SIDE_SLACK_PX: u32 = 2;
+
+/// A re-encode's output against what it was asked for: its frame rate at most the cap, and its
+/// shorter side the one scaled to.
+pub(super) fn planned(output: &MediaFacts, settings: &EncodeSettings) -> Result<(), Mismatch> {
+    let Some(video) = output.video.as_ref() else {
+        return Err(Mismatch::Streams);
+    };
+    if let (Some(cap), Some(rate)) = (settings.frame_rate, video.frame_rate)
+        && rate.millihertz() * 1_000 > cap.millihertz() * FRAME_RATE_SLACK_PERMILLE
+    {
+        return Err(Mismatch::FrameRate);
+    }
+    if let Some(side) = settings.short_side
+        && video.short_side().abs_diff(side) > SIDE_SLACK_PX
+    {
+        return Err(Mismatch::Size);
+    }
+    Ok(())
 }
 
 /// The output's facts against the source's and the range asked.
@@ -235,6 +264,26 @@ mod tests {
             hidden(early_audio, early_audio, slack),
             Err(Mismatch::Discarded)
         );
+    }
+
+    #[test]
+    fn an_encode_over_its_frame_cap_or_at_another_size_fails() {
+        let mut output = facts(4_000_000, 1);
+        if let Some(video) = output.video.as_mut() {
+            (video.display_width, video.display_height) = (1920, 1080);
+            video.frame_rate = papo_sdk::FrameRate::new(60, 1);
+        }
+        let cap = papo_sdk::FrameRate::new(60, 2).unwrap();
+        let settings = |side| {
+            EncodeSettings::new(papo_sdk::VideoRate::Quality { crf: 24 }, side, 128_000)
+                .at_most(cap)
+        };
+        assert_eq!(planned(&output, &settings(None)), Err(Mismatch::FrameRate));
+        if let Some(video) = output.video.as_mut() {
+            video.frame_rate = papo_sdk::FrameRate::new(30, 1);
+        }
+        assert_eq!(planned(&output, &settings(Some(1080))), Ok(()));
+        assert_eq!(planned(&output, &settings(Some(720))), Err(Mismatch::Size));
     }
 
     #[test]

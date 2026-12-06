@@ -8,8 +8,8 @@
 //! `trim`'s, on a grid of the video's frames.
 
 use papo_sdk::{
-    Anonymize, AttachmentEdit, ExportCapabilities, ExportPlan, ExportRefusal, MAX_ATTACHMENT_BYTES,
-    MediaFacts, SizeChoice, TrimCut, TrimGrid, TrimRange, video_plan,
+    Anonymize, AttachmentEdit, ExportCapabilities, ExportPlan, ExportRefusal, FrameRateChoice,
+    MAX_ATTACHMENT_BYTES, MediaFacts, SizeChoice, TrimCut, TrimGrid, TrimRange, video_plan,
 };
 
 /// The ceilings Fit to size offers, in bytes: 10, 25, 50 and 100 MB (binary, as shown).
@@ -31,6 +31,8 @@ pub(crate) struct VideoChoices {
     pub(crate) allow_height: Option<u32>,
     /// What the message has left for this file, in bytes.
     pub(crate) room_bytes: u64,
+    /// Fit to size's frame rate: the source's, or at most 30.
+    pub(crate) frame_rate: FrameRateChoice,
 }
 
 impl VideoChoices {
@@ -49,6 +51,7 @@ impl VideoChoices {
             size: edit.size,
             allow_height: edit.allow_height,
             room_bytes: room_bytes.min(MAX_ATTACHMENT_BYTES),
+            frame_rate: edit.frame_rate,
         }
     }
 
@@ -105,14 +108,36 @@ impl VideoChoices {
         self.offers_size() && self.room_bytes > 0
     }
 
-    /// The size Save sends: Fit's ceiling held to what the message has left.
+    /// The size Save sends: Fit's ceiling held to what the message has left, an automatic
+    /// size given it.
     pub(crate) fn size_sent(&self) -> SizeChoice {
         match self.size {
             SizeChoice::FitTo { max_bytes } => SizeChoice::FitTo {
                 max_bytes: max_bytes.min(self.room_bytes),
             },
+            SizeChoice::Automatic { only_if_large, .. } => SizeChoice::Automatic {
+                only_if_large,
+                max_bytes: self.room_bytes,
+            },
+            SizeChoice::Smaller { .. } => SizeChoice::Smaller {
+                max_bytes: self.room_bytes,
+            },
             other => other,
         }
+    }
+
+    /// The frame rate Save sends: Fit's choice; an automatic size or Original keep the
+    /// source's (a smaller file lowers it itself).
+    pub(crate) fn frame_rate_sent(&self) -> FrameRateChoice {
+        match self.size {
+            SizeChoice::FitTo { .. } => self.frame_rate,
+            _ => FrameRateChoice::Source,
+        }
+    }
+
+    /// The lower frame rate Fit can offer for this video ("At most 30 fps"), when it is above.
+    pub(crate) fn lower_frame_rate(&self) -> Option<papo_sdk::FrameRate> {
+        video_plan::frame_rate_cap(&self.facts)
     }
 
     /// The edit these choices make with `trim` and `anonymize`, the ceiling held to the room.
@@ -123,6 +148,7 @@ impl VideoChoices {
             cut: self.cut,
             size: self.size_sent(),
             allow_height: self.allow_height,
+            frame_rate: self.frame_rate_sent(),
             ..AttachmentEdit::default()
         }
     }
@@ -248,6 +274,7 @@ mod tests {
         let mut video = choices(&GOP, 100 << 20);
         video.choose_size(SizeChoice::Automatic {
             only_if_large: false,
+            max_bytes: 100 << 20,
         });
         let off_keyframe = Some(range(4_300_000, 9_000_000));
         let plan = video.plan(off_keyframe, Anonymize::Off).unwrap();

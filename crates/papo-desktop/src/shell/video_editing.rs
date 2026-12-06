@@ -7,7 +7,9 @@
 
 use std::sync::Arc;
 
-use papo_sdk::{AccountId, MAX_MESSAGE_ATTACHMENT_BYTES, SizeChoice, StagedAttachment, TrimCut};
+use papo_sdk::{
+    AccountId, FrameRateChoice, MAX_MESSAGE_ATTACHMENT_BYTES, SizeChoice, StagedAttachment, TrimCut,
+};
 use rune::{NativeSurface, Tx};
 
 use super::Shell;
@@ -29,6 +31,7 @@ pub(crate) const FIT_KEY: &str = "editor-fit";
 pub(crate) enum SizePick {
     Original,
     Automatic,
+    Smaller,
     Fit,
 }
 
@@ -189,6 +192,18 @@ impl Shell {
         }
     }
 
+    /// Fit's "Lower the frame rate": at most 30 frames a second, or the source's again. A
+    /// resolution agreed to was for the other rate: it is asked again.
+    pub(crate) fn editor_toggle_frame_rate(&mut self) {
+        if let Some(video) = self.video_choices() {
+            video.frame_rate = match video.frame_rate {
+                FrameRateChoice::AtMost30 => FrameRateChoice::Source,
+                _ => FrameRateChoice::AtMost30,
+            };
+            video.allow_height = None;
+        }
+    }
+
     /// "Send at 720p": the lower resolution the size needs, agreed to (`on`) or taken back. The
     /// switch says which: a consent to another side, left from a shorter trim, is replaced.
     pub(crate) fn editor_set_lower(&mut self, short_side: u32, on: bool) {
@@ -208,6 +223,7 @@ impl Shell {
         };
         let fit = matches!(video.size, SizeChoice::FitTo { .. });
         let automatic = matches!(video.size, SizeChoice::Automatic { .. });
+        let smaller = matches!(video.size, SizeChoice::Smaller { .. });
         let items = vec![
             MenuItem::plain(
                 "menu-size-original",
@@ -216,7 +232,7 @@ impl Shell {
                 false,
             )
             .with_sub(Some(strings::editor_size_original_sub().to_owned()))
-            .with_radio(!fit && !automatic),
+            .with_radio(!fit && !automatic && !smaller),
             MenuItem::plain(
                 "menu-size-automatic",
                 strings::editor_size_automatic(),
@@ -226,6 +242,14 @@ impl Shell {
             .with_sub(Some(strings::editor_size_automatic_sub().to_owned()))
             .with_radio(automatic),
             MenuItem::plain(
+                "menu-size-smaller",
+                strings::editor_size_smaller(),
+                MenuAction::EditorSize(SizePick::Smaller),
+                false,
+            )
+            .with_sub(Some(strings::editor_size_smaller_sub().to_owned()))
+            .with_radio(smaller),
+            MenuItem::plain(
                 "menu-size-fit",
                 strings::editor_size_fit(),
                 MenuAction::EditorSize(SizePick::Fit),
@@ -234,11 +258,11 @@ impl Shell {
             .with_sub(Some(strings::editor_size_fit_sub().to_owned()))
             .with_radio(fit),
         ];
-        // No room left in the message: nothing to fit to.
+        // No room left in the message: nothing to make it fit in.
         let items = if video.offers_fit() {
             items
         } else {
-            items.into_iter().take(2).collect()
+            items.into_iter().take(1).collect()
         };
         self.nav.menu = Some(OpenMenu::new(
             Placement::Below(SIZE_KEY.to_owned()),
@@ -288,6 +312,10 @@ impl Shell {
                 // Picked by hand: tried whatever the video's bitrate.
                 SizePick::Automatic => SizeChoice::Automatic {
                     only_if_large: false,
+                    max_bytes: video.room_bytes,
+                },
+                SizePick::Smaller => SizeChoice::Smaller {
+                    max_bytes: video.room_bytes,
                 },
                 SizePick::Fit => match video.size {
                     fit @ SizeChoice::FitTo { .. } => fit,

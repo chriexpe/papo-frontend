@@ -6,7 +6,9 @@
 //! Pure: no SDK call, no I/O. The picture's facts arrive from the shell
 //! once the SDK inspected the staged file.
 
-use papo_sdk::{Anonymize, AttachmentEdit, CropRect, SizeChoice, TrimCut, TrimGrid, TrimRange};
+use papo_sdk::{
+    Anonymize, AttachmentEdit, CropRect, FrameRateChoice, SizeChoice, TrimCut, TrimGrid, TrimRange,
+};
 use rune::TextEdit;
 
 use super::crop::{Corner, Crop, Rect};
@@ -120,7 +122,7 @@ pub(crate) struct Editor {
     opened_trim: Option<TrimRange>,
     /// The video cut, size and consented resolution it was opened with,
     /// kept as they are until the video's choices are known.
-    opened_export: (TrimCut, SizeChoice, Option<u32>),
+    opened_export: (TrimCut, SizeChoice, Option<u32>, FrameRateChoice),
     /// A video's cut and Size, once its probe said what it is.
     pub(crate) video: Option<VideoChoices>,
 }
@@ -150,7 +152,7 @@ impl Editor {
             gesture: Gesture::Idle,
             trim: None,
             opened_trim: edit.trim,
-            opened_export: (edit.cut, edit.size, edit.allow_height),
+            opened_export: (edit.cut, edit.size, edit.allow_height, edit.frame_rate),
             video: None,
         }
     }
@@ -212,7 +214,12 @@ impl Editor {
             gesture: Gesture::Idle,
             trim: None,
             opened_trim: None,
-            opened_export: (TrimCut::Lossless, SizeChoice::Original, None),
+            opened_export: (
+                TrimCut::Lossless,
+                SizeChoice::Original,
+                None,
+                FrameRateChoice::Source,
+            ),
             video: None,
         }
     }
@@ -365,6 +372,10 @@ impl Editor {
                     .video
                     .as_ref()
                     .map_or(self.opened_export.2, |video| video.allow_height),
+                frame_rate: self
+                    .video
+                    .as_ref()
+                    .map_or(self.opened_export.3, |video| video.frame_rate),
             },
         }
     }
@@ -386,6 +397,9 @@ impl Editor {
         };
         let anonymize = self.anonymize.unwrap_or(self.kept_anonymize);
         match video.plan(edit.trim.saved(), anonymize) {
+            // An automatic size's attempt is held to the room itself: it can start, whatever
+            // the original's size; measured once it ran.
+            Ok(plan) if plan.compaction.is_some() => true,
             // Expected over what the message has left: it would only fail once prepared.
             Ok(plan) => plan.expected.bytes <= video.room_bytes,
             Err(refusal) => refusal == papo_sdk::ExportRefusal::NothingToDo,

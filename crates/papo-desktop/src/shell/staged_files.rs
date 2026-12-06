@@ -125,25 +125,6 @@ impl Shell {
             self.refuse(Refusal::Attach(Refused::CannotAnonymize { name }), tx);
             return true;
         }
-        // The standing Automatic of a new video goes when the SDK can't export the file
-        // (a video in a container it doesn't cut): it would only fail.
-        if matches!(
-            tile.edit.size,
-            papo_sdk::SizeChoice::Automatic {
-                only_if_large: true
-            }
-        ) && !matches!(tile.inspection, Inspection::CleanableMedia { .. })
-        {
-            let (name, edit) = (
-                tile.name.clone(),
-                AttachmentEdit {
-                    size: papo_sdk::SizeChoice::Original,
-                    ..tile.edit
-                },
-            );
-            let effects = self.composer.tile_edited(key, id, name, edit);
-            self.run_composer(effects, Some(tx));
-        }
         // An editor already open on this tile learns what the file is.
         self.editor_inspected_media(key, id);
         // A restored draft's trim is written again, as at its Save.

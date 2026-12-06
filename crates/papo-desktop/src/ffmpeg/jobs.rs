@@ -194,6 +194,9 @@ fn verify(
         ExportFailure::BadOutput
     };
     check::compare(&probed.facts, &output.facts, job.range).map_err(bad)?;
+    if let ExportKind::Encode(settings) = job.kind {
+        check::planned(&output.facts, &settings).map_err(bad)?;
+    }
     let packets = packet_entries("codec_type,pts_time,flags");
     let shown = ffprobe(
         tools,

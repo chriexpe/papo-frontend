@@ -45,7 +45,8 @@ pub(crate) use appearance::{
     accent_name, appearance_summary, density_name, direction_name, slider_value, theme_name,
 };
 pub(crate) use conversations::{
-    HIGHLIGHT_HUES, conversations_summary, keep_playing_name, size_name,
+    HIGHLIGHT_HUES, compact_videos_name, compact_videos_sub, conversations_summary,
+    keep_playing_name, size_name,
 };
 pub(crate) use general::{general_summary, language_name};
 pub(crate) use notifications::notifications_summary;

@@ -110,16 +110,27 @@ impl Tile {
     pub(crate) fn resized(&self) -> bool {
         match self.edit.size {
             SizeChoice::Original => false,
-            SizeChoice::Automatic { .. } => self.report().is_some_and(|report| report.compacted),
+            SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. } => {
+                self.report().is_some_and(|report| report.compacted)
+            }
             _ => true,
         }
     }
 
-    /// Whether an automatic size went without compacting: it saved too little, or wasn't
-    /// tried.
-    pub(crate) fn not_compacted(&self) -> bool {
-        matches!(self.edit.size, SizeChoice::Automatic { .. })
-            && self.report().is_some_and(|report| !report.compacted)
+    /// Why an automatic size went without compacting, when it did.
+    pub(crate) fn not_compacted(&self) -> Option<papo_sdk::video_plan::NotCompacted> {
+        if !matches!(
+            self.edit.size,
+            SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. }
+        ) {
+            return None;
+        }
+        let report = self.report().filter(|report| !report.compacted)?;
+        Some(
+            report
+                .not_compacted
+                .unwrap_or(papo_sdk::video_plan::NotCompacted::TooLittleSaved),
+        )
     }
 
     /// Whether "Use original" applies: a failed trim or size of a file that can go as it is.

@@ -44,12 +44,18 @@ pub(super) fn note(shown: &Shown<'_>) -> String {
             let kept = plan.expected.range.map_or(edit.trim.kept_us(), |range| {
                 range.end_us.saturating_sub(range.start_us)
             });
-            return strings::editor_note_video(
-                &format,
-                &format_time(edit.trim.duration_us()),
-                &format_time(kept),
-                &strings::size(plan.expected.bytes),
-            );
+            let (total, kept) = (format_time(edit.trim.duration_us()), format_time(kept));
+            // An automatic size's is a bound, measured only once it ran.
+            return if plan.compaction.is_some() {
+                strings::editor_note_video_bound(&format, &total, &kept, plan.expected.bytes)
+            } else {
+                strings::editor_note_video(
+                    &format,
+                    &total,
+                    &kept,
+                    &strings::size(plan.expected.bytes),
+                )
+            };
         }
         return match editor
             .trim

@@ -263,3 +263,46 @@ fn media_export_probes_and_copy_cuts_the_corpus() {
         assert!(cut.is_ok(), "corpus file {index}: {cut:?}");
     }
 }
+
+#[test]
+#[ignore = "runs the system's FFmpeg"]
+fn media_export_drops_frames_to_a_cap_keeping_length_and_sound() {
+    let Some(exporter) = exporter() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("sixty.mp4");
+    let status = Command::new("/usr/bin/ffmpeg")
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=60:d=4"])
+        .args(["-f", "lavfi", "-i", "sine=f=440:d=4"])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let facts = exporter.probe(&source, &ExportStop::never()).unwrap();
+    let cap = video_plan::frame_rate_cap(&facts).unwrap();
+    assert_eq!((cap.numerator, cap.denominator), (60, 2));
+    let settings = EncodeSettings::new(VideoRate::Quality { crf: 23 }, None, 128_000).at_most(cap);
+    let output = dir.path().join("thirty");
+    let encoded = run(
+        &exporter,
+        &source,
+        &output,
+        dir.path(),
+        None,
+        ExportKind::Encode(settings),
+        1 << 30,
+    )
+    .unwrap();
+    assert!(
+        encoded.duration_us.abs_diff(4_000_000) < 50_000,
+        "{encoded:?}"
+    );
+    let sent = exporter.probe(&output, &ExportStop::never()).unwrap();
+    let rate = sent.video.and_then(|video| video.frame_rate).unwrap();
+    // 120 frames: the average reads a hair over 30 as the last keeps its 1/60 s.
+    assert!((29_500..=30_500).contains(&rate.millihertz()), "{rate:?}");
+    assert_eq!(sent.audio.len(), 1, "the sound kept");
+}

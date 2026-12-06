@@ -113,7 +113,7 @@ impl Shell {
             if let Some(png) = file.picture {
                 pictures.push((id, png));
             }
-            let edit = self.new_tile_edit(&file.kind, file.size_bytes);
+            let edit = self.new_tile_edit(&file.kind);
             tiles.push(Tile {
                 id,
                 name,
@@ -227,24 +227,21 @@ impl Shell {
         true
     }
 
-    /// A new tile's edit: [`Self::new_attachment_edit`], and for a video Automatic when the
-    /// sender asked to compact large videos (not one over the attachment limit: that needs a
-    /// trim or a size). `tile_read` takes it back if the file turns out not to be one the SDK
-    /// exports; the SDK sends any other unchanged.
-    fn new_tile_edit(&self, kind: &TileKind, size_bytes: u64) -> AttachmentEdit {
+    /// A new tile's edit: [`Self::new_attachment_edit`], and for a video the size Compact
+    /// videos gives it, held to the attachment limit (the editor holds it to the message's
+    /// room once opened). One over the limit is then prepared to fit; the SDK sends a file it
+    /// can't export unchanged.
+    fn new_tile_edit(&self, kind: &TileKind) -> AttachmentEdit {
         let edit = self.new_attachment_edit();
-        if *kind == TileKind::Video
-            && size_bytes <= papo_sdk::MAX_ATTACHMENT_BYTES
-            && self.conversations.settings().compact_videos
-        {
-            return AttachmentEdit {
-                size: papo_sdk::SizeChoice::Automatic {
-                    only_if_large: true,
-                },
-                ..edit
-            };
+        let size = self
+            .conversations
+            .settings()
+            .compact_videos
+            .size(papo_sdk::MAX_ATTACHMENT_BYTES);
+        match size {
+            Some(size) if *kind == TileKind::Video => AttachmentEdit { size, ..edit },
+            _ => edit,
         }
-        edit
     }
 
     /// The edit a new attachment starts with: Anonymize where the SDK can
