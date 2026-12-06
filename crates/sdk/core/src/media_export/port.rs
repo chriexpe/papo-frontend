@@ -3,7 +3,7 @@
 //! stages, cleans and verifies. Blocking calls: the SDK runs them on its own blocking workers,
 //! one heavy job at a time per client.
 
-use super::MediaFacts;
+use super::{FrameRate, MediaFacts};
 use crate::TrimRange;
 use std::path::Path;
 use std::sync::Arc;
@@ -124,6 +124,9 @@ pub struct EncodeSettings {
     pub short_side: Option<u32>,
     /// Bits per second for each audio stream (AAC).
     pub audio_bps: u32,
+    /// At most this many frames a second: frames dropped (never duplicated), each kept at its
+    /// own time, so the length and sync hold. `None` keeps every frame.
+    pub frame_rate: Option<FrameRate>,
 }
 
 impl EncodeSettings {
@@ -134,7 +137,15 @@ impl EncodeSettings {
             video,
             short_side,
             audio_bps,
+            frame_rate: None,
         }
+    }
+
+    /// These settings, keeping at most `frame_rate` frames a second.
+    #[must_use]
+    pub const fn at_most(mut self, frame_rate: FrameRate) -> Self {
+        self.frame_rate = Some(frame_rate);
+        self
     }
 }
 

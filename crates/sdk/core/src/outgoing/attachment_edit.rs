@@ -164,6 +164,8 @@ impl Registry {
                                 short_side: None,
                                 source_bytes: original.size_bytes(),
                                 compacted: false,
+                                not_compacted: None,
+                                frame_rate: None,
                             })
                     }
                     _ => None,

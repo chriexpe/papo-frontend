@@ -165,7 +165,17 @@ removed when the job ends and swept at collection. The pure planner (`video_plan
   `only_if_large` (a sender's standing preference) it is tried only on video whose bitrate is
   high for its resolution and frame rate (`video_plan::is_large`), and never on HDR or what a
   re-encode can't keep. An automatic size never makes a file fail that would go as it is: no
-  tools, no video, audio, or a file the tools don't read all send it unchanged.
+  tools, no video, audio, or a file the tools don't read all send it unchanged. It holds a
+  ceiling (`max_bytes`, what the message has left): a part over it is compacted to fit, with
+  nothing to fall back to, and the report says why a video wasn't compacted
+  (`not_compacted`);
+- a smaller file (`SizeChoice::Smaller`) lowers the frame rate first, to at most 30 a second
+  in the source's own cadence (`video_plan::frame_rate_cap`: 60 → 30, 59.94 → 29.97, 50 → 25,
+  a variable rate capped at 30; frames dropped, never added, each at its own time), then the
+  quality (CRF 24), then the resolution: a part over the ceiling gets Fit's two-pass encode at
+  the lowered rate and whatever resolution the ceiling carries, consented by the choice;
+- Fit to size can ask for the lower rate too (`AttachmentEdit::frame_rate`); the resolution
+  ladder then works at the rate sent, so 30 frames a second keep a picture 60 would lose.
 
 Every result is staged through the 100 MiB sink, cleaned when anonymizing, verified, and measured
 against its ceiling; a failure is a typed `StagingFailure::Export`. An export edit enqueued

@@ -11,9 +11,26 @@ use super::{
     proportional_bytes,
 };
 use crate::{
-    AttachmentEdit, EncodeSettings, ExportCapabilities, ExportKind, MAX_ATTACHMENT_BYTES,
-    MediaFacts, SizeChoice, TrimRange, VideoCoding, VideoRate,
+    AttachmentEdit, EncodeSettings, ExportCapabilities, ExportKind, FrameRateChoice,
+    MAX_ATTACHMENT_BYTES, MediaFacts, SizeChoice, TrimRange, VideoCoding, VideoRate,
 };
+
+/// Why an automatic size sent a video without compacting it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NotCompacted {
+    /// Its bitrate is already low for its picture: a standing preference tries only large ones.
+    AlreadyLean,
+    /// A re-encode can't keep it as it is: HDR, more than 8 bits, chroma other than 4:2:0, or
+    /// streams it would drop.
+    CantKeep,
+    /// No encoder here, or tools that didn't read the file.
+    Unavailable,
+    /// It saved too little to be worth it.
+    TooLittleSaved,
+    /// The encode failed.
+    Failed,
+}
 
 /// The constant quality a compaction encodes at: libx264's CRF, inside the 20–23 the plan
 /// calibrated as visually transparent for phone, screen and game captures.
@@ -82,42 +99,41 @@ fn bits_per_second(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
     u64::try_from(bits).unwrap_or(u64::MAX)
 }
 
-/// The plan of an automatic size: a compaction of the part asked, kept only under its
-/// ceiling (`ExportPlan::compaction`), then what the part would be without it. Without a
-/// compaction worth trying (no video, one it can't encode faithfully, HDR, or not large while
-/// only large ones are) only the latter; with no trim either, the original as it is (no steps).
-/// It refuses only what the trim alone would refuse: the size never makes a file fail.
+/// The plan of an automatic size held to `max_bytes`: a compaction of the part asked, kept
+/// only under its ceiling (`ExportPlan::compaction`), then what the part would be without it.
+/// The ceiling is four fifths of the part's own bytes, the part's own for an exact cut (which
+/// re-encodes anyway), or `max_bytes` for a part over it (sendable is then what is worth it).
+/// Without a compaction worth trying (`why_not`) only the latter, the reason given; with no
+/// trim either, the original as it is (no steps). It refuses only what the trim alone would
+/// refuse: the size never makes a file fail that would go as it is.
 pub(super) fn plan(
     facts: &MediaFacts,
     edit: &AttachmentEdit,
     capabilities: ExportCapabilities,
     only_if_large: bool,
+    max_bytes: u64,
 ) -> Result<ExportPlan, ExportRefusal> {
-    let as_it_is = AttachmentEdit {
-        size: SizeChoice::Original,
-        ..*edit
-    };
-    let without = match super::plan(facts, &as_it_is, capabilities) {
-        Ok(without) => without,
-        Err(ExportRefusal::NothingToDo) => original(facts),
-        Err(refusal) => return Err(refusal),
-    };
-    let Some(video) = facts.video.as_ref() else {
-        return Ok(without);
-    };
-    let asked = kept_range(facts, edit.trim)?;
-    // HDR is left alone even at 8 bits: nothing checks its signalling survives an unattended
-    // re-encode.
-    let worth_trying = encodable(facts, edit, capabilities).is_ok()
-        && !video.hdr
-        && (!only_if_large || is_large(facts, asked));
-    if !worth_trying {
+    let max_bytes = max_bytes.min(MAX_ATTACHMENT_BYTES);
+    let without = without(facts, edit, capabilities, max_bytes)?;
+    if facts.video.is_none() {
         return Ok(without);
     }
+    let asked = kept_range(facts, edit.trim)?;
     let part_bytes = proportional_bytes(facts, asked);
-    // Against the part's own bytes; an exact cut re-encodes anyway, so a compaction smaller
-    // than the part beats its visually lossless fallback.
-    let ceiling = if without.expected.reencodes {
+    let oversized = part_bytes > max_bytes;
+    // Over what the message can take, it is large whatever its bitrate.
+    let only_if_large = only_if_large && !oversized;
+    if let Some(reason) = why_not(facts, edit, capabilities, asked, only_if_large) {
+        return Ok(ExportPlan {
+            not_compacted: Some(reason),
+            ..without
+        });
+    }
+    let ceiling = if oversized {
+        max_bytes
+    } else if without.expected.reencodes {
+        // An exact cut re-encodes anyway: a compaction smaller than the part beats its
+        // visually lossless fallback.
         part_bytes
     } else {
         part_bytes - part_bytes / MIN_SAVING_DIVISOR
@@ -128,35 +144,77 @@ pub(super) fn plan(
             video: VideoRate::Quality { crf: AUTOMATIC_CRF },
             short_side: None,
             audio_bps: audio_bps(facts),
+            frame_rate: None,
         }),
     };
     let mut steps = vec![compact];
-    steps.extend(without.steps);
+    // Over the room, nothing without it can be sent: a compaction that misses fails.
+    if !oversized {
+        steps.extend(without.steps);
+    }
     Ok(ExportPlan {
         steps,
-        max_bytes: MAX_ATTACHMENT_BYTES,
-        compaction: Some(ceiling),
+        max_bytes,
+        compaction: Some(ceiling.min(max_bytes)),
+        compacting_steps: 1,
+        not_compacted: None,
         expected: Expected {
             range: asked,
             // At most what goes without it: a compaction is measured, never promised.
-            bytes: part_bytes.max(without.expected.bytes),
+            bytes: part_bytes.max(without.expected.bytes).min(max_bytes),
             reencodes: true,
             short_side: None,
         },
     })
 }
 
-/// The original sent as it is: no steps.
-fn original(facts: &MediaFacts) -> ExportPlan {
-    ExportPlan {
-        steps: Vec::new(),
-        max_bytes: MAX_ATTACHMENT_BYTES,
-        compaction: None,
-        expected: Expected {
-            range: None,
-            bytes: facts.size_bytes,
-            reencodes: false,
-            short_side: None,
-        },
+/// What a part goes as without an automatic size: its cut, or the original (no steps), held
+/// to `max_bytes`. A trim it can't do is refused.
+pub(super) fn without(
+    facts: &MediaFacts,
+    edit: &AttachmentEdit,
+    capabilities: ExportCapabilities,
+    max_bytes: u64,
+) -> Result<ExportPlan, ExportRefusal> {
+    let as_it_is = AttachmentEdit {
+        size: SizeChoice::Original,
+        frame_rate: FrameRateChoice::Source,
+        ..*edit
+    };
+    match super::plan(facts, &as_it_is, capabilities) {
+        Ok(plan) => Ok(ExportPlan { max_bytes, ..plan }),
+        Err(ExportRefusal::NothingToDo) => Ok(ExportPlan {
+            steps: Vec::new(),
+            max_bytes,
+            compaction: None,
+            compacting_steps: 0,
+            not_compacted: None,
+            expected: Expected {
+                range: None,
+                bytes: facts.size_bytes,
+                reencodes: false,
+                short_side: None,
+            },
+        }),
+        Err(refusal) => Err(refusal),
     }
+}
+
+/// Why compacting `asked` isn't worth trying: no encoder, a source a re-encode can't keep
+/// as it is (HDR is left alone even at 8 bits: nothing checks its signalling survives), or,
+/// when only large videos are, one that isn't.
+pub(super) fn why_not(
+    facts: &MediaFacts,
+    edit: &AttachmentEdit,
+    capabilities: ExportCapabilities,
+    asked: Option<TrimRange>,
+    only_if_large: bool,
+) -> Option<NotCompacted> {
+    if !capabilities.encode {
+        return Some(NotCompacted::Unavailable);
+    }
+    if encodable(facts, edit, capabilities).is_err() || facts.video.is_some_and(|video| video.hdr) {
+        return Some(NotCompacted::CantKeep);
+    }
+    (only_if_large && !is_large(facts, asked)).then_some(NotCompacted::AlreadyLean)
 }

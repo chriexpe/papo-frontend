@@ -4,11 +4,14 @@
 
 use super::tests::{MIB, both, phone, replay, trim};
 use super::*;
-use crate::{AudioCoding, FrameRate, VideoCoding};
+use crate::{AudioCoding, FrameRate, FrameRateChoice, VideoCoding};
 
 fn automatic(edit: AttachmentEdit, only_if_large: bool) -> AttachmentEdit {
     AttachmentEdit {
-        size: SizeChoice::Automatic { only_if_large },
+        size: SizeChoice::Automatic {
+            only_if_large,
+            max_bytes: MAX_ATTACHMENT_BYTES,
+        },
         ..edit
     }
 }
@@ -119,14 +122,150 @@ fn an_untrimmed_video_falls_back_to_the_original_as_it_is() {
         both(),
     )
     .unwrap();
+    assert_eq!(plan.steps.len(), 1, "only the compaction");
+    assert!(is_compaction(&plan.steps[0]));
+    // 295 MiB can't go as it is: sendable is what is worth it, and nothing falls back.
+    assert_eq!(plan.compaction, Some(MAX_ATTACHMENT_BYTES));
+    let mut small = replay();
+    small.size_bytes = 60 * MIB;
+    let plan = plan_of(&small, automatic(AttachmentEdit::default(), true));
+    assert_eq!(
+        plan.compaction,
+        Some(60 * MIB - 60 * MIB / 5),
+        "a fifth saved"
+    );
+}
+
+fn plan_of(facts: &MediaFacts, edit: AttachmentEdit) -> ExportPlan {
+    plan(facts, &edit, both()).unwrap()
+}
+
+#[test]
+fn an_automatic_size_is_held_to_what_the_message_has_left() {
+    let mut edit = automatic(AttachmentEdit::default(), true);
+    edit.size = SizeChoice::Automatic {
+        only_if_large: true,
+        max_bytes: 10 * MIB,
+    };
+    // A 20.6 MB clip and 10 MiB left: it must come under the room, with nothing to fall
+    // back to.
+    let plan = plan_of(&phone(), edit);
+    assert_eq!(plan.compaction, Some(10 * MIB));
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(plan.max_bytes, 10 * MIB);
+}
+
+#[test]
+fn high_frame_rates_are_capped_in_their_own_cadence_and_nothing_is_added() {
+    let cap = |numerator, denominator, variable| {
+        let mut facts = phone();
+        if let Some(video) = facts.video.as_mut() {
+            video.frame_rate = FrameRate::new(numerator, denominator);
+            video.variable_frame_rate = variable;
+        }
+        frame_rate_cap(&facts).map(|rate| (rate.numerator, rate.denominator))
+    };
+    assert_eq!(cap(60, 1, false), Some((60, 2)));
+    assert_eq!(
+        cap(60_000, 1001, false),
+        Some((60_000, 2002)),
+        "59.94 → 29.97"
+    );
+    assert_eq!(cap(50, 1, false), Some((50, 2)));
+    assert_eq!(cap(48, 1, false), Some((48, 2)));
+    assert_eq!(cap(120, 1, false), Some((120, 4)));
+    assert_eq!(
+        cap(299_937_500, 4_998_959, true),
+        Some((30, 1)),
+        "a variable rate"
+    );
+    assert_eq!(cap(30, 1, false), None);
+    assert_eq!(cap(30_000, 1001, false), None);
+    assert_eq!(cap(25, 1, false), None);
+    assert_eq!(cap(24, 1, true), None, "never more frames");
+    // A recording's measured average is read as the rate it is.
+    assert_eq!(
+        cap(299_937_500, 4_998_959, false),
+        Some((60, 2)),
+        "59.997 → 30"
+    );
+}
+
+fn smaller(edit: AttachmentEdit, max_bytes: u64) -> AttachmentEdit {
+    AttachmentEdit {
+        size: SizeChoice::Smaller { max_bytes },
+        ..edit
+    }
+}
+
+#[test]
+fn a_smaller_file_lowers_the_frame_rate_first_then_fits_at_any_resolution() {
+    // The game replay: 1440p60, 295 MiB, into 50 MiB.
+    let plan = plan_of(&replay(), smaller(AttachmentEdit::default(), 50 * MIB));
+    assert_eq!(plan.steps.len(), 2);
+    assert_eq!(plan.compacting_steps, 2, "both make it smaller");
+    let ExportKind::Encode(first) = plan.steps[0].kind else {
+        panic!("{plan:?}");
+    };
+    assert_eq!(first.video, VideoRate::Quality { crf: 24 });
+    assert_eq!(first.short_side, None, "its own resolution first");
+    assert_eq!(first.frame_rate, FrameRate::new(30, 1));
+    let ExportKind::Encode(fit) = plan.steps[1].kind else {
+        panic!("{plan:?}");
+    };
+    assert!(matches!(fit.video, VideoRate::TwoPass { .. }));
+    assert_eq!(fit.frame_rate, FrameRate::new(30, 1));
+    // No consent asked: choosing a smaller file is it.
+    assert!(fit.short_side.is_some_and(|side| side < 1440), "{fit:?}");
+    assert_eq!(plan.compaction, Some(50 * MIB));
+}
+
+#[test]
+fn a_smaller_file_that_already_fits_keeps_the_original_unless_it_saves_a_fifth() {
+    let plan = plan_of(&phone(), smaller(AttachmentEdit::default(), 100 * MIB));
     assert_eq!(
         plan.steps.len(),
         1,
-        "only the compaction: then the original"
+        "the compaction, then the original as it is"
     );
-    assert!(is_compaction(&plan.steps[0]));
-    let ceiling = 295 * MIB - 295 * MIB / 5;
-    assert_eq!(plan.compaction, Some(ceiling));
+    assert_eq!(plan.compacting_steps, 1);
+    let ExportKind::Encode(first) = plan.steps[0].kind else {
+        panic!("{plan:?}");
+    };
+    assert_eq!(first.frame_rate, None, "28 fps stays as it is");
+    let part = phone().size_bytes;
+    assert_eq!(plan.compaction, Some(part - part / 5));
+}
+
+#[test]
+fn thirty_frames_a_second_can_keep_a_resolution_sixty_would_lose() {
+    // 80 s of 1440p60 into 50 MiB: about 5 Mbit/s of video.
+    let mut clip = replay();
+    clip.duration_us = 80_000_000;
+    clip.size_bytes = 382 * MIB;
+    clip.keyframes_us = (0..40).map(|second| second * 2_000_000).collect();
+    let fit = |frame_rate| {
+        let edit = AttachmentEdit {
+            size: SizeChoice::FitTo {
+                max_bytes: 50 * MIB,
+            },
+            frame_rate,
+            allow_height: Some(0),
+            ..AttachmentEdit::default()
+        };
+        let plan = plan_of(&clip, edit);
+        assert_eq!(plan.steps.len(), 1, "fewer frames: never a copy first");
+        match plan.steps[0].kind {
+            ExportKind::Encode(settings) => settings.short_side,
+            ExportKind::Remux => None,
+        }
+    };
+    let at_60 = fit(FrameRateChoice::Source);
+    let at_30 = fit(FrameRateChoice::AtMost30);
+    assert!(
+        at_30.unwrap_or(1440) > at_60.unwrap_or(1440),
+        "{at_30:?} vs {at_60:?}"
+    );
 }
 
 #[test]

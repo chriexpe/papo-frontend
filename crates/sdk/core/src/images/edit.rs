@@ -61,6 +61,33 @@ pub struct AttachmentEdit {
     /// needs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_height: Option<u32>,
+    /// A re-encoded video's frame rate: the source's (the default), or at most 30 frames a
+    /// second in the source's own cadence (60 → 30, 59.94 → 29.97, 50 → 25), frames dropped and
+    /// never duplicated, its timing and length kept. A copy keeps every frame; with this a size
+    /// is never met by a copy.
+    #[serde(default, skip_serializing_if = "FrameRateChoice::is_source")]
+    pub frame_rate: FrameRateChoice,
+}
+
+/// A re-encoded video's frame rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FrameRateChoice {
+    /// As the source has it.
+    #[default]
+    Source,
+    /// At most 30 frames a second, in the source's own cadence.
+    AtMost30,
+}
+
+impl FrameRateChoice {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
+    const fn is_source(&self) -> bool {
+        matches!(self, Self::Source)
+    }
 }
 
 /// How a video's trim may cut.
@@ -102,12 +129,25 @@ pub enum SizeChoice {
     },
     /// Compacted once at a constant quality, keeping the source's resolution, frame rate,
     /// colour and audio tracks, and kept only when that saves at least a fifth of the part's own
-    /// bytes; otherwise sent as it would be without (the original, or its cut). Never lowers
-    /// the quality further.
+    /// bytes (or, for a part over `max_bytes`, when it brings it under); otherwise sent as it
+    /// would be without (the original, or its cut). Never lowers the quality further.
     Automatic {
         /// Only when the video is large for what it shows (the sender's preference); picked
         /// by hand, it is tried whatever its bitrate.
         only_if_large: bool,
+        /// What the message has left for it, in bytes: the result never passes it. Held to
+        /// [`crate::MAX_ATTACHMENT_BYTES`].
+        #[serde(default = "max_attachment_bytes")]
+        max_bytes: u64,
+    },
+    /// A smaller file: the frame rate lowered first (at most 30 a second), then the quality,
+    /// then the resolution as `max_bytes` needs, all agreed to by choosing it. Kept when it
+    /// saves at least a fifth of the part (or brings a part over `max_bytes` under); audio
+    /// tracks, colour and HDR are never given up for it.
+    Smaller {
+        /// What the message has left for it, in bytes; held to
+        /// [`crate::MAX_ATTACHMENT_BYTES`].
+        max_bytes: u64,
     },
 }
 
@@ -208,6 +248,7 @@ impl AttachmentEdit {
             && self.cut == other.cut
             && self.size == other.size
             && self.allow_height == other.allow_height
+            && self.frame_rate == other.frame_rate
     }
 
     /// True when pixels must change (turns or a crop), whatever anonymizing needs.
@@ -315,6 +356,11 @@ pub struct ImageInfo {
     pub height: u32,
     /// More than one frame; such a file can be anonymized but not cropped or turned.
     pub animated: bool,
+}
+
+/// An automatic size stored before it held a ceiling: the attachment limit.
+const fn max_attachment_bytes() -> u64 {
+    crate::MAX_ATTACHMENT_BYTES
 }
 
 #[cfg(test)]

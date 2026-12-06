@@ -4,7 +4,7 @@
 
 use super::{ExportError, PreparedReport, scratch::ScratchJob};
 use crate::outgoing::files::{self, Reference, SourceReservation};
-use crate::video_plan::{self, ExportPlan, ExportStep};
+use crate::video_plan::{self, ExportPlan, ExportStep, NotCompacted};
 use crate::{
     AccountId, AttachmentEdit, EncodeSettings, ExportFailure, ExportJob, ExportKind,
     ExportProgress, ExportStop, MediaExporter, MediaFacts, TrimGrid, VideoRate,
@@ -89,10 +89,19 @@ impl Inputs {
             Err(failure)
                 if failure != ExportFailure::Stopped
                     && self.edit.trim.is_none()
-                    && matches!(self.edit.size, crate::SizeChoice::Automatic { .. }) =>
+                    && matches!(
+                        self.edit.size,
+                        crate::SizeChoice::Automatic { .. } | crate::SizeChoice::Smaller { .. }
+                    ) =>
             {
                 log::debug!("a source the tools didn't read ({failure:?}) goes as it is");
-                let ran = as_it_is(self.source.size_bytes, None)?;
+                let max_bytes = match self.edit.size {
+                    crate::SizeChoice::Automatic { max_bytes, .. }
+                    | crate::SizeChoice::Smaller { max_bytes } => max_bytes,
+                    _ => crate::MAX_ATTACHMENT_BYTES,
+                };
+                let ran = as_it_is(self.source.size_bytes, None, max_bytes)?
+                    .because(Some(NotCompacted::Unavailable));
                 return Ok(Produced::of(scratch, None, ran, reservation));
             }
             Err(failure) => return Err(ExportError::Failed(failure)),
@@ -122,11 +131,13 @@ impl Inputs {
         plan: &ExportPlan,
     ) -> Result<Ran, ExportError> {
         let mut last = Err(ExportError::Failed(ExportFailure::OverLimit));
+        // Why an automatic size goes without compacting: the plan's, or what its attempt met.
+        let mut not_compacted = plan.not_compacted;
         for (index, (step, (from, to))) in plan.steps.iter().zip(shares(plan)).enumerate() {
             let progress = self.progress.part(from, to);
-            let compacting = index == 0 && plan.compaction.is_some();
+            let compacting = index < plan.compacting_steps;
             let ceiling = match plan.compaction {
-                Some(ceiling) if compacting => ceiling.min(plan.max_bytes),
+                Some(ceiling) if index == 0 => ceiling.min(plan.max_bytes),
                 _ => plan.max_bytes,
             };
             last = self.run_step(source, output, work, facts, step, ceiling, &progress);
@@ -135,6 +146,7 @@ impl Inputs {
                     return last.map(|report| {
                         Ran::Output(PreparedReport {
                             compacted: compacting,
+                            not_compacted: (!compacting).then_some(not_compacted).flatten(),
                             ..report
                         })
                     });
@@ -145,6 +157,10 @@ impl Inputs {
                     if compacting && *failure != ExportFailure::Stopped =>
                 {
                     log::debug!("a compaction was not kept ({failure:?}); sending without it");
+                    not_compacted = Some(match failure {
+                        ExportFailure::OverLimit => NotCompacted::TooLittleSaved,
+                        _ => NotCompacted::Failed,
+                    });
                 }
                 // So is a copy tried before a size's encode: over its ceiling, or an output that
                 // failed its check, the encode from the original follows.
@@ -154,9 +170,10 @@ impl Inputs {
                 Err(_) => return last.map(Ran::Output),
             }
         }
-        // Nothing to run, or only a compaction that was not kept: the original as it is.
-        if plan.steps.is_empty() || plan.compaction.is_some() && plan.steps.len() == 1 {
-            return as_it_is(facts.size_bytes, Some(facts.duration_us));
+        // Nothing to run, or only compactions that were not kept: the original as it is.
+        if plan.steps.len() == plan.compacting_steps {
+            let ran = as_it_is(facts.size_bytes, Some(facts.duration_us), plan.max_bytes)?;
+            return Ok(ran.because(not_compacted));
         }
         last.map(Ran::Output)
     }
@@ -227,6 +244,11 @@ impl Inputs {
                     },
                     source_bytes: facts.size_bytes,
                     compacted: false,
+                    not_compacted: None,
+                    frame_rate: match current.kind {
+                        ExportKind::Encode(settings) => settings.frame_rate,
+                        ExportKind::Remux => None,
+                    },
                 });
             }
             if !encode {
@@ -265,6 +287,22 @@ fn shares(plan: &ExportPlan) -> Vec<(u16, u16)> {
         .collect()
 }
 
+impl Ran {
+    /// This, an automatic size not compacting it for `reason`.
+    const fn because(self, reason: Option<NotCompacted>) -> Self {
+        match self {
+            Self::Output(report) => Self::Output(PreparedReport {
+                not_compacted: reason,
+                ..report
+            }),
+            Self::Original(report) => Self::Original(PreparedReport {
+                not_compacted: reason,
+                ..report
+            }),
+        }
+    }
+}
+
 /// What running a plan came to.
 #[derive(Clone, Copy)]
 pub(super) enum Ran {
@@ -275,10 +313,10 @@ pub(super) enum Ran {
     Original(PreparedReport),
 }
 
-/// The original kept as it is, when it fits an attachment: an oversized source can only go
+/// The original kept as it is, when it fits `max_bytes`: an oversized source can only go
 /// trimmed or fitted, and no automatic size makes it fit by itself.
-fn as_it_is(size_bytes: u64, duration_us: Option<u64>) -> Result<Ran, ExportError> {
-    if size_bytes > crate::MAX_ATTACHMENT_BYTES {
+fn as_it_is(size_bytes: u64, duration_us: Option<u64>, max_bytes: u64) -> Result<Ran, ExportError> {
+    if size_bytes > max_bytes.min(crate::MAX_ATTACHMENT_BYTES) {
         return Err(ExportError::Failed(ExportFailure::OverLimit));
     }
     Ok(Ran::Original(PreparedReport {
@@ -288,6 +326,8 @@ fn as_it_is(size_bytes: u64, duration_us: Option<u64>) -> Result<Ran, ExportErro
         short_side: None,
         source_bytes: size_bytes,
         compacted: false,
+        not_compacted: None,
+        frame_rate: None,
     }))
 }
 
@@ -305,11 +345,13 @@ fn audio_plan(
     let refused = || ExportError::Refused(video_plan::ExportRefusal::NothingToDo);
     // Audio is never compacted: an automatic size leaves it as it is, or only trimmed.
     match (edit.size, edit.trim) {
-        (crate::SizeChoice::Automatic { .. }, None) => {
+        (crate::SizeChoice::Automatic { .. } | crate::SizeChoice::Smaller { .. }, None) => {
             return Ok(ExportPlan {
                 steps: Vec::new(),
                 max_bytes: crate::MAX_ATTACHMENT_BYTES,
                 compaction: None,
+                compacting_steps: 0,
+                not_compacted: None,
                 expected: video_plan::Expected {
                     range: None,
                     bytes: facts.size_bytes,
@@ -318,7 +360,12 @@ fn audio_plan(
                 },
             });
         }
-        (crate::SizeChoice::Original | crate::SizeChoice::Automatic { .. }, _) => {}
+        (
+            crate::SizeChoice::Original
+            | crate::SizeChoice::Automatic { .. }
+            | crate::SizeChoice::Smaller { .. },
+            _,
+        ) => {}
         _ => return Err(refused()),
     }
     let asked = edit.trim.ok_or_else(refused)?;

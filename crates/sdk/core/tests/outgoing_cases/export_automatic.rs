@@ -15,6 +15,7 @@ fn automatic(trim: Option<TrimRange>) -> AttachmentEdit {
         trim,
         size: SizeChoice::Automatic {
             only_if_large: false,
+            max_bytes: MAX_ATTACHMENT_BYTES,
         },
         ..AttachmentEdit::default()
     }
@@ -164,6 +165,7 @@ fn a_standing_automatic_size_never_makes_a_file_fail() -> Result {
         let standing = AttachmentEdit {
             size: SizeChoice::Automatic {
                 only_if_large: false,
+                max_bytes: MAX_ATTACHMENT_BYTES,
             },
             ..AttachmentEdit::default()
         };
