@@ -142,6 +142,12 @@ fn media(cx: &Context<'_>) -> Vec<Row> {
         Some(strings::settings_autoplay_sub()),
         cx.conversations.autoplays_videos(cx.reduced_motion),
     ));
+    rows.push(switch(
+        RowId::CompactVideos,
+        strings::settings_compact_videos(),
+        Some(strings::settings_compact_videos_sub()),
+        cx.conversations.compact_videos,
+    ));
     rows.push(Row {
         id: RowId::KeepPlaying,
         title: strings::settings_keep_playing().to_owned(),

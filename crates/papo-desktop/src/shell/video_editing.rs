@@ -28,6 +28,7 @@ pub(crate) const FIT_KEY: &str = "editor-fit";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SizePick {
     Original,
+    Automatic,
     Fit,
 }
 
@@ -206,6 +207,7 @@ impl Shell {
             return;
         };
         let fit = matches!(video.size, SizeChoice::FitTo { .. });
+        let automatic = matches!(video.size, SizeChoice::Automatic { .. });
         let items = vec![
             MenuItem::plain(
                 "menu-size-original",
@@ -214,7 +216,15 @@ impl Shell {
                 false,
             )
             .with_sub(Some(strings::editor_size_original_sub().to_owned()))
-            .with_radio(!fit),
+            .with_radio(!fit && !automatic),
+            MenuItem::plain(
+                "menu-size-automatic",
+                strings::editor_size_automatic(),
+                MenuAction::EditorSize(SizePick::Automatic),
+                false,
+            )
+            .with_sub(Some(strings::editor_size_automatic_sub().to_owned()))
+            .with_radio(automatic),
             MenuItem::plain(
                 "menu-size-fit",
                 strings::editor_size_fit(),
@@ -228,7 +238,7 @@ impl Shell {
         let items = if video.offers_fit() {
             items
         } else {
-            items.into_iter().take(1).collect()
+            items.into_iter().take(2).collect()
         };
         self.nav.menu = Some(OpenMenu::new(
             Placement::Below(SIZE_KEY.to_owned()),
@@ -275,6 +285,10 @@ impl Shell {
         if let Some(video) = self.video_choices() {
             let size = match pick {
                 SizePick::Original => SizeChoice::Original,
+                // Picked by hand: tried whatever the video's bitrate.
+                SizePick::Automatic => SizeChoice::Automatic {
+                    only_if_large: false,
+                },
                 SizePick::Fit => match video.size {
                     fit @ SizeChoice::FitTo { .. } => fit,
                     _ => SizeChoice::FitTo {

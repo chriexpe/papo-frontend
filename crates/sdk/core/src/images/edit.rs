@@ -100,6 +100,15 @@ pub enum SizeChoice {
         /// The ceiling, in bytes.
         max_bytes: u64,
     },
+    /// Compacted once at a constant quality, keeping the source's resolution, frame rate,
+    /// colour and audio tracks, and kept only when that saves at least a fifth of the part's own
+    /// bytes; otherwise sent as it would be without (the original, or its cut). Never lowers
+    /// the quality further.
+    Automatic {
+        /// Only when the video is large for what it shows (the sender's preference); picked
+        /// by hand, it is tried whatever its bitrate.
+        only_if_large: bool,
+    },
 }
 
 impl SizeChoice {

@@ -15,7 +15,12 @@
 //! The budget arithmetic and the resolution ladder are ported from `DeepShrink` (`budget`,
 //! `ladder`; MIT, see their headers).
 
+pub use automatic::is_large;
+pub use fit::{audio_bytes, correct};
+
+mod automatic;
 mod budget;
+mod fit;
 mod ladder;
 
 use crate::{
@@ -43,6 +48,10 @@ pub struct ExportPlan {
     pub steps: Vec<ExportStep>,
     /// The ceiling every result is held to, in bytes.
     pub max_bytes: u64,
+    /// An automatic size: the first step only compacts, and is kept when it comes to at most
+    /// this many bytes; past them it gives way to the rest, and with no rest the original is
+    /// kept as it is. No steps at all also keeps the original.
+    pub compaction: Option<u64>,
     /// What a client shows before anything runs: the first step's range and size.
     pub expected: Expected,
 }
@@ -129,6 +138,10 @@ pub fn plan(
     if !edit.exports() {
         return Err(ExportRefusal::NothingToDo);
     }
+    // Before the video and tools are required: an automatic size never refuses a file.
+    if let SizeChoice::Automatic { only_if_large } = edit.size {
+        return automatic::plan(facts, edit, capabilities, only_if_large);
+    }
     if facts.video.is_none() {
         return Err(ExportRefusal::NoVideo);
     }
@@ -163,6 +176,7 @@ pub fn plan(
                 return Ok(ExportPlan {
                     steps: vec![step],
                     max_bytes: MAX_ATTACHMENT_BYTES,
+                    compaction: None,
                     expected: Expected {
                         range: lossless,
                         bytes: proportional_bytes(facts, lossless),
@@ -187,6 +201,7 @@ pub fn plan(
             Ok(ExportPlan {
                 steps: vec![encode],
                 max_bytes: MAX_ATTACHMENT_BYTES,
+                compaction: None,
                 expected: Expected {
                     range: asked,
                     // Of the same order as the source at a visually lossless quality.
@@ -196,74 +211,17 @@ pub fn plan(
                 },
             })
         }
-        SizeChoice::FitTo { max_bytes } => {
-            let max_bytes = max_bytes.min(MAX_ATTACHMENT_BYTES);
-            let copy_bytes = proportional_bytes(facts, lossless);
-            // The copy is tried first when it may fit; it is measured, never trusted.
-            let copy_first = copy_allowed && copy_bytes <= max_bytes;
-            let encode = encode_step(facts, edit, capabilities, asked, max_bytes);
-            let copy = ExportStep {
-                range: lossless,
-                kind: ExportKind::Remux,
-            };
-            match (copy_first, encode) {
-                (true, Ok((step, _))) => Ok(ExportPlan {
-                    steps: vec![copy, step],
-                    max_bytes,
-                    expected: copy_expected(lossless, copy_bytes),
-                }),
-                // The copy may still fit; if it doesn't, the result says it came out too large.
-                (true, Err(_)) => Ok(ExportPlan {
-                    steps: vec![copy],
-                    max_bytes,
-                    expected: copy_expected(lossless, copy_bytes),
-                }),
-                (false, Ok((step, expected))) => Ok(ExportPlan {
-                    steps: vec![step],
-                    max_bytes,
-                    expected,
-                }),
-                (false, Err(refusal)) => Err(refusal),
-            }
-        }
+        // Planned above, before the video and tools are required.
+        SizeChoice::Automatic { .. } => Err(ExportRefusal::NothingToDo),
+        SizeChoice::FitTo { max_bytes } => fit::fit_plan(
+            facts,
+            edit,
+            capabilities,
+            (asked, lossless),
+            copy_allowed,
+            max_bytes,
+        ),
     }
-}
-
-/// The bitrate for a second encode after `step` came out at `size_bytes` over the plan's
-/// ceiling `max_bytes`, `audio_bytes` of them audio; `None` when there is no second try (it is
-/// not a two-pass encode, or the corrected bitrate is below the floor).
-#[must_use]
-pub fn correct(
-    step: &ExportStep,
-    max_bytes: u64,
-    size_bytes: u64,
-    audio_bytes: u64,
-) -> Option<ExportStep> {
-    let ExportKind::Encode(settings) = step.kind else {
-        return None;
-    };
-    let VideoRate::TwoPass { bps } = settings.video else {
-        return None;
-    };
-    let corrected = budget::corrected_bitrate(bps, max_bytes, size_bytes, audio_bytes)?;
-    Some(ExportStep {
-        range: step.range,
-        kind: ExportKind::Encode(EncodeSettings {
-            video: VideoRate::TwoPass { bps: corrected },
-            ..settings
-        }),
-    })
-}
-
-/// The bytes the audio of a step's encode is expected to take, for [`correct`].
-#[must_use]
-pub fn audio_bytes(facts: &MediaFacts, step: &ExportStep) -> u64 {
-    let ExportKind::Encode(settings) = step.kind else {
-        return 0;
-    };
-    let tracks = u64::try_from(facts.audio.len()).unwrap_or(u64::MAX);
-    let bps = u64::from(settings.audio_bps).saturating_mul(tracks);
-    budget::bytes_for(bps, kept_us(facts, step.range))
 }
 
 /// The plan of an audio file's trim through the exporter: a copy of `range`, already snapped to
@@ -277,6 +235,7 @@ pub fn audio_copy(facts: &MediaFacts, range: TrimRange) -> ExportPlan {
             kind: ExportKind::Remux,
         }],
         max_bytes: MAX_ATTACHMENT_BYTES,
+        compaction: None,
         expected: copy_expected(range, proportional_bytes(facts, range)),
     }
 }
@@ -288,61 +247,6 @@ fn copy_expected(range: Option<TrimRange>, bytes: u64) -> Expected {
         reencodes: false,
         short_side: None,
     }
-}
-
-/// A two-pass encode of `range` under `max_bytes`, and what it is expected to send.
-fn encode_step(
-    facts: &MediaFacts,
-    edit: &AttachmentEdit,
-    capabilities: ExportCapabilities,
-    range: Option<TrimRange>,
-    max_bytes: u64,
-) -> Result<(ExportStep, Expected), ExportRefusal> {
-    encodable(facts, edit, capabilities)?;
-    let video = facts.video.as_ref().ok_or(ExportRefusal::NoVideo)?;
-    let kept = kept_us(facts, range);
-    let per_track = audio_bps(facts);
-    let tracks = u64::try_from(facts.audio.len()).unwrap_or(u64::MAX);
-    let audio = u64::from(per_track).saturating_mul(tracks);
-    let bps = budget::video_bitrate_bps(max_bytes, kept, audio)
-        .filter(|bps| *bps >= budget::MIN_VIDEO_BPS)
-        .ok_or(ExportRefusal::TooSmall)?;
-    // The resolution the budget carries: the source's own when its bitrate fits (it already
-    // looks as it does at that rate), else the ladder's.
-    let source_fits = video.bitrate_bps.is_some_and(|source| source <= bps);
-    let feasible = if source_fits {
-        video.short_side()
-    } else {
-        ladder::highest_feasible(video, bps).ok_or(ExportRefusal::TooSmall)?
-    };
-    // Never above the source's own bitrate: a ceiling, not a goal.
-    let bps = video.bitrate_bps.map_or(bps, |source| bps.min(source));
-    let short_side = if feasible < video.short_side() {
-        if edit.allow_height.is_none_or(|allowed| allowed > feasible) {
-            return Err(ExportRefusal::NeedsLowerResolution {
-                short_side: feasible,
-            });
-        }
-        Some(feasible)
-    } else {
-        None
-    };
-    let settings = EncodeSettings {
-        video: VideoRate::TwoPass { bps },
-        short_side,
-        audio_bps: per_track,
-    };
-    let step = ExportStep {
-        range,
-        kind: ExportKind::Encode(settings),
-    };
-    let expected = Expected {
-        range,
-        bytes: budget::bytes_for(bps.saturating_add(audio), kept).min(max_bytes),
-        reencodes: true,
-        short_side,
-    };
-    Ok((step, expected))
 }
 
 /// Refuses a re-encode this source can't take without a change nobody asked for.
@@ -442,3 +346,5 @@ fn proportional_bytes(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_automatic;

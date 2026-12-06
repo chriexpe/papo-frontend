@@ -130,6 +130,16 @@ pub(crate) fn settings_autoplay() -> &'static str {
     text!("settings.autoplay")
 }
 
+/// Automatically compact large videos.
+pub(crate) fn settings_compact_videos() -> &'static str {
+    text!("settings.compact_videos")
+}
+
+/// Automatically compact large videos' summary.
+pub(crate) fn settings_compact_videos_sub() -> &'static str {
+    text!("settings.compact_videos_sub")
+}
+
 /// Autoplay videos' summary.
 pub(crate) fn settings_autoplay_sub() -> &'static str {
     text!("settings.autoplay_sub")

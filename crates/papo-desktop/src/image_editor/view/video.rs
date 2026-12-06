@@ -80,7 +80,13 @@ fn rows(
     let trimmed = edit.trim.saved().is_some();
     let fitting = matches!(video.size, SizeChoice::FitTo { .. });
     if trimmed {
-        rows = rows.child(cut_line(edit, video, plan, fitting, look));
+        // An automatic size's cut is the one it falls back to; a fit's is always exact.
+        let cut_plan = if matches!(video.size, SizeChoice::Automatic { .. }) {
+            &video.cut_plan(edit.trim.saved(), editor.saved().edit.anonymize)
+        } else {
+            plan
+        };
+        rows = rows.child(cut_line(edit, video, cut_plan, fitting, look));
         let anonymize = editor.saved().edit.anonymize;
         if !fitting && video.offers_exact(edit.trim.saved(), anonymize) {
             rows = rows.child(
@@ -100,7 +106,13 @@ fn rows(
     if video.offers_size() {
         rows = rows.child(size_row(video, look));
     }
-    rows = rows.children(outcome(video, plan, trimmed || fitting, look));
+    rows = rows.children(outcome(
+        video,
+        edit.trim.saved(),
+        plan,
+        trimmed || fitting,
+        look,
+    ));
     rows
 }
 
@@ -144,6 +156,7 @@ fn cut_line(
 fn size_row(video: &VideoChoices, look: &Look) -> El {
     let (value, fit) = match video.size {
         SizeChoice::FitTo { max_bytes } => (strings::editor_size_fit(), Some(max_bytes)),
+        SizeChoice::Automatic { .. } => (strings::editor_size_automatic(), None),
         _ => (strings::editor_size_original(), None),
     };
     let mut line = row()
@@ -214,6 +227,7 @@ fn dropdown(key: &'static str, name: &str, value: &str, open: fn(&mut Shell), lo
 /// agrees to a lower resolution.
 fn outcome(
     video: &VideoChoices,
+    trim: Option<papo_sdk::TrimRange>,
     plan: &Result<ExportPlan, ExportRefusal>,
     changed: bool,
     look: &Look,
@@ -233,6 +247,21 @@ fn outcome(
             strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),
             look.palette.danger,
         )),
+        // Automatic: at most what goes without it, or why it won't compact.
+        Ok(plan) if matches!(video.size, SizeChoice::Automatic { .. }) => {
+            let lean = matches!(
+                video.size,
+                SizeChoice::Automatic {
+                    only_if_large: true
+                }
+            ) && !papo_sdk::video_plan::is_large(&video.facts, trim);
+            let words = match plan.compaction {
+                Some(_) => strings::editor_estimate_automatic(plan.expected.bytes),
+                None if lean => strings::editor_automatic_efficient().to_owned(),
+                None => strings::editor_automatic_kept().to_owned(),
+            };
+            out.push(caption(words, look.palette.text_muted));
+        }
         Ok(plan) if changed => {
             out.push(caption(
                 strings::editor_estimate(plan.expected.bytes, original),
