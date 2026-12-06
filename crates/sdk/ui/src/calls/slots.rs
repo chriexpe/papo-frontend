@@ -151,6 +151,14 @@ impl<K: Copy + Eq> CallSlots<K> {
         }
     }
 
+    /// Whether `key` has a place, as last placed: a client counting the places its voices need
+    /// counts a quiet voice only while it still holds one (a voice that stopped before it was
+    /// placed is never placed).
+    #[must_use]
+    pub fn holds(&self, key: K) -> bool {
+        self.placed.contains(&key)
+    }
+
     /// `to` takes `from`'s place, nobody else moving, when `from` is placed and `to` isn't:
     /// the spotlight changed hands, and the picture it left goes where the new one was.
     pub fn hand_over(&mut self, from: K, to: K) {
@@ -245,7 +253,8 @@ pub enum VoiceHold {
 }
 
 /// How `user`, with the camera off, holds a place at `now`: a client that counts the places
-/// its voices need asks this, so its count and [`CallSlots`] agree.
+/// its voices need asks this (and, for [`VoiceHold::Until`], [`CallSlots::holds`]), so its
+/// count and [`CallSlots`] agree.
 #[must_use]
 pub fn voice_hold(talkers: &Talkers, user: Uuid, now: Instant) -> VoiceHold {
     match talkers.spoke(user) {
