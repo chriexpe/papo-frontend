@@ -301,6 +301,9 @@ fn finish_worker(
 }
 
 #[cfg(test)]
+mod capture_startup_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

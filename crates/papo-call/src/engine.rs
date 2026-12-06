@@ -15,7 +15,7 @@ use crate::{
     call_input::CallInputs,
     camera::Camera,
     diagnostics,
-    graph_events::{Event, connect},
+    graph_events::{Event, EventQueue, connect},
     ice::IceConfig,
     local_playback::{CallOffer, LocalPlayback},
     mic::Mic,
@@ -135,24 +135,19 @@ impl Engine {
         IceConfig::from_servers(&ice).apply(&peer);
         graph.add(&peer).map_err(|_| MediaStartError::Internal)?;
         let (tx, events) = mpsc::channel(QUEUE_CAPACITY);
-        let camera_events = tx.clone();
         let overflow = CancellationToken::new();
+        let event_queue = EventQueue::new(tx, overflow.clone());
         let estimate = {
-            let (tx, overflow) = (tx.clone(), overflow.clone());
+            let queue = event_queue.clone();
             BandwidthEstimate::attach(&peer, move || {
-                if let Err(mpsc::error::TrySendError::Full(_)) =
-                    tx.try_send(Event::BandwidthEstimated)
-                {
-                    overflow.cancel();
-                }
+                queue.push(Event::BandwidthEstimated);
             })
         };
         let latency_queued = Arc::new(AtomicBool::new(false));
         connect(
             &graph,
             &peer,
-            tx,
-            overflow.clone(),
+            event_queue.clone(),
             Arc::clone(&latency_queued),
             gate.clone(),
         )?;
@@ -185,8 +180,8 @@ impl Engine {
             audio,
             events,
             overflow,
-            camera: Camera::new(&settings, camera_events.clone()),
-            screen: Screen::new(camera_events),
+            camera: Camera::new(&settings, event_queue.clone()),
+            screen: Screen::new(event_queue),
             send_rate: SendRate::new(estimate.available()),
             rate_source: None,
             rate_screen: false,

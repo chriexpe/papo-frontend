@@ -64,7 +64,7 @@ impl Shell {
             self.call_viewer_tiles()
         } else {
             let mut tiles = if self.client_stage_drawn() && stage.has_video() {
-                crate::call_spotlight::on_stage(people)
+                self.stage_visible_tiles(people)
             } else {
                 Vec::new()
             };
@@ -122,6 +122,9 @@ impl Shell {
         let test = self.camera_test_picture();
         let test_changed = test != self.voice.camera_test_drawn;
         self.voice.camera_test_drawn = test;
+        if refresh.changed {
+            self.follow_call_videos();
+        }
         refresh.changed || test_changed
     }
 }

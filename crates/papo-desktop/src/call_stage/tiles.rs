@@ -25,8 +25,11 @@ use rune::{El, SurfaceFit, el, icon, row, text};
 use super::Shown;
 use super::StagePlace;
 use super::tile_buttons::buttons;
-use crate::call::shown::{Person, PersonAudio, YourCamera};
-use crate::call_arrangement::{Arrangement, arrange, below_room, beside_room};
+use crate::call::pill::Problem;
+use crate::call::shown::{Person, PersonAudio, Stage, YourCamera};
+use crate::call_arrangement::{
+    Arrangement, arrange, below_room, beside_room, visible_others_count,
+};
 use crate::call_layout::{Room, layout, tile_aspect};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
@@ -48,6 +51,69 @@ pub(crate) fn tile_key(tile: TileKey) -> String {
         VideoKind::Screen => format!("call-screen-{}", tile.user),
         VideoKind::Camera => format!("call-tile-{}", tile.user),
     }
+}
+
+/// Places `others` in a spotlight side column or bottom row (`area` is `[x, y, width, height]`),
+/// capping visible tiles via [`visible_others_count`] and placing a "+n" overflow tile when more
+/// remain.
+fn place_others(
+    shown: &Shown<'_>,
+    others: &[&Tile<'_>],
+    camera: YourCamera,
+    area: [f32; 4],
+    aspect_of: impl Fn(&Tile<'_>) -> f32,
+    ink: &TileInk,
+    look: &Look,
+) -> Vec<El> {
+    let origin = [area[0], area[1]];
+    let room = Room {
+        width_pt: area[2],
+        height_pt: area[3],
+    };
+    let all_aspects: Vec<f32> = others.iter().map(|t| aspect_of(t)).collect();
+    let visible = visible_others_count(&all_aspects, room);
+    let overflow = others.len().saturating_sub(visible);
+    let mut aspects: Vec<f32> = all_aspects[..visible].to_vec();
+    if overflow > 0 {
+        aspects.push(crate::call_layout::NO_PICTURE_ASPECT);
+    }
+    let laid = layout(&aspects, room);
+    let places = laid.places(&aspects, room);
+    let mut els: Vec<El> = places
+        .iter()
+        .take(visible)
+        .zip(&others[..visible])
+        .map(|(&[x, y, width, height], drawn)| {
+            tile(shown, drawn, camera, [width, height], ink, look).pin(
+                Some(origin[0] + x),
+                Some(origin[1] + y),
+                None,
+                None,
+            )
+        })
+        .collect();
+    if overflow > 0
+        && let Some(&[x, y, width, height]) = places.get(visible)
+    {
+        let radius = look.radius(TILE_RADIUS);
+        let more_tile = el()
+            .key("call-tiles-more")
+            .size(width, height)
+            .radius(radius)
+            .fill(ink.surface)
+            .center()
+            .role("listitem")
+            .label(strings::call_more(overflow))
+            .child(
+                text(format!("+{overflow}"))
+                    .font(look.font(TYPE_SMALL_MEDIUM))
+                    .color(look.palette.text_primary)
+                    .a11y_hidden(),
+            )
+            .pin(Some(origin[0] + x), Some(origin[1] + y), None, None);
+        els.push(more_tile);
+    }
+    els
 }
 
 /// The tiles of `people` in `room`, spotlit or in the grid; `camera` is yours.
@@ -103,25 +169,39 @@ pub(super) fn arrangement(
         }
         Arrangement::Alone => place(&main, room, [0.0, 0.0]),
         Arrangement::Beside => {
-            let column_room = Room {
-                width_pt: SPOTLIGHT_COLUMN_PT,
-                height_pt: room.height_pt,
-            };
             let mut tiles = place(&main, beside_room(room), [0.0, 0.0]);
-            tiles.extend(place(
+            tiles.extend(place_others(
+                shown,
                 &others,
-                column_room,
-                [room.width_pt - SPOTLIGHT_COLUMN_PT, 0.0],
+                camera,
+                [
+                    room.width_pt - SPOTLIGHT_COLUMN_PT,
+                    0.0,
+                    SPOTLIGHT_COLUMN_PT,
+                    room.height_pt,
+                ],
+                aspect_of,
+                &ink,
+                look,
             ));
             tiles
         }
         Arrangement::Below => {
             let (main_room, row_room) = below_room(room);
             let mut tiles = place(&main, main_room, [0.0, 0.0]);
-            tiles.extend(place(
+            tiles.extend(place_others(
+                shown,
                 &others,
-                row_room,
-                [0.0, room.height_pt - row_room.height_pt],
+                camera,
+                [
+                    0.0,
+                    room.height_pt - row_room.height_pt,
+                    row_room.width_pt,
+                    row_room.height_pt,
+                ],
+                aspect_of,
+                &ink,
+                look,
             ));
             tiles
         }
@@ -300,9 +380,16 @@ fn face(
             let tile = tile.fill(ink.letterbox).child(picture);
             // Not a status: the stage's own line says a weak connection once, not each tile.
             if stuck {
+                let words = match shown.stage {
+                    Stage::Inside {
+                        problem: Some(Problem::Reconnecting),
+                        ..
+                    } => strings::call_reconnecting(),
+                    _ => strings::call_weak(),
+                };
                 tile.child(centred(chip(
                     Some((&WARNING, ink.chip_warning)),
-                    strings::call_weak(),
+                    words,
                     ink.chip_warning,
                     look,
                 )))
