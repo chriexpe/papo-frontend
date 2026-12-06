@@ -31,6 +31,17 @@ impl Composer {
         let Some(key) = self.shown else {
             return Sent::Nothing;
         };
+        if let Some(tile) = self
+            .drafts
+            .get(&key)
+            .and_then(|draft| draft.tray.awaiting_edit())
+        {
+            return Sent::AwaitsEdit {
+                name: tile.name.clone(),
+                size_bytes: tile.size_bytes.unwrap_or_default(),
+                failed: !tile.awaits_edit(),
+            };
+        }
         let seq = self.next_seq();
         let Some(draft) = self.drafts.get_mut(&key) else {
             return Sent::Nothing;

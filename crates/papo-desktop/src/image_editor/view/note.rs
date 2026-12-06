@@ -14,7 +14,7 @@ use crate::strings;
 /// saved at.
 pub(super) fn note(shown: &Shown<'_>) -> String {
     let editor = shown.editor;
-    // A video shows its file card too: its preview comes with the video editor (D7d).
+    // A video's kind and size, until its probe lands; then what its plan sends.
     if matches!(
         shown.kind,
         TileKind::File | TileKind::Video | TileKind::Audio
@@ -22,6 +22,33 @@ pub(super) fn note(shown: &Shown<'_>) -> String {
         // What goes: its kind and size; a file is never re-encoded.
         let size = shown.size_bytes.map(strings::size).unwrap_or_default();
         let format = extension_label(shown.name);
+        // A video's: the expected result's size, from the SDK's plan.
+        if let (Some(video), Some(edit)) = (&editor.video, &editor.trim)
+            && let Err(_) = super::video::plan_of(editor, edit, video)
+            && let papo_sdk::SizeChoice::FitTo { max_bytes } = video.size_sent()
+        {
+            // Waiting for a consent or a choice: the most it may come to.
+            return strings::editor_note_video(
+                &format,
+                &format_time(edit.trim.duration_us()),
+                &format_time(edit.trim.kept_us()),
+                &strings::size(max_bytes),
+            );
+        }
+        if let (Some(video), Some(edit)) = (&editor.video, &editor.trim)
+            && let Ok(plan) = super::video::plan_of(editor, edit, video)
+            && (edit.trim.saved().is_some() || plan.expected.reencodes)
+        {
+            let kept = plan.expected.range.map_or(edit.trim.kept_us(), |range| {
+                range.end_us.saturating_sub(range.start_us)
+            });
+            return strings::editor_note_video(
+                &format,
+                &format_time(edit.trim.duration_us()),
+                &format_time(kept),
+                &strings::size(plan.expected.bytes),
+            );
+        }
         return match editor
             .trim
             .as_ref()

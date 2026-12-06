@@ -42,6 +42,12 @@ fn tools() -> Option<Tools> {
     }
 }
 
+/// Whether video can be trimmed or fitted here at all: an oversized video is admitted only
+/// then. Blocking the first time (it runs the tools): call it off the UI thread.
+pub(crate) fn can_copy() -> bool {
+    tools().is_some()
+}
+
 /// `FFmpeg` as the SDK's exporter.
 #[derive(Default)]
 pub(crate) struct FfmpegExporter {

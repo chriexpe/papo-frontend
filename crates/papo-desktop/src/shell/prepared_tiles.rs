@@ -1,9 +1,11 @@
-//! A trimmed tile's file written ahead of Send (`docs/design.md` §14.10,
-//! "Save prepares, Send never waits"): the shell starts the SDK's
-//! preparation once a staged tile has a trim and none for its edit (after
-//! Save, or once a restored draft's file is inspected), and redraws when it
-//! ends. The tile holds the only handle: an edit since then replaces it,
-//! and dropping it stops the work. Sending is the tile's (`Tile::outgoing`).
+//! A trimmed or resized tile's file written ahead of Send (`docs/design.md`
+//! §14.10, "Save prepares, Send never waits"): the shell starts the SDK's
+//! preparation once a staged tile has a trim or a size and none for its edit
+//! (after Save, or once a restored draft's file is inspected), redraws its
+//! ring at each step and when it ends, and carries out a failed tile's
+//! Try again and Use original. The tile holds the only handle: an edit since
+//! then replaces it, and dropping it stops the work. Sending is the tile's
+//! (`Tile::outgoing`).
 
 use super::Shell;
 use crate::composer::tray::TileId;
@@ -34,11 +36,36 @@ impl Shell {
             let Ok(prepared) = session.outgoing().prepare_attachment(staged, edit) else {
                 return;
             };
-            let ended = prepared.ended();
+            let watched = prepared.clone();
             updates.send(move |shell| shell.composer.tile_prepared(key, id, prepared));
-            ended.await;
-            // The ring goes, and the tile says what it sends.
-            updates.send(|_shell| true);
+            // Each whole percent redraws the ring; the end shows what it sends. Waiting
+            // keeps nothing alive: the tile's handle does.
+            while watched.outcome().is_none() {
+                watched.changed().await;
+                updates.send(|_shell| true);
+            }
         });
+    }
+
+    /// A failed tile's Try again: its edit is prepared once more.
+    pub(crate) fn retry_tile(&mut self, id: TileId) {
+        let Some((key, _)) = self.composer.shown() else {
+            return;
+        };
+        self.composer.tile_retry(key, id);
+        self.prepare_tile(key, id);
+    }
+
+    /// A failed tile's Use original: its trim and size go, the file goes as it is.
+    pub(crate) fn use_original_tile(&mut self, id: TileId, tx: &mut rune::Tx) {
+        let Some((key, _)) = self.composer.shown() else {
+            return;
+        };
+        let Some(tile) = self.composer.tile(key, id) else {
+            return;
+        };
+        let (name, edit) = (tile.name.clone(), tile.original_edit());
+        let effects = self.composer.tile_edited(key, id, name, edit);
+        self.run_composer(effects, Some(tx));
     }
 }

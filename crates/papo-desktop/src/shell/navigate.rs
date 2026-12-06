@@ -386,10 +386,12 @@ impl Shell {
         }
         match action {
             MenuAction::RemoveServer(server) => self.nav.removing = Some(server),
-            MenuAction::RemoveTile(tile) => {
-                self.remove_tile(tile, tx);
-            }
-            MenuAction::EditTile(tile) => self.edit_tile(tile),
+            MenuAction::RemoveTile(_)
+            | MenuAction::EditTile(_)
+            | MenuAction::RetryTile(_)
+            | MenuAction::UseOriginalTile(_)
+            | MenuAction::EditorSize(_)
+            | MenuAction::EditorFitTo(_) => self.preparation_menu_picked(&action, tx),
             MenuAction::RetrySend {
                 key,
                 local,

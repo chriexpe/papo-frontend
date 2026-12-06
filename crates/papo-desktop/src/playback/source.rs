@@ -44,6 +44,46 @@ pub(crate) fn in_memory(bytes: Arc<[u8]>) -> Arc<dyn ByteSource> {
     Arc::new(InMemory(bytes))
 }
 
+/// A file read where the pipeline asks, never whole: an editor's staged source may be a
+/// gigabyte.
+struct OnDisk {
+    file: std::fs::File,
+    length: u64,
+}
+
+impl ByteSource for OnDisk {
+    fn length_bytes(&self) -> Option<u64> {
+        Some(self.length)
+    }
+
+    fn read(&self, offset: u64, length: u64) -> Option<Vec<u8>> {
+        use std::os::unix::fs::FileExt;
+        let end = offset.saturating_add(length).min(self.length);
+        let wanted = usize::try_from(end.saturating_sub(offset)).ok()?;
+        let mut bytes = vec![0; wanted];
+        let mut filled = 0;
+        while filled < wanted {
+            match self
+                .file
+                .read_at(&mut bytes[filled..], offset + filled as u64)
+            {
+                Ok(0) => break,
+                Ok(read) => filled += read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        bytes.truncate(filled);
+        Some(bytes)
+    }
+}
+
+/// `file` as a source, read by ranges; `None` when its length can't be read.
+pub(crate) fn on_disk(file: std::fs::File) -> Option<Arc<dyn ByteSource>> {
+    let length = file.metadata().ok()?.len();
+    Some(Arc::new(OnDisk { file, length }))
+}
+
 /// An `appsrc` reading `bytes` from wherever the pipeline seeks.
 pub(super) fn byte_source(bytes: Arc<dyn ByteSource>) -> gst_app::AppSrc {
     let total = bytes.length_bytes();

@@ -114,7 +114,7 @@ pub(crate) struct Tile {
     /// The name it had before a random one replaced it, this run: Random
     /// name off brings it back.
     pub(crate) typed_name: Option<String>,
-    /// Its trim written ahead of Send (`OutgoingService::prepare_attachment`),
+    /// Its trim or size written ahead of Send (`OutgoingService::prepare_attachment`),
     /// started at Save; Send takes it while it matches the edit.
     pub(crate) prepared: Option<PreparedAttachment>,
 }
@@ -309,12 +309,26 @@ impl Tray {
         self.tiles.len()
     }
 
-    /// The bytes the tray holds, counting only sizes already known.
+    /// The bytes the tray holds, counting only sizes already known; an oversized video counts
+    /// as its prepared result, once there is one.
     pub(crate) fn known_bytes(&self) -> u64 {
         self.tiles
             .iter()
-            .filter_map(|tile| tile.size_bytes)
+            .filter_map(|tile| match tile.preparation() {
+                Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
+                _ if tile.oversized() => None,
+                _ => tile.size_bytes,
+            })
             .fold(0, u64::saturating_add)
+    }
+
+    /// The first tile Send must wait for: an oversized video with no edit that brings it under
+    /// the limit, or one whose trim or size failed (Try again, Edit or Use original first: Send
+    /// would only fail it again).
+    pub(crate) fn awaiting_edit(&self) -> Option<&Tile> {
+        self.tiles.iter().find(|tile| {
+            tile.awaits_edit() || matches!(tile.preparation(), Some(Preparation::Failed(_)))
+        })
     }
 
     pub(crate) fn get(&self, id: TileId) -> Option<&Tile> {

@@ -38,6 +38,9 @@ pub(crate) const MEDIA_BADGE_RADIUS: Radius = Radius(5.0);
 /// The black behind a media badge and a preparing tile's ring.
 pub(crate) const MEDIA_BADGE_ALPHA: f32 = 0.6;
 pub(crate) const PREPARING_SCRIM_ALPHA: f32 = 0.4;
+/// The black behind an oversized video's banner on its tile ("Over 100 MB: trim or fit"),
+/// `Papo-D7d-mock.html`'s tile states.
+pub(crate) const OVERSIZED_BANNER_ALPHA: f32 = 0.7;
 /// A preparing tile's ring, in points.
 pub(crate) const PREPARING_RING_PT: f32 = 20.0;
 /// The type of a media badge: mono 600 at about 10.5 pt.

@@ -16,6 +16,10 @@ pub(super) fn size_words(tile: &Tile) -> String {
         .or(tile.size_bytes)
         .map(strings::size)
         .unwrap_or_default();
+    // Once prepared, what the file really holds, measured.
+    if let Some(duration_us) = tile.report().and_then(|report| report.duration_us) {
+        return strings::tray_trimmed_line(&format_time(duration_us), &size);
+    }
     match tile.edit.trim {
         Some(kept) => {
             let snapped = tile
@@ -26,6 +30,32 @@ pub(super) fn size_words(tile: &Tile) -> String {
             strings::tray_trimmed_line(&format_time(kept_us), &size)
         }
         None => size,
+    }
+}
+
+/// A tile's tip: its name and size; once its trim or size is written, the prepared size and
+/// the original's; a failure and, when measured, why.
+pub(super) fn tip(tile: &Tile) -> String {
+    match tile.preparation() {
+        Some(Preparation::Ready(staged)) if staged.size_bytes() != tile.size_bytes.unwrap_or(0) => {
+            strings::tray_prepared_tip(
+                &tile.name,
+                staged.size_bytes(),
+                tile.size_bytes.unwrap_or_default(),
+            )
+        }
+        Some(Preparation::Failed(_)) => match tile.over_limit() {
+            Some(limit) => format!(
+                "{}\n{}",
+                strings::tray_failed(&tile.name),
+                strings::tray_too_big_result(limit)
+            ),
+            None => strings::tray_failed(&tile.name),
+        },
+        _ if tile.awaits_edit() => {
+            strings::tray_oversized_tip(&tile.name, tile.size_bytes.unwrap_or_default())
+        }
+        _ => strings::tray_tile_tip(&tile.name, &size_words(tile)),
     }
 }
 
@@ -47,6 +77,7 @@ pub(super) fn spoken(tile: &Tile) -> String {
     };
     for (on, mark) in [
         (tile.edit.trim.is_some(), strings::tray_trimmed()),
+        (tile.resized(), strings::tray_compacted()),
         (tile.anonymized(), strings::tray_anonymous()),
         (tile.renamed(), strings::tray_renamed()),
     ] {
