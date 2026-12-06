@@ -100,3 +100,15 @@ const ROW_BADGE_MIN_PT: f32 = 12.0;
 const ROW_MARK_SHARE: f32 = 0.7;
 /// How far a badge reaches past the avatar's edges.
 const ROW_BADGE_OVERHANG_PT: f32 = 4.0;
+
+/// A tile at least this tall wears the 24 pt name chip (§17.12)…
+pub(crate) const FULL_CHIP_FROM_PT: f32 = 140.0;
+/// …at least this tall the 20 pt one; shorter, no chip at rest.
+pub(crate) const COMPACT_CHIP_FROM_PT: f32 = 80.0;
+/// The 20 pt chip: height, side padding, corner.
+pub(crate) const COMPACT_CHIP_PT: f32 = 20.0;
+pub(crate) const COMPACT_CHIP_PAD_PT: f32 = 6.0;
+pub(crate) const COMPACT_CHIP_RADIUS: Radius = Radius(6.0);
+/// A short tile's mic-off badge at its bottom right, in from its corner.
+pub(crate) const CALL_BADGE_PT: f32 = 18.0;
+pub(crate) const CALL_BADGE_INSET_PT: f32 = 5.0;

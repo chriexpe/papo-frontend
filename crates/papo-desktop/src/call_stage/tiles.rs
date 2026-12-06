@@ -18,22 +18,20 @@
 //! (`call_videos`), which tiles show and which is spotlit `call_places`'.
 
 use papo_sdk::{CameraTransmission, ScreenTransmission, VideoKind};
-use rune::{El, SurfaceFit, el, icon, row, text};
+use rune::{El, SurfaceFit, el};
 
 use super::Shown;
 use super::StagePlace;
+use super::name_chip::{ChipSize, centre_chip, mic_off_badge, name_chip};
 use super::tile_buttons::buttons;
 use crate::call::shown::{Person, PersonAudio, YourCamera};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
 use crate::design::{
-    FOCUS_RING_PT, Look, STUCK_PICTURE_OPACITY, TILE_CHIP_GAP_PT, TILE_CHIP_INSET_PT,
-    TILE_CHIP_MARK_PT, TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS, TILE_RADIUS, TILE_RING_PT,
-    TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
+    FOCUS_RING_PT, Look, STUCK_PICTURE_OPACITY, TILE_RADIUS, TILE_RING_PT, TileInk, tile_avatar,
 };
 use crate::icons::{MIC_OFF, SCREEN_SHARE, WARNING};
-use crate::message_media::video_bar::glass;
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
 use crate::strings;
@@ -140,24 +138,22 @@ pub(super) fn tile(
         && !screen
         && let Some(said) = your_camera_said(camera)
     {
-        tile = tile.child(centred(chip(None, said, ink.chip_ink, look).role("status")));
+        tile = tile.child(centred(
+            centre_chip(None, said, ink.chip_ink, look).role("status"),
+        ));
     }
     let mark = if screen {
         Some((&SCREEN_SHARE, ink.chip_ink))
     } else {
         person.audio.mic_off().then_some((&MIC_OFF, ink.chip_off))
     };
-    tile = tile
-        .child(
-            el().pin(
-                Some(TILE_CHIP_INSET_PT),
-                None,
-                None,
-                Some(TILE_CHIP_INSET_PT),
-            )
-            .child(chip(mark, &name, ink.chip_ink, look).a11y_hidden()),
-        )
-        .child(buttons(drawn, &element_key, own_name, in_viewer, ink));
+    let size = ChipSize::of(height_pt, screen);
+    tile = tile.child(name_chip(size, mark, &name, ink, look));
+    // A short tile shows no chip at rest: its microphone off is a badge, so it is still seen.
+    if size == ChipSize::OnHover && !screen && person.audio.mic_off() {
+        tile = tile.child(mic_off_badge(ink));
+    }
+    tile = tile.child(buttons(drawn, &element_key, own_name, in_viewer, ink));
     if person.talking && !screen {
         tile = tile.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -210,7 +206,7 @@ fn face(
             let tile = tile.fill(ink.letterbox).child(picture);
             // Not a status: the stage's own line says a weak connection once, not each tile.
             if stuck {
-                tile.child(centred(chip(
+                tile.child(centred(centre_chip(
                     Some((&WARNING, ink.chip_warning)),
                     strings::call_weak(),
                     ink.chip_warning,
@@ -277,32 +273,4 @@ fn tile_label(
         PersonAudio::Heard if !person.talking && person.camera => strings::call_person_camera(name),
         _ => strings::call_person(name, person.talking, person.audio),
     }
-}
-
-/// A chip on dark glass: `mark` in its colour, then `words` in `colour`.
-fn chip(
-    mark: Option<(&'static rune::Icon, rune::Color)>,
-    words: &str,
-    colour: rune::Color,
-    look: &Look,
-) -> El {
-    glass(
-        row()
-            .h(TILE_CHIP_PT)
-            .px(TILE_CHIP_PAD_PT)
-            .gap(TILE_CHIP_GAP_PT)
-            .center_y()
-            .radius(look.radius(TILE_CHIP_RADIUS))
-            .children(mark.map(|(mark, mark_colour)| {
-                icon(mark, TILE_CHIP_MARK_PT)
-                    .color(mark_colour)
-                    .a11y_hidden()
-            }))
-            .child(
-                text(words.to_owned())
-                    .font(look.font(TYPE_SMALL_MEDIUM))
-                    .color(colour)
-                    .max_lines(1),
-            ),
-    )
 }
