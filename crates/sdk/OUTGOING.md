@@ -144,7 +144,8 @@ queue admission budget; this is not a process-memory ceiling.
 
 Edits that trim or resize media are prepared off the queue's serial lock and the SQLite
 writer. `prepare_attachment(staged, edit)` starts at Save and returns a handle with progress and,
-once ready, a report (the part kept as measured, its length, whether it was re-encoded). Audio
+once ready, a report (the part kept as measured, its length, whether it was re-encoded). The
+work runs while a handle lives; `steps()` watches its progress without keeping it alive. Audio
 trims of Ogg Opus, WAV and FLAC are cut in Rust. A video's trim or size and an M4A's trim go
 through the platform's `MediaExporter` (`ClientConfig::media_exporter`; FFmpeg on the desktop):
 one export per client at a time, in a private scratch directory beside the account's staging,
@@ -161,8 +162,9 @@ Every result is staged through the 100 MiB sink, cleaned when anonymizing, verif
 against its ceiling; a failure is a typed `StagingFailure::Export`. An export edit enqueued
 without a preparation becomes one, so the message waits as Preparing and never exports under
 the lock. A video over 100 MiB, recognised by its first bytes, may be staged up to 1 GiB (2 GiB
-of such sources and export scratch per profile). A draft keeps it only with an edit that trims
-or fits it; it is sent only as that edit's prepared result, never as it is.
+of such sources and export scratch per profile). A draft keeps it before its edit is chosen
+(checked by length, not hashed, when the draft loads); a message takes it only with an edit
+that trims or fits it, and sends only that edit's prepared result, never the source.
 
 Outgoing state belongs to a verified account and dispatch attempt, independently
 of socket generations. In-flight generation cancellation yields Unknown. A
