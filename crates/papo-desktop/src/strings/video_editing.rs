@@ -67,6 +67,36 @@ pub(crate) fn editor_estimate(bytes: u64, original: u64) -> String {
     template!("editor.estimate", "size" => size(bytes), "original" => size(original))
 }
 
+/// A tile whose automatic size kept the original.
+pub(crate) fn tray_original_kept() -> &'static str {
+    text!("tray.original_kept")
+}
+
+/// Automatic in the editor's Size: what it does.
+pub(crate) fn editor_size_automatic() -> &'static str {
+    text!("editor.size_automatic")
+}
+
+/// Automatic's line in the Size dropdown.
+pub(crate) fn editor_size_automatic_sub() -> &'static str {
+    text!("editor.size_automatic_sub")
+}
+
+/// Automatic's estimate: at most the part's own bytes, smaller if compacting is kept.
+pub(crate) fn editor_estimate_automatic(bytes: u64) -> String {
+    template!("editor.estimate_automatic", "size" => size(bytes))
+}
+
+/// Automatic, from the standing preference, on a video already lean for what it shows.
+pub(crate) fn editor_automatic_efficient() -> &'static str {
+    text!("editor.automatic_efficient")
+}
+
+/// Automatic on a video it can't compact faithfully: sent as it is.
+pub(crate) fn editor_automatic_kept() -> &'static str {
+    text!("editor.automatic_kept")
+}
+
 /// An estimate past what the message has left (`room`), and how to bring it under.
 pub(crate) fn editor_estimate_over(bytes: u64, room: u64) -> String {
     template!("editor.estimate_over", "size" => size(bytes), "room" => size(room))

@@ -80,7 +80,13 @@ fn rows(
     let trimmed = edit.trim.saved().is_some();
     let fitting = matches!(video.size, SizeChoice::FitTo { .. });
     if trimmed {
-        rows = rows.child(cut_line(edit, video, plan, fitting, look));
+        // An automatic size's cut is the one it falls back to; a fit's is always exact.
+        let cut_plan = if matches!(video.size, SizeChoice::Automatic { .. }) {
+            &video.cut_plan(edit.trim.saved(), editor.saved().edit.anonymize)
+        } else {
+            plan
+        };
+        rows = rows.child(cut_line(edit, video, cut_plan, fitting, look));
         let anonymize = editor.saved().edit.anonymize;
         if !fitting && video.offers_exact(edit.trim.saved(), anonymize) {
             rows = rows.child(
@@ -144,6 +150,7 @@ fn cut_line(
 fn size_row(video: &VideoChoices, look: &Look) -> El {
     let (value, fit) = match video.size {
         SizeChoice::FitTo { max_bytes } => (strings::editor_size_fit(), Some(max_bytes)),
+        SizeChoice::Automatic { .. } => (strings::editor_size_automatic(), None),
         _ => (strings::editor_size_original(), None),
     };
     let mut line = row()
@@ -228,6 +235,20 @@ fn outcome(
     let original = video.facts.size_bytes;
     let mut out = Vec::new();
     match plan {
+        // Automatic: at most the part's bytes, or why it won't compact.
+        Ok(plan) if matches!(video.size, SizeChoice::Automatic { .. }) => {
+            let words = match (plan.compaction, video.size) {
+                (Some(_), _) => strings::editor_estimate_automatic(plan.expected.bytes),
+                (
+                    None,
+                    SizeChoice::Automatic {
+                        only_if_large: true,
+                    },
+                ) => strings::editor_automatic_efficient().to_owned(),
+                (None, _) => strings::editor_automatic_kept().to_owned(),
+            };
+            out.push(caption(words, look.palette.text_muted));
+        }
         // Over what the message has left: Save waits (`Editor::video_plannable`).
         Ok(plan) if plan.expected.bytes > video.room_bytes => out.push(caption(
             strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),

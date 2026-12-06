@@ -104,9 +104,23 @@ impl Tile {
         self.oversized() && !self.edit.exports()
     }
 
-    /// Whether it is made smaller (a size other than its own).
+    /// Whether it is made smaller: fitted to a size, or compacted automatically once that
+    /// was kept (an automatic size that kept the original is not marked, nor one still
+    /// running: it may not be).
     pub(crate) fn resized(&self) -> bool {
-        !matches!(self.edit.size, SizeChoice::Original)
+        match self.edit.size {
+            SizeChoice::Original => false,
+            SizeChoice::Automatic { .. } => self
+                .report()
+                .is_some_and(|report| report.reencoded && !report.kept_original),
+            _ => true,
+        }
+    }
+
+    /// Whether an automatic size kept the original: compacting it saved too little.
+    pub(crate) fn kept_original(&self) -> bool {
+        matches!(self.edit.size, SizeChoice::Automatic { .. })
+            && self.report().is_some_and(|report| report.kept_original)
     }
 
     /// Whether "Use original" applies: a failed trim or size of a file that can go as it is.

@@ -159,6 +159,8 @@ pub(crate) enum RowId {
     AnimateGifs,
     /// Media › Autoplay videos.
     AutoplayVideos,
+    /// Media › Automatically compact large videos.
+    CompactVideos,
     /// Media › Keep playing when hidden.
     KeepPlaying,
     /// Files › Save media to.

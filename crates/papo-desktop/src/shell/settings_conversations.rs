@@ -94,6 +94,7 @@ pub(super) fn applied(
         Change::MediaSize(SizeSetting::Embeds(size)) => next.embed_size = size,
         Change::Switch(RowId::AnimateGifs, on) => next.animate_gifs = Some(on),
         Change::Switch(RowId::AutoplayVideos, on) => next.autoplay_videos = Some(on),
+        Change::Switch(RowId::CompactVideos, on) => next.compact_videos = on,
         Change::Switch(RowId::LinkPreviews, on) => next.link_previews = on,
         Change::KeepPlaying(choice) => next.keep_playing = choice,
         Change::Slider { row, value, .. } => {

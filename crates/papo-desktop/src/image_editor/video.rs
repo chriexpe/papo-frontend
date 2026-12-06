@@ -136,6 +136,20 @@ impl VideoChoices {
         video_plan::plan(&self.facts, &self.edit(trim, anonymize), self.capabilities)
     }
 
+    /// The SDK's plan for `trim` without a size: where the cut lands as it is, which an
+    /// automatic size falls back to when compacting isn't kept.
+    pub(crate) fn cut_plan(
+        &self,
+        trim: Option<TrimRange>,
+        anonymize: Anonymize,
+    ) -> Result<ExportPlan, ExportRefusal> {
+        let as_it_is = AttachmentEdit {
+            size: SizeChoice::Original,
+            ..self.edit(trim, anonymize)
+        };
+        video_plan::plan(&self.facts, &as_it_is, self.capabilities)
+    }
+
     /// Whether "Cut exactly here" is offered for `trim`: chosen already, or this device
     /// re-encodes and a lossless cut can't start where asked (it starts on an earlier keyframe,
     /// or the source can't be copied at all).
@@ -146,7 +160,7 @@ impl VideoChoices {
         if !self.capabilities.encode || trim.is_none() {
             return false;
         }
-        match self.plan(trim, anonymize) {
+        match self.cut_plan(trim, anonymize) {
             Ok(plan) => {
                 plan.expected.range.map(|range| range.start_us) != trim.map(|range| range.start_us)
             }
@@ -227,5 +241,22 @@ mod tests {
         });
         assert_eq!(tight.size_sent(), SizeChoice::FitTo { max_bytes: 3 << 20 });
         assert!(!choices(&GOP, 0).offers_fit());
+    }
+
+    #[test]
+    fn an_automatic_size_falls_back_to_the_cut_it_would_have_without() {
+        let mut video = choices(&GOP, 100 << 20);
+        video.choose_size(SizeChoice::Automatic {
+            only_if_large: false,
+        });
+        let off_keyframe = Some(range(4_300_000, 9_000_000));
+        let plan = video.plan(off_keyframe, Anonymize::Off).unwrap();
+        assert!(plan.compaction.is_some(), "picked by hand, it is tried");
+        let cut = video.cut_plan(off_keyframe, Anonymize::Off).unwrap();
+        assert_eq!(
+            cut.expected.range.map(|kept| kept.start_us),
+            Some(4_000_000)
+        );
+        assert!(video.offers_exact(off_keyframe, Anonymize::Off));
     }
 }

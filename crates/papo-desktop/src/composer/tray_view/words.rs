@@ -52,6 +52,11 @@ pub(super) fn tip(tile: &Tile) -> String {
             ),
             None => strings::tray_failed(&tile.name),
         },
+        _ if tile.kept_original() => format!(
+            "{}\n{}",
+            strings::tray_tile_tip(&tile.name, &size_words(tile)),
+            strings::tray_original_kept()
+        ),
         _ if tile.awaits_edit() => {
             strings::tray_oversized_tip(&tile.name, tile.size_bytes.unwrap_or_default())
         }
