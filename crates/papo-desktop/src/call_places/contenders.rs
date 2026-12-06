@@ -78,13 +78,35 @@ pub(crate) fn counts(
     (counts, voice_due)
 }
 
+/// `counts` with `spotlit` among the earners: a picture spotlit by hand that earns no tile of
+/// its own (someone quiet with the camera off) still takes one, so it leaves the avatar row and
+/// costs no other tile its place. Placement and the stage's growth both count it so. Voices
+/// count by `voices`; without them, only videos earn (what the stage grows for).
+pub(crate) fn with_spotlit(
+    mut counts: Counts,
+    spotlit: Option<TileKey>,
+    people: &[Person],
+    voices: Option<&Voices<'_>>,
+) -> Counts {
+    if let Some(spotlit) = spotlit
+        && !earns(spotlit, people, voices)
+    {
+        counts.earners += 1;
+        counts.quiet = counts.quiet.saturating_sub(1);
+    }
+    counts
+}
+
 /// Whether `tile` earns a tile of its own: a camera or a share on, or a voice that counts.
-pub(super) fn earns(tile: TileKey, people: &[Person], voices: &Voices<'_>) -> bool {
+fn earns(tile: TileKey, people: &[Person], voices: Option<&Voices<'_>>) -> bool {
     people.iter().any(|person| {
         person.user == tile.user
             && match tile.kind {
                 VideoKind::Screen => person.sharing,
-                VideoKind::Camera => person.camera || voices.hold(person.user) != VoiceHold::Gone,
+                VideoKind::Camera => {
+                    person.camera
+                        || voices.is_some_and(|voices| voices.hold(person.user) != VoiceHold::Gone)
+                }
             }
     })
 }

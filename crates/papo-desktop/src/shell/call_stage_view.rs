@@ -13,7 +13,7 @@ use super::Shell;
 use crate::call_arrangement::CallLayout;
 use crate::call_growth::grown_height;
 use crate::call_layout::{Room, tile_aspect};
-use crate::call_places::{counts, wanted};
+use crate::call_places::{counts, wanted, with_spotlit};
 use crate::call_presentation::Elsewhere;
 use crate::call_scene::{Surface, plan, reading};
 use crate::call_spotlight::{TileKey, on_stage};
@@ -221,16 +221,14 @@ impl Shell {
         };
         let planned = |room: Room| {
             let surface = surface_of(room);
-            let (wanted, _) = wanted(chosen, pinned, featured, || reading(surface, room, counts));
-            plan(surface, room, wanted, counts)
+            let (wanted, spotlit) =
+                wanted(chosen, pinned, featured, || reading(surface, room, counts));
+            // A picture pinned by hand that is no video still takes a tile (as placed); the
+            // featured one is always a video, so talking never moves the height.
+            let counts = with_spotlit(counts, spotlit, people, None);
+            (plan(surface, room, wanted, counts), counts)
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);
-        grown_height(
-            counts,
-            spotlit_aspect,
-            [default_pt, largest_pt],
-            room_of,
-            planned,
-        )
+        grown_height(spotlit_aspect, [default_pt, largest_pt], room_of, planned)
     }
 }

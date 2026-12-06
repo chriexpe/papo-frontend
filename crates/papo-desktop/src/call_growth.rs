@@ -16,20 +16,20 @@ use crate::call_scene::{Counts, Plan, planned_height};
 use crate::design::{MIN_GRID_TILE_PT, MIN_SPOTLIT_PT, TILE_GAP_PT};
 
 /// The least height from `from_pt` up to `to_pt`, in 8 pt steps, at which the plan for the room
-/// it makes is usable for `counts` (videos only), the spotlit picture of `spotlit_aspect`;
-/// `to_pt` when none is. `room_of` maps a stage height to its tiles' room, `planned` that room
-/// to its plan.
+/// it makes is usable, the spotlit picture of `spotlit_aspect`; `to_pt` when none is. `room_of`
+/// maps a stage height to its tiles' room, `planned` that room to its plan and the counts it
+/// was made for (videos only, and a picture pinned by hand).
 pub(crate) fn grown_height(
-    counts: Counts,
     spotlit_aspect: Option<f32>,
     [from_pt, to_pt]: [f32; 2],
     room_of: impl Fn(f32) -> Room,
-    planned: impl Fn(Room) -> Plan,
+    planned: impl Fn(Room) -> (Plan, Counts),
 ) -> f32 {
     const STEP_PT: f32 = 8.0;
     let mut height_pt = from_pt;
     while height_pt < to_pt {
-        if usable(&planned(room_of(height_pt)), counts, spotlit_aspect) {
+        let (plan, counts) = planned(room_of(height_pt));
+        if usable(&plan, counts, spotlit_aspect) {
             return height_pt;
         }
         height_pt += STEP_PT;
@@ -101,8 +101,11 @@ mod tests {
     }
 
     fn grown(counts: Counts, wanted: Wanted, [from_pt, to_pt]: [f32; 2]) -> f32 {
-        grown_height(counts, Some(WIDE), [from_pt, to_pt], room_of, |room| {
-            plan(Surface::of_channel(room), room, wanted, counts)
+        grown_height(Some(WIDE), [from_pt, to_pt], room_of, |room| {
+            (
+                plan(Surface::of_channel(room), room, wanted, counts),
+                counts,
+            )
         })
     }
 

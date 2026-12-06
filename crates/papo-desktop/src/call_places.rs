@@ -21,7 +21,7 @@ use std::time::Instant;
 use papo_sdk::{Uuid, VideoKind};
 use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, SlotKind, Talkers};
 
-use contenders::{earns, everyone_in_order, video_contenders, voice_contenders};
+use contenders::{everyone_in_order, video_contenders, voice_contenders};
 
 use crate::call::shown::Person;
 use crate::call_arrangement::{Arrangement, CallLayout};
@@ -144,15 +144,14 @@ impl SurfacePlaces {
         now: Instant,
     ) -> Option<Instant> {
         let voices = self.voices_at(talkers, now);
-        let (mut counts, voice_due) = counts(input.people, input.received, Some(&voices));
+        let (counts, voice_due) = counts(input.people, input.received, Some(&voices));
         let (wanted, spotlit, hold_due) = self.wanted_held(input, counts, now);
-        // A picture spotlit by hand that earns no tile of its own still takes one.
-        if let Some(spotlit) = spotlit
-            && !earns(spotlit, input.people, &self.voices_at(talkers, now))
-        {
-            counts.earners += 1;
-            counts.quiet = counts.quiet.saturating_sub(1);
-        }
+        let counts = with_spotlit(
+            counts,
+            spotlit,
+            input.people,
+            Some(&self.voices_at(talkers, now)),
+        );
         self.hand_over_spotlight(spotlit, input.people);
         let plan = plan(input.surface, input.room, wanted, counts);
         let mut due = [hold_due, voice_due].into_iter().flatten().min();
@@ -382,7 +381,7 @@ mod contenders;
 mod people;
 
 use contenders::Voices;
-pub(crate) use contenders::{counts, received};
+pub(crate) use contenders::{counts, received, with_spotlit};
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]
