@@ -180,6 +180,9 @@ fn media_export_cuts_an_m4a_on_its_frames_without_hiding_samples() {
         .unwrap();
     // Frame-aligned: the copy needs no edit list to hide part of a frame.
     assert!(trimmed.duration_us().abs_diff(kept.end_us - kept.start_us) < 25_000);
+    // Still an M4A: a server reads the brand, and an `isom` one would make it a video.
+    let head = std::fs::read(&output).unwrap();
+    assert_eq!(head.get(8..12), Some(b"M4A ".as_slice()));
 }
 
 #[test]

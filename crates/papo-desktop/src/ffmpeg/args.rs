@@ -15,6 +15,9 @@ use std::path::Path;
 pub(super) enum SourceFormat {
     /// ISO media with an MP4 brand.
     Mp4,
+    /// ISO media with the `M4A ` brand: audio, and its copy keeps the brand, or a recipient's
+    /// server would read it as video.
+    M4a,
     /// `QuickTime`.
     Mov,
     /// Matroska.
@@ -32,10 +35,10 @@ impl SourceFormat {
             } else {
                 8
             };
-            return Some(if head.get(brand_at..brand_at + 4) == Some(b"qt  ") {
-                Self::Mov
-            } else {
-                Self::Mp4
+            return Some(match head.get(brand_at..brand_at + 4) {
+                Some(b"qt  ") => Self::Mov,
+                Some(b"M4A ") => Self::M4a,
+                _ => Self::Mp4,
             });
         }
         if matches!(head.get(4..8), Some(b"moov" | b"mdat" | b"wide" | b"free")) {
@@ -51,7 +54,7 @@ impl SourceFormat {
     /// The demuxer that reads it.
     pub(super) const fn demuxer(self) -> &'static str {
         match self {
-            Self::Mp4 | Self::Mov => "mov",
+            Self::Mp4 | Self::M4a | Self::Mov => "mov",
             Self::Matroska | Self::Webm => "matroska",
         }
     }
@@ -60,6 +63,8 @@ impl SourceFormat {
     const fn muxer(self) -> &'static str {
         match self {
             Self::Mp4 => "mp4",
+            // The MP4 muxer that writes the `M4A ` brand.
+            Self::M4a => "ipod",
             Self::Mov => "mov",
             Self::Matroska => "matroska",
             Self::Webm => "webm",
@@ -67,7 +72,7 @@ impl SourceFormat {
     }
 
     const fn has_index(self) -> bool {
-        matches!(self, Self::Mp4 | Self::Mov)
+        matches!(self, Self::Mp4 | Self::M4a | Self::Mov)
     }
 }
 
@@ -276,6 +281,10 @@ mod tests {
         assert_eq!(
             SourceFormat::sniff(b"\0\0\0\x20ftypisom"),
             Some(SourceFormat::Mp4)
+        );
+        assert_eq!(
+            SourceFormat::sniff(b"\0\0\0\x1cftypM4A "),
+            Some(SourceFormat::M4a)
         );
         assert_eq!(
             SourceFormat::sniff(b"\0\0\0\x14ftypqt  "),
