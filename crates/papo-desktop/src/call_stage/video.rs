@@ -8,11 +8,11 @@ use rune::{Cursor, Drag, El, col, el, row};
 
 use super::controls::{call_controls, status};
 use super::stage_controls::ControlsExtra;
-use super::{CONTROLS_KEY, STAGE_KEY, Shown, StagePart, tiles};
+use super::{CONTROLS_KEY, STAGE_KEY, Shown, tiles};
 use crate::call::pill::Problem;
 use crate::call::shown::{Person, YourCamera};
 use crate::design::{
-    CONTROL_GAP_PT, Look, RADIUS_PILL, StageInk, Surfaces, VIDEO_CONTROLS_ROW_PT,
+    CONTROL_GAP_PT, FOCUS_RING_PT, Look, RADIUS_PILL, StageInk, Surfaces, VIDEO_CONTROLS_ROW_PT,
     VIDEO_STAGE_PAD_PT,
 };
 use crate::shell::Shell;
@@ -59,8 +59,7 @@ pub(super) fn stage(
         .role("region")
         .label(strings::call_stage_label(shown.channel, people.len()))
         .on_layout(|shell: &mut Shell, rect: [f32; 4]| {
-            shell.stage_measured(StagePart::Stage, rect[2]);
-            shell.call_stage_drawn(rect[3]);
+            shell.call_stage_laid_out(rect[2], rect[3]);
         })
         .child(
             col()
@@ -82,7 +81,7 @@ pub(super) fn stage(
                         .child(controls),
                 ),
         )
-        .children((!shown.chat_hidden).then(edge))
+        .children((!shown.chat_hidden).then(|| edge(look)))
 }
 
 /// The stage's drag edge: its key and height.
@@ -105,19 +104,23 @@ pub(super) fn here(shown: &Shown<'_>, people: &[Person], camera: YourCamera, loo
         .role("region")
         .label(strings::call_stage_label(shown.channel, people.len()))
         .on_layout(|shell: &mut Shell, rect: [f32; 4]| {
-            shell.stage_measured(StagePart::Stage, rect[2]);
-            shell.call_stage_drawn(rect[3]);
+            shell.call_stage_laid_out(rect[2], rect[3]);
         })
         .child(tiles::arrangement(shown, people, camera, room, look))
-        .child(edge())
+        .child(edge(look))
 }
 
-/// The edge under the stage: a drag resizes it, a double click resets it (§17.2).
-fn edge() -> El {
+/// The edge under the stage: a drag or Up/Down arrows resize it; double click, Enter or 0
+/// resets it (§17.2).
+fn edge(look: &Look) -> El {
     el().key(EDGE_KEY)
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .h(EDGE_PT)
         .cursor(Cursor::ResizeRow)
-        .a11y_hidden()
+        .role("separator")
+        .label(strings::call_stage_resize())
+        .focusable(true)
+        .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_drag(|shell: &mut Shell, drag: &mut Drag, tx| shell.call_stage_dragged(drag, tx))
+        .on_key(|shell: &mut Shell, typed, tx| shell.call_stage_edge_key(typed, tx))
 }

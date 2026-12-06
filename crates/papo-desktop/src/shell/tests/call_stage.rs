@@ -617,3 +617,167 @@ fn joining_a_call_with_video_on_while_elsewhere_pops_nothing_up() {
     post(&mut rt, call(7, false, true));
     assert_eq!(rt.state.calls.presentation.elsewhere(), Elsewhere::Pill);
 }
+
+#[test]
+fn stage_edge_resizes_and_resets_from_the_keyboard() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, false, true));
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let before = height_of(&rt, crate::call_stage::STAGE_KEY);
+    rt.update(|shell, tx| {
+        // Finish hangout's draft load as the SDK does so the composer attaches `on_edit` and
+        // releases focus when focus moves to the stage resize edge.
+        shell.composer.loaded(
+            crate::timeline::TimelineKey {
+                account: lumen(),
+                channel: super::calls::hangout(),
+            },
+            papo_sdk_ui::message_content::DecodedComposerMentions {
+                text: String::new(),
+                bindings: Vec::new(),
+            },
+            None,
+            false,
+            Vec::new(),
+        );
+        tx.focus("call-stage-edge", true);
+    });
+    rt.frame(FRAME_S);
+    press(&mut rt, Key::Down);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let taller = height_of(&rt, crate::call_stage::STAGE_KEY);
+    assert!(taller > before + 10.0, "before={before}, taller={taller}");
+    press(&mut rt, Key::Up);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let back = height_of(&rt, crate::call_stage::STAGE_KEY);
+    assert!((back - before).abs() < 4.0, "before={before}, back={back}");
+    press(&mut rt, Key::Down);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    press(&mut rt, Key::Enter);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let reset = height_of(&rt, crate::call_stage::STAGE_KEY);
+    assert!(
+        (reset - before).abs() < 4.0,
+        "before={before}, reset={reset}"
+    );
+    press(&mut rt, Key::Down);
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    assert!(height_of(&rt, crate::call_stage::STAGE_KEY) > before + 10.0);
+    press(&mut rt, Key::Text("0".to_owned()));
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    let reset_zero = height_of(&rt, crate::call_stage::STAGE_KEY);
+    assert!(
+        (reset_zero - before).abs() < 4.0,
+        "before={before}, reset_zero={reset_zero}"
+    );
+}
+
+#[test]
+fn tile_full_screen_names_participant_and_remote_share_announces_politely() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, false, true));
+    // Transition remote user 2 into sharing within the same call attempt.
+    post(&mut rt, sharing_call(7));
+    let tree_now = tree(&rt);
+    assert!(
+        tree_now.contains("Full screen u2"),
+        "expected participant-named Full screen button: {tree_now}"
+    );
+    assert!(
+        tree_now.contains("is sharing a screen."),
+        "expected polite live-region screen-share announcement: {tree_now}"
+    );
+}
+
+#[test]
+fn stuck_picture_says_reconnecting_while_call_is_reconnecting() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    let ClientCall::Active(mut view) = call(7, false, true) else {
+        unreachable!("an active call");
+    };
+    post(&mut rt, ClientCall::Active(view.clone()));
+    rt.update(|shell, tx| {
+        shell.poll_call_videos(0.0, tx);
+    });
+    their_frame(&mut rt, 64, 36);
+    poll_until_changed(&mut rt);
+    view.transport = papo_sdk::MediaTransportState::Disconnected;
+    post(&mut rt, ClientCall::Active(view));
+    rt.state.instants = || Instant::now() + Duration::from_secs(3);
+    rt.update(|shell, tx| {
+        shell.poll_call_videos(0.0, tx);
+    });
+    rt.frame(FRAME_S);
+    let tree_now = tree(&rt);
+    assert!(tree_now.contains("Reconnecting"), "{tree_now}");
+    assert!(!tree_now.contains("Weak connection"), "{tree_now}");
+}
+
+#[test]
+fn call_notice_stays_visible_while_settings_panel_is_open() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, call(7, false, false));
+    click(&mut rt, crate::settings::SETTINGS_BUTTON_KEY);
+    assert!(rt.find(crate::settings::SETTINGS_KEY).is_some());
+    let ClientCall::Active(mut view) = call(7, false, false) else {
+        unreachable!("an active call");
+    };
+    view.warnings = vec![papo_sdk::CallWarning::MicrophoneUnavailable];
+    post(&mut rt, ClientCall::Active(view));
+    rt.frame(FRAME_S);
+    assert!(rt.find(crate::notice::NOTICE_KEY).is_some());
+    assert_eq!(
+        rt.state.notice.as_ref().map(|n| rt.state.notice_at(n).key),
+        Some(crate::settings::SETTINGS_KEY)
+    );
+}
+
+#[test]
+fn spotlight_column_caps_tiny_tiles_with_overflow_badge() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    let others: Vec<u128> = (2..=16).collect();
+    let ClientCall::Active(mut active) = crate::call::fixtures::active(
+        lumen(),
+        7,
+        super::calls::hangout(),
+        papo_sdk::CallPhase::Connected,
+        papo_sdk::LocalAudio::Live,
+        &others,
+        &[],
+    ) else {
+        unreachable!("an active call");
+    };
+    active.participants[1].device = Some(papo_sdk::VoiceDeviceState {
+        muted: false,
+        camera_on: false,
+        screen_sharing: true,
+        screen_audio: false,
+    });
+    post(&mut rt, ClientCall::Active(active));
+    for _ in 0..60 {
+        rt.frame(FRAME_S);
+    }
+    assert!(
+        rt.find("call-tiles-more").is_some(),
+        "expected +n overflow tile when 15 non-spotlit tiles would shrink below 48 pt"
+    );
+}

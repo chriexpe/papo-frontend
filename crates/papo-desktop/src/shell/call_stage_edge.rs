@@ -4,11 +4,14 @@
 //!
 //! Owns the drag; the edge itself is `call_stage`'s.
 
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, Key, KeyEvent, Mods, Phase, Tx};
 
 use super::Shell;
 use crate::call_stage_heights::StageAt;
 use crate::design::{VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT};
+
+/// Step size in points when resizing the video stage with Up/Down arrow keys.
+const KEY_RESIZE_STEP_PT: f32 = 24.0;
 
 /// A channel's stage height before its edge was dragged, put back on a cancel.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,9 +76,58 @@ impl Shell {
         }
     }
 
-    /// The video stage was drawn `height_pt` tall: where a drag of its edge starts.
-    pub(crate) fn call_stage_drawn(&mut self, height_pt: f32) {
+    /// Keyboard resizing on the video stage's edge: Up/Down adjust height by one step, Enter or
+    /// 0 resets to the default height.
+    pub(crate) fn call_stage_edge_key(&mut self, typed: &KeyEvent, tx: &mut Tx) -> bool {
+        if typed.mods != Mods::default() {
+            return false;
+        }
+        let Some(channel) = self.stage_channel() else {
+            return false;
+        };
+        let conversation_pt = self.conversation_rect[3];
+        if conversation_pt <= 0.0 {
+            return false;
+        }
+        let delta = match &typed.key {
+            Key::Up => Some(-KEY_RESIZE_STEP_PT),
+            Key::Down => Some(KEY_RESIZE_STEP_PT),
+            Key::Enter => None,
+            Key::Text(text) if text == "0" => None,
+            _ => return false,
+        };
+        match delta {
+            Some(step) => {
+                let base_pt = self.calls.stage_heights.share(channel).map_or_else(
+                    || self.calls.stage_drawn_pt.max(VIDEO_STAGE_MIN_PT),
+                    |share| crate::design::video_stage_height_at(conversation_pt, share),
+                );
+                let height_pt = (base_pt + step)
+                    .max(VIDEO_STAGE_MIN_PT)
+                    .min(conversation_pt * VIDEO_STAGE_MAX_SHARE);
+                self.calls
+                    .stage_heights
+                    .set(channel, height_pt / conversation_pt);
+            }
+            None => self.calls.stage_heights.reset(channel),
+        }
+        self.save_stage_heights(tx);
+        true
+    }
+
+    /// The video stage was laid out at `width_pt` × `height_pt`: updates both measured dimensions
+    /// atomically (where a drag of its edge starts) and reconciles video subscription interest so
+    /// spotlight overflow visibility stays aligned with rendered tiles.
+    pub(crate) fn call_stage_laid_out(&mut self, width_pt: f32, height_pt: f32) {
+        let width_changed = self.calls.stage_widths.stage != Some(width_pt);
+        let height_changed = (self.calls.stage_drawn_pt - height_pt).abs() > 0.5;
+        if width_changed {
+            self.calls.stage_widths.stage = Some(width_pt);
+        }
         self.calls.stage_drawn_pt = height_pt;
+        if width_changed || height_changed {
+            self.follow_call_videos();
+        }
     }
 
     /// Where the drawn stage's height belongs: its channel, or here.

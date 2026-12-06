@@ -140,7 +140,12 @@ impl Shell {
 
     /// The viewer's room was laid out at `size` (width, height).
     pub(crate) fn call_viewer_measured(&mut self, size: [f32; 2]) {
+        let changed = (self.calls.viewer_room[0] - size[0]).abs() > 0.5
+            || (self.calls.viewer_room[1] - size[1]).abs() > 0.5;
         self.calls.viewer_room = size;
+        if changed {
+            self.follow_call_videos();
+        }
     }
 
     /// The window's clock: the viewer's controls fade once the pointer has been still long
@@ -179,7 +184,19 @@ impl Shell {
             Some((tile, _)) if viewer.layout == CallLayout::Alone => {
                 alone_tiles(tile, people, &self.call.recent_talkers())
             }
-            _ => on_stage(people),
+            picked => {
+                let (spotlit, layout) = match picked {
+                    Some((tile, _)) if viewer.layout != CallLayout::Grid => {
+                        (Some(tile), viewer.layout)
+                    }
+                    _ => (None, CallLayout::Grid),
+                };
+                let room = Room {
+                    width_pt: self.calls.viewer_room[0],
+                    height_pt: self.calls.viewer_room[1],
+                };
+                self.visible_arranged_tiles(people, spotlit, layout, room)
+            }
         }
     }
 
