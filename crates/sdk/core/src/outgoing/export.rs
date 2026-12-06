@@ -57,6 +57,10 @@ pub struct PreparedReport {
     /// part went as it would without one (the original's own bytes, or its cut): compacting
     /// saved too little, or wasn't tried.
     pub compacted: bool,
+    /// Why an automatic size went without compacting, when it did.
+    pub not_compacted: Option<crate::video_plan::NotCompacted>,
+    /// The frame rate a re-encode was held to, when lowered.
+    pub frame_rate: Option<crate::FrameRate>,
 }
 
 /// An export's result: staged, cleaned when asked, verified.

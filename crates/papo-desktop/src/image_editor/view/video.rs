@@ -7,7 +7,7 @@
 //!
 //! Pure: drawn from the editor's choices and the SDK's plan of them.
 
-use papo_sdk::{ExportPlan, ExportRefusal, SizeChoice, TrimCut};
+use papo_sdk::{ExportPlan, ExportRefusal, FrameRateChoice, SizeChoice, TrimCut};
 use rune::{Color, El, NativeSurface, SurfaceFit, col, el, icon, row, text};
 
 use super::super::state::Editor;
@@ -19,7 +19,7 @@ use crate::design::{
     EDITOR_STAGE, FIELD_HEIGHT_PT, FOCUS_RING_PT, Look, PILL_OUTLINE_PT, RADIUS_CONTROL, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XXL, TYPE_BODY, TYPE_CAPTION, TYPE_SMALL, VIDEO_PREVIEW_HEIGHT_PT,
 };
-use crate::icons::{CHEVRON_DOWN, COMPRESS, CUT};
+use crate::icons::{CHEVRON_DOWN, COMPRESS, CUT, VIDEO};
 use crate::shell::Shell;
 use crate::shell::video_editing::{FIT_KEY, SIZE_KEY};
 use crate::strings;
@@ -105,6 +105,21 @@ fn rows(
     }
     if video.offers_size() {
         rows = rows.child(size_row(video, look));
+        // Fit's frame rate, where the source runs above 30.
+        if fitting && video.lower_frame_rate().is_some() {
+            rows = rows.child(
+                OptionRow {
+                    key: "editor-lower-frame-rate",
+                    shape: &VIDEO,
+                    title: strings::editor_fit_frame_rate(),
+                    sub: strings::editor_fit_frame_rate_sub(),
+                    on: video.frame_rate == FrameRateChoice::AtMost30,
+                    disabled: false,
+                    pressed: Shell::editor_toggle_frame_rate,
+                }
+                .view(look),
+            );
+        }
     }
     rows = rows.children(outcome(
         video,
@@ -157,6 +172,7 @@ fn size_row(video: &VideoChoices, look: &Look) -> El {
     let (value, fit) = match video.size {
         SizeChoice::FitTo { max_bytes } => (strings::editor_size_fit(), Some(max_bytes)),
         SizeChoice::Automatic { .. } => (strings::editor_size_automatic(), None),
+        SizeChoice::Smaller { .. } => (strings::editor_size_smaller(), None),
         _ => (strings::editor_size_original(), None),
     };
     let mut line = row()
@@ -242,23 +258,39 @@ fn outcome(
     let original = video.facts.size_bytes;
     let mut out = Vec::new();
     match plan {
-        // Over what the message has left: Save waits (`Editor::video_plannable`).
-        Ok(plan) if plan.expected.bytes > video.room_bytes => out.push(caption(
-            strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),
-            look.palette.danger,
-        )),
+        // Over what the message has left, with nothing that would bring it under: Save waits
+        // (`Editor::video_plannable`).
+        Ok(plan) if plan.compaction.is_none() && plan.expected.bytes > video.room_bytes => out
+            .push(caption(
+                strings::editor_estimate_over(plan.expected.bytes, video.room_bytes),
+                look.palette.danger,
+            )),
         // Automatic: at most what goes without it, or why it won't compact.
-        Ok(plan) if matches!(video.size, SizeChoice::Automatic { .. }) => {
+        // An automatic size: what it will try and its bound (the size is known once it ran),
+        // or why it won't compact.
+        Ok(plan)
+            if matches!(
+                video.size,
+                SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. }
+            ) =>
+        {
             let lean = matches!(
                 video.size,
                 SizeChoice::Automatic {
-                    only_if_large: true
+                    only_if_large: true,
+                    ..
                 }
             ) && !papo_sdk::video_plan::is_large(&video.facts, trim);
-            let words = match plan.compaction {
-                Some(_) => strings::editor_estimate_automatic(plan.expected.bytes),
-                None if lean => strings::editor_automatic_efficient().to_owned(),
-                None => strings::editor_automatic_kept().to_owned(),
+            let over = papo_sdk::video_plan::part_bytes(&video.facts, trim) > video.room_bytes;
+            let words = match (plan.compaction, video.size) {
+                (Some(_), SizeChoice::Smaller { .. }) => strings::editor_estimate_smaller(
+                    video.lower_frame_rate().map(frame_rate_words),
+                    video.room_bytes,
+                ),
+                (Some(_), _) if over => strings::editor_estimate_automatic_fit(video.room_bytes),
+                (Some(_), _) => strings::editor_estimate_automatic(plan.expected.bytes),
+                (None, _) if lean => strings::editor_automatic_efficient().to_owned(),
+                (None, _) => strings::editor_automatic_kept().to_owned(),
             };
             out.push(caption(words, look.palette.text_muted));
         }
@@ -333,5 +365,15 @@ fn refusal_words(refusal: ExportRefusal) -> &'static str {
         ExportRefusal::ExtraStreams => strings::editor_cant_reencode_tracks(),
         ExportRefusal::CannotCopy => strings::editor_cant_copy(),
         _ => strings::editor_fit_impossible(),
+    }
+}
+
+/// A frame rate as people read it: "30", "29.97", "25".
+fn frame_rate_words(rate: papo_sdk::FrameRate) -> String {
+    let millihertz = rate.millihertz();
+    if millihertz.is_multiple_of(1000) {
+        (millihertz / 1000).to_string()
+    } else {
+        format!("{}.{:02}", millihertz / 1000, millihertz % 1000 / 10)
     }
 }

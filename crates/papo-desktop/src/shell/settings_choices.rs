@@ -27,6 +27,8 @@ pub(crate) enum SettingChoice {
     MediaSize(SizeSetting),
     /// Keep playing when hidden's value.
     KeepPlaying(crate::keep_playing::KeepPlaying),
+    /// Compact videos' value.
+    CompactVideos(crate::compact_videos::CompactVideos),
     /// A picture row's Change.
     ChangePicture(Use),
     /// The banner row's Remove.
@@ -146,6 +148,9 @@ impl Shell {
                 self.conversations.settings().embed_size,
             )),
             RowId::KeepPlaying => keep_playing_items(self.conversations.settings().keep_playing),
+            RowId::CompactVideos => {
+                compact_videos_items(self.conversations.settings().compact_videos)
+            }
             _ => return,
         };
         self.open_choice_menu(row, items, tx);
@@ -172,6 +177,7 @@ impl Shell {
             SettingChoice::Presence(presence) => Change::Presence(presence),
             SettingChoice::MediaSize(size) => Change::MediaSize(size),
             SettingChoice::KeepPlaying(choice) => Change::KeepPlaying(choice),
+            SettingChoice::CompactVideos(choice) => Change::CompactVideos(choice),
             SettingChoice::NoiseSuppressionLevel(level) => Change::NoiseSuppressionLevel(level),
             SettingChoice::CallControls(controls) => Change::CallControls(controls),
             SettingChoice::LeavingCall(leaving) => Change::LeavingCall(leaving),
@@ -213,6 +219,25 @@ fn keep_playing_items(current: crate::keep_playing::KeepPlaying) -> Vec<MenuItem
                 MenuAction::Setting(SettingChoice::KeepPlaying(choice)),
                 false,
             )
+            .with_radio(choice == current)
+        })
+        .collect()
+}
+
+/// Compact videos' menu: each choice with what it does, `current` ticked.
+fn compact_videos_items(current: crate::compact_videos::CompactVideos) -> Vec<MenuItem> {
+    crate::compact_videos::CompactVideos::ALL
+        .into_iter()
+        .map(|choice| {
+            MenuItem::plain(
+                &format!("settings-compact-videos-{}", choice.saved()),
+                crate::settings::rows::compact_videos_name(choice),
+                MenuAction::Setting(SettingChoice::CompactVideos(choice)),
+                false,
+            )
+            .with_sub(Some(
+                crate::settings::rows::compact_videos_sub(choice).to_owned(),
+            ))
             .with_radio(choice == current)
         })
         .collect()

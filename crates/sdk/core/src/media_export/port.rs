@@ -3,7 +3,7 @@
 //! stages, cleans and verifies. Blocking calls: the SDK runs them on its own blocking workers,
 //! one heavy job at a time per client.
 
-use super::MediaFacts;
+use super::{FrameRate, MediaFacts};
 use crate::TrimRange;
 use std::path::Path;
 use std::sync::Arc;
@@ -124,6 +124,30 @@ pub struct EncodeSettings {
     pub short_side: Option<u32>,
     /// Bits per second for each audio stream (AAC).
     pub audio_bps: u32,
+    /// At most this many frames a second: frames dropped (never duplicated), each kept at its
+    /// own time, so the length and sync hold. `None` keeps every frame.
+    pub frame_rate: Option<FrameCap>,
+}
+
+/// A frame-rate cap: the rate sent, and how it is reached. A frame is kept only when it comes
+/// at least `min_gap_us` after the last kept one, at its own time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FrameCap {
+    /// The rate sent, at most.
+    pub rate: FrameRate,
+    /// The least time between two kept frames, in microseconds: for a constant source, half a
+    /// source frame short of the frames dropped between (60 → 30 keeps frames 25 ms apart or
+    /// more), so a frame a millisecond early is still kept and never two are dropped in a row.
+    pub min_gap_us: u32,
+}
+
+impl FrameCap {
+    /// A cap at `rate`, frames kept `min_gap_us` apart or more.
+    #[must_use]
+    pub const fn new(rate: FrameRate, min_gap_us: u32) -> Self {
+        Self { rate, min_gap_us }
+    }
 }
 
 impl EncodeSettings {
@@ -134,7 +158,15 @@ impl EncodeSettings {
             video,
             short_side,
             audio_bps,
+            frame_rate: None,
         }
+    }
+
+    /// These settings, held to `cap`.
+    #[must_use]
+    pub const fn at_most(mut self, cap: FrameCap) -> Self {
+        self.frame_rate = Some(cap);
+        self
     }
 }
 

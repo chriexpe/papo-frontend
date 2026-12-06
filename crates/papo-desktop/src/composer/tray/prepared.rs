@@ -89,13 +89,24 @@ impl Tile {
     }
 
     /// What the tile counts toward its message's limit, in bytes: once prepared, the prepared
-    /// file; before, the original's size, or nothing for an oversized video (it can only go
+    /// file; before, the original's size, or an oversized video's ceiling (it can only go
     /// trimmed or fitted, and is measured then). `None` when not known yet.
     pub(crate) fn counted_bytes(&self) -> Option<u64> {
         match self.preparation() {
             Some(Preparation::Ready(staged)) => Some(staged.size_bytes()),
-            _ if self.oversized() => None,
+            // Until measured, an oversized video holds its ceiling: what it may come to.
+            _ if self.oversized() => self.ceiling(),
             _ => self.size_bytes,
+        }
+    }
+
+    /// The most its size choice lets it come to, in bytes, when it has one.
+    fn ceiling(&self) -> Option<u64> {
+        match self.edit.size {
+            SizeChoice::FitTo { max_bytes }
+            | SizeChoice::Automatic { max_bytes, .. }
+            | SizeChoice::Smaller { max_bytes } => Some(max_bytes),
+            _ => None,
         }
     }
 
@@ -110,16 +121,27 @@ impl Tile {
     pub(crate) fn resized(&self) -> bool {
         match self.edit.size {
             SizeChoice::Original => false,
-            SizeChoice::Automatic { .. } => self.report().is_some_and(|report| report.compacted),
+            SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. } => {
+                self.report().is_some_and(|report| report.compacted)
+            }
             _ => true,
         }
     }
 
-    /// Whether an automatic size went without compacting: it saved too little, or wasn't
-    /// tried.
-    pub(crate) fn not_compacted(&self) -> bool {
-        matches!(self.edit.size, SizeChoice::Automatic { .. })
-            && self.report().is_some_and(|report| !report.compacted)
+    /// Why an automatic size went without compacting, when it did.
+    pub(crate) fn not_compacted(&self) -> Option<papo_sdk::video_plan::NotCompacted> {
+        if !matches!(
+            self.edit.size,
+            SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. }
+        ) {
+            return None;
+        }
+        let report = self.report().filter(|report| !report.compacted)?;
+        Some(
+            report
+                .not_compacted
+                .unwrap_or(papo_sdk::video_plan::NotCompacted::TooLittleSaved),
+        )
     }
 
     /// Whether "Use original" applies: a failed trim or size of a file that can go as it is.

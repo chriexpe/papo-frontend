@@ -15,13 +15,17 @@
 //! The budget arithmetic and the resolution ladder are ported from `DeepShrink` (`budget`,
 //! `ladder`; MIT, see their headers).
 
-pub use automatic::is_large;
+pub use automatic::{NotCompacted, is_large};
 pub use fit::{audio_bytes, correct};
+use frame_rate::chosen_frame_rate;
+pub use frame_rate::frame_rate_cap;
 
 mod automatic;
 mod budget;
 mod fit;
+mod frame_rate;
 mod ladder;
+mod smaller;
 
 use crate::{
     AttachmentEdit, EncodeSettings, ExportCapabilities, ExportKind, MAX_ATTACHMENT_BYTES,
@@ -50,8 +54,13 @@ pub struct ExportPlan {
     pub max_bytes: u64,
     /// An automatic size: the first step only compacts, and is kept when it comes to at most
     /// this many bytes; past them it gives way to the rest, and with no rest the original is
-    /// kept as it is. No steps at all also keeps the original.
+    /// kept as it is (when it fits `max_bytes`). No steps at all also keeps the original.
     pub compaction: Option<u64>,
+    /// How many of the first steps make the video smaller (an automatic size's compaction, and
+    /// for a smaller file its fit); the rest send it as it would go without.
+    pub compacting_steps: usize,
+    /// Why an automatic size won't compact this video, when it won't even try.
+    pub not_compacted: Option<NotCompacted>,
     /// What a client shows before anything runs: the first step's range and size.
     pub expected: Expected,
 }
@@ -139,8 +148,15 @@ pub fn plan(
         return Err(ExportRefusal::NothingToDo);
     }
     // Before the video and tools are required: an automatic size never refuses a file.
-    if let SizeChoice::Automatic { only_if_large } = edit.size {
-        return automatic::plan(facts, edit, capabilities, only_if_large);
+    match edit.size {
+        SizeChoice::Automatic {
+            only_if_large,
+            max_bytes,
+        } => return automatic::plan(facts, edit, capabilities, only_if_large, max_bytes),
+        SizeChoice::Smaller { max_bytes } => {
+            return smaller::plan(facts, edit, capabilities, max_bytes);
+        }
+        _ => {}
     }
     if facts.video.is_none() {
         return Err(ExportRefusal::NoVideo);
@@ -165,7 +181,10 @@ pub fn plan(
     let lossless = snapped.flatten().or(asked);
     // A lossless cut that lands where asked is already exact.
     let copy_is_exact = lossless == asked;
-    let copy_allowed = copyable && (edit.cut == TrimCut::Lossless || copy_is_exact);
+    // A copy keeps every frame: fewer asked for, only an encode gives them.
+    let copy_allowed = copyable
+        && chosen_frame_rate(facts, edit).is_none()
+        && (edit.cut == TrimCut::Lossless || copy_is_exact);
     match edit.size {
         SizeChoice::Original => {
             if copy_allowed {
@@ -177,6 +196,8 @@ pub fn plan(
                     steps: vec![step],
                     max_bytes: MAX_ATTACHMENT_BYTES,
                     compaction: None,
+                    compacting_steps: 0,
+                    not_compacted: None,
                     expected: Expected {
                         range: lossless,
                         bytes: proportional_bytes(facts, lossless),
@@ -193,6 +214,7 @@ pub fn plan(
                 video: VideoRate::Quality { crf: EXACT_CUT_CRF },
                 short_side: None,
                 audio_bps: audio_bps(facts),
+                frame_rate: chosen_frame_rate(facts, edit),
             };
             let encode = ExportStep {
                 range: asked,
@@ -202,6 +224,8 @@ pub fn plan(
                 steps: vec![encode],
                 max_bytes: MAX_ATTACHMENT_BYTES,
                 compaction: None,
+                compacting_steps: 0,
+                not_compacted: None,
                 expected: Expected {
                     range: asked,
                     // Of the same order as the source at a visually lossless quality.
@@ -212,7 +236,9 @@ pub fn plan(
             })
         }
         // Planned above, before the video and tools are required.
-        SizeChoice::Automatic { .. } => Err(ExportRefusal::NothingToDo),
+        SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. } => {
+            Err(ExportRefusal::NothingToDo)
+        }
         SizeChoice::FitTo { max_bytes } => fit::fit_plan(
             facts,
             edit,
@@ -236,6 +262,8 @@ pub fn audio_copy(facts: &MediaFacts, range: TrimRange) -> ExportPlan {
         }],
         max_bytes: MAX_ATTACHMENT_BYTES,
         compaction: None,
+        compacting_steps: 0,
+        not_compacted: None,
         expected: copy_expected(range, proportional_bytes(facts, range)),
     }
 }
@@ -342,6 +370,13 @@ fn proportional_bytes(facts: &MediaFacts, range: Option<TrimRange>) -> u64 {
     let bytes = u128::from(facts.size_bytes) * u128::from(kept_us(facts, range))
         / u128::from(facts.duration_us);
     u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
+/// The bytes the part `trim` keeps of the source, in proportion to its length: what an
+/// automatic size measures its saving against.
+#[must_use]
+pub fn part_bytes(facts: &MediaFacts, trim: Option<TrimRange>) -> u64 {
+    proportional_bytes(facts, trim)
 }
 
 #[cfg(test)]

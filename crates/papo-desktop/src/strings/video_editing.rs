@@ -67,9 +67,16 @@ pub(crate) fn editor_estimate(bytes: u64, original: u64) -> String {
     template!("editor.estimate", "size" => size(bytes), "original" => size(original))
 }
 
-/// A tile whose automatic size went without compacting.
-pub(crate) fn tray_not_compacted() -> &'static str {
-    text!("tray.not_compacted")
+/// Why a tile's automatic size went without compacting.
+pub(crate) fn tray_not_compacted(reason: papo_sdk::video_plan::NotCompacted) -> &'static str {
+    use papo_sdk::video_plan::NotCompacted;
+    match reason {
+        NotCompacted::AlreadyLean => text!("tray.not_compacted_lean"),
+        NotCompacted::CantKeep => text!("tray.not_compacted_cant"),
+        NotCompacted::Unavailable => text!("tray.not_compacted_unavailable"),
+        NotCompacted::Failed => text!("tray.not_compacted_failed"),
+        _ => text!("tray.not_compacted"),
+    }
 }
 
 /// Automatic in the editor's Size: what it does.
@@ -85,6 +92,41 @@ pub(crate) fn editor_size_automatic_sub() -> &'static str {
 /// Automatic's estimate: at most the part's own bytes, smaller if compacting is kept.
 pub(crate) fn editor_estimate_automatic(bytes: u64) -> String {
     template!("editor.estimate_automatic", "size" => size(bytes))
+}
+
+/// Automatic on a part over what the message has left (`room`): compacted to fit, if it can.
+pub(crate) fn editor_estimate_automatic_fit(room: u64) -> String {
+    template!("editor.estimate_automatic_fit", "size" => size(room))
+}
+
+/// A smaller file's plan: at `rate` fps (when lowered), then quality and resolution, under
+/// `room`.
+pub(crate) fn editor_estimate_smaller(rate: Option<String>, room: u64) -> String {
+    if let Some(rate) = rate {
+        template!("editor.estimate_smaller_rate", "rate" => rate, "size" => size(room))
+    } else {
+        template!("editor.estimate_smaller", "size" => size(room))
+    }
+}
+
+/// Compact, smaller file in the editor's Size.
+pub(crate) fn editor_size_smaller() -> &'static str {
+    text!("editor.size_smaller")
+}
+
+/// Compact, smaller file's line in the Size dropdown.
+pub(crate) fn editor_size_smaller_sub() -> &'static str {
+    text!("editor.size_smaller_sub")
+}
+
+/// Fit to size's frame-rate switch.
+pub(crate) fn editor_fit_frame_rate() -> &'static str {
+    text!("editor.fit_frame_rate")
+}
+
+/// Its line: what it does.
+pub(crate) fn editor_fit_frame_rate_sub() -> &'static str {
+    text!("editor.fit_frame_rate_sub")
 }
 
 /// Automatic, from the standing preference, on a video already lean for what it shows.
@@ -140,6 +182,17 @@ pub(crate) fn editor_cant_copy() -> &'static str {
 }
 
 /// A video's foot note: "MP4 · 1:08.0 → 0:31.4 · About 24 MB".
+/// A video's foot note under an automatic size: at most `bytes`, known once compacted.
+pub(crate) fn editor_note_video_bound(format: &str, total: &str, kept: &str, bytes: u64) -> String {
+    template!(
+        "editor.note_video_bound",
+        "format" => format,
+        "total" => total,
+        "kept" => kept,
+        "size" => size(bytes)
+    )
+}
+
 pub(crate) fn editor_note_video(format: &str, total: &str, kept: &str, size: &str) -> String {
     template!(
         "editor.note_video",

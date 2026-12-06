@@ -82,13 +82,13 @@ pub use av_containers::{
 };
 pub use media_export::{
     AudioCoding, AudioFacts, Chroma, EncodeSettings, ExportCapabilities, ExportFailure, ExportJob,
-    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameRate, MAX_KEYFRAMES, MediaExporter,
-    MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
+    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameCap, FrameRate, MAX_KEYFRAMES,
+    MediaExporter, MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
 };
 pub mod video_plan;
 pub use images::{
-    Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
-    NAME_LENGTH, SizeChoice, TrimCut, UnsupportedFormat, random_attachment_name,
+    Anonymize, AttachmentEdit, CropRect, FixedImage, FrameRateChoice, ImageError, ImageFormat,
+    ImageInfo, NAME_LENGTH, SizeChoice, TrimCut, UnsupportedFormat, random_attachment_name,
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{

@@ -164,6 +164,8 @@ impl Registry {
                                 short_side: None,
                                 source_bytes: original.size_bytes(),
                                 compacted: false,
+                                not_compacted: None,
+                                frame_rate: None,
                             })
                     }
                     _ => None,
@@ -230,7 +232,21 @@ impl Registry {
             digest: *original.digest(),
             size_bytes: original.size_bytes(),
         };
-        let kind = self.read_staged(session, source, kind_of).await?;
+        // An automatic size alone asks nothing of a file it can't export: one the SDK
+        // recognises but doesn't read (AVI, MPEG-TS…) goes as it is rather than refused.
+        let alone = !edit.anonymize.is_on()
+            && edit.trim.is_none()
+            && matches!(
+                edit.size,
+                SizeChoice::Automatic { .. } | SizeChoice::Smaller { .. }
+            );
+        let kind = match self.read_staged(session, source, kind_of).await {
+            Ok(kind) => kind,
+            Err(OutgoingError::Image(_) | OutgoingError::Media(_)) if alone => {
+                return Ok(Route::AsIs);
+            }
+            Err(error) => return Err(error),
+        };
         match kind {
             // A trim or a fit has nothing to cut in a picture or another file; an automatic
             // size just leaves it as it is.
@@ -270,6 +286,9 @@ impl Registry {
             }
             Kind::Media(container) => Ok(Route::Media(container)),
             Kind::Other if edit.anonymize == Anonymize::WhereSupported => Ok(Route::AsIs),
+            // A file the SDK doesn't export under an automatic size alone goes as it is;
+            // Anonymize still refuses it.
+            Kind::Other if alone => Ok(Route::AsIs),
             Kind::Other => Err(ImageError::NotAnImage.into()),
         }
     }

@@ -37,12 +37,21 @@ pub(super) fn size_words(tile: &Tile) -> String {
 /// the original's; a failure and, when measured, why.
 pub(super) fn tip(tile: &Tile) -> String {
     match tile.preparation() {
+        Some(Preparation::Ready(_)) if let Some(reason) = tile.not_compacted() => format!(
+            "{}\n{}",
+            strings::tray_tile_tip(&tile.name, &size_words(tile)),
+            strings::tray_not_compacted(reason)
+        ),
         Some(Preparation::Ready(staged)) if staged.size_bytes() != tile.size_bytes.unwrap_or(0) => {
-            strings::tray_prepared_tip(
+            let tip = strings::tray_prepared_tip(
                 &tile.name,
                 staged.size_bytes(),
                 tile.size_bytes.unwrap_or_default(),
-            )
+            );
+            match sent_as(tile) {
+                Some(sent) => format!("{tip}\n{sent}"),
+                None => tip,
+            }
         }
         Some(Preparation::Failed(_)) => match tile.over_limit() {
             Some(limit) => format!(
@@ -52,15 +61,28 @@ pub(super) fn tip(tile: &Tile) -> String {
             ),
             None => strings::tray_failed(&tile.name),
         },
-        _ if tile.not_compacted() => format!(
-            "{}\n{}",
-            strings::tray_tile_tip(&tile.name, &size_words(tile)),
-            strings::tray_not_compacted()
-        ),
         _ if tile.awaits_edit() => {
             strings::tray_oversized_tip(&tile.name, tile.size_bytes.unwrap_or_default())
         }
         _ => strings::tray_tile_tip(&tile.name, &size_words(tile)),
+    }
+}
+
+/// What a re-encode lowered, as measured: "1080p · 30 fps", "30 fps", or `None`.
+fn sent_as(tile: &Tile) -> Option<String> {
+    let report = tile.report()?;
+    let side = report.short_side.map(|side| format!("{side}p"));
+    let rate = report.frame_rate.map(|rate| {
+        let millihertz = rate.millihertz();
+        if millihertz.is_multiple_of(1000) {
+            format!("{} fps", millihertz / 1000)
+        } else {
+            format!("{}.{:02} fps", millihertz / 1000, millihertz % 1000 / 10)
+        }
+    });
+    match (side, rate) {
+        (Some(side), Some(rate)) => Some(format!("{side} · {rate}")),
+        (one, other) => one.or(other),
     }
 }
 

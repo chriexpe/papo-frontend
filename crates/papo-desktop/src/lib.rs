@@ -38,6 +38,7 @@ mod camera_portal;
 mod camera_source;
 mod channel_pane;
 mod checkbox;
+mod compact_videos;
 mod composer;
 mod config_dir;
 mod confirm;

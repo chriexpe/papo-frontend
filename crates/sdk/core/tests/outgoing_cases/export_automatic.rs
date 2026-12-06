@@ -15,6 +15,7 @@ fn automatic(trim: Option<TrimRange>) -> AttachmentEdit {
         trim,
         size: SizeChoice::Automatic {
             only_if_large: false,
+            max_bytes: MAX_ATTACHMENT_BYTES,
         },
         ..AttachmentEdit::default()
     }
@@ -164,6 +165,7 @@ fn a_standing_automatic_size_never_makes_a_file_fail() -> Result {
         let standing = AttachmentEdit {
             size: SizeChoice::Automatic {
                 only_if_large: false,
+                max_bytes: MAX_ATTACHMENT_BYTES,
             },
             ..AttachmentEdit::default()
         };
@@ -177,6 +179,102 @@ fn a_standing_automatic_size_never_makes_a_file_fail() -> Result {
         let failed = queue.prepare_attachment(original.clone(), standing)?;
         let ready = failed.ready().await.map_err(|why| format!("{why:?}"))?;
         assert_eq!(ready.digest(), original.digest());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_video_the_sdk_does_not_export_goes_as_it_is_under_an_automatic_size() -> Result {
+    let (f, _exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        // Neither a picture nor a container the SDK reads (an AVI, an MPEG-TS…).
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(b"RIFF\0\0\0\0AVI LIST".repeat(64)))
+            .await?;
+        for size in [
+            SizeChoice::Automatic {
+                only_if_large: true,
+                max_bytes: MAX_ATTACHMENT_BYTES,
+            },
+            SizeChoice::Smaller {
+                max_bytes: MAX_ATTACHMENT_BYTES,
+            },
+        ] {
+            let edit = AttachmentEdit {
+                size,
+                ..AttachmentEdit::default()
+            };
+            let prepared = queue.prepare_attachment(original.clone(), edit)?;
+            let ready = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+            assert_eq!(ready.digest(), original.digest(), "{size:?}");
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_smaller_file_over_the_room_falls_back_to_its_fit_and_reports_it() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        // 4 s and 50 MB against a room of 2 MB: the quality encode fails, the fit writes
+        // 1 978 bytes.
+        exporter.probe_as(video(4_000_000, 50_000_000));
+        exporter.then_fail(ExportFailure::Failed);
+        exporter.then_write(fixture("tagged.m4a"));
+        let edit = AttachmentEdit {
+            size: SizeChoice::Smaller {
+                max_bytes: 2_000_000,
+            },
+            ..AttachmentEdit::default()
+        };
+        let prepared = queue.prepare_attachment(original, edit)?;
+        let ready = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        assert_eq!(ready.size_bytes(), 1_978);
+        let report = prepared.report().ok_or("a report")?;
+        assert!(report.compacted && report.reencoded, "{report:?}");
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn a_full_disk_over_the_room_is_tried_again_not_called_too_large() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, _channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        exporter.probe_as(video(400_000, 50_000));
+        exporter.then_fail(ExportFailure::Io(std::io::ErrorKind::StorageFull));
+        let edit = AttachmentEdit {
+            size: SizeChoice::Automatic {
+                only_if_large: false,
+                max_bytes: 8_000,
+            },
+            ..AttachmentEdit::default()
+        };
+        let prepared = queue.prepare_attachment(original, edit)?;
+        let failure = prepared.ready().await.err().ok_or("it fails")?;
+        assert!(
+            matches!(
+                failure,
+                StagingFailure::Export(ExportError::Failed(ExportFailure::Io(
+                    std::io::ErrorKind::StorageFull
+                )))
+            ),
+            "{failure:?}"
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()

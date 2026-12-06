@@ -130,14 +130,44 @@ pub(crate) fn settings_autoplay() -> &'static str {
     text!("settings.autoplay")
 }
 
-/// Automatically compact large videos.
+/// Compact videos.
 pub(crate) fn settings_compact_videos() -> &'static str {
     text!("settings.compact_videos")
 }
 
-/// Automatically compact large videos' summary.
+/// Compact videos' summary.
 pub(crate) fn settings_compact_videos_sub() -> &'static str {
     text!("settings.compact_videos_sub")
+}
+
+/// Compact videos: Off.
+pub(crate) fn settings_compact_off() -> &'static str {
+    text!("settings.compact_off")
+}
+
+/// Compact videos: Off, what it does.
+pub(crate) fn settings_compact_off_sub() -> &'static str {
+    text!("settings.compact_off_sub")
+}
+
+/// Compact videos: Keep quality.
+pub(crate) fn settings_compact_keep_quality() -> &'static str {
+    text!("settings.compact_keep_quality")
+}
+
+/// Compact videos: Keep quality, what it does.
+pub(crate) fn settings_compact_keep_quality_sub() -> &'static str {
+    text!("settings.compact_keep_quality_sub")
+}
+
+/// Compact videos: Smaller file.
+pub(crate) fn settings_compact_smaller() -> &'static str {
+    text!("settings.compact_smaller")
+}
+
+/// Compact videos: Smaller file, what it does.
+pub(crate) fn settings_compact_smaller_sub() -> &'static str {
+    text!("settings.compact_smaller_sub")
 }
 
 /// Autoplay videos' summary.
