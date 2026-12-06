@@ -20,7 +20,7 @@ impl Default for ReceiveSlots {
         Self {
             video: 6,
             audio: 8,
-            screen_audio: 2,
+            screen_audio: u8::try_from(papo_sdk::SCREEN_AUDIO_SLOTS).unwrap_or(u8::MAX),
         }
     }
 }
@@ -29,5 +29,18 @@ impl ReceiveSlots {
     /// Bounds negotiation and leaves room for microphone and camera publication.
     pub(crate) fn is_supported(self) -> bool {
         u16::from(self.video) + u16::from(self.audio) + u16::from(self.screen_audio) <= 62
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_screen_audio_slots_matches_sdk_planner_limit() {
+        assert_eq!(
+            usize::from(ReceiveSlots::default().screen_audio),
+            papo_sdk::SCREEN_AUDIO_SLOTS
+        );
     }
 }

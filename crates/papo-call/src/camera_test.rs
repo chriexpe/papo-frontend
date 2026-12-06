@@ -16,7 +16,6 @@ use crate::{
     camera_capture::{CameraCapture, failure_of},
     test_session::DeviceTests,
 };
-use gst::prelude::*;
 use gstreamer as gst;
 use papo_sdk::{CameraFacing, CameraFailure, VideoDestination};
 use std::{
@@ -135,9 +134,8 @@ fn run(
     end
 }
 
-/// The test's graph with the camera open in it.
+/// The test's open camera capture.
 struct OpenTest {
-    graph: gst::Pipeline,
     capture: Option<CameraCapture>,
 }
 
@@ -152,27 +150,19 @@ impl OpenTest {
             .devices
             .camera(CameraFacing::Front)
             .ok_or(CameraFailure::Unavailable)?;
-        let graph = gst::Pipeline::new();
-        graph
-            .set_state(gst::State::Playing)
-            .map_err(|_| CameraFailure::Unavailable)?;
-        let mut test = OpenTest {
-            graph,
-            capture: None,
-        };
-        let capture =
-            test.capture
-                .insert(CameraCapture::open(&test.graph, source, PREVIEW_FORMAT)?);
+        let mut capture = CameraCapture::open(source, PREVIEW_FORMAT, None)?;
         runtime
-            .block_on(capture.preview_to(&test.graph, Arc::clone(destination)))
+            .block_on(capture.preview_to(Arc::clone(destination)))
             .map_err(|_| CameraFailure::Unavailable)?;
-        Ok(test)
+        Ok(OpenTest {
+            capture: Some(capture),
+        })
     }
 
     /// Why the camera stopped, if it did. Reads every message waiting, so none piles up over a
     /// long test.
     fn failure(&self) -> Option<CameraFailure> {
-        let bus = self.graph.bus()?;
+        let bus = self.capture.as_ref()?.bus()?;
         let mut failure = None;
         while let Some(message) = bus.pop() {
             if let gst::MessageView::Error(error) = message.view() {
@@ -192,7 +182,6 @@ impl OpenTest {
 impl Drop for OpenTest {
     fn drop(&mut self) {
         self.capture = None;
-        let _ = self.graph.set_state(gst::State::Null);
     }
 }
 

@@ -90,6 +90,7 @@ pub use model::{
 pub use publishing::Publishing;
 pub use push_to_talk::PushToTalkSource;
 pub use screen_share::{ScreenShareEnd, ScreenSource, ScreenTransmission};
+pub use subscriptions::SCREEN_AUDIO_SLOTS;
 pub use transmission::{CameraTransmission, SendAdaptation};
 
 #[cfg(any(test, feature = "test-support"))]

@@ -343,6 +343,8 @@ async fn a_refused_share_is_asked_again_while_a_routed_picture_stays() {
         &call.rt,
     );
     // The server's slots were still held a moment: refused, and nothing names which.
+    // Because video is already routed and only screen audio is unrouted, this must not falsely
+    // warn that video slots are full.
     deliver_error(
         &call.calls,
         GENERATION,
@@ -350,7 +352,19 @@ async fn a_refused_share_is_asked_again_while_a_routed_picture_stays() {
         Some(CHANNEL),
         &call.rt,
     );
+    assert!(
+        !call
+            .handle
+            .snapshot()
+            .warnings
+            .contains(&papo_sdk_warning_video_slots_full()),
+        "screen-audio room-full must not raise VideoSlotsFull"
+    );
     assert_eq!(call.sent().await, [Sent::Subscribe(ana, "screen_audio")]);
+}
+
+fn papo_sdk_warning_video_slots_full() -> crate::calls::model::CallWarning {
+    crate::calls::model::CallWarning::VideoSlotsFull
 }
 
 #[tokio::test(start_paused = true)]
