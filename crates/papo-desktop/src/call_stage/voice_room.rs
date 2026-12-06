@@ -198,13 +198,13 @@ fn cell(shown: &Shown<'_>, person: &Person, ink: &StageInk, look: &Look) -> El {
         )
 }
 
-/// The last cell past what fits: "+n" (the people list beside it), "Everyone" under it.
+/// The last cell past what fits: "+n", which opens the people list beside it, where the next
+/// avatar would be.
 fn more_cell(rest: usize, ink: &StageInk, look: &Look) -> El {
     let size = row_avatar(VOICE_ROOM_AVATAR_PT);
     col()
         .w(VOICE_ROOM_CELL_PT)
         .pt(VOICE_ROOM_INSET_PT)
-        .gap(VOICE_ROOM_NAME_GAP_PT)
         .items_center()
         .child(
             el().key(VOICE_MORE_KEY)
@@ -226,12 +226,5 @@ fn more_cell(rest: usize, ink: &StageInk, look: &Look) -> El {
                         .color(look.palette.text_primary)
                         .a11y_hidden(),
                 ),
-        )
-        .child(
-            text(strings::call_everyone())
-                .font(look.font(TYPE_CAPTION))
-                .color(look.palette.text_secondary)
-                .max_lines(1)
-                .a11y_hidden(),
         )
 }

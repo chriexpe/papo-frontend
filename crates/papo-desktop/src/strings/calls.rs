@@ -98,11 +98,6 @@ pub(crate) fn call_others(people: usize) -> String {
     template!("call.others", "n" => people.to_string())
 }
 
-/// Under the room of avatars' "+n": "Everyone".
-pub(crate) fn call_everyone() -> &'static str {
-    text!("call.everyone")
-}
-
 /// The people list (§17.12), as a menu.
 pub(crate) fn call_people() -> &'static str {
     text!("call.people")
