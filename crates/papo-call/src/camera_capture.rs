@@ -21,7 +21,18 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as app;
 use papo_sdk::{CameraFailure, MediaFatalError, VideoDestination};
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Bus monitoring wired into an isolated [`CameraCapture`] pipeline before transitioning to
+/// `Playing`, tagged by opening `serial` and gated by `cancelled`.
+pub(crate) struct CameraMonitor {
+    pub events: EventQueue,
+    pub serial: u64,
+    pub cancelled: Arc<AtomicBool>,
+}
 
 /// The largest the camera is captured at: the top of the send ladder (`send_rate.rs`). A larger
 /// source is scaled down to fit, keeping its shape; a smaller one is never scaled up.
@@ -78,7 +89,7 @@ impl CameraCapture {
     pub fn open(
         source: gst::Element,
         format: &str,
-        events: Option<EventQueue>,
+        monitor: Option<CameraMonitor>,
     ) -> Result<Self, CameraFailure> {
         open_device(&source)?;
         let size = capture_size(&source);
@@ -116,32 +127,53 @@ impl CameraCapture {
             let _ = pipeline.set_state(gst::State::Null);
             return Err(CameraFailure::Unavailable);
         }
-        if pipeline.set_state(gst::State::Playing).is_err() {
-            let failure = pipeline
-                .bus()
-                .and_then(|bus| {
-                    let mut found = None;
-                    while let Some(message) = bus.pop() {
-                        if let gst::MessageView::Error(error) = message.view() {
-                            found = Some(failure_of(&error.error()));
-                        }
-                    }
-                    found
-                })
-                .unwrap_or(CameraFailure::Unavailable);
-            let _ = pipeline.set_state(gst::State::Null);
-            return Err(failure);
-        }
-        if let Some(events) = events
+        let first_error = Arc::new(Mutex::new(None::<CameraFailure>));
+        // Install error monitoring before `Playing` so early startup or streaming-thread errors
+        // cannot be dropped before the engine receives `CameraOpened`.
+        if let Some(monitor) = monitor
             && let Some(bus) = pipeline.bus()
         {
+            let recorded = Arc::clone(&first_error);
+            let reported = AtomicBool::new(false);
             bus.set_sync_handler(move |_, message| {
                 if let gst::MessageView::Error(error) = message.view() {
                     diagnostics::graph_error(error);
-                    events.push(Event::Failure(message.src().cloned(), error.error()));
+                    let failure = failure_of(&error.error());
+                    let mut slot = recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                    slot.get_or_insert(failure);
+                    drop(slot);
+                    if !monitor.cancelled.load(Ordering::Acquire)
+                        && !reported.swap(true, Ordering::AcqRel)
+                    {
+                        monitor.events.push(Event::CameraCaptureFailed {
+                            serial: monitor.serial,
+                            failure,
+                        });
+                    }
                 }
                 gst::BusSyncReply::Drop
             });
+        }
+        if pipeline.set_state(gst::State::Playing).is_err() {
+            let recorded = *first_error.lock().unwrap_or_else(PoisonError::into_inner);
+            let failure = recorded
+                .or_else(|| {
+                    pipeline.bus().and_then(|bus| {
+                        let mut found = None;
+                        while let Some(message) = bus.pop() {
+                            if let gst::MessageView::Error(error) = message.view() {
+                                found = Some(failure_of(&error.error()));
+                            }
+                        }
+                        found
+                    })
+                })
+                .unwrap_or(CameraFailure::Unavailable);
+            if let Some(bus) = pipeline.bus() {
+                bus.unset_sync_handler();
+            }
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(failure);
         }
         Ok(Self {
             publish: None,

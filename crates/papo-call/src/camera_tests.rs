@@ -595,3 +595,100 @@ async fn dropped_queued_camera_opened_and_full_queue_return_source_to_null_and_c
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
+
+#[tokio::test]
+async fn camera_error_before_opened_completion_fails_preview_only_camera_and_cancels_cleanly() {
+    struct TrackingDevices {
+        opened: Arc<Mutex<Vec<gst::Element>>>,
+    }
+    impl MediaDevices for TrackingDevices {
+        fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
+            let src = synthetic_camera()?;
+            self.opened.lock().unwrap().push(src.clone());
+            Some(src)
+        }
+    }
+
+    let graph = Graph::new();
+    let devices = TrackingDevices {
+        opened: Arc::new(Mutex::new(Vec::new())),
+    };
+    let host = Host {
+        graph: &graph.graph,
+        peer: &graph.peer,
+        devices: &devices,
+        negotiated: true,
+        introduction: std::cell::Cell::new(true),
+        avoid_ssrcs: &[],
+    };
+
+    // 1. Preview-only camera: error arrives before CameraOpened -> fails cleanly as Busy,
+    //    never reports Active, returns capture to Null, and stays failed on reconcile.
+    let (mut cam, mut events) = camera();
+    cam.set_preview(Some(shown()));
+    cam.reconcile(&host).await;
+    let Event::CameraOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("CameraOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected CameraOpened");
+    };
+    let src1 = devices.opened.lock().unwrap()[0].clone();
+    assert!(
+        cam.capture_failed(opened.serial, CameraFailure::Busy, true)
+            .is_none()
+    );
+    let steps = cam.finish_open(opened, &host);
+    assert!(!steps.offer);
+    assert!(
+        steps
+            .reports
+            .iter()
+            .any(|r| matches!(r, MediaReportKind::CameraCapture(CaptureState::Unavailable)))
+    );
+    assert!(steps.reports.iter().any(|r| matches!(
+        r,
+        MediaReportKind::CameraFailed {
+            failure: CameraFailure::Busy,
+            ..
+        }
+    )));
+    assert!(
+        !steps
+            .reports
+            .iter()
+            .any(|r| matches!(r, MediaReportKind::CameraCapture(CaptureState::Active)))
+    );
+    assert!(cam.capture.is_none());
+    let after = cam.reconcile(&host).await;
+    assert!(after.reports.is_empty() && cam.opening.is_none());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src1.current_state() != gst::State::Null {
+        assert!(
+            Instant::now() < deadline,
+            "failed preview capture did not return to Null"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 2. Canceling preview after a pre-completion error discards the retained failure cleanly.
+    let (mut cam, mut events) = camera();
+    cam.set_preview(Some(shown()));
+    cam.reconcile(&host).await;
+    let Event::CameraOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("CameraOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected CameraOpened");
+    };
+    assert!(
+        cam.capture_failed(opened.serial, CameraFailure::Busy, true)
+            .is_none()
+    );
+    cam.set_preview(None);
+    cam.reconcile(&host).await;
+    let late = cam.finish_open(opened, &host);
+    assert!(late.reports.is_empty() && !late.offer);
+}

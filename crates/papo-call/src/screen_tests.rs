@@ -293,7 +293,8 @@ async fn a_capture_whose_source_runs_out_tells_its_end() {
         .property("num-buffers", 3i32)
         .build()
         .unwrap();
-    let capture = ScreenCapture::open(source, "I420", events, 4).unwrap();
+    let capture =
+        ScreenCapture::open(source, "I420", events, 4, Arc::new(AtomicBool::new(false))).unwrap();
     let event = tokio::time::timeout(Duration::from_secs(3), told.recv())
         .await
         .expect("the end within 3 s")
@@ -314,7 +315,14 @@ async fn a_screen_saying_its_pixels_arent_square_is_taken_as_square() {
         true,
     )
     .unwrap();
-    let capture = ScreenCapture::open(source.upcast(), "I420", events, 1).unwrap();
+    let capture = ScreenCapture::open(
+        source.upcast(),
+        "I420",
+        events,
+        1,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     while !capture.flowed() {
         assert!(std::time::Instant::now() < deadline, "no frame within 3 s");
@@ -322,7 +330,10 @@ async fn a_screen_saying_its_pixels_arent_square_is_taken_as_square() {
     }
     // A scaler that can't size the picture still lets frames by, and posts an error on the bus.
     assert!(
-        !matches!(told.try_recv(), Ok(Event::Failure(..))),
+        !matches!(
+            told.try_recv(),
+            Ok(Event::Failure(..) | Event::ScreenCaptureFailed { .. })
+        ),
         "unexpected pipeline error"
     );
 }
@@ -343,6 +354,7 @@ async fn screen_open_cancellation_teardown_and_overflow_return_source_to_null() 
         "I420",
         EventQueue::new(tx1, CancellationToken::new()),
         1,
+        Arc::new(AtomicBool::new(false)),
     )
     .unwrap();
     assert_eq!(src1.current_state(), gst::State::Playing);
@@ -366,7 +378,14 @@ async fn screen_open_cancellation_teardown_and_overflow_return_source_to_null() 
         .property("is-live", true)
         .build()
         .unwrap();
-    let capture2 = ScreenCapture::open(src2.clone(), "I420", queue.clone(), 2).unwrap();
+    let capture2 = ScreenCapture::open(
+        src2.clone(),
+        "I420",
+        queue.clone(),
+        2,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
     assert_eq!(src2.current_state(), gst::State::Playing);
     let (host2, released2) = host_screen();
     queue.push(Event::ScreenOpened(OpenedScreen {
@@ -412,6 +431,105 @@ async fn screen_open_cancellation_teardown_and_overflow_return_source_to_null() 
             Instant::now() < deadline,
             "screen source did not return to Null and release"
         );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn screen_eos_and_error_before_opened_completion_are_preserved_by_serial() {
+    let graph = Graph::new();
+
+    // 1. EOS arriving before ScreenOpened ends the share cleanly as Ended and releases the source.
+    let (mut screen, mut events) = sharing();
+    let src1 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let released1 = Arc::new(AtomicBool::new(false));
+    let flag1 = Arc::clone(&released1);
+    let host1: Arc<dyn ScreenSource> =
+        Arc::new(HostScreen::from_element(src1.clone(), move || {
+            flag1.store(true, Ordering::Release);
+        }));
+    screen.set_share(Some(host1), 1);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    // Deliver EOS before finish_open consumes ScreenOpened: retained on PendingOpen.
+    assert!(screen.source_ended(opened.serial, true).is_none());
+    let steps = screen.finish_open(opened, &graph.host(true));
+    assert_eq!(ended(&steps), Some((ScreenShareEnd::Ended, 1)));
+    assert!(!screen.sharing());
+    assert!(screen.capture.is_none());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src1.current_state() != gst::State::Null || !released1.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "screen source did not release");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 2. Capture error arriving before ScreenOpened fails the share (without frames) and releases.
+    let (mut screen, mut events) = sharing();
+    let src2 = gst::ElementFactory::make("videotestsrc")
+        .property("is-live", true)
+        .build()
+        .unwrap();
+    let released2 = Arc::new(AtomicBool::new(false));
+    let flag2 = Arc::clone(&released2);
+    let host2: Arc<dyn ScreenSource> =
+        Arc::new(HostScreen::from_element(src2.clone(), move || {
+            flag2.store(true, Ordering::Release);
+        }));
+    screen.set_share(Some(host2), 2);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    // Retained until finish_open; even if opened capture already produced a frame, flowed=true maps
+    // to Ended and flowed=false on a non-flowed capture maps to Failed.
+    assert!(screen.capture_failed(opened.serial, false, true).is_none());
+    let expected = if opened.result.as_ref().is_ok_and(ScreenCapture::flowed) {
+        ScreenShareEnd::Ended
+    } else {
+        ScreenShareEnd::Failed
+    };
+    let steps = screen.finish_open(opened, &graph.host(true));
+    assert_eq!(ended(&steps), Some((expected, 2)));
+    assert!(!screen.sharing());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while src2.current_state() != gst::State::Null || !released2.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "screen source did not release");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // 3. Cancellation after pre-completion EOS discards the retained terminal state cleanly.
+    let (mut screen, mut events) = sharing();
+    let (host3, released3) = host_screen();
+    screen.set_share(Some(host3), 3);
+    screen.reconcile(&graph.host(true)).await;
+    let Event::ScreenOpened(opened) = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .expect("ScreenOpened within 3 s")
+        .expect("events open")
+    else {
+        panic!("expected ScreenOpened");
+    };
+    assert!(screen.source_ended(opened.serial, true).is_none());
+    screen.set_share(None, 4);
+    screen.reconcile(&graph.host(true)).await;
+    let late = screen.finish_open(opened, &graph.host(true));
+    assert!(late.reports.is_empty() && !late.offer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !released3.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "canceled source did not release");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }

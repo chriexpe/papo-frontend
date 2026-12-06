@@ -40,6 +40,11 @@ pub(crate) enum Event {
     CameraStalled(u64),
     /// Off-loop camera device open completed for this serial.
     CameraOpened(OpenedCamera),
+    /// The isolated camera capture pipeline for `serial` posted a bus error.
+    CameraCaptureFailed {
+        serial: u64,
+        failure: CameraFailure,
+    },
     /// The shared screen's encoder put out its first frame from the capture attached under this
     /// watch (`Screen::frames_flowing`).
     ScreenFlowing(u64),
@@ -47,6 +52,12 @@ pub(crate) enum Event {
     ScreenStalled(u64),
     /// Off-loop screen source open completed for this serial.
     ScreenOpened(OpenedScreen),
+    /// The isolated screen capture pipeline for `serial` posted a bus error (`flowed` records
+    /// whether the capture had produced a frame before the error).
+    ScreenCaptureFailed {
+        serial: u64,
+        flowed: bool,
+    },
     /// The source of the screen capture with this serial ended (`Screen::source_ended`).
     ScreenEnded(u64),
     /// The uplink's estimator has a newer estimate (`BandwidthEstimate::take`).
@@ -68,7 +79,7 @@ impl EventQueue {
     }
 
     /// Pushes `event` without blocking; on `Full`, cancels `overflow` and drops `event` (running
-    /// RAII cleanup on any owned resources such as [`ReadySource`]).
+    /// RAII cleanup on any owned capture pipelines and screen sources).
     pub(crate) fn push(&self, event: Event) {
         if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(event) {
             self.overflow.cancel();

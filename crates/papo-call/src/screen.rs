@@ -57,15 +57,32 @@ pub(crate) struct Screen {
     serial: u64,
 }
 
+/// Terminal screen capture event observed before `Event::ScreenOpened` arrived.
+#[derive(Clone, Copy)]
+enum PendingTerminal {
+    Ended,
+    Failed { flowed: bool },
+}
+
 struct PendingOpen {
     serial: u64,
     source: Arc<dyn ScreenSource>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: Option<Arc<AtomicBool>>,
+    terminal: Option<PendingTerminal>,
+}
+
+impl PendingOpen {
+    /// Disarms cancellation once the capture is installed so runtime errors and EOS keep firing.
+    fn disarm(&mut self) {
+        self.cancelled = None;
+    }
 }
 
 impl Drop for PendingOpen {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+        if let Some(cancelled) = &self.cancelled {
+            cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -157,10 +174,17 @@ impl Screen {
                 self.opening = Some(PendingOpen {
                     serial,
                     source,
-                    cancelled,
+                    cancelled: Some(cancelled),
+                    terminal: None,
                 });
                 tokio::task::spawn_blocking(move || {
-                    let result = ScreenCapture::open(element, format, events.clone(), serial);
+                    let result = ScreenCapture::open(
+                        element,
+                        format,
+                        events.clone(),
+                        serial,
+                        Arc::clone(&task_cancelled),
+                    );
                     if task_cancelled.load(Ordering::Acquire) {
                         drop(result);
                         drop(source_hold);
@@ -219,7 +243,7 @@ impl Screen {
             tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         }
-        let Some(pending) = self.opening.take() else {
+        let Some(mut pending) = self.opening.take() else {
             tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         };
@@ -234,8 +258,24 @@ impl Screen {
                 return steps;
             }
         }
+        if let Some(terminal) = pending.terminal {
+            let capture_flowed = opened.result.as_ref().is_ok_and(ScreenCapture::flowed);
+            let end = match terminal {
+                PendingTerminal::Ended if opened.result.is_ok() => {
+                    diagnostics::screen_source_ended();
+                    ScreenShareEnd::Ended
+                }
+                PendingTerminal::Failed { flowed } if flowed || capture_flowed => {
+                    ScreenShareEnd::Ended
+                }
+                PendingTerminal::Ended | PendingTerminal::Failed { .. } => ScreenShareEnd::Failed,
+            };
+            tokio::task::spawn_blocking(move || drop(opened));
+            return self.end(end, host.negotiated, steps);
+        }
         match opened.result {
             Ok(capture) => {
+                pending.disarm();
                 self.capture = Some(OpenCapture {
                     capture,
                     source: opened.source,
@@ -248,16 +288,52 @@ impl Screen {
     }
 
     fn cancel_opening(&mut self) {
-        if let Some(pending) = self.opening.take() {
-            pending.cancelled.store(true, Ordering::Release);
-        }
+        self.opening = None;
     }
 
-    /// The source of capture `serial` ended; returns what that asks of the engine, if it is
-    /// still the current capture.
+    /// The source of capture `serial` ended; retained on `PendingOpen` if `Event::ScreenOpened`
+    /// has not arrived yet, applied immediately if `serial` is the active capture, ignored if
+    /// stale.
     pub fn source_ended(&mut self, serial: u64, negotiated: bool) -> Option<Steps> {
-        let current = self.capture.as_ref()?.serial == serial;
-        current.then(|| self.end(ScreenShareEnd::Ended, negotiated, Steps::default()))
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|open| open.serial == serial)
+        {
+            return Some(self.end(ScreenShareEnd::Ended, negotiated, Steps::default()));
+        }
+        if let Some(pending) = self
+            .opening
+            .as_mut()
+            .filter(|pending| pending.serial == serial)
+        {
+            pending.terminal.get_or_insert(PendingTerminal::Ended);
+        }
+        None
+    }
+
+    /// A bus error posted by the isolated screen capture pipeline for `serial`. Retained on
+    /// `PendingOpen` if `Event::ScreenOpened` has not arrived yet, applied immediately if `serial`
+    /// is the active capture, ignored if stale.
+    pub fn capture_failed(&mut self, serial: u64, flowed: bool, negotiated: bool) -> Option<Steps> {
+        if let Some(open) = self.capture.as_ref().filter(|open| open.serial == serial) {
+            let end = if flowed || open.capture.flowed() {
+                ScreenShareEnd::Ended
+            } else {
+                ScreenShareEnd::Failed
+            };
+            return Some(self.end(end, negotiated, Steps::default()));
+        }
+        if let Some(pending) = self
+            .opening
+            .as_mut()
+            .filter(|pending| pending.serial == serial)
+        {
+            pending
+                .terminal
+                .get_or_insert(PendingTerminal::Failed { flowed });
+        }
+        None
     }
 
     /// Something the share owns failed: attempts bounded in-line software recovery if the failure

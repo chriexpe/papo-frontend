@@ -16,7 +16,7 @@
 mod wanted;
 
 use crate::{
-    camera_capture::{CameraCapture, failure_of},
+    camera_capture::{CameraCapture, CameraMonitor, failure_of},
     cpu_video::CpuVideoDestination,
     diagnostics,
     graph_events::{Event, EventQueue, OpenedCamera},
@@ -65,12 +65,23 @@ struct PendingOpen {
     serial: u64,
     facing: CameraFacing,
     selection: u64,
-    cancelled: Arc<AtomicBool>,
+    cancelled: Option<Arc<AtomicBool>>,
+    /// Terminal capture error observed for `serial` before `Event::CameraOpened` arrived.
+    terminal_failure: Option<CameraFailure>,
+}
+
+impl PendingOpen {
+    /// Disarms cancellation once the capture is installed so runtime errors keep firing.
+    fn disarm(&mut self) {
+        self.cancelled = None;
+    }
 }
 
 impl Drop for PendingOpen {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+        if let Some(cancelled) = &self.cancelled {
+            cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -79,6 +90,7 @@ struct OpenCapture {
     facing: CameraFacing,
     /// The host's camera choice it was opened under (`MediaDevices::camera_selection`).
     selection: u64,
+    serial: u64,
 }
 
 impl Feed for CameraCapture {
@@ -224,10 +236,19 @@ impl Camera {
                     serial,
                     facing,
                     selection,
-                    cancelled,
+                    cancelled: Some(cancelled),
+                    terminal_failure: None,
                 });
                 tokio::task::spawn_blocking(move || {
-                    let result = CameraCapture::open(source, format, Some(events.clone()));
+                    let result = CameraCapture::open(
+                        source,
+                        format,
+                        Some(CameraMonitor {
+                            events: events.clone(),
+                            serial,
+                            cancelled: Arc::clone(&task_cancelled),
+                        }),
+                    );
                     if task_cancelled.load(Ordering::Acquire) {
                         drop(result);
                         return;
@@ -272,7 +293,10 @@ impl Camera {
             tokio::task::spawn_blocking(move || drop(opened));
             return steps;
         }
-        self.opening = None;
+        let Some(mut pending) = self.opening.take() else {
+            tokio::task::spawn_blocking(move || drop(opened));
+            return steps;
+        };
         match &self.encoder {
             Encoder::Chosen { .. } => {}
             Encoder::Missing => {
@@ -284,12 +308,18 @@ impl Camera {
                 return steps;
             }
         }
+        if let Some(failure) = pending.terminal_failure {
+            tokio::task::spawn_blocking(move || drop(opened));
+            return self.fail(failure, host.negotiated, steps);
+        }
         match opened.result {
             Ok(capture) => {
+                pending.disarm();
                 self.capture = Some(OpenCapture {
                     capture,
                     facing: opened.facing,
                     selection: opened.selection,
+                    serial: opened.serial,
                 });
                 self.report(CaptureState::Active, &mut steps);
                 steps
@@ -298,10 +328,34 @@ impl Camera {
         }
     }
 
-    fn cancel_opening(&mut self) {
-        if let Some(pending) = self.opening.take() {
-            pending.cancelled.store(true, Ordering::Release);
+    /// A bus error posted by the isolated camera capture pipeline for `serial`. Retained on
+    /// `PendingOpen` if `Event::CameraOpened` has not arrived yet; applied immediately if `serial`
+    /// is the installed capture; ignored if stale.
+    pub fn capture_failed(
+        &mut self,
+        serial: u64,
+        failure: CameraFailure,
+        negotiated: bool,
+    ) -> Option<Steps> {
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|open| open.serial == serial)
+        {
+            return Some(self.fail(failure, negotiated, Steps::default()));
         }
+        if let Some(pending) = self
+            .opening
+            .as_mut()
+            .filter(|pending| pending.serial == serial)
+        {
+            pending.terminal_failure.get_or_insert(failure);
+        }
+        None
+    }
+
+    fn cancel_opening(&mut self) {
+        self.opening = None;
     }
 
     /// Publishes the open capture (`Publication::publish`); only once negotiation allows an

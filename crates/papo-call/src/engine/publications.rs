@@ -98,6 +98,39 @@ impl Engine {
         Ok(reports)
     }
 
+    /// The isolated camera capture pipeline for `serial` posted a bus error.
+    pub(super) async fn camera_capture_failed(
+        &mut self,
+        serial: u64,
+        failure: papo_sdk::CameraFailure,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let mut reports = Vec::new();
+        if let Some(steps) = self
+            .camera
+            .capture_failed(serial, failure, self.negotiable())
+        {
+            self.apply(steps, &mut reports).await?;
+        }
+        Ok(reports)
+    }
+
+    /// The isolated screen capture pipeline for `serial` posted a bus error.
+    pub(super) async fn screen_capture_failed(
+        &mut self,
+        serial: u64,
+        flowed: bool,
+    ) -> MediaResult<Vec<MediaReportKind>> {
+        let mut reports = Vec::new();
+        if let Some(steps) = self
+            .screen
+            .capture_failed(serial, flowed, self.negotiable())
+        {
+            self.apply(steps, &mut reports).await?;
+            self.report_screen_transmission(&mut reports);
+        }
+        Ok(reports)
+    }
+
     /// Something the camera owns failed (`error` says why, if it did): attempts bounded in-line
     /// encoder recovery before closing and stopping publication.
     pub(super) async fn camera_failed_source(

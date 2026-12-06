@@ -53,6 +53,9 @@ impl Engine {
             Event::CameraOpened(opened) => {
                 return self.camera_opened(opened).await;
             }
+            Event::CameraCaptureFailed { serial, failure } => {
+                return self.camera_capture_failed(serial, failure).await;
+            }
             Event::ScreenFlowing(watch) => {
                 let mut reports = Vec::new();
                 if self.screen.frames_flowing(watch) {
@@ -67,6 +70,9 @@ impl Engine {
             }
             Event::ScreenOpened(opened) => {
                 return self.screen_opened(opened).await;
+            }
+            Event::ScreenCaptureFailed { serial, flowed } => {
+                return self.screen_capture_failed(serial, flowed).await;
             }
             Event::ScreenEnded(serial) => return self.screen_ended(serial).await,
             Event::BandwidthEstimated => {

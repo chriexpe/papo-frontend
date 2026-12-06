@@ -42,13 +42,14 @@ pub(crate) struct ScreenCapture {
 
 impl ScreenCapture {
     /// Starts capturing `source` in `format` inside an isolated pipeline (`NULL -> READY -> PAUSED
-    /// -> PLAYING`). Runs completely off the call engine loop. Its end is told to `events` as
-    /// `Event::ScreenEnded(serial)`.
+    /// -> PLAYING`). Runs completely off the call engine loop. Bus error and EOS monitoring are
+    /// installed before `Playing` and tagged with `serial` (gated by `cancelled`).
     pub fn open(
         source: gst::Element,
         format: &str,
         events: EventQueue,
         serial: u64,
+        cancelled: Arc<AtomicBool>,
     ) -> MediaResult<Self> {
         let fitted = gst::Caps::builder("video/x-raw")
             .field("format", format)
@@ -63,6 +64,7 @@ impl ScreenCapture {
             Arc::clone(&flowed),
             events.clone(),
             serial,
+            Arc::clone(&cancelled),
         );
         let buffered = queue(2, 0)?;
         square_pixels(&pad(&buffered, "src")?);
@@ -91,18 +93,31 @@ impl ScreenCapture {
             let _ = pipeline.set_state(gst::State::Null);
             return Err(papo_sdk::MediaFatalError::DeviceError);
         }
-        if pipeline.set_state(gst::State::Playing).is_err() {
-            let _ = pipeline.set_state(gst::State::Null);
-            return Err(papo_sdk::MediaFatalError::DeviceError);
-        }
+        // Install error monitoring before `Playing` so early startup or streaming-thread errors
+        // are preserved by `serial` until the engine installs or rejects the capture.
         if let Some(bus) = pipeline.bus() {
+            let err_flowed = Arc::clone(&flowed);
+            let reported = AtomicBool::new(false);
             bus.set_sync_handler(move |_, message| {
                 if let gst::MessageView::Error(error) = message.view() {
                     diagnostics::graph_error(error);
-                    events.push(Event::Failure(message.src().cloned(), error.error()));
+                    if !cancelled.load(Ordering::Acquire) && !reported.swap(true, Ordering::AcqRel)
+                    {
+                        events.push(Event::ScreenCaptureFailed {
+                            serial,
+                            flowed: err_flowed.load(Ordering::Acquire),
+                        });
+                    }
                 }
                 gst::BusSyncReply::Drop
             });
+        }
+        if pipeline.set_state(gst::State::Playing).is_err() {
+            if let Some(bus) = pipeline.bus() {
+                bus.unset_sync_handler();
+            }
+            let _ = pipeline.set_state(gst::State::Null);
+            return Err(papo_sdk::MediaFatalError::DeviceError);
         }
         Ok(Self {
             input,
@@ -185,6 +200,7 @@ fn sink(
     flowed: Arc<AtomicBool>,
     events: EventQueue,
     serial: u64,
+    cancelled: Arc<AtomicBool>,
 ) -> app::AppSink {
     app::AppSink::builder()
         .sync(false)
@@ -214,7 +230,9 @@ fn sink(
                     input.push_sample(&restamped)
                 })
                 .eos(move |_| {
-                    events.push(Event::ScreenEnded(serial));
+                    if !cancelled.load(Ordering::Acquire) {
+                        events.push(Event::ScreenEnded(serial));
+                    }
                 })
                 .build(),
         )

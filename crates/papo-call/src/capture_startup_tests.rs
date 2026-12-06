@@ -5,17 +5,17 @@
 //! release its host screen handle exactly once.
 
 use crate::{
-    GstreamerMediaFactory, HostScreen, MediaDevices, ReceiveSlots, SyntheticCamera,
-    synthetic_camera,
+    CpuVideoDestination, GstreamerMediaFactory, HostScreen, MediaDevices, ReceiveSlots,
+    SyntheticCamera, synthetic_camera,
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_sdp as sdp;
 use gstreamer_webrtc as rtc;
 use papo_sdk::{
-    CallAttemptId, CameraFacing, CaptureState, InitialMediaSettings, MediaCommand,
-    MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink, ScreenSource,
-    VideoCodec,
+    CallAttemptId, CameraFacing, CameraFailure, CaptureState, InitialMediaSettings, MediaCommand,
+    MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink, ScreenShareEnd,
+    ScreenSource, Uuid, VideoCodec, VideoDestination, VideoDestinationId, VideoKind, VideoTarget,
 };
 use std::{
     collections::VecDeque,
@@ -110,10 +110,15 @@ impl BlockingSource {
     /// and produce video frames. Asserts via `O_WRONLY | O_NONBLOCK` that `filesrc` was actually
     /// blocked inside `open(fifo, O_RDONLY)` (`READY -> PAUSED`) when called.
     fn release_latch(&mut self) {
-        self.release_latch_inner(true);
+        self.release_latch_inner(true, true);
     }
 
-    fn release_latch_inner(&mut self, require_reader: bool) {
+    /// Unblocks `open(fifo)` without writing any frame bytes (so `flowed()` remains `false`).
+    fn release_latch_empty(&mut self) {
+        self.release_latch_inner(true, false);
+    }
+
+    fn release_latch_inner(&mut self, require_reader: bool, write_frame: bool) {
         if self.released_latch {
             return;
         }
@@ -127,9 +132,11 @@ impl BlockingSource {
             .open(&self.fifo_path);
         match opened {
             Ok(mut writer) => {
-                let frame = vec![0u8; I420_64X64_FRAME_BYTES];
-                let _ = writer.write_all(&frame);
-                let _ = writer.flush();
+                if write_frame {
+                    let frame = vec![0u8; I420_64X64_FRAME_BYTES];
+                    let _ = writer.write_all(&frame);
+                    let _ = writer.flush();
+                }
             }
             Err(error) if require_reader => {
                 panic!(
@@ -157,7 +164,7 @@ impl BlockingSource {
 
 impl Drop for BlockingSource {
     fn drop(&mut self) {
-        self.release_latch_inner(false);
+        self.release_latch_inner(false, false);
         let _ = std::fs::remove_file(&self.fifo_path);
     }
 }
@@ -638,4 +645,169 @@ async fn camera_leave_handled_while_ready_to_paused_blocks() {
 
     blocker.release_latch();
     blocker.wait_null().await;
+}
+
+#[tokio::test]
+async fn preview_only_camera_startup_error_before_opened_completion_is_preserved() {
+    let (mut blocker, blocked_camera) = BlockingSource::new();
+    let devices = Arc::new(TestDevices::new(vec![blocked_camera]));
+    let mut engine = NegotiatedEngine::start(devices).await;
+
+    let preview: Arc<dyn VideoDestination> = Arc::new(CpuVideoDestination::new(
+        VideoDestinationId::from_raw(1),
+        VideoTarget {
+            participant: Uuid::nil(),
+            kind: VideoKind::Camera,
+        },
+    ));
+    engine.send(MediaCommand::SetLocalPreview {
+        destination: Some(preview),
+    });
+    blocker.wait_blocked_in_ready_to_paused().await;
+
+    // Post a Busy bus error while `CameraCapture::open` is still inside `READY -> PAUSED`
+    // (before `Event::CameraOpened` even exists). Monitoring installed before `Playing` must
+    // forward it by serial and retain it on `PendingOpen`.
+    let error = gst::message::Error::builder(gst::ResourceError::Busy, "preview busy")
+        .src(&blocker.filesrc)
+        .build();
+    assert!(blocker.filesrc.post_message(error).is_ok());
+
+    // Ensure the engine loop has already processed the pre-completion failure event before we
+    // unblock `open` and emit `Event::CameraOpened`.
+    engine.send(MediaCommand::SetMuted { muted: false });
+    engine
+        .next(|kind| matches!(kind, MediaReportKind::MicCapture(CaptureState::Active)))
+        .await;
+
+    blocker.release_latch();
+    let mut saw_unavailable = false;
+    let mut saw_busy_failed = false;
+    let mut saw_active = false;
+    tokio::time::timeout(PATIENCE, async {
+        while !(saw_unavailable && saw_busy_failed) {
+            let report = engine.reports.recv().await.expect("reports open");
+            match report.kind {
+                MediaReportKind::CameraCapture(CaptureState::Unavailable) => {
+                    saw_unavailable = true;
+                }
+                MediaReportKind::CameraCapture(CaptureState::Active) => {
+                    saw_active = true;
+                }
+                MediaReportKind::CameraFailed {
+                    failure: CameraFailure::Busy,
+                    ..
+                } => {
+                    saw_busy_failed = true;
+                }
+                MediaReportKind::Fatal(err) => panic!("unexpected fatal: {err:?}"),
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("preview-only camera reported Unavailable + CameraFailed(Busy)");
+    assert!(
+        !saw_active,
+        "failed preview-only camera must not report Active"
+    );
+    blocker.wait_null().await;
+
+    engine.drain().await;
+}
+
+#[tokio::test]
+async fn screen_eos_before_opened_completion_is_preserved_end_to_end() {
+    let mut engine = NegotiatedEngine::start(Arc::new(TestDevices::new(vec![]))).await;
+    let (mut blocker, element) = BlockingSource::new();
+    let src_pad = element.static_pad("src").expect("bin src pad");
+    let filesrc = blocker.filesrc.clone();
+    let releases = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&releases);
+    let screen: Arc<dyn ScreenSource> = Arc::new(HostScreen::from_element(element, move || {
+        assert_eq!(filesrc.current_state(), gst::State::Null);
+        count.fetch_add(1, Ordering::AcqRel);
+    }));
+
+    engine.send(MediaCommand::SetScreenShare {
+        source: Some(screen),
+        request: 1,
+    });
+    blocker.wait_blocked_in_ready_to_paused().await;
+
+    // Push EOS downstream into the already-PAUSED capture chain while `filesrc` is still blocked
+    // inside `READY -> PAUSED`, delivering `Event::ScreenEnded(1)` before `Event::ScreenOpened(1)`.
+    let peer_pad = src_pad.peer().expect("capture chain linked");
+    assert!(peer_pad.send_event(gst::event::Eos::new()));
+    engine.send(MediaCommand::SetMuted { muted: false });
+    engine
+        .next(|kind| matches!(kind, MediaReportKind::MicCapture(CaptureState::Active)))
+        .await;
+    assert_eq!(releases.load(Ordering::Acquire), 0);
+
+    blocker.release_latch();
+    let ended = engine
+        .next(|kind| matches!(kind, MediaReportKind::ScreenShareEnded { .. }))
+        .await;
+    assert!(matches!(
+        ended,
+        MediaReportKind::ScreenShareEnded {
+            end: ScreenShareEnd::Ended,
+            request: 1
+        }
+    ));
+    blocker.wait_null().await;
+    let deadline = Instant::now() + PATIENCE;
+    while releases.load(Ordering::Acquire) == 0 {
+        assert!(Instant::now() < deadline, "HostScreen was never released");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(releases.load(Ordering::Acquire), 1);
+
+    engine.drain().await;
+}
+
+#[tokio::test]
+async fn screen_startup_error_before_opened_completion_is_preserved_end_to_end() {
+    let mut engine = NegotiatedEngine::start(Arc::new(TestDevices::new(vec![]))).await;
+    let (mut blocker, screen, releases) = blocking_host_screen();
+
+    engine.send(MediaCommand::SetScreenShare {
+        source: Some(screen),
+        request: 1,
+    });
+    blocker.wait_blocked_in_ready_to_paused().await;
+
+    // Post a bus error while `ScreenCapture::open` is still inside `READY -> PAUSED`, delivering
+    // `Event::ScreenCaptureFailed { serial: 1, flowed: false }` before `Event::ScreenOpened(1)`.
+    let error = gst::message::Error::builder(gst::StreamError::Failed, "screen startup error")
+        .src(&blocker.filesrc)
+        .build();
+    assert!(blocker.filesrc.post_message(error).is_ok());
+    engine.send(MediaCommand::SetMuted { muted: false });
+    engine
+        .next(|kind| matches!(kind, MediaReportKind::MicCapture(CaptureState::Active)))
+        .await;
+    assert_eq!(releases.load(Ordering::Acquire), 0);
+
+    blocker.release_latch_empty();
+    let ended = engine
+        .next(|kind| matches!(kind, MediaReportKind::ScreenShareEnded { .. }))
+        .await;
+    assert!(matches!(
+        ended,
+        MediaReportKind::ScreenShareEnded {
+            end: ScreenShareEnd::Failed,
+            request: 1
+        }
+    ));
+    blocker.wait_null().await;
+    let deadline = Instant::now() + PATIENCE;
+    while releases.load(Ordering::Acquire) == 0 {
+        assert!(Instant::now() < deadline, "HostScreen was never released");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(releases.load(Ordering::Acquire), 1);
+
+    engine.drain().await;
 }
