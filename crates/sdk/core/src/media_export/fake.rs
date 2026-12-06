@@ -82,7 +82,7 @@ impl FakeMediaExporter {
         self.script().outputs.push_back(Err(failure));
     }
 
-    /// Holds every job from now on until [`Self::release`] (or its stop).
+    /// Holds every job from now on, reported halfway, until [`Self::release`] (or its stop).
     pub fn hold(&self) {
         self.script().held = true;
     }
@@ -133,6 +133,10 @@ impl MediaExporter for FakeMediaExporter {
             kind: job.kind,
             max_bytes: job.max_bytes,
         });
+        if script.held {
+            // Halfway, as a real job reports while it runs.
+            progress.report(1, 2);
+        }
         while script.held {
             if stop.is_stopped() {
                 script.stopped += 1;
