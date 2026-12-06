@@ -5,11 +5,19 @@
 //! frame's sides are the handles; the playhead, in accent, carries its time.
 //! Under it: play, the time played of the kept part, Start, End and Reset.
 //!
-//! Drawn from the editor's `TrimEdit` and the waveform the shell read; the
-//! gestures and keys are `shell::trim_editing`'s.
+//! A video draws its thumbnails across the stage instead (D7d's video
+//! editor), with ticks above for its keyframes, where a cut without
+//! re-encoding can start, and a dashed outline around the part really sent
+//! when a lossless cut starts before the handle.
+//!
+//! Drawn from the editor's `TrimEdit` and the waveform or thumbnails the
+//! shell read; the gestures and keys are `shell::trim_editing`'s.
 
+use papo_sdk::TrimRange;
 use papo_sdk_ui::Waveform;
-use rune::{Color, Drag, El, KeyEvent, col, el, icon, row, text, text_input};
+use rune::{
+    Color, Drag, El, KeyEvent, NativeSurface, SurfaceFit, col, el, icon, row, text, text_input,
+};
 
 use super::state::DIALOG_WIDTH_PT;
 use super::trim::{Handle, TrimEdit, format_time, share_of};
@@ -17,7 +25,8 @@ use crate::design::{
     EDITOR_FRAME_EDGE_PT, EDITOR_OUTSIDE_ALPHA, EDITOR_STAGE, FOCUS_RING_PT, Look, PILL_OUTLINE_PT,
     RADIUS_CONTROL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TIMELINE_BAR_ALPHA, TIMELINE_BAR_PT,
     TIMELINE_FIELD_PT, TIMELINE_GRIP_PT, TIMELINE_HANDLE_PT, TIMELINE_HEIGHT_PT, TIMELINE_INSET_PT,
-    TIMELINE_LABEL_ALPHA, TIMELINE_PLAY_PT, TIMELINE_PLAYHEAD_PT, TIMELINE_STAGE_HEIGHT_PT,
+    TIMELINE_LABEL_ALPHA, TIMELINE_MAX_TICKS, TIMELINE_PLAY_PT, TIMELINE_PLAYHEAD_PT,
+    TIMELINE_SENT_EDGE_PT, TIMELINE_STAGE_HEIGHT_PT, TIMELINE_TICK_GAP_PT, TIMELINE_TICK_PT,
     TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::icons::{PAUSE, PLAY};
@@ -31,11 +40,24 @@ pub(crate) const TRIM_KEY: &str = "editor-trim";
 /// The timeline's width, in points.
 const WIDTH_PT: f32 = DIALOG_WIDTH_PT - 2.0 * TIMELINE_INSET_PT.0;
 
+/// What the timeline draws behind its frame.
+pub(crate) enum Backdrop<'a> {
+    /// A recording's waveform, once read.
+    Waveform(Option<&'a Waveform>),
+    /// A video's thumbnails (each once read), its keyframes, and the part a lossless cut
+    /// really sends when it differs from the handles.
+    Strip {
+        thumbnails: &'a [Option<NativeSurface>],
+        keyframes_us: &'a [u64],
+        sent: Option<TrimRange>,
+    },
+}
+
 /// The stage and the controls under it.
-pub(crate) fn timeline(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
+pub(crate) fn timeline(edit: &TrimEdit, backdrop: &Backdrop<'_>, look: &Look) -> El {
     col()
         .w_full()
-        .child(stage(edit, waveform, look))
+        .child(stage(edit, backdrop, look))
         .child(controls(edit, look))
 }
 
@@ -44,7 +66,7 @@ fn x_of(edit: &TrimEdit, at_us: u64) -> f32 {
     share_of(at_us, edit.trim.duration_us()) * WIDTH_PT
 }
 
-fn stage(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
+fn stage(edit: &TrimEdit, backdrop: &Backdrop<'_>, look: &Look) -> El {
     let kept = edit.trim.kept();
     let (start, end) = (x_of(edit, kept.start_us), x_of(edit, kept.end_us));
     let outside = Color::BLACK.alpha(EDITOR_OUTSIDE_ALPHA);
@@ -68,7 +90,14 @@ fn stage(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_key(|shell: &mut Shell, key: &KeyEvent, _tx| shell.editor_trim_stage_key(key))
         .on_drag(|shell: &mut Shell, drag: &mut Drag, _tx| shell.editor_trim_drag(drag))
-        .children(bars(waveform));
+        .children(match backdrop {
+            Backdrop::Waveform(waveform) => bars(*waveform),
+            Backdrop::Strip {
+                thumbnails,
+                keyframes_us,
+                ..
+            } => strip(edit, thumbnails, keyframes_us),
+        });
     // A recording that can't be cut plays with its playhead, and nothing to cut with.
     let track = if edit.adjustable {
         track
@@ -88,6 +117,7 @@ fn stage(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
                     .border(edge, Color::WHITE)
                     .a11y_hidden(),
             )
+            .children(sent_outline(edit, backdrop))
             .child(playhead(edit, look))
             .child(handle(edit, Handle::Start, start, look))
             .child(handle(edit, Handle::End, end, look))
@@ -98,6 +128,73 @@ fn stage(edit: &TrimEdit, waveform: Option<&Waveform>, look: &Look) -> El {
         .h(TIMELINE_STAGE_HEIGHT_PT)
         .fill(EDITOR_STAGE)
         .child(track)
+}
+
+/// A video's thumbnails side by side across the timeline (dark until read), and a tick above
+/// at each keyframe.
+fn strip(edit: &TrimEdit, thumbnails: &[Option<NativeSurface>], keyframes_us: &[u64]) -> Vec<El> {
+    let count = thumbnails.len().max(1);
+    #[expect(clippy::cast_precision_loss, reason = "a dozen cells at most")]
+    let cell = WIDTH_PT / count as f32;
+    let mut parts: Vec<El> = thumbnails
+        .iter()
+        .enumerate()
+        .filter_map(|(index, surface)| {
+            let surface = surface.as_ref()?;
+            #[expect(clippy::cast_precision_loss, reason = "a dozen cells at most")]
+            let x = index as f32 * cell;
+            Some(
+                el().pin(Some(x), Some(0.0), None, None)
+                    .size(cell, TIMELINE_HEIGHT_PT)
+                    .native_surface(surface, SurfaceFit::Fill)
+                    .a11y_hidden(),
+            )
+        })
+        .collect();
+    let (tick_width, tick_height) = TIMELINE_TICK_PT;
+    // Hundreds of keyframes would be a smear: ticks only while they stay apart.
+    let spaced = keyframes_us.len() <= TIMELINE_MAX_TICKS;
+    if spaced {
+        parts.extend(keyframes_us.iter().map(|at_us| {
+            el().pin(
+                Some(x_of(edit, *at_us) - tick_width / 2.0),
+                Some(-tick_height - TIMELINE_TICK_GAP_PT),
+                None,
+                None,
+            )
+            .size(tick_width, tick_height)
+            .fill(Color::WHITE.alpha(TIMELINE_BAR_ALPHA))
+            .a11y_hidden()
+        }));
+    }
+    parts
+}
+
+/// The dashed outline around the part a lossless cut really sends, when it starts before the
+/// start handle.
+fn sent_outline(edit: &TrimEdit, backdrop: &Backdrop<'_>) -> Option<El> {
+    let Backdrop::Strip {
+        sent: Some(sent), ..
+    } = backdrop
+    else {
+        return None;
+    };
+    if *sent == edit.trim.kept() {
+        return None;
+    }
+    let (start, end) = (x_of(edit, sent.start_us), x_of(edit, sent.end_us));
+    let (edge, dash, gap) = TIMELINE_SENT_EDGE_PT;
+    let outset = EDITOR_FRAME_EDGE_PT + edge;
+    Some(
+        el().pin(Some(start - outset), Some(-outset * 2.0), None, None)
+            .size(
+                end - start + 2.0 * outset,
+                TIMELINE_HEIGHT_PT + 4.0 * outset,
+            )
+            .border(edge, Color::WHITE)
+            .border_dash(dash, gap)
+            .a11y_hidden(),
+    )
 }
 
 /// The waveform's bars across the timeline, each as tall as its loudness;

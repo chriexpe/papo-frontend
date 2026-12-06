@@ -19,6 +19,7 @@ use papo_sdk_ui::{EmbedSizeSetting, MediaSizeSetting};
 use rune::prefs::Prefs;
 use serde_json::{Value, json};
 
+use crate::compact_videos::CompactVideos;
 use crate::design::{MENTION_HIGHLIGHT_HUE_DEGREES, REPLY_HIGHLIGHT_HUE_DEGREES};
 use crate::device_settings::{SettingsFile, Stored, Write};
 use crate::keep_playing::KeepPlaying;
@@ -59,6 +60,9 @@ const KEEP_PLAYING_KEY: &str = "keep_playing_hidden";
 const EMBED_SIZE_KEY: &str = "embed_size";
 /// Show link previews.
 const LINK_PREVIEWS_KEY: &str = "link_previews";
+const COMPACT_VIDEOS_KEY: &str = "compact_videos_mode";
+/// The earlier switch, on meaning Keep quality.
+const COMPACT_VIDEOS_SWITCH_KEY: &str = "compact_videos";
 
 /// Everything the Conversations page holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +108,9 @@ pub(crate) struct ConversationSettings {
     pub(crate) embed_size: EmbedSizeSetting,
     /// Messages draw cards for their links; off, the links stay text and nothing is reserved.
     pub(crate) link_previews: bool,
+    /// What videos attached from now on carry (D7d): off by default. Never retroactive: a
+    /// draft keeps each tile's own choice.
+    pub(crate) compact_videos: CompactVideos,
 }
 
 impl ConversationSettings {
@@ -141,6 +148,7 @@ impl Default for ConversationSettings {
             keep_playing: KeepPlaying::default(),
             embed_size: EmbedSizeSetting::Medium,
             link_previews: true,
+            compact_videos: CompactVideos::Off,
         }
     }
 }
@@ -194,6 +202,19 @@ impl ConversationStore {
             embed_size: saved_size(prefs, EMBED_SIZE_KEY)
                 .map_or(defaults.embed_size, SavedSize::embed),
             link_previews: switch(LINK_PREVIEWS_KEY, defaults.link_previews),
+            compact_videos: prefs
+                .get::<String>(COMPACT_VIDEOS_KEY)
+                .and_then(|saved| CompactVideos::of_saved(&saved))
+                .or_else(|| {
+                    prefs.get::<bool>(COMPACT_VIDEOS_SWITCH_KEY).map(|on| {
+                        if on {
+                            CompactVideos::KeepQuality
+                        } else {
+                            CompactVideos::Off
+                        }
+                    })
+                })
+                .unwrap_or(defaults.compact_videos),
         };
         ConversationStore {
             stored: Stored::new(settings),
@@ -280,6 +301,7 @@ fn entries(settings: &ConversationSettings) -> Vec<(&'static str, Value)> {
             SavedSize::of_embed(settings.embed_size).value(),
         ),
         (LINK_PREVIEWS_KEY, json!(settings.link_previews)),
+        (COMPACT_VIDEOS_KEY, json!(settings.compact_videos.saved())),
     ]
 }
 
@@ -394,5 +416,10 @@ mod tests {
         assert_eq!(settings.embed_size, EmbedSizeSetting::custom(720, 160));
         assert_eq!(settings.image_size, MediaSizeSetting::Medium);
         assert!(settings.link_previews, "on by default");
+        assert_eq!(
+            settings.compact_videos,
+            crate::compact_videos::CompactVideos::Off,
+            "off by default: compacting is opt-in"
+        );
     }
 }

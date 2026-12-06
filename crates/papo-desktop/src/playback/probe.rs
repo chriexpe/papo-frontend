@@ -63,6 +63,12 @@ pub(super) fn preroll(graph: &pipeline::Graph) -> Result<(), PlaybackFailure> {
     if graph.pipeline.set_state(gst::State::Paused).is_err() {
         return Err(bus_failure(&bus).unwrap_or(PlaybackFailure::Broken));
     }
+    wait_until_settled(&bus)
+}
+
+/// Waits until the paused pipeline holds its frame again after a state change or a seek, or
+/// fails.
+pub(super) fn wait_until_settled(bus: &gst::Bus) -> Result<(), PlaybackFailure> {
     let deadline = std::time::Instant::now() + PROBE_DEADLINE;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -89,8 +95,8 @@ pub(super) fn preroll(graph: &pipeline::Graph) -> Result<(), PlaybackFailure> {
     }
 }
 
-/// A probe packs its one frame itself: nothing is sent anywhere.
-struct NoSink;
+/// A probe packs its frames itself: nothing is sent anywhere.
+pub(super) struct NoSink;
 
 impl super::FrameSink for NoSink {
     fn frame(&self, _frame: super::PackedNv12) {}

@@ -52,7 +52,15 @@ impl Shell {
                 drag.data = share_of(at, duration);
                 edit.held = Some(handle);
             }
-            Phase::Move => edit.drag(drag.data + drag.dx / width_pt.max(1.0)),
+            Phase::Move => {
+                edit.drag(drag.data + drag.dx / width_pt.max(1.0));
+                let kept = edit.trim.kept();
+                let at_us = match handle {
+                    Handle::Start => kept.start_us,
+                    Handle::End => kept.end_us,
+                };
+                self.editor_preview_at(at_us);
+            }
             Phase::Up => edit.release(),
         }
     }

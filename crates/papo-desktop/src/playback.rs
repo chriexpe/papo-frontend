@@ -22,7 +22,8 @@ mod pipeline;
 mod probe;
 mod sound_output;
 mod source;
-pub(crate) use source::{ByteSource, in_memory};
+mod thumbnails;
+pub(crate) use source::{ByteSource, in_memory, on_disk};
 #[cfg(test)]
 mod sound_output_tests;
 #[cfg(test)]
@@ -185,6 +186,21 @@ pub(crate) trait Engine: Send + Sync + 'static {
         progress: &(dyn Fn(Waveform) + Send + Sync),
         stop: &AtomicBool,
     ) -> Result<AudioRead, PlaybackFailure>;
+
+    /// Reads the video frames of `bytes` nearest `times_ms` (blocking: call it off the UI
+    /// thread), each fitted into `box_px`, handing each to `each` with its index as soon as it
+    /// is decoded; software decoders only. Setting `stop` ends it early.
+    ///
+    /// # Errors
+    /// The media has no video, or can't be read here, and why.
+    fn thumbnails(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        times_ms: &[u64],
+        box_px: [u32; 2],
+        each: &(dyn Fn(usize, PackedNv12) + Send + Sync),
+        stop: &AtomicBool,
+    ) -> Result<(), PlaybackFailure>;
 }
 
 /// The app's engine: GStreamer, started on first use. Players' sound goes into the calls

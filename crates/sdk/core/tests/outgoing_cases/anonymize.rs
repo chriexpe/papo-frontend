@@ -229,7 +229,7 @@ fn a_draft_keeps_the_original_and_its_edit_until_the_message_is_sent() -> Result
                 width: 8,
                 height: 8,
             }),
-            trim: None,
+            ..AttachmentEdit::default()
         };
         let revision = queue
             .save_draft(

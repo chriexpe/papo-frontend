@@ -2,7 +2,7 @@
 //! message's upload. Staging itself is `file_io` and `pending`; dispatch stops uploads.
 
 use super::{OperationState, OutgoingError, OutgoingService, StagedAttachment, Uuid};
-use crate::{ImageInfo, MediaInfo};
+use crate::{ExportCapabilities, ImageInfo, MediaFacts, MediaInfo};
 
 /// What [`OutgoingService::inspect_attachment`] found a staged file to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,16 @@ pub enum AttachmentInspection {
     Media(MediaInfo),
     /// Any other file (a document): it goes as it is, and has nothing the SDK can clean.
     Other,
+}
+
+/// What the platform's exporter read from a staged video, and what it can do with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExportInspection {
+    /// The probe's facts: length, streams, keyframes.
+    pub facts: MediaFacts,
+    /// What the exporter can do here: plan with these ([`crate::video_plan::plan`]).
+    pub capabilities: ExportCapabilities,
 }
 
 impl OutgoingService {
@@ -60,6 +70,29 @@ impl OutgoingService {
                 .inner
                 .registry
                 .outgoing_inspect_attachment(&this.session, &staged)
+                .await
+        })
+        .await
+    }
+
+    /// Reads a staged video's facts (length, streams, keyframes) with the platform's exporter,
+    /// for an editor to plan a trim or a size ([`crate::video_plan::plan`]) with what will run.
+    /// A probe is light, and never waits for an export running meanwhile.
+    /// # Errors
+    /// [`OutgoingError::Export`] with [`crate::ExportError::Unavailable`] without an exporter,
+    /// or the probe's [`crate::ExportFailure`]; account/storage failures.
+    pub async fn inspect_export(
+        &self,
+        staged: &StagedAttachment,
+    ) -> Result<ExportInspection, OutgoingError> {
+        let staged = staged.clone();
+        self.run(move |this| async move {
+            this.ensure().await?;
+            this.session
+                .client
+                .inner
+                .registry
+                .outgoing_inspect_export(&this.session, &staged)
                 .await
         })
         .await

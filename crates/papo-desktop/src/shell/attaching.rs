@@ -210,6 +210,7 @@ impl Shell {
         let offered = [Offered::File {
             name: strings::attach_pasted_name().to_owned(),
             size_bytes,
+            editable_video: false,
         }];
         let plan = attaching::plan(&offered, held, held_bytes);
         if plan.taken.is_empty() {
@@ -278,11 +279,20 @@ fn open_one(path: &Path) -> (Offered, Option<Opened>) {
         return unreadable();
     }
     let kind = attaching::kind_of(&head, size_bytes, &name);
+    // Only where it can be trimmed or fitted: without FFmpeg an oversized video stays refused.
+    let editable_video = size_bytes > papo_sdk::MAX_ATTACHMENT_BYTES
+        && attaching::editable_video(&head, &kind)
+        && crate::media_export::can_copy();
     let opened = Opened {
         name: name.clone(),
         size_bytes,
         kind,
         reader: Box::new(Cursor::new(head).chain(file)),
     };
-    (Offered::File { name, size_bytes }, Some(opened))
+    let offered = Offered::File {
+        name,
+        size_bytes,
+        editable_video,
+    };
+    (offered, Some(opened))
 }

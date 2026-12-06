@@ -31,7 +31,7 @@ pub(super) fn buttons(
     let full_screen = tile_button(
         format!("{element_key}-full-screen"),
         &FULLSCREEN,
-        strings::call_full_screen(),
+        &strings::call_full_screen_of(name),
         ink,
     )
     .on_press_tx(move |shell: &mut Shell, tx| {

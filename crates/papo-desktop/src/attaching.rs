@@ -8,7 +8,10 @@
 //! stages and sends. Reading the files and staging them is the shell's
 //! (`shell/attaching.rs`); the refusal's words are `notice`'s.
 
-use papo_sdk::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES};
+use papo_sdk::{
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
+    MAX_MESSAGE_ATTACHMENT_BYTES,
+};
 
 use papo_sdk_ui::AttachmentKind;
 
@@ -22,8 +25,13 @@ pub(crate) const THUMBNAIL_SOURCE_MAX_BYTES: u64 = papo_sdk_ui::MAX_PICTURE_BYTE
 /// What the shell found about one file offered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Offered {
-    /// A file of `size_bytes`.
-    File { name: String, size_bytes: u64 },
+    /// A file of `size_bytes`; `editable_video` when its first bytes say MP4, MOV or
+    /// Matroska video, which may be over the limit to be trimmed or fitted before Send.
+    File {
+        name: String,
+        size_bytes: u64,
+        editable_video: bool,
+    },
     /// A folder: never attached.
     Folder,
     /// A file that could not be opened or measured.
@@ -39,6 +47,8 @@ pub(crate) enum Refused {
     TooLarge { name: String },
     /// Several files over the per-file limit.
     ManyTooLarge { count: usize },
+    /// A video over even the limit of a video kept to be trimmed or fitted.
+    TooLargeToEdit { name: String },
     /// The files together would pass the per-message limit.
     TooMuchTogether,
     /// A folder was offered.
@@ -69,17 +79,30 @@ pub(crate) fn plan(offered: &[Offered], held: usize, held_bytes: u64) -> Plan {
     let mut together = false;
     let mut folder = false;
     let mut unreadable: Option<&str> = None;
+    let mut too_large_to_edit: Option<&str> = None;
     for (index, offer) in offered.iter().enumerate() {
         match offer {
             Offered::Folder => folder = true,
             Offered::Unreadable { name } => {
                 unreadable.get_or_insert(name);
             }
-            Offered::File { name, size_bytes } => {
-                if *size_bytes > MAX_ATTACHMENT_BYTES {
+            Offered::File {
+                name,
+                size_bytes,
+                editable_video,
+            } => {
+                let oversized = *size_bytes > MAX_ATTACHMENT_BYTES;
+                if oversized && *editable_video && *size_bytes > MAX_EDITABLE_VIDEO_BYTES {
+                    too_large_to_edit.get_or_insert(name);
+                } else if oversized && !*editable_video {
                     too_large.push(name);
                 } else if count >= MAX_ATTACHMENTS_PER_MESSAGE {
                     too_many = true;
+                } else if oversized {
+                    // Sent only once trimmed or fitted: what it takes of the message is the
+                    // result's, counted then.
+                    taken.push(index);
+                    count += 1;
                 } else if bytes.saturating_add(*size_bytes) > MAX_MESSAGE_ATTACHMENT_BYTES {
                     together = true;
                 } else {
@@ -99,6 +122,10 @@ pub(crate) fn plan(offered: &[Offered], held: usize, held_bytes: u64) -> Plan {
     } else if !too_large.is_empty() {
         Some(Refused::ManyTooLarge {
             count: too_large.len(),
+        })
+    } else if let Some(name) = too_large_to_edit {
+        Some(Refused::TooLargeToEdit {
+            name: name.to_owned(),
         })
     } else if together {
         Some(Refused::TooMuchTogether)
@@ -140,6 +167,14 @@ pub(crate) fn kind_of(head: &[u8], size_bytes: u64, name: &str) -> TileKind {
     } else {
         TileKind::File
     }
+}
+
+/// Whether a file starting with `head`, of tile kind `kind`, is a video the SDK can trim or fit
+/// (an ISO media or Matroska file): such a video may be over the per-file limit. The SDK
+/// checks again as it stages.
+pub(crate) fn editable_video(head: &[u8], kind: &TileKind) -> bool {
+    *kind == TileKind::Video
+        && (head.get(4..8) == Some(b"ftyp") || head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]))
 }
 
 /// ISO media brands the server takes for audio (M4A and kin).

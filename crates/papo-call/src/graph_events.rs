@@ -2,12 +2,20 @@
 //! into events queued for the engine. What each event means for the call belongs to `engine.rs`.
 
 use crate::{
-    diagnostics, negotiation::connect_ice, pipeline::PadProbe, transmission_gate::TransmissionGate,
+    camera_capture::CameraCapture,
+    diagnostics,
+    negotiation::connect_ice,
+    pipeline::{MediaResult, PadProbe},
+    screen_capture::ScreenCapture,
+    transmission_gate::TransmissionGate,
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_webrtc as rtc;
-use papo_sdk::{MediaReportKind, MediaStartError, MediaTransportState};
+use papo_sdk::{
+    CameraFacing, CameraFailure, MediaReportKind, MediaStartError, MediaTransportState,
+    ScreenSource,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -28,13 +36,72 @@ pub(crate) enum Event {
     /// The camera's encoder put out its first frame from the capture attached under this watch
     /// (`Camera::frames_flowing`).
     CameraFlowing(u64),
+    /// The camera's capture attached under this watch produced no encoded frame in time.
+    CameraStalled(u64),
+    /// Off-loop camera device open completed for this serial.
+    CameraOpened(OpenedCamera),
+    /// The isolated camera capture pipeline for `serial` posted a bus error.
+    CameraCaptureFailed {
+        serial: u64,
+        failure: CameraFailure,
+    },
     /// The shared screen's encoder put out its first frame from the capture attached under this
     /// watch (`Screen::frames_flowing`).
     ScreenFlowing(u64),
+    /// The shared screen's capture attached under this watch produced no encoded frame in time.
+    ScreenStalled(u64),
+    /// Off-loop screen source open completed for this serial.
+    ScreenOpened(OpenedScreen),
+    /// The isolated screen capture pipeline for `serial` posted a bus error (`flowed` records
+    /// whether the capture had produced a frame before the error).
+    ScreenCaptureFailed {
+        serial: u64,
+        flowed: bool,
+    },
     /// The source of the screen capture with this serial ended (`Screen::source_ended`).
     ScreenEnded(u64),
     /// The uplink's estimator has a newer estimate (`BandwidthEstimate::take`).
     BandwidthEstimated,
+}
+
+/// Bounded handle to the engine's event queue that enforces the call's overflow contract:
+/// a full queue cancels `overflow` (ending the call rather than silently dropping events or
+/// leaving an async publication permanently pending).
+#[derive(Clone)]
+pub(crate) struct EventQueue {
+    tx: mpsc::Sender<Event>,
+    overflow: CancellationToken,
+}
+
+impl EventQueue {
+    pub(crate) fn new(tx: mpsc::Sender<Event>, overflow: CancellationToken) -> Self {
+        Self { tx, overflow }
+    }
+
+    /// Pushes `event` without blocking; on `Full`, cancels `overflow` and drops `event` (running
+    /// RAII cleanup on any owned capture pipelines and screen sources).
+    pub(crate) fn push(&self, event: Event) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(event) {
+            self.overflow.cancel();
+        }
+    }
+}
+
+/// Result of opening and starting a camera capture off the engine's command loop.
+pub(crate) struct OpenedCamera {
+    pub serial: u64,
+    pub facing: CameraFacing,
+    pub selection: u64,
+    pub result: Result<CameraCapture, CameraFailure>,
+}
+
+/// Result of opening and starting a screen capture off the engine's command loop.
+/// Field drop order ensures `result` returns its capture pipeline to `Null` before `source`
+/// releases the host's screen handle.
+pub(crate) struct OpenedScreen {
+    pub serial: u64,
+    pub result: MediaResult<ScreenCapture>,
+    pub source: Arc<dyn ScreenSource>,
 }
 
 /// Works out the graph's latency again after a `LatencyChanged`, and returns it when it could
@@ -69,16 +136,11 @@ fn graph_latency(graph: &gst::Pipeline) -> Option<gst::ClockTime> {
 pub(crate) fn connect(
     graph: &gst::Pipeline,
     peer: &gst::Element,
-    tx: mpsc::Sender<Event>,
-    overflow: CancellationToken,
+    queue: EventQueue,
     latency_queued: Arc<AtomicBool>,
     gate: TransmissionGate,
 ) -> Result<(), MediaStartError> {
-    let push = move |event| {
-        if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(event) {
-            overflow.cancel();
-        }
-    };
+    let push = move |event| queue.push(event);
     let ice = push.clone();
     connect_ice(peer, move |report| ice(Event::Report(report)));
     let state = push.clone();

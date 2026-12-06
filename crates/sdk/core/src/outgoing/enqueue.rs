@@ -113,6 +113,14 @@ impl Registry {
             }
         };
         kind.validate()?;
+        // Only a message sent as it stands can wait as Preparing; a draft's or a generation's
+        // enqueue applies its edits inline, where an export edit is refused.
+        if draft_revision.is_none()
+            && expected_generation.is_none()
+            && let OperationKind::Message(message) = &mut kind
+        {
+            self.outgoing_prepare_exports(&session, message).await?;
+        }
         if let OperationKind::Message(message) = &kind
             && super::preparing::has_copying(message)
         {
@@ -127,7 +135,8 @@ impl Registry {
         // background collection from deleting them in between.
         let mut held_edits = Vec::new();
         if let OperationKind::Message(message) = &mut kind {
-            self.outgoing_apply_edits(&session, message, local).await?;
+            self.outgoing_apply_edits(&session, message, local, None)
+                .await?;
             message.validate()?;
             held_edits.extend(
                 message

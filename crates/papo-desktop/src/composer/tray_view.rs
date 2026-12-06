@@ -7,29 +7,30 @@
 //! drags and keys to the shell (`shell/tray.rs`).
 
 use rune::{
-    Color, Curve, Drag, Easing, El, KeyEvent, LoopSpec, SurfaceFit, Transition, col, el, icon, row,
-    text,
+    Align, Color, Curve, Drag, Easing, El, KeyEvent, LoopSpec, SurfaceFit, Transition, col, el,
+    icon, row, text,
 };
 
 use super::tray::{Preparation, Tile, TileId, TileKind, Tray};
 use super::tray_ui::{Gesture, TrayUi};
 use crate::attaching::extension_label;
 use crate::design::{
-    DRAGGED_TILE_OPACITY, DROP_SLOT_PT, EXTENSION_BLOCK_PT, EXTENSION_BLOCK_RADIUS,
-    FILE_TILE_INSET_PT, FILE_TILE_WIDTH_PT, FOCUS_RING_PT, Look, MEDIA_BADGE_ALPHA,
-    MEDIA_BADGE_PAD_PT, MEDIA_BADGE_RADIUS, PILL_OUTLINE_PT, PREPARING_RING_PT,
-    PREPARING_SCRIM_ALPHA, RADIUS_CONTROL, SPACE_MD, SPACE_XS, SPINNER_PERIOD_S,
-    TILE_BADGE_INSET_PT, TILE_EXIT_S, TILE_EXIT_SCALE, TILE_MARK_PT, TILE_PT, TILE_REMOVE_FADE_S,
-    TILE_REMOVE_ICON_PT, TILE_REMOVE_INSET_PT, TILE_REMOVE_PT, TYPE_CAPTION, TYPE_EXTENSION,
-    TYPE_MEDIA_BADGE, TYPE_SMALL_MEDIUM,
+    DRAGGED_TILE_OPACITY, DROP_SLOT_PT, EDITOR_OUTSIDE_ALPHA, EXTENSION_BLOCK_PT,
+    EXTENSION_BLOCK_RADIUS, FILE_TILE_INSET_PT, FILE_TILE_WIDTH_PT, FOCUS_RING_PT, Look,
+    MEDIA_BADGE_ALPHA, MEDIA_BADGE_PAD_PT, MEDIA_BADGE_RADIUS, OVERSIZED_BANNER_ALPHA,
+    PILL_OUTLINE_PT, PREPARING_RING_PT, PREPARING_SCRIM_ALPHA, RADIUS_CONTROL, SPACE_MD, SPACE_XS,
+    SPINNER_PERIOD_S, TILE_BADGE_INSET_PT, TILE_EXIT_S, TILE_EXIT_SCALE, TILE_MARK_PT, TILE_PT,
+    TILE_REMOVE_FADE_S, TILE_REMOVE_ICON_PT, TILE_REMOVE_INSET_PT, TILE_REMOVE_PT, TYPE_CAPTION,
+    TYPE_EXTENSION, TYPE_MEDIA_BADGE, TYPE_SMALL_MEDIUM,
 };
-use crate::icons::{ANONYMOUS, CUT, RENAMED, SPINNER, X};
+use crate::icons::{ANONYMOUS, COMPRESS, CUT, RENAMED, SPINNER, WARNING, X};
 use crate::image_editor::cut::cut_picture;
+use crate::progress_ring::ring;
 use crate::shell::Shell;
 use crate::strings;
 
 mod words;
-use words::{size_words, spoken};
+use words::{size_words, spoken, tip};
 
 /// The element key of the tray, its one tab stop.
 pub(crate) const TRAY_KEY: &str = "composer-tray";
@@ -128,14 +129,13 @@ fn tile_view(tile: &Tile, shown: Shown, look: &Look) -> El {
     } else {
         file_tile(tile, look)
     };
-    let size = size_words(tile);
     let mut tile_el = face
         .key(tile_key(tile))
         .radius(look.radius(RADIUS_CONTROL))
         .clip_rounded(look.radius(RADIUS_CONTROL))
         .role("option")
         .label(spoken(tile))
-        .help(strings::tray_tile_tip(&tile.name, &size))
+        .help(tip(tile))
         .hover_group()
         .hover_motion(
             Curve::tween(TILE_REMOVE_FADE_S, Easing::EASE_OUT),
@@ -186,25 +186,30 @@ fn media_tile(tile: &Tile, look: &Look) -> El {
         (None, _) => {}
     }
     if let Some(video) = &tile.video {
-        // Its first frame, cropped to fill; its length in the badge.
-        face = face
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .native_surface(&video.surface, SurfaceFit::Fill)
-                    .a11y_hidden(),
+        // Its first frame, cropped to fill; its length in the badge, except under an oversized
+        // video's banner.
+        face = face.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .native_surface(&video.surface, SurfaceFit::Fill)
+                .a11y_hidden(),
+        );
+    }
+    if let Some(video) = tile.video.as_ref().filter(|_| !tile.awaits_edit()) {
+        face = face.child(
+            el().pin(
+                Some(TILE_BADGE_INSET_PT),
+                None,
+                None,
+                Some(TILE_BADGE_INSET_PT),
             )
-            .child(
-                el().pin(
-                    Some(TILE_BADGE_INSET_PT),
-                    None,
-                    None,
-                    Some(TILE_BADGE_INSET_PT),
-                )
-                .child(media_badge(
-                    &video.duration_ms.map(strings::clock).unwrap_or_default(),
-                    look,
-                )),
-            );
+            // The length that will be sent: the trim's, or the prepared file's.
+            .child(media_badge(
+                &sent_length_ms(tile, video.duration_ms)
+                    .map(strings::clock)
+                    .unwrap_or_default(),
+                look,
+            )),
+        );
     }
     if tile.kind == TileKind::Gif {
         face = face.child(
@@ -218,14 +223,60 @@ fn media_tile(tile: &Tile, look: &Look) -> El {
         );
     }
     if tile.busy() {
+        // A copy turns; an edit being written fills with its progress.
+        let indicator = match tile.progress() {
+            Some(done) => ring(
+                Some(done),
+                PREPARING_RING_PT,
+                Color::WHITE.alpha(PREPARING_SCRIM_ALPHA),
+                Color::WHITE,
+            ),
+            None => spinner(Color::WHITE),
+        };
         face = face.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .center()
                 .fill(Color::BLACK.alpha(PREPARING_SCRIM_ALPHA))
-                .child(spinner(Color::WHITE)),
+                .child(indicator),
+        );
+    } else if matches!(tile.preparation(), Some(Preparation::Failed(_))) {
+        face = face.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .fill(Color::BLACK.alpha(EDITOR_OUTSIDE_ALPHA))
+                .child(icon(&WARNING, PREPARING_RING_PT).color(look.palette.danger))
+                .a11y_hidden(),
+        );
+    } else if tile.awaits_edit() {
+        face = face.child(
+            el().pin(Some(0.0), None, Some(0.0), Some(0.0))
+                .px(MEDIA_BADGE_PAD_PT.0)
+                .py(MEDIA_BADGE_PAD_PT.1)
+                .fill(Color::BLACK.alpha(OVERSIZED_BANNER_ALPHA))
+                .child(
+                    text(strings::tray_oversized())
+                        .font(look.font(TYPE_CAPTION))
+                        .color(Color::WHITE)
+                        .w_full()
+                        .wrap()
+                        .align(Align::Center),
+                )
+                .a11y_hidden(),
         );
     }
     face
+}
+
+/// The length a video tile will send, in milliseconds: the prepared file's, else its trim's,
+/// else its own.
+fn sent_length_ms(tile: &Tile, own_ms: Option<u64>) -> Option<u64> {
+    if let Some(duration_us) = tile.report().and_then(|report| report.duration_us) {
+        return Some(duration_us / 1000);
+    }
+    match tile.edit.trim {
+        Some(kept) => Some(kept.end_us.saturating_sub(kept.start_us) / 1000),
+        None => own_ms,
+    }
 }
 
 /// A file tile: the extension block, the name in two lines and the size
@@ -322,9 +373,13 @@ fn remove_button(tile: &Tile, current: bool, look: &Look) -> El {
 /// The marks of what a tile's file will go as, always shown at its top
 /// left: trimmed, anonymized, and a random name, side by side.
 fn marks(tile: &Tile, look: &Look) -> Option<El> {
-    let (trimmed, anonymized, renamed) =
-        (tile.edit.trim.is_some(), tile.anonymized(), tile.renamed());
-    if !trimmed && !anonymized && !renamed {
+    let (trimmed, resized, anonymized, renamed) = (
+        tile.edit.trim.is_some(),
+        tile.resized(),
+        tile.anonymized(),
+        tile.renamed(),
+    );
+    if !trimmed && !resized && !anonymized && !renamed {
         return None;
     }
     let (side, ink) = TILE_MARK_PT;
@@ -347,6 +402,9 @@ fn marks(tile: &Tile, look: &Look) -> Option<El> {
         .a11y_hidden();
     if trimmed {
         line = line.child(mark(&CUT));
+    }
+    if resized {
+        line = line.child(mark(&COMPRESS));
     }
     if anonymized {
         line = line.child(mark(&ANONYMOUS));

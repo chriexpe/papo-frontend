@@ -14,7 +14,7 @@ use rune::{
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
-use super::timeline::timeline;
+use super::timeline::{Backdrop, timeline};
 use crate::attaching::extension_label;
 use crate::composer::tray::TileKind;
 use crate::design::{
@@ -30,6 +30,7 @@ use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 mod note;
+mod video;
 use note::note;
 use papo_sdk_ui::Waveform;
 
@@ -53,6 +54,10 @@ pub(crate) struct Shown<'a> {
     pub(crate) size_bytes: Option<u64>,
     /// A recording's waveform, once read.
     pub(crate) waveform: Option<&'a Waveform>,
+    /// A video's preview, once its player opened.
+    pub(crate) preview: Option<&'a rune::NativeSurface>,
+    /// A video's thumbnails, each once decoded.
+    pub(crate) thumbnails: &'a [Option<rune::NativeSurface>],
 }
 
 /// The dialog over the dimmed app.
@@ -67,10 +72,17 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         Use::WebhookImage => strings::editor_webhook_image(),
     };
     let (drop, blur) = POPUP_SHADOW_PT;
-    let body = match (stage(editor, shown.picture, look), &editor.trim) {
-        (Some(stage), _) => col().w_full().child(stage).children(controls(editor, look)),
-        (None, Some(trim)) => timeline(trim, shown.waveform, look),
-        (None, None) => preview(shown, look),
+    let body = match (
+        stage(editor, shown.picture, look),
+        &editor.trim,
+        &editor.video,
+    ) {
+        (Some(stage), _, _) => col().w_full().child(stage).children(controls(editor, look)),
+        (None, Some(trim), Some(choices)) => {
+            video::body(editor, trim, choices, shown.preview, shown.thumbnails, look)
+        }
+        (None, Some(trim), None) => timeline(trim, &Backdrop::Waveform(shown.waveform), look),
+        (None, None, _) => preview(shown, look),
     };
     let frame = col()
         .key(EDITOR_KEY)
@@ -276,18 +288,18 @@ fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
 }
 
 /// One switch under the stage: Random name, Anonymize.
-struct OptionRow {
-    key: &'static str,
-    shape: &'static Icon,
-    title: &'static str,
-    sub: &'static str,
-    on: bool,
-    disabled: bool,
-    pressed: fn(&mut Shell),
+pub(super) struct OptionRow {
+    pub(super) key: &'static str,
+    pub(super) shape: &'static Icon,
+    pub(super) title: &'static str,
+    pub(super) sub: &'static str,
+    pub(super) on: bool,
+    pub(super) disabled: bool,
+    pub(super) pressed: fn(&mut Shell),
 }
 
 impl OptionRow {
-    fn view(self, look: &Look) -> El {
+    pub(super) fn view(self, look: &Look) -> El {
         let ink = if self.disabled {
             look.palette.text_muted
         } else {
@@ -334,9 +346,14 @@ impl OptionRow {
 /// What will be sent, then Cancel and Save.
 fn foot(shown: &Shown<'_>, look: &Look) -> El {
     let ready = shown.editor.can_save() && !shown.held;
-    let save = crate::confirm::action_button("editor-save", strings::editor_save(), false, look)
-        .disabled(!ready)
-        .on_press_tx(Shell::editor_save);
+    let save = crate::confirm::action_button("editor-save", strings::editor_save(), false, look);
+    // Unavailable, it looks it and does nothing; `editor_save` still checks.
+    let save = if ready {
+        save.on_press_tx(Shell::editor_save)
+    } else {
+        save.disabled(true)
+            .opacity(crate::design::BUTTON_DISABLED_OPACITY)
+    };
     let cancel = crate::confirm::plain_button("editor-cancel", strings::editor_cancel(), look)
         .on_press(Shell::editor_cancel);
     row()

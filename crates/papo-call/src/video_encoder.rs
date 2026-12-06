@@ -84,8 +84,22 @@ impl VideoEncoder {
             Codec::Vp8 => element("vp8enc")?,
             Codec::H264 => h264_hardware().map_or_else(|| element("openh264enc"), Ok)?,
         };
-        let raw_format = raw_input(&encoder).ok_or(papo_sdk::MediaFatalError::UnsupportedCodec)?;
-        diagnostics::codec_selected(&encoder, "encoder");
+        Self::from_element(&encoder)
+    }
+
+    /// The software encoder for `codec` on this host, bypassing hardware encoders: used to
+    /// recover in-line if a hardware encoder fails at runtime.
+    pub fn software(codec: Codec) -> MediaResult<Self> {
+        let encoder = match codec {
+            Codec::Vp8 => element("vp8enc")?,
+            Codec::H264 => element("openh264enc")?,
+        };
+        Self::from_element(&encoder)
+    }
+
+    fn from_element(encoder: &gst::Element) -> MediaResult<Self> {
+        let raw_format = raw_input(encoder).ok_or(papo_sdk::MediaFatalError::UnsupportedCodec)?;
+        diagnostics::codec_selected(encoder, "encoder");
         diagnostics::camera_format(raw_format);
         let factory = encoder
             .factory()

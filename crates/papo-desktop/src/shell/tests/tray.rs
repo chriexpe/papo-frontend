@@ -295,6 +295,7 @@ fn a_file_still_copying_counts_toward_the_message_total() {
         &[crate::attaching::Offered::File {
             name: "more.mkv".to_owned(),
             size_bytes: 20 * 1024 * 1024,
+            editable_video: false,
         }],
         1,
         bytes,

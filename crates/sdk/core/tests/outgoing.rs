@@ -7,6 +7,12 @@ mod anonymize;
 mod anonymize_media;
 #[path = "outgoing_cases/cancel.rs"]
 mod cancel;
+#[path = "outgoing_cases/export_automatic.rs"]
+mod export_automatic;
+#[path = "outgoing_cases/export_sources.rs"]
+mod export_sources;
+#[path = "outgoing_cases/export_video.rs"]
+mod export_video;
 #[path = "outgoing_cases/expressions.rs"]
 mod expressions;
 mod fixture;

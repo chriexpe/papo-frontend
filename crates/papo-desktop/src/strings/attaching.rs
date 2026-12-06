@@ -108,6 +108,10 @@ pub(crate) fn attach_refused(refused: &Refused) -> String {
         Refused::TooLarge { name } => {
             template!("attach.too_large_one", "name" => name, "size" => size(MAX_ATTACHMENT_BYTES))
         }
+        Refused::TooLargeToEdit { name } => {
+            let limit = size(papo_sdk::MAX_EDITABLE_VIDEO_BYTES);
+            template!("attach.too_large_one", "name" => name, "size" => limit)
+        }
         Refused::ManyTooLarge { count } => {
             let n = super::integer(i64::try_from(*count).unwrap_or(i64::MAX));
             template!("attach.too_large_many", "n" => n, "size" => size(MAX_ATTACHMENT_BYTES))

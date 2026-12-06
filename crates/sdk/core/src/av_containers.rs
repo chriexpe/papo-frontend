@@ -17,7 +17,7 @@
 //!
 //! Supported here: Ogg (Opus, Vorbis, FLAC), WAV, FLAC and MP3 rewritten to their keep-lists, and
 //! MP4/MOV/M4A (`iso_bmff`) and Matroska/WebM (`ebml`) neutralized in place. Trimming covers Ogg
-//! Opus, WAV and FLAC.
+//! Opus, WAV and FLAC; an M4A's grid is read here and its cut left to the exporter.
 
 mod codec_config;
 mod crc;
@@ -137,6 +137,14 @@ pub(crate) fn inspect<R: BufRead + Seek>(src: &mut R) -> Result<Option<MediaInfo
         container,
         trimming,
     }))
+}
+
+/// The trim grid of an audio-only MP4 (an M4A of one AAC track), read from its movie box alone
+/// without walking the file; `None` for anything else, a video or a file it can't read included.
+pub(crate) fn audio_only_grid<R: Read + Seek>(src: &mut R) -> Option<TrimGrid> {
+    let grid = iso_bmff::grid(src).ok().flatten();
+    let _ = stream::rewind(src);
+    grid
 }
 
 /// Streams `src` into `out` keeping only `range`, cut between the file's codec frames

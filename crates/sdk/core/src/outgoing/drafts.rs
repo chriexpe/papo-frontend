@@ -66,7 +66,7 @@ impl Registry {
         updated_at_us: i64,
         expected: Option<u64>,
     ) -> Result<u64, OutgoingError> {
-        body.message.validate()?;
+        body.message.validate_draft()?;
         let inputs = files::detach_inputs(&mut body.message.attachments, session.account())?;
         let (references, _) = self.prepare_attachments(&session, inputs, channel).await?;
         self.writer

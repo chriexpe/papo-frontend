@@ -17,7 +17,7 @@ pub enum UnsupportedMedia {
     /// the cleaner does not walk.
     Fragmented,
     /// A file the SDK cannot cut without re-encoding: MP3, Vorbis, Ogg FLAC, compressed WAV,
-    /// codec frames of varying length, or MP4/MOV/M4A and Matroska/WebM (not cut yet).
+    /// codec frames of varying length; or a video, or M4A, without a platform exporter to cut it.
     Trim,
 }
 

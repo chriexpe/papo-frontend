@@ -13,7 +13,7 @@ use rune::{Drag, Image, Key, KeyEvent, Phase, TextEdit, Tx};
 
 use super::Shell;
 use super::staged_files::read_staged;
-use super::trim_editing::EditorAudio;
+use super::trim_editing::EditorMedia;
 use crate::attaching::THUMBNAIL_SOURCE_MAX_BYTES;
 use crate::composer::tray::{TileId, TileKind};
 use crate::image_editor::crop::{Corner, Shape, ZOOM_RANGE};
@@ -56,7 +56,7 @@ pub(crate) struct OpenEditor {
     /// This opening, so a read asked by an earlier one is dropped.
     pub(super) opening: u64,
     /// A recording's waveform and player, for its trim.
-    pub(crate) audio: EditorAudio,
+    pub(crate) media: EditorMedia,
 }
 
 impl Shell {
@@ -86,15 +86,19 @@ impl Shell {
             size_bytes: tile.size_bytes,
             opened_with: tile.edit,
             opening,
-            audio: EditorAudio::default(),
+            media: EditorMedia::default(),
         });
         let trimming = tile.trimming().filter(|_| tile.kind == TileKind::Audio);
         if let (Some(grid), Some(open)) = (trimming, self.editor.as_mut()) {
             open.editor.set_trimming(grid);
         }
+        let room = self.room_for(key, id);
         // Any audio can be listened to; the grid only decides whether it can be cut.
         match (staged, &tile.kind) {
             (Some(staged), TileKind::Audio) => self.read_for_trim(key.account, staged, opening),
+            (Some(staged), TileKind::Video) => {
+                self.read_for_video(key.account, staged, opening, room);
+            }
             (Some(staged), TileKind::Image | TileKind::Gif) => {
                 self.read_for_editor(key.account, staged, opening);
             }
@@ -123,7 +127,7 @@ impl Shell {
             size_bytes: Some(staged.size_bytes()),
             opened_with: AttachmentEdit::default(),
             opening,
-            audio: EditorAudio::default(),
+            media: EditorMedia::default(),
         });
         self.read_for_editor(account, staged, opening);
     }
@@ -173,7 +177,7 @@ impl Shell {
             let usable = facts.as_ref().is_some_and(|facts| !facts.animated);
             if !usable {
                 let use_ = open.editor.use_;
-                self.editor = None;
+                self.close_editor();
                 self.picture_unusable(account, use_);
                 return true;
             }
@@ -318,13 +322,13 @@ impl Shell {
             |open| matches!(open.target, Target::Tile { id: edited, .. } if edited == id),
         );
         if on_it {
-            self.editor = None;
+            self.close_editor();
         }
     }
 
     /// Cancel, or Escape: nothing changes.
     pub(crate) fn editor_cancel(&mut self) {
-        self.editor = None;
+        self.close_editor();
     }
 
     /// Save: a tile keeps its name and edit; a profile picture goes to the
@@ -340,7 +344,7 @@ impl Shell {
         match open.target.clone() {
             Target::Tile { key, id } => {
                 let saved = open.editor.saved();
-                self.editor = None;
+                self.close_editor();
                 self.composer.tile_typed_name(key, id, saved.typed);
                 let effects = self.composer.tile_edited(key, id, saved.name, saved.edit);
                 self.run_composer(effects, Some(tx));
@@ -363,7 +367,7 @@ impl Shell {
                         .facts
                         .as_ref()
                         .map_or((0, 0), |facts| (facts.width, facts.height));
-                    self.editor = None;
+                    self.close_editor();
                     self.emoji_picture_edited(picture, preview, size_px);
                     return;
                 }

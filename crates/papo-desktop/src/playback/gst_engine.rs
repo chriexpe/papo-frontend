@@ -106,6 +106,17 @@ impl Engine for GstEngine {
     ) -> Result<super::AudioRead, PlaybackFailure> {
         super::peaks::read_audio(bytes, ahead_max_ms, progress, stop)
     }
+
+    fn thumbnails(
+        &self,
+        bytes: Arc<dyn ByteSource>,
+        times_ms: &[u64],
+        box_px: [u32; 2],
+        each: &(dyn Fn(usize, super::PackedNv12) + Send + Sync),
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), PlaybackFailure> {
+        super::thumbnails::thumbnails(bytes, times_ms, box_px, each, stop)
+    }
 }
 
 /// Starts GStreamer for this process (once; later calls return at once).
