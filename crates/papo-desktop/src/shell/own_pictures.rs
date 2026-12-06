@@ -165,7 +165,7 @@ impl Shell {
         if !self.profile_save_open(picture.account) {
             return;
         }
-        self.editor = None;
+        self.close_editor();
         if picture.use_ == Use::ServerImage {
             self.server_send(
                 RowId::ServerImage,

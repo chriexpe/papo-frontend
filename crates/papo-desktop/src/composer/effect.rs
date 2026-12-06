@@ -61,6 +61,13 @@ pub(crate) enum Sent {
     Nothing,
     /// Over [`MAX_MESSAGE_CHARS`](super::MAX_MESSAGE_CHARS): the field keeps the text.
     TooLong,
+    /// A video over the attachment limit has no trim or size yet, or a tile's trim or size
+    /// `failed`: the field and tray keep everything, and a notice says which.
+    AwaitsEdit {
+        name: String,
+        size_bytes: u64,
+        failed: bool,
+    },
     /// The text left the field; the effect queues it.
     Queued(Effect),
     /// An edit left the field; `edit` queues it, and `save` stores the

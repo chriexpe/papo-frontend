@@ -460,9 +460,14 @@ line_icon!(
     "renamed"
 );
 line_icon!(
-    /// A tray tile whose recording goes trimmed.
+    /// A tray tile whose recording or video goes trimmed.
     CUT,
     "cut"
+);
+line_icon!(
+    /// A tray tile whose video goes made smaller (a size other than its own).
+    COMPRESS,
+    "compress"
 );
 line_icon!(
     /// The image editor's Rotate.

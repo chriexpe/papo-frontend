@@ -11,6 +11,7 @@ use rune::TextEdit;
 
 use super::crop::{Corner, Crop, Rect};
 use super::trim::{Trim, TrimEdit};
+use super::video::VideoChoices;
 
 /// The stage's height, in points; its width is the dialog's.
 pub(crate) const STAGE_HEIGHT_PT: f32 = 320.0;
@@ -118,8 +119,10 @@ pub(crate) struct Editor {
     /// timeline.
     opened_trim: Option<TrimRange>,
     /// The video cut, size and consented resolution it was opened with,
-    /// kept as they are.
+    /// kept as they are until the video's choices are known.
     opened_export: (TrimCut, SizeChoice, Option<u32>),
+    /// A video's cut and Size, once its probe said what it is.
+    pub(crate) video: Option<VideoChoices>,
 }
 
 impl Editor {
@@ -148,6 +151,7 @@ impl Editor {
             trim: None,
             opened_trim: edit.trim,
             opened_export: (edit.cut, edit.size, edit.allow_height),
+            video: None,
         }
     }
 
@@ -209,6 +213,7 @@ impl Editor {
             trim: None,
             opened_trim: None,
             opened_export: (TrimCut::Lossless, SizeChoice::Original, None),
+            video: None,
         }
     }
 
@@ -348,9 +353,18 @@ impl Editor {
                     .as_ref()
                     .filter(|edit| edit.adjustable)
                     .map_or(self.opened_trim, |edit| edit.trim.saved()),
-                cut: self.opened_export.0,
-                size: self.opened_export.1,
-                allow_height: self.opened_export.2,
+                cut: self
+                    .video
+                    .as_ref()
+                    .map_or(self.opened_export.0, |video| video.cut),
+                size: self
+                    .video
+                    .as_ref()
+                    .map_or(self.opened_export.1, VideoChoices::size_sent),
+                allow_height: self
+                    .video
+                    .as_ref()
+                    .map_or(self.opened_export.2, |video| video.allow_height),
             },
         }
     }
@@ -361,7 +375,21 @@ impl Editor {
         let named =
             self.use_ != Use::Attachment || self.random_name || !self.name.text.trim().is_empty();
         let framed = self.use_ == Use::Attachment || self.crop.is_some();
-        named && framed
+        named && framed && self.video_plannable()
+    }
+
+    /// Whether a video's choices can be sent: its plan refuses nothing (a choice that changes
+    /// nothing is fine). Anything but a video always can.
+    pub(crate) fn video_plannable(&self) -> bool {
+        let (Some(video), Some(edit)) = (&self.video, &self.trim) else {
+            return true;
+        };
+        let anonymize = self.anonymize.unwrap_or(self.kept_anonymize);
+        match video.plan(edit.trim.saved(), anonymize) {
+            // Expected over what the message has left: it would only fail once prepared.
+            Ok(plan) => plan.expected.bytes <= video.room_bytes,
+            Err(refusal) => refusal == papo_sdk::ExportRefusal::NothingToDo,
+        }
     }
 }
 

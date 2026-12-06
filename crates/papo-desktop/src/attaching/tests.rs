@@ -8,7 +8,60 @@ fn file(name: &str, size_bytes: u64) -> Offered {
     Offered::File {
         name: name.to_owned(),
         size_bytes,
+        editable_video: false,
     }
+}
+
+fn video(name: &str, size_bytes: u64) -> Offered {
+    Offered::File {
+        name: name.to_owned(),
+        size_bytes,
+        editable_video: true,
+    }
+}
+
+#[test]
+fn an_oversized_video_is_taken_to_be_trimmed_or_fitted_and_counts_once_prepared() {
+    let plan = plan(
+        &[
+            video("trip.mov", 640 * MIB),
+            file("a.jpg", 99 * MIB),
+            file("big.pdf", MAX_ATTACHMENT_BYTES + 1),
+        ],
+        0,
+        0,
+    );
+    // The video takes no room yet: the picture still fits beside it.
+    assert_eq!(plan.taken, [0, 1]);
+    assert_eq!(
+        plan.refused,
+        Some(Refused::TooLarge {
+            name: "big.pdf".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_video_over_the_editable_limit_is_refused_with_that_limit() {
+    let plan = plan(&[video("day.mp4", MAX_EDITABLE_VIDEO_BYTES + 1)], 0, 0);
+    assert_eq!(plan.taken, [0_usize; 0]);
+    assert_eq!(
+        plan.refused,
+        Some(Refused::TooLargeToEdit {
+            name: "day.mp4".to_owned()
+        })
+    );
+}
+
+#[test]
+fn only_mp4_mov_and_matroska_videos_are_editable() {
+    assert!(editable_video(b"\0\0\0\x20ftypisom", &TileKind::Video));
+    assert!(editable_video(
+        &[0x1A, 0x45, 0xDF, 0xA3, 0x01],
+        &TileKind::Video
+    ));
+    assert!(!editable_video(b"RIFF\0\0\0\0AVI LIST", &TileKind::Video));
+    assert!(!editable_video(b"\0\0\0\x20ftypM4A ", &TileKind::Audio));
 }
 
 #[test]

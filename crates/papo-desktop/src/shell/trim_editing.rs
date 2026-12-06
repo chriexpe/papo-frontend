@@ -27,20 +27,24 @@ const STARTING_TICKS: u8 = 30;
 /// How near a handle a press grabs it, in points.
 pub(crate) const HANDLE_GRAB_PT: f32 = 12.0;
 
-/// A recording's sound in the editor.
+/// A recording's sound, or a video's preview and strip, in the editor.
 #[derive(Default)]
-pub(crate) struct EditorAudio {
+pub(crate) struct EditorMedia {
     pub(crate) waveform: Option<Waveform>,
+    /// A video's frames, drawn over its timeline.
+    pub(crate) preview: Option<rune::NativeSurface>,
+    /// A video's thumbnails across its timeline, each once decoded.
+    pub(crate) thumbnails: Vec<Option<rune::NativeSurface>>,
     player: Option<Box<dyn Player>>,
     /// Play was asked and the player has not said Playing yet: until it
     /// does (or these ticks pass), its time and an end are from before the
     /// seek.
     starting: Option<u8>,
     /// Ends the waveform's read once the editor closes.
-    stop_reading: Arc<AtomicBool>,
+    pub(super) stop_reading: Arc<AtomicBool>,
 }
 
-impl Drop for EditorAudio {
+impl Drop for EditorMedia {
     fn drop(&mut self) {
         self.stop_reading.store(true, Ordering::Relaxed);
     }
@@ -65,7 +69,7 @@ impl Shell {
         let updates = sdk.updates();
         let stop_reading = self.editor.as_ref().map_or_else(
             || Arc::new(AtomicBool::new(true)),
-            |open| Arc::clone(&open.audio.stop_reading),
+            |open| Arc::clone(&open.media.stop_reading),
         );
         sdk.run(move |client| async move {
             let Ok(session) = client.session(account) else {
@@ -110,7 +114,7 @@ impl Shell {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };
-        open.audio.player = Some(player);
+        open.media.player = Some(player);
         true
     }
 
@@ -125,7 +129,7 @@ impl Shell {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };
-        open.audio.waveform = waveform;
+        open.media.waveform = waveform;
         if let Some(duration_ms) = duration_ms {
             open.editor.set_listening(duration_ms);
         }
@@ -134,12 +138,12 @@ impl Shell {
 
     /// The player ended or failed: playing stops, the playhead back at the
     /// kept part's start. An end from before a Play still starting is old.
-    fn trim_player_changed(&mut self, opening: u64) -> bool {
+    pub(super) fn trim_player_changed(&mut self, opening: u64) -> bool {
         let Some(open) = self.editor.as_mut().filter(|open| open.opening == opening) else {
             return false;
         };
         let Some(state) = open
-            .audio
+            .media
             .player
             .as_ref()
             .map(|player| player.status().state)
@@ -149,10 +153,10 @@ impl Shell {
         let ended = match state {
             PlayerState::Failed(_) => true,
             PlayerState::Playing => {
-                open.audio.starting = None;
+                open.media.starting = None;
                 false
             }
-            PlayerState::Ended => open.audio.starting.is_none(),
+            PlayerState::Ended => open.media.starting.is_none(),
             PlayerState::Loading | PlayerState::Paused => false,
         };
         if ended {
@@ -179,7 +183,7 @@ impl Shell {
         let loaded = self
             .editor
             .as_ref()
-            .is_some_and(|open| open.audio.player.is_some());
+            .is_some_and(|open| open.media.player.is_some());
         if !loaded {
             return;
         }
@@ -189,7 +193,7 @@ impl Shell {
         let Some(open) = self.editor.as_mut() else {
             return;
         };
-        let (Some(edit), Some(player)) = (open.editor.trim.as_mut(), open.audio.player.as_ref())
+        let (Some(edit), Some(player)) = (open.editor.trim.as_mut(), open.media.player.as_ref())
         else {
             return;
         };
@@ -198,7 +202,7 @@ impl Shell {
         player.seek(edit.trim.player_ms(from_us), SeekMode::Accurate);
         player.play();
         edit.playing = true;
-        open.audio.starting = Some(STARTING_TICKS);
+        open.media.starting = Some(STARTING_TICKS);
     }
 
     /// Pauses, the playhead where it stopped.
@@ -206,12 +210,12 @@ impl Shell {
         let Some(open) = self.editor.as_mut() else {
             return;
         };
-        open.audio.starting = None;
+        open.media.starting = None;
         let Some(edit) = open.editor.trim.as_mut() else {
             return;
         };
         edit.playing = false;
-        if let Some(player) = open.audio.player.as_ref() {
+        if let Some(player) = open.media.player.as_ref() {
             player.pause();
         }
     }
@@ -222,7 +226,7 @@ impl Shell {
         let Some(open) = self.editor.as_mut() else {
             return false;
         };
-        let (Some(edit), Some(player)) = (open.editor.trim.as_mut(), open.audio.player.as_ref())
+        let (Some(edit), Some(player)) = (open.editor.trim.as_mut(), open.media.player.as_ref())
         else {
             return false;
         };
@@ -231,14 +235,14 @@ impl Shell {
         }
         let status = player.status();
         let failed = matches!(status.state, PlayerState::Failed(_));
-        if let Some(ticks) = open.audio.starting
+        if let Some(ticks) = open.media.starting
             && !failed
         {
             // Its time is from before the seek until it plays.
             if status.state == PlayerState::Playing || ticks == 0 {
-                open.audio.starting = None;
+                open.media.starting = None;
             } else {
-                open.audio.starting = Some(ticks - 1);
+                open.media.starting = Some(ticks - 1);
                 tx.wake_after(PLAYHEAD_TICK);
                 return false;
             }
@@ -246,7 +250,7 @@ impl Shell {
         let at_us = edit.trim.grid_us_at(status.position_ms);
         let end_us = edit.trim.kept().end_us;
         if failed || at_us >= end_us || status.state == PlayerState::Ended {
-            open.audio.starting = None;
+            open.media.starting = None;
             player.pause();
             edit.playing = false;
             edit.trim.seek(edit.trim.kept().start_us);
@@ -257,12 +261,12 @@ impl Shell {
         true
     }
 
-    /// A playing player goes where the playhead was put.
+    /// A playing player goes where the playhead was put; a paused video shows the frame there.
     pub(super) fn follow_playhead(&mut self) {
         let Some(open) = self.editor.as_mut() else {
             return;
         };
-        let (Some(edit), Some(player)) = (open.editor.trim.as_ref(), open.audio.player.as_ref())
+        let (Some(edit), Some(player)) = (open.editor.trim.as_ref(), open.media.player.as_ref())
         else {
             return;
         };
@@ -271,6 +275,26 @@ impl Shell {
                 edit.trim.player_ms(edit.trim.play_from_us()),
                 SeekMode::Accurate,
             );
+        } else if open.media.preview.is_some() {
+            player.seek(
+                edit.trim.player_ms(edit.trim.playhead_us),
+                SeekMode::Accurate,
+            );
+        }
+    }
+
+    /// A paused video shows the frame at `at_us` (a handle being dragged), the playhead left
+    /// where it is. The player keeps only the newest seek, so a drag's many moves cost one.
+    pub(super) fn editor_preview_at(&mut self, at_us: u64) {
+        let Some(open) = self.editor.as_mut() else {
+            return;
+        };
+        let (Some(edit), Some(player)) = (open.editor.trim.as_ref(), open.media.player.as_ref())
+        else {
+            return;
+        };
+        if !edit.playing && open.media.preview.is_some() {
+            player.seek(edit.trim.player_ms(at_us), SeekMode::Accurate);
         }
     }
 }

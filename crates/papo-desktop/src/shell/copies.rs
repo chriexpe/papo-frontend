@@ -88,6 +88,8 @@ impl Shell {
             .map(|file| Offered::File {
                 name: file.name.clone(),
                 size_bytes: file.size_bytes,
+                // The first plan read its head; an oversized file it took is an editable video.
+                editable_video: file.kind == TileKind::Video,
             })
             .collect();
         let plan = attaching::plan(&offered, held, held_bytes);

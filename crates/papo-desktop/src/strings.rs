@@ -174,6 +174,7 @@ mod system_tray;
 mod timeline;
 mod uploading;
 mod video;
+mod video_editing;
 mod voice;
 
 pub(crate) use account::*;
@@ -214,6 +215,7 @@ pub(crate) use system_tray::*;
 pub(crate) use timeline::*;
 pub(crate) use uploading::*;
 pub(crate) use video::*;
+pub(crate) use video_editing::*;
 pub(crate) use voice::*;
 
 #[cfg(test)]

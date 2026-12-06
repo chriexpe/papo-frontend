@@ -50,6 +50,13 @@ pub(crate) enum Refusal {
     Attach(Refused),
     /// Files offered while a message is edited: the edit must end first.
     FinishEdit,
+    /// Send while a video over the attachment limit has no trim or size, or a tile's trim or
+    /// size failed.
+    AwaitsEdit {
+        name: String,
+        size_bytes: u64,
+        failed: bool,
+    },
     /// A GIF from the picker the queue did not take: said as a failed send is.
     Gif,
     /// A GIF favorite added or removed that the device did not keep.
@@ -76,6 +83,18 @@ impl Refusal {
             Refusal::Gif => strings::composer_send_failed(),
             Refusal::Favorite => strings::fav_failed(),
             Refusal::Attach(refused) => return strings::attach_refused(refused).into(),
+            Refusal::AwaitsEdit {
+                name,
+                size_bytes,
+                failed,
+            } => {
+                return if *failed {
+                    strings::tray_failed(name)
+                } else {
+                    strings::tray_oversized_tip(name, *size_bytes)
+                }
+                .into();
+            }
             Refusal::Call(words) | Refusal::Recording(words) => return words.clone().into(),
         };
         words.into()

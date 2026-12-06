@@ -8,4 +8,5 @@ mod stage;
 pub(crate) mod state;
 pub(crate) mod timeline;
 pub(crate) mod trim;
+pub(crate) mod video;
 pub(crate) mod view;

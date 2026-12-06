@@ -163,7 +163,35 @@ impl Shell {
         } else {
             COMPOSER_KEY
         };
-        let items = vec![
+        let (failed, plain) = self
+            .composer
+            .shown()
+            .and_then(|(key, _)| self.composer.tile(key, tile))
+            .map_or((false, false), |tile| {
+                let failed = matches!(
+                    tile.preparation(),
+                    Some(crate::composer::tray::Preparation::Failed(_))
+                );
+                (failed, tile.can_use_original())
+            });
+        let mut items = Vec::new();
+        if failed {
+            items.push(MenuItem::plain(
+                "menu-tray-retry",
+                strings::tray_retry(),
+                MenuAction::RetryTile(tile),
+                false,
+            ));
+        }
+        if plain {
+            items.push(MenuItem::plain(
+                "menu-tray-original",
+                strings::tray_use_original(),
+                MenuAction::UseOriginalTile(tile),
+                false,
+            ));
+        }
+        items.extend([
             MenuItem::plain(
                 "menu-tray-edit",
                 strings::tray_edit(),
@@ -179,7 +207,7 @@ impl Shell {
             )
             .with_icon(&icons::X)
             .with_shortcut(strings::shortcut_delete()),
-        ];
+        ]);
         self.nav.close_accounts();
         self.nav.menu = Some(OpenMenu::new(placement, trigger.to_owned(), items));
     }

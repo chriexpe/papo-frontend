@@ -694,6 +694,7 @@ mod trim_input;
 mod unsent;
 mod unsent_audio;
 mod video_bytes;
+pub(crate) mod video_editing;
 mod videos;
 mod view;
 mod viewer;
