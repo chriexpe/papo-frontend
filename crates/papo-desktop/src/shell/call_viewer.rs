@@ -37,10 +37,11 @@ impl Shell {
     /// The stage's Full screen: the viewer on what the stage spotlights, or on everyone when it
     /// spotlights nobody (the Grid).
     pub(crate) fn call_stage_full_screen_pressed(&mut self, from: String, tx: &mut Tx) {
-        // What the stage shows: its spotlight, or everyone with the Grid chosen.
+        // What the stage shows: the picture it spotlights, or everyone in a grid (chosen, or read
+        // from the room by Automatic).
         let featured = self
             .drawn_stage()
-            .and_then(|drawn| self.stage_spotlight(drawn).0);
+            .and_then(|drawn| self.displayed_spotlit(drawn));
         self.open_call_viewer(featured, from, tx);
     }
 

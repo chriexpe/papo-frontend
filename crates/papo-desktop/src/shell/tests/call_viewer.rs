@@ -105,3 +105,77 @@ fn the_viewer_s_controls_fade_but_the_microphone_stays() {
     assert!(rt.find(VIEWER_LEAVE_KEY).is_none(), "Leave faded");
     assert!(rt.find(VIEWER_MIC_KEY).is_some(), "the microphone stays");
 }
+
+/// The client's call with persons 2 to 5, every camera on but yours.
+fn four_cameras() -> papo_sdk_ui::ClientCall {
+    let papo_sdk_ui::ClientCall::Active(mut call) = crate::call::fixtures::active(
+        super::calls::lumen(),
+        7,
+        super::calls::hangout(),
+        papo_sdk::CallPhase::Connected,
+        papo_sdk::LocalAudio::Live,
+        &[2, 3, 4, 5],
+        &[],
+    ) else {
+        unreachable!("an active call");
+    };
+    for participant in &mut call.participants {
+        if participant.user != super::calls::lumen().user()
+            && let Some(device) = participant.device.as_mut()
+        {
+            device.camera_on = true;
+        }
+    }
+    papo_sdk_ui::ClientCall::Active(call)
+}
+
+/// The app in a call whose stage Automatic shows as a grid, `viewer` the viewer's saved layout.
+fn automatic_grid(viewer: CallLayout) -> rune::Runtime<crate::shell::Shell> {
+    let (mut rt, _inbox) = with_camera(true);
+    rt.update(move |shell, _| {
+        shell.calls.layouts.choose(LayoutSurface::Viewer, viewer);
+    });
+    open_hangout(&mut rt);
+    post(&mut rt, four_cameras());
+    for _ in 0..5 {
+        rt.frame(FRAME_S);
+    }
+    let placed = rt.state.calls.places.stage.placed().expect("placed");
+    assert_eq!(
+        placed.plan.arrangement,
+        crate::call_arrangement::Arrangement::Grid
+    );
+    assert_eq!(placed.spotlit, None, "a grid read from the room");
+    rt
+}
+
+#[test]
+fn the_stage_s_full_screen_on_an_automatic_grid_opens_the_viewer_on_everyone() {
+    for saved in [CallLayout::Automatic, CallLayout::Grid] {
+        let mut rt = automatic_grid(saved);
+        click(&mut rt, crate::call_stage::FULL_SCREEN_KEY);
+        rt.frame(FRAME_S);
+        rt.frame(FRAME_S);
+        let viewer = rt.state.calls.presentation.viewer().expect("open");
+        assert_eq!(viewer.tile, None, "nobody pinned ({saved:?} saved)");
+        assert_eq!(viewer.layout, saved, "the saved layout kept");
+        let placed = rt.state.calls.places.viewer.placed().expect("placed");
+        assert_eq!(placed.spotlit, None, "{placed:?}");
+        assert_eq!(
+            placed.plan.arrangement,
+            crate::call_arrangement::Arrangement::Grid
+        );
+    }
+}
+
+#[test]
+fn a_tile_s_full_screen_on_an_automatic_grid_still_opens_on_that_picture() {
+    let mut rt = automatic_grid(CallLayout::Grid);
+    click(&mut rt, &format!("{}-full-screen", their_tile()));
+    rt.frame(FRAME_S);
+    let viewer = rt.state.calls.presentation.viewer().expect("open");
+    assert_eq!(
+        viewer.tile,
+        Some(crate::call_spotlight::TileKey::camera(Uuid::from_u128(2)))
+    );
+}

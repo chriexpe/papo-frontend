@@ -21,12 +21,8 @@ impl Shell {
         let Some(drawn) = self.drawn_stage() else {
             return;
         };
-        // What shows spotlit is what a press toggles: the placed picture (brought here, the
-        // featured one too; none in a grid read from the room).
-        let spotlit = match self.calls.places.stage.placed() {
-            Some(placed) => placed.spotlit,
-            None => self.stage_spotlight(drawn).0,
-        };
+        // What shows spotlit is what a press toggles.
+        let spotlit = self.displayed_spotlit(drawn);
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let tiles = on_stage(stage.people());
         if spotlit == Some(tile) {
@@ -35,6 +31,19 @@ impl Shell {
             self.calls.spotlight.pressed(tile, &tiles);
         }
         self.follow_call_videos();
+    }
+
+    /// The picture `drawn` shows spotlit: the placed one (Automatic's held reading included:
+    /// none in a grid read from the room); before its first placement, the one it would
+    /// spotlight.
+    pub(super) fn displayed_spotlit(
+        &self,
+        drawn: super::call_stage_view::DrawnStage,
+    ) -> Option<TileKey> {
+        match self.calls.places.stage.placed() {
+            Some(placed) if self.is_client_call(drawn.key) => placed.spotlit,
+            _ => self.stage_spotlight(drawn).0,
+        }
     }
 
     /// The spotlight follows the client's call: a new call starts over, the newest share and
