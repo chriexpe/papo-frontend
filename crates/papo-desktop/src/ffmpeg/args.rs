@@ -168,6 +168,8 @@ pub(super) fn encode(
     threads: usize,
 ) -> Vec<OsString> {
     let mut args = common();
+    // The decoder's threads too: by default it takes every processor.
+    args.extend(["-threads".into(), threads.to_string().into()]);
     args.extend(input(job, false));
     args.extend(["-map".into(), format!("0:{video_index}").into()]);
     if pass != 1 {
@@ -347,6 +349,11 @@ mod tests {
         assert!(joined.ends_with("-an -f null -"));
         assert!(joined.contains("-vf scale=-2:720"));
         assert!(joined.contains("-fps_mode passthrough"));
+        assert_eq!(
+            joined.matches("-threads 4").count(),
+            2,
+            "the decoder's and the encoder's: {joined}"
+        );
         let second = strings(&encode(
             &job(range),
             settings,
