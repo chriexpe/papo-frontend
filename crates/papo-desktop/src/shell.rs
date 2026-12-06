@@ -570,6 +570,7 @@ mod audio_sources;
 mod avatar_reads;
 pub(crate) mod call_camera;
 mod call_drawn;
+mod call_floating;
 mod call_go;
 pub(crate) mod call_keys;
 pub(crate) mod call_layout_menu;

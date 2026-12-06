@@ -342,7 +342,7 @@ fn viewed(tile: Option<TileKey>, people: &[Person]) -> Option<(TileKey, &Person)
 /// The tiles wanted in Picture alone: `tile`, plus the camera of whoever the corner shows now
 /// (`talking`), plus at most one most recent eligible talker from `recent` (`Talkers` recency) so
 /// a quick back-and-forth between two speakers doesn't resubscribe on every turn.
-fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey> {
+pub(super) fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey> {
     let mut tiles = vec![tile];
     let corner = talking(tile, people)
         .filter(|person| person.camera)
@@ -366,7 +366,7 @@ fn alone_tiles(tile: TileKey, people: &[Person], recent: &[Uuid]) -> Vec<TileKey
 }
 
 /// The person talking, when it isn't the one `tile` shows (nor you).
-fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
+pub(super) fn talking(tile: TileKey, people: &[Person]) -> Option<&Person> {
     people.iter().find(|person| {
         person.talking
             && !person.you

@@ -76,12 +76,18 @@ impl Shell {
             } else {
                 Vec::new()
             };
+            // The floating picture, and the talker in its corner by the viewer's rule (the one
+            // talking now, and one recent, so a quick back-and-forth doesn't resubscribe).
             if let Some(floating) = self
                 .floating_tile()
                 .filter(|tile| tile.user != active.account.user())
-                && !tiles.contains(&floating)
             {
-                tiles.push(floating);
+                let recent = self.call.recent_talkers();
+                for tile in super::call_viewer::alone_tiles(floating, people, &recent) {
+                    if !tiles.contains(&tile) {
+                        tiles.push(tile);
+                    }
+                }
             }
             tiles
         };

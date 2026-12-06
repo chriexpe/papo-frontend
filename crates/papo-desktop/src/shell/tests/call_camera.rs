@@ -200,7 +200,7 @@ fn a_camera_is_received_only_while_the_stage_shows_in_a_window_that_shows() {
         "the same video, kept"
     );
     assert!(
-        rt.find(crate::shell::call_presentation::FLOATING_VIDEO_KEY)
+        rt.find(crate::shell::call_floating::FLOATING_VIDEO_KEY)
             .is_some()
     );
     rt.update(|shell, _| shell.call_video_pressed());

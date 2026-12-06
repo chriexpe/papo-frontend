@@ -120,3 +120,7 @@ pub(crate) const VOICE_ROOM_AVATAR_PT: f32 = 64.0;
 /// Between a room avatar's top and its cell's, and between it and its name.
 pub(crate) const VOICE_ROOM_INSET_PT: f32 = 6.0;
 pub(crate) const VOICE_ROOM_NAME_GAP_PT: f32 = 8.0;
+
+/// Picture in picture's talker inset (§17.12): 48 pt tall, 8 pt in from the picture's corner.
+pub(crate) const PIP_TALKER_PT: f32 = 48.0;
+pub(crate) const PIP_TALKER_INSET_PT: f32 = 8.0;

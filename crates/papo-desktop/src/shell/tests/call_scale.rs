@@ -153,3 +153,46 @@ fn someone_folded_into_the_strip_s_more_who_starts_talking_comes_up() {
     let placed = rt.state.calls.places.strip.placed().expect("placed");
     assert!(placed.people.contains(&last), "{placed:?}");
 }
+
+/// The client's call with persons 2 and 3, person 2's camera on, `talking` among them.
+fn two_with_camera(talking: &[u128]) -> ClientCall {
+    let ClientCall::Active(mut call) = crate::call::fixtures::active(
+        lumen(),
+        7,
+        hangout(),
+        papo_sdk::CallPhase::Connected,
+        papo_sdk::LocalAudio::Live,
+        &[2, 3],
+        talking,
+    ) else {
+        unreachable!("an active call");
+    };
+    for participant in &mut call.participants {
+        if participant.user == crate::call::fixtures::user(2)
+            && let Some(device) = participant.device.as_mut()
+        {
+            device.camera_on = true;
+        }
+    }
+    ClientCall::Active(call)
+}
+
+#[test]
+fn picture_in_picture_shows_who_talks_off_the_picture_in_its_corner() {
+    let (mut rt, _inbox) = with_camera(true);
+    open_hangout(&mut rt);
+    post(&mut rt, two_with_camera(&[]));
+    click(
+        &mut rt,
+        &crate::channel_pane::channel_key(&super::composer::channel_id(1)),
+    );
+    let talker = format!("{}-talker", crate::shell::call_floating::FLOATING_VIDEO_KEY);
+    assert!(
+        rt.find(crate::shell::call_floating::FLOATING_VIDEO_KEY)
+            .is_some()
+    );
+    assert!(rt.find(&talker).is_none(), "nobody talks");
+    post(&mut rt, two_with_camera(&[3]));
+    assert!(rt.find(&talker).is_some(), "person 3 talks off the picture");
+    assert!(tree(&rt).contains("u3, speaking"), "{}", tree(&rt));
+}
