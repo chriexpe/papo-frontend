@@ -63,6 +63,7 @@ pub use media::{
 mod av_containers;
 mod history;
 mod images;
+mod media_export;
 pub use history::{
     HistoryBudget, HistoryChunk, HistoryClosedReason, HistoryCoverage, HistoryDiagnostics,
     HistoryError, HistoryGap, HistoryHandle, HistoryPage, HistoryRange, HistorySnapshot,
@@ -79,16 +80,23 @@ mod outgoing;
 pub use av_containers::{
     AvError, MediaContainer, MediaInfo, TrimGrid, TrimRange, UnsupportedMedia,
 };
+pub use media_export::{
+    AudioCoding, AudioFacts, Chroma, EncodeSettings, ExportCapabilities, ExportFailure, ExportJob,
+    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameRate, MAX_KEYFRAMES, MediaExporter,
+    MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
+};
+pub mod video_plan;
 pub use images::{
     Anonymize, AttachmentEdit, CropRect, FixedImage, ImageError, ImageFormat, ImageInfo,
-    NAME_LENGTH, UnsupportedFormat, random_attachment_name,
+    NAME_LENGTH, SizeChoice, TrimCut, UnsupportedFormat, random_attachment_name,
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{
     AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
     OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
     OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure, UploadProgress,
+    PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure,
+    UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
@@ -96,15 +104,17 @@ pub use outgoing::{
     RecordingError, RecordingFailure, RecordingId, RecordingSink, RecordingState, VoiceRecorder,
     VoiceRecording, VoiceRecordingRequest,
 };
+pub use outgoing::{ExportError, ExportInspection, PreparedReport};
 #[cfg(feature = "test-support")]
 pub use outgoing::{
     FakeRecording, FakeVoiceRecorder, SinkEnding, SinkProbe, StartGate, recording_sink,
 };
 pub use outgoing::{
-    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EMOJI_PER_MESSAGE,
-    MAX_MESSAGE_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
+    MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
 pub use papo_api::wire::{EmbedInput, EmbedMediaInput};
+pub use video_plan::{Expected, ExportPlan, ExportRefusal, ExportStep};
 mod catch_up;
 mod catch_up_cleanup;
 mod catch_up_history;
@@ -216,5 +226,7 @@ pub use storage_error::StorageError;
 
 #[cfg(feature = "test-support")]
 pub use av_containers::inspect_media_bytes;
+#[cfg(feature = "test-support")]
+pub use media_export::{FakeJob, FakeMediaExporter};
 #[cfg(feature = "test-support")]
 pub use outgoing::{OutgoingDispatchPhase, OutgoingDispatchProbe};

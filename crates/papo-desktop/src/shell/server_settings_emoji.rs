@@ -178,7 +178,7 @@ impl Shell {
             RowId::CreateEmoji,
             ServerTarget::Emoji(EmojiTarget::Create {
                 name,
-                picture: draft.picture,
+                picture: Box::new(draft.picture),
             }),
         );
     }

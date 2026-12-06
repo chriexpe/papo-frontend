@@ -142,6 +142,30 @@ payloads are cleared immediately and old unreferenced identity tombstones are
 bounded. Draft data and consumer-held old snapshots are separate from the
 queue admission budget; this is not a process-memory ceiling.
 
+Edits that trim or resize media are prepared off the queue's serial lock and the SQLite
+writer. `prepare_attachment(staged, edit)` starts at Save and returns a handle with progress and,
+once ready, a report (the part kept as measured, its length, whether it was re-encoded). The
+work runs while a handle lives; `steps()` watches its progress without keeping it alive. Audio
+trims of Ogg Opus, WAV and FLAC are cut in Rust. A video's trim or size and an M4A's trim go
+through the platform's `MediaExporter` (`ClientConfig::media_exporter`; FFmpeg on the desktop):
+one export per client at a time, in a private scratch directory beside the account's staging,
+removed when the job ends and swept at collection. The pure planner (`video_plan`) decides:
+- a lossless cut from the keyframe at or before the start;
+- an exact cut, or a size, re-encoded once to H.264 and AAC in MP4;
+- a size as a ceiling (a copy that fits is used as it is, an encode over it is corrected once
+  from the original);
+- a lower resolution only with the sender's consent (`allow_height`);
+- frame rate, audio streams and colour never changed, and sources with more than 8 bits or
+  chroma other than 4:2:0 refused for re-encoding.
+
+Every result is staged through the 100 MiB sink, cleaned when anonymizing, verified, and measured
+against its ceiling; a failure is a typed `StagingFailure::Export`. An export edit enqueued
+without a preparation becomes one, so the message waits as Preparing and never exports under
+the lock. A video over 100 MiB, recognised by its first bytes, may be staged up to 1 GiB (2 GiB
+of such sources and export scratch per profile). A draft keeps it before its edit is chosen
+(checked by length, not hashed, when the draft loads); a message takes it only with an edit
+that trims or fits it, and sends only that edit's prepared result, never the source.
+
 Outgoing state belongs to a verified account and dispatch attempt, independently
 of socket generations. In-flight generation cancellation yields Unknown. A
 response already received for the same claimed attempt may be durably recorded

@@ -6,7 +6,7 @@
 //! Pure: no SDK call, no I/O. The picture's facts arrive from the shell
 //! once the SDK inspected the staged file.
 
-use papo_sdk::{Anonymize, AttachmentEdit, CropRect, TrimGrid, TrimRange};
+use papo_sdk::{Anonymize, AttachmentEdit, CropRect, SizeChoice, TrimCut, TrimGrid, TrimRange};
 use rune::TextEdit;
 
 use super::crop::{Corner, Crop, Rect};
@@ -117,6 +117,9 @@ pub(crate) struct Editor {
     /// The trim it was opened with: what Save keeps while there is no
     /// timeline.
     opened_trim: Option<TrimRange>,
+    /// The video cut, size and consented resolution it was opened with,
+    /// kept as they are.
+    opened_export: (TrimCut, SizeChoice, Option<u32>),
 }
 
 impl Editor {
@@ -144,6 +147,7 @@ impl Editor {
             gesture: Gesture::Idle,
             trim: None,
             opened_trim: edit.trim,
+            opened_export: (edit.cut, edit.size, edit.allow_height),
         }
     }
 
@@ -204,6 +208,7 @@ impl Editor {
             gesture: Gesture::Idle,
             trim: None,
             opened_trim: None,
+            opened_export: (TrimCut::Lossless, SizeChoice::Original, None),
         }
     }
 
@@ -343,6 +348,9 @@ impl Editor {
                     .as_ref()
                     .filter(|edit| edit.adjustable)
                     .map_or(self.opened_trim, |edit| edit.trim.saved()),
+                cut: self.opened_export.0,
+                size: self.opened_export.1,
+                allow_height: self.opened_export.2,
             },
         }
     }

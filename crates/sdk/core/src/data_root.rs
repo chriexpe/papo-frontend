@@ -67,6 +67,16 @@ impl DataRoot {
             .join(account.user().to_string())
     }
 
+    /// Private scratch space for an account's exports (outputs being written, two-pass logs):
+    /// beside its staging, so collection never walks it and account removal deletes it too.
+    #[must_use]
+    pub fn outgoing_scratch(&self, account: AccountId) -> PathBuf {
+        self.0
+            .join("outgoing")
+            .join(account.server().to_string())
+            .join(format!("{}-export", account.user()))
+    }
+
     /// Content-addressed media path for a SHA-256 digest.
     #[must_use]
     pub fn media_content(&self, digest: &[u8; 32]) -> PathBuf {

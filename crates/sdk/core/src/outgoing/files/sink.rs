@@ -1,7 +1,8 @@
-//! The writer a staging copy streams into: hashing, the 100 MiB ceiling and cancellation on
-//! every write. Publishing the finished file is `files`'.
+//! The writer a staging copy streams into: hashing, the 100 MiB ceiling (or an oversized
+//! source's gate, `source`) and cancellation on every write. Publishing the finished file is
+//! `files`'.
 
-use super::{MAX_FILE_BYTES, OutgoingError};
+use super::{MAX_FILE_BYTES, OutgoingError, source::SourceGate};
 use crate::{ClientError, StorageError};
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,6 +28,9 @@ pub(super) struct StagingSink<C: FnMut() -> bool, N: FnMut()> {
     pub(super) cancelled: C,
     pub(super) copied_chunk: N,
     pub(super) stop: Option<SinkStop>,
+    /// A caller's source that may grow past the attachment limit if it is a video; `None` holds
+    /// every write to [`MAX_FILE_BYTES`].
+    pub(super) gate: Option<SourceGate>,
 }
 
 impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
@@ -38,8 +42,17 @@ impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
         let total = self
             .total_bytes
             .checked_add(added)
-            .filter(|total| *total <= MAX_FILE_BYTES)
             .ok_or_else(|| self.fail(SinkStop::TooLarge))?;
+        let admitted = match self.gate.as_mut() {
+            Some(gate) => {
+                gate.observe(bytes);
+                gate.admit(self.total_bytes, total)
+            }
+            None => total <= MAX_FILE_BYTES,
+        };
+        if !admitted {
+            return Err(self.fail(SinkStop::TooLarge));
+        }
         self.file
             .write_all(bytes)
             .map_err(|error| self.fail(SinkStop::Storage(error.kind())))?;

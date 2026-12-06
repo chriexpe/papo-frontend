@@ -1,12 +1,14 @@
 //! Durable account-owned operations and drafts; transport is API work, timeline projection belongs to UI.
 
 mod attachment_service;
-pub use attachment_service::AttachmentInspection;
+pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod attachment_edit;
 mod content;
 pub(crate) mod dispatch;
 mod drafts;
 mod enqueue;
+mod export;
+pub use export::{ExportError, PreparedReport};
 mod file_io;
 pub(crate) mod files;
 mod pending;
@@ -29,11 +31,11 @@ pub use content::{
     OutgoingMessage, StagedAttachment,
 };
 pub use content::{
-    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EMOJI_PER_MESSAGE,
-    MAX_MESSAGE_ATTACHMENT_BYTES,
+    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
+    MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
 pub use pending::{PendingAttachment, StagingFailure};
-pub use prepared::PreparedAttachment;
+pub use prepared::{PreparationSteps, PreparedAttachment};
 pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;
 use std::sync::{Arc, atomic::AtomicBool};
@@ -220,6 +222,9 @@ pub enum OutgoingError {
     /// verification; nothing was sent.
     #[error(transparent)]
     Media(#[from] crate::AvError),
+    /// An export edit (a video's trim or size, an M4A's trim) produced no file.
+    #[error("export failed: {0}")]
+    Export(#[from] ExportError),
     /// Durable storage could not acknowledge success.
     #[error(transparent)]
     Storage(#[from] StorageError),

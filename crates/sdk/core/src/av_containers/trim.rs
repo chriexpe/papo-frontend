@@ -8,12 +8,14 @@
 //! anonymizing to the cleaners: a trim keeps the file's own metadata, and anonymizing a trimmed
 //! file is a separate pass over it.
 //!
-//! Trimmed: Ogg Opus (cut between packets, all of one duration), WAV with PCM or float samples
-//! (cut between samples), and native FLAC with a fixed block size (cut between frames). Others
-//! have no grid ([`MediaInfo::trimming`](super::MediaInfo) is `None`) and a trim of them is
-//! refused with [`UnsupportedMedia::Trim`].
+//! Trimmed here: Ogg Opus (cut between packets, all of one duration), WAV with PCM or float
+//! samples (cut between samples), and native FLAC with a fixed block size (cut between frames).
+//! An M4A (one AAC track) has a grid too, but its cut is a copy by the platform's exporter
+//! (`outgoing::export`); here it is refused like any file without a trimmer. Others have no grid
+//! ([`MediaInfo::trimming`](super::MediaInfo) is `None`) and a trim of them is refused with
+//! [`UnsupportedMedia::Trim`].
 
-use super::{AvError, MediaContainer, UnsupportedMedia, flac, ogg, stream, wav};
+use super::{AvError, MediaContainer, UnsupportedMedia, flac, iso_bmff, ogg, stream, wav};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Seek, Write};
 
@@ -182,8 +184,10 @@ pub(super) fn grid<R: BufRead + Seek>(
         MediaContainer::Ogg => ogg::trim::grid(src),
         MediaContainer::Wav => wav::trim::grid(src),
         MediaContainer::Flac => flac::trim::grid(src),
-        // Video and its containers are not cut here (D7d's video trimming comes later).
-        MediaContainer::Mp3 | MediaContainer::Mp4 | MediaContainer::Matroska => Ok(None),
+        // An M4A's frames, for its cut through the platform's exporter; video is planned from
+        // its probe (`video_plan`).
+        MediaContainer::Mp4 => iso_bmff::grid(src),
+        MediaContainer::Mp3 | MediaContainer::Matroska => Ok(None),
     };
     // A structure the trimmer does not take is a file it does not cut, not a damaged one: the
     // walker has already accepted it.

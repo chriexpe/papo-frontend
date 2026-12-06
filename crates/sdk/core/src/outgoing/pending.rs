@@ -17,7 +17,8 @@ use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StagingFailure {
-    /// The source passed the 100 MiB attachment limit.
+    /// The source passed the 100 MiB attachment limit (1 GiB for a video kept to be trimmed or
+    /// fitted, or the profile's 2 GiB of such sources).
     TooLarge,
     /// The source could not be read (the file went away, permission, I/O).
     Unreadable(ErrorKind),
@@ -28,6 +29,10 @@ pub enum StagingFailure {
     /// A preparation's edit cannot be applied to this file: one the SDK cannot trim or clean,
     /// or a damaged one ([`OutgoingService::prepare_attachment`]).
     Refused,
+    /// A preparation's export (a video's trim or size, an M4A's trim) produced no file: the
+    /// exporter is missing, the plan refused the edit, or the export or its result failed
+    /// ([`crate::ExportError`]).
+    Export(crate::ExportError),
 }
 
 static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
@@ -129,6 +134,10 @@ fn failure(error: &OutgoingError, abandoned: bool) -> StagingFailure {
         | OutgoingError::Image(crate::ImageError::Source(kind)) => {
             StagingFailure::Unreadable(*kind)
         }
+        OutgoingError::Export(crate::ExportError::Failed(crate::ExportFailure::Stopped)) => {
+            StagingFailure::Cancelled
+        }
+        OutgoingError::Export(export) => StagingFailure::Export(*export),
         OutgoingError::Media(_) | OutgoingError::Image(_) => StagingFailure::Refused,
         OutgoingError::Session(_) => StagingFailure::Cancelled,
         _ => StagingFailure::Storage,
@@ -162,7 +171,7 @@ impl OutgoingService {
         Ok(self.spawn_pending(token, stop, move |id| async move {
             service.ensure().await?;
             let registry = &service.session.client.inner.registry;
-            registry.stage_reader(&service.session, reader, id).await
+            registry.stage_source(&service.session, reader, id).await
         }))
     }
 
