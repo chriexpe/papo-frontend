@@ -21,7 +21,7 @@ use std::time::Instant;
 use papo_sdk::{Uuid, VideoKind};
 use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, SlotKind, Talkers};
 
-use contenders::{counts, earns, everyone_in_order, video_contenders, voice_contenders};
+use contenders::{earns, everyone_in_order, video_contenders, voice_contenders};
 
 use crate::call::shown::Person;
 use crate::call_arrangement::{Arrangement, CallLayout};
@@ -117,8 +117,8 @@ impl SurfacePlaces {
         talkers: &Talkers,
         now: Instant,
     ) -> Option<Instant> {
-        let (mut counts, voice_due) = counts(input, talkers, now);
-        let (wanted, spotlit, hold_due) = self.wanted(input, counts, now);
+        let (mut counts, voice_due) = counts(input.people, input.received, Some((talkers, now)));
+        let (wanted, spotlit, hold_due) = self.wanted_held(input, counts, now);
         // A picture spotlit by hand that earns no tile of its own still takes one.
         if let Some(spotlit) = spotlit
             && !earns(spotlit, input.people, talkers, now)
@@ -177,42 +177,19 @@ impl SurfacePlaces {
     }
 
     /// How the tiles go, which picture is spotlit, and when a held reading would change.
-    fn wanted(
+    fn wanted_held(
         &mut self,
         input: &Input<'_>,
         counts: Counts,
         now: Instant,
     ) -> (Wanted, Option<TileKey>, Option<Instant>) {
-        let picture = input.pinned.or(input.featured);
-        match input.chosen {
-            CallLayout::Alone => return (Wanted::Alone, picture, None),
-            CallLayout::Grid => {
-                return match input.pinned {
-                    Some(pinned) => (Wanted::Spotlight(None), Some(pinned), None),
-                    None => (Wanted::Grid, None, None),
-                };
-            }
-            CallLayout::Beside | CallLayout::Below => {
-                let side = if input.chosen == CallLayout::Beside {
-                    Arrangement::Beside
-                } else {
-                    Arrangement::Below
-                };
-                return match picture {
-                    Some(picture) => (Wanted::Spotlight(Some(side)), Some(picture), None),
-                    None => (Wanted::Grid, None, None),
-                };
-            }
-            CallLayout::Automatic => {}
-        }
-        let (read, due) = self.held_reading(input, counts, now);
-        match (input.pinned, read, input.featured) {
-            (Some(pinned), _, _) => (Wanted::Spotlight(None), Some(pinned), due),
-            (None, Reading::Spotlight, Some(featured)) => {
-                (Wanted::Spotlight(None), Some(featured), due)
-            }
-            _ => (Wanted::Grid, None, due),
-        }
+        let mut due = None;
+        let (wanted, spotlit) = wanted(input.chosen, input.pinned, input.featured, || {
+            let (read, held_due) = self.held_reading(input, counts, now);
+            due = held_due;
+            read
+        });
+        (wanted, spotlit, due)
     }
 
     /// Automatic's reading of the room, held [`SLOT_SWAP_HOLD`] after it last changed unless
@@ -329,10 +306,46 @@ impl SurfacePlaces {
     }
 }
 
+/// How the tiles go for `chosen`, and which picture is spotlit: the one `pinned` (by hand, or
+/// the newest share's) in any layout, else the `featured` one (the speaker's) where the layout
+/// has a spotlight; Automatic's spotlight only while the room reads as one (`read`, asked only
+/// for Automatic).
+pub(crate) fn wanted(
+    chosen: CallLayout,
+    pinned: Option<TileKey>,
+    featured: Option<TileKey>,
+    read: impl FnOnce() -> Reading,
+) -> (Wanted, Option<TileKey>) {
+    let picture = pinned.or(featured);
+    match chosen {
+        CallLayout::Alone => (Wanted::Alone, picture),
+        CallLayout::Grid => match pinned {
+            Some(pinned) => (Wanted::Spotlight(None), Some(pinned)),
+            None => (Wanted::Grid, None),
+        },
+        CallLayout::Beside | CallLayout::Below => {
+            let side = if chosen == CallLayout::Beside {
+                Arrangement::Beside
+            } else {
+                Arrangement::Below
+            };
+            match picture {
+                Some(picture) => (Wanted::Spotlight(Some(side)), Some(picture)),
+                None => (Wanted::Grid, None),
+            }
+        }
+        CallLayout::Automatic => match (pinned, read(), featured) {
+            (Some(pinned), _, _) => (Wanted::Spotlight(None), Some(pinned)),
+            (None, Reading::Spotlight, Some(featured)) => (Wanted::Spotlight(None), Some(featured)),
+            _ => (Wanted::Grid, None),
+        },
+    }
+}
+
 mod contenders;
 mod people;
 
-pub(crate) use contenders::received;
+pub(crate) use contenders::{counts, received};
 pub(crate) use people::{PeoplePlacement, PeoplePlaces};
 
 #[cfg(test)]

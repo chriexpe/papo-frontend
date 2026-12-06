@@ -10,16 +10,19 @@
 use rune::{El, el};
 
 use super::Shell;
-use crate::call_arrangement::{CallLayout, grown_height};
+use crate::call_arrangement::CallLayout;
+use crate::call_growth::grown_height;
 use crate::call_layout::{Room, tile_aspect};
 use crate::call_layouts::LayoutSurface;
+use crate::call_places::{counts, wanted};
 use crate::call_presentation::Elsewhere;
+use crate::call_scene::{Surface, plan, reading};
 use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::StagePlace;
 use crate::call_video::CallVideo;
 use crate::design::{
-    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, TILE_GAP_PT,
-    VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT, video_stage_height, video_stage_height_at,
+    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, VIDEO_STAGE_MAX_SHARE,
+    VIDEO_STAGE_MIN_PT, video_stage_height, video_stage_height_at,
 };
 use crate::timeline::TimelineKey;
 
@@ -193,93 +196,49 @@ impl Shell {
         self.grown_stage_pt(drawn, default_pt, conversation_pt)
     }
 
-    /// The stage at `default_pt`, grown by itself until its tiles are usable (Christian,
-    /// 2026-12-02), at most its largest share of the conversation.
+    /// The stage at `default_pt`, grown by itself until its videos have usable tiles
+    /// (`call_growth`), at most its largest share of the conversation.
     fn grown_stage_pt(&self, drawn: DrawnStage, default_pt: f32, conversation_pt: f32) -> f32 {
         let Some(width_pt) = self.calls.stage_widths.stage else {
             return default_pt;
         };
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let people = stage.people();
-        // It grows for the videos (§17.12), as many as are received; someone talking with the
-        // camera off only takes a spare tile, and the rest are avatars in the row: neither
-        // grows it, so it never moves between words.
-        let tiles = earning(people, crate::call_engine::received_videos());
-        // Nobody earns a tile (a voice call's room of avatars): nothing to grow for.
-        if tiles.is_empty() {
+        let (counts, _) = counts(people, crate::call_engine::received_videos(), None);
+        // No video (a voice call's room of avatars): nothing to grow for.
+        if counts.earners == 0 {
             return default_pt;
         }
-        let aspects: Vec<f32> = tiles
-            .iter()
-            .map(|&tile| {
-                let picture = people
-                    .iter()
-                    .find(|person| person.user == tile.user)
-                    .and_then(|person| self.picture_of(tile, person));
-                tile_aspect(picture.and_then(CallVideo::picture_aspect))
-            })
-            .collect();
-        let (spotlit, chosen) = self.stage_spotlight(drawn);
-        let spotlit = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
+        let (chosen, pinned, featured) = self.stage_pictures(people);
+        let spotlit_aspect = pinned.or(featured).map(|tile| {
+            let picture = people
+                .iter()
+                .find(|person| person.user == tile.user)
+                .and_then(|person| self.picture_of(tile, person));
+            tile_aspect(picture.and_then(CallVideo::picture_aspect))
+        });
         let surface_of = |room: Room| {
             if drawn.here {
-                crate::call_scene::Surface::Here
+                Surface::Here
             } else {
-                crate::call_scene::Surface::of_channel(room)
+                Surface::of_channel(room)
             }
         };
-        // Someone without a tile of their own sits in the avatar row: its band and gap are no
-        // room for tiles.
-        let with_row = people
-            .iter()
-            .any(|person| !tiles.contains(&TileKey::camera(person.user)));
         let room_of = |height_pt: f32| {
-            let room = crate::call_stage::video::tile_room(Some(width_pt), height_pt, drawn.here);
-            let band_pt = if with_row {
-                surface_of(room).measures().avatar_band_pt + TILE_GAP_PT
-            } else {
-                0.0
-            };
-            Room {
-                height_pt: (room.height_pt - band_pt).max(0.0),
-                ..room
-            }
+            crate::call_stage::video::tile_room(Some(width_pt), height_pt, drawn.here)
+        };
+        let planned = |room: Room| {
+            let surface = surface_of(room);
+            let (wanted, _) = wanted(chosen, pinned, featured, || reading(surface, room, counts));
+            plan(surface, room, wanted, counts)
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);
         grown_height(
-            &aspects,
-            spotlit,
-            chosen,
+            counts,
+            spotlit_aspect,
             [default_pt, largest_pt],
             room_of,
-            surface_of,
+            planned,
         )
     }
-}
-
-/// The videos the stage grows for: shares and cameras, others' as far as they are received,
-/// yours always.
-fn earning(people: &[crate::call::shown::Person], received: usize) -> Vec<TileKey> {
-    let mut left = received;
-    let mut tiles = Vec::new();
-    for tile in on_stage(people) {
-        let Some(person) = people.iter().find(|person| person.user == tile.user) else {
-            continue;
-        };
-        let video = match tile.kind {
-            papo_sdk::VideoKind::Screen => true,
-            papo_sdk::VideoKind::Camera => person.camera,
-        };
-        if !video {
-            continue;
-        }
-        if !person.you {
-            if left == 0 {
-                continue;
-            }
-            left -= 1;
-        }
-        tiles.push(tile);
-    }
-    tiles
 }

@@ -10,31 +10,34 @@ use std::time::Instant;
 use papo_sdk::VideoKind;
 use papo_sdk_ui::{Contender, SlotKind, Talkers, VoiceHold, voice_hold};
 
-use super::Input;
 use crate::call::shown::Person;
 use crate::call_scene::Counts;
 use crate::call_spotlight::TileKey;
 
-/// The room counted for the plan, and when a voice's place runs out (to count again then).
-pub(super) fn counts(
-    input: &Input<'_>,
-    talkers: &Talkers,
-    now: Instant,
+/// `people` counted for the plan, `received` videos received at once, and when a voice's place
+/// runs out (to count again then). Voices are counted by `talkers` at `now`; without them,
+/// only videos are (what a stage grows for).
+pub(crate) fn counts(
+    people: &[Person],
+    received: usize,
+    voices: Option<(&Talkers, Instant)>,
 ) -> (Counts, Option<Instant>) {
-    let people = input.people;
     let count =
         |each: &dyn Fn(&Person) -> bool| people.iter().filter(|person| each(person)).count();
     let others_shares = count(&|person| !person.you && person.sharing);
     let others_cameras = count(&|person| !person.you && person.camera);
-    let received_shares = others_shares.min(input.received);
-    let received_cameras = others_cameras.min(input.received - received_shares);
+    let received_shares = others_shares.min(received);
+    let received_cameras = others_cameras.min(received - received_shares);
     let your_camera = count(&|person| person.you && person.camera);
     let your_share = count(&|person| person.you && person.sharing);
-    let holds: Vec<VoiceHold> = people
-        .iter()
-        .filter(|person| !person.camera)
-        .map(|person| voice_hold(talkers, person.user, now))
-        .collect();
+    let holds: Vec<VoiceHold> = match voices {
+        Some((talkers, now)) => people
+            .iter()
+            .filter(|person| !person.camera)
+            .map(|person| voice_hold(talkers, person.user, now))
+            .collect(),
+        None => Vec::new(),
+    };
     let voices = holds
         .iter()
         .filter(|hold| **hold != VoiceHold::Gone)
@@ -52,7 +55,7 @@ pub(super) fn counts(
         quiet: people.len() - received_cameras - your_camera - voices,
         cameras: others_cameras,
         share: others_shares + your_share > 0,
-        capped: others_shares + others_cameras > input.received,
+        capped: others_shares + others_cameras > received,
     };
     (counts, voice_due)
 }

@@ -19,7 +19,7 @@ use crate::call_layout::Room;
 use crate::call_layouts::LayoutSurface;
 use crate::call_places::{Input, PeoplePlacement, Placement};
 use crate::call_scene::{Surface, voice_room_fits};
-use crate::call_spotlight::on_stage;
+use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::video::tile_room;
 use crate::call_stage::{strip_fits, strip_of};
 
@@ -154,17 +154,7 @@ impl Shell {
             Surface::of_channel(room)
         };
         let people = stage.people();
-        let tiles = on_stage(people);
-        let chosen = self.calls.layouts.get(LayoutSurface::Stage);
-        let spotlight = &self.calls.spotlight;
-        let pinned = if chosen == CallLayout::Grid {
-            spotlight.by_hand(&tiles)
-        } else {
-            spotlight.spotlit(&tiles)
-        };
-        let featured = (!spotlight.everyone_chosen())
-            .then(|| spotlight.featured(&tiles))
-            .flatten();
+        let (chosen, pinned, featured) = self.stage_pictures(people);
         let input = Input {
             surface,
             room,
@@ -178,6 +168,27 @@ impl Shell {
             .places
             .stage
             .place(&input, self.call.talkers(), now)
+    }
+
+    /// The stage's layout chosen, the picture pinned on it (by hand, or the newest share's;
+    /// by hand only in the Grid), and the one featured (the speaker's) unless Show everyone was
+    /// the last choice: what its placement and its growth start from.
+    pub(super) fn stage_pictures(
+        &self,
+        people: &[crate::call::shown::Person],
+    ) -> (CallLayout, Option<TileKey>, Option<TileKey>) {
+        let tiles = on_stage(people);
+        let chosen = self.calls.layouts.get(LayoutSurface::Stage);
+        let spotlight = &self.calls.spotlight;
+        let pinned = if chosen == CallLayout::Grid {
+            spotlight.by_hand(&tiles)
+        } else {
+            spotlight.spotlit(&tiles)
+        };
+        let featured = (!spotlight.everyone_chosen())
+            .then(|| spotlight.featured(&tiles))
+            .flatten();
+        (chosen, pinned, featured)
     }
 
     /// Places the call viewer while it draws tiles (its Grid, or a picture with people beside
