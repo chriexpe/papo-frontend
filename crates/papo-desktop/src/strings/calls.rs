@@ -93,6 +93,11 @@ pub(crate) fn call_more_people(people: usize) -> String {
     template!("call.more_people", "n" => people.to_string())
 }
 
+/// The avatar row under a call's tiles, as a group (§17.12): "Others in the call, {n}".
+pub(crate) fn call_others(people: usize) -> String {
+    template!("call.others", "n" => people.to_string())
+}
+
 /// The people list (§17.12), as a menu.
 pub(crate) fn call_people() -> &'static str {
     text!("call.people")

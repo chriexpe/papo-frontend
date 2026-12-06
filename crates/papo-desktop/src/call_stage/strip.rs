@@ -183,7 +183,7 @@ pub(super) fn more(rest: usize, ink: &StageInk, look: &Look) -> El {
             .focusable(true)
             .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
             .on_press_tx(|shell: &mut Shell, tx| {
-                shell.call_strip_more_pressed(STRIP_MORE_KEY.to_owned(), tx);
+                shell.call_more_pressed(STRIP_MORE_KEY.to_owned(), tx);
             })
             .center()
             .child(

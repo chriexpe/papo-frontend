@@ -367,6 +367,7 @@ impl Shell {
             | self.poll_call_videos(clock_s, tx)
             | self.poll_call_viewer(clock_s, tx)
             | self.poll_speaker(tx)
+            | self.poll_call_places(tx)
             | self.poll_camera_test();
         restored
             || copied_ended

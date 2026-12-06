@@ -15,9 +15,9 @@
 //! `call_layouts`'.
 
 use crate::call_layout::{Room, layout};
+use crate::call_scene::Surface;
 use crate::design::{
-    MIN_GRID_TILE_PT, MIN_SIDE_TILE_PT, MIN_SPOTLIT_PT, SPOTLIGHT_COLUMN_PT, SPOTLIGHT_ROW_MAX_PT,
-    SPOTLIGHT_ROW_SHARE, TILE_GAP_PT,
+    BELOW_ROW_SHARE, MIN_GRID_TILE_PT, MIN_SIDE_TILE_PT, MIN_SPOTLIT_PT, ScaleMeasures, TILE_GAP_PT,
 };
 
 /// The layout a person chose for a surface.
@@ -98,18 +98,19 @@ fn automatic(others: usize, room: Room) -> Arrangement {
 /// A room at least this many times as wide as it is tall puts people beside (Automatic).
 const WIDE_ROOM: f32 = 2.0;
 
-/// The spotlit picture's room with the column at its right.
-pub(crate) fn beside_room(room: Room) -> Room {
+/// The spotlit picture's room with the surface's column at its right.
+fn beside_room(room: Room, measures: ScaleMeasures) -> Room {
     Room {
-        width_pt: room.width_pt - SPOTLIGHT_COLUMN_PT - TILE_GAP_PT,
+        width_pt: room.width_pt - measures.column_pt - TILE_GAP_PT,
         height_pt: room.height_pt,
     }
 }
 
-/// The spotlit picture's room with the row under it, and the row's own room.
-pub(crate) fn below_room(room: Room) -> (Room, Room) {
-    let row_pt = (room.height_pt * SPOTLIGHT_ROW_SHARE)
-        .min(SPOTLIGHT_ROW_MAX_PT)
+/// The spotlit picture's room with the row under it (a fifth of the room, between the surface's
+/// smallest tile and its largest row, §17.12), and the row's own room.
+fn below_room(room: Room, measures: ScaleMeasures) -> (Room, Room) {
+    let row_pt = (room.height_pt * BELOW_ROW_SHARE)
+        .clamp(measures.smallest_pt, measures.below_row_max_pt)
         .floor();
     (
         Room {
@@ -126,18 +127,21 @@ pub(crate) fn below_room(room: Room) -> (Room, Room) {
 /// How far a stage grows by itself (Christian, 2026-12-02): the least height from `from_pt` up
 /// to `to_pt`, in 8 pt steps, at which every tile of `aspects` arranged by `chosen` (the
 /// `spotlit` one spotlit) is at least the minimum tall; `to_pt` when none is. `room_of` maps a
-/// stage height to its tiles' room.
+/// stage height to its tiles' room, `surface_of` that room to the surface it makes (§17.12's
+/// column and row sizes).
 pub(crate) fn grown_height(
     aspects: &[f32],
     spotlit: Option<usize>,
     chosen: CallLayout,
     [from_pt, to_pt]: [f32; 2],
     room_of: impl Fn(f32) -> Room,
+    surface_of: impl Fn(Room) -> Surface,
 ) -> f32 {
     const STEP_PT: f32 = 8.0;
     let mut height_pt = from_pt;
     while height_pt < to_pt {
-        if tiles_usable(aspects, spotlit, chosen, room_of(height_pt)) {
+        let room = room_of(height_pt);
+        if tiles_usable(aspects, spotlit, chosen, room, surface_of(room).measures()) {
             return height_pt;
         }
         height_pt += STEP_PT;
@@ -146,7 +150,13 @@ pub(crate) fn grown_height(
 }
 
 /// Whether every tile is at least the minimum tall in `room`.
-fn tiles_usable(aspects: &[f32], spotlit: Option<usize>, chosen: CallLayout, room: Room) -> bool {
+fn tiles_usable(
+    aspects: &[f32],
+    spotlit: Option<usize>,
+    chosen: CallLayout,
+    room: Room,
+    measures: ScaleMeasures,
+) -> bool {
     let others: Vec<f32> = aspects
         .iter()
         .enumerate()
@@ -159,20 +169,20 @@ fn tiles_usable(aspects: &[f32], spotlit: Option<usize>, chosen: CallLayout, roo
         Arrangement::Alone => true,
         Arrangement::Beside => {
             let column = Room {
-                width_pt: SPOTLIGHT_COLUMN_PT,
+                width_pt: measures.column_pt,
                 height_pt: room.height_pt,
             };
             let main = if others.is_empty() {
                 room
             } else {
-                beside_room(room)
+                beside_room(room, measures)
             };
             spotlit_usable(spotlit_aspect, main)
                 && (others.is_empty() || layout(&others, column).height_pt >= MIN_SIDE_TILE_PT)
         }
         Arrangement::Below if others.is_empty() => spotlit_usable(spotlit_aspect, room),
         Arrangement::Below => {
-            let (main, row) = below_room(room);
+            let (main, row) = below_room(room, measures);
             spotlit_usable(spotlit_aspect, main)
                 && layout(&others, row).height_pt >= MIN_SIDE_TILE_PT
         }
@@ -269,7 +279,14 @@ mod tests {
         };
         let four = [WIDE; 4];
         assert_eq!(
-            grown_height(&four, None, CallLayout::Automatic, [300.0, 500.0], room_of),
+            grown_height(
+                &four,
+                None,
+                CallLayout::Automatic,
+                [300.0, 500.0],
+                room_of,
+                Surface::of_channel
+            ),
             300.0,
             "four fit as they are"
         );
@@ -280,13 +297,15 @@ mod tests {
             CallLayout::Beside,
             [300.0, 900.0],
             room_of,
+            Surface::of_channel,
         );
         assert!(grown > 300.0 && grown < 900.0, "{grown}");
         assert!(tiles_usable(
             &twelve,
             Some(0),
             CallLayout::Beside,
-            room_of(grown)
+            room_of(grown),
+            Surface::of_channel(room_of(grown)).measures(),
         ));
         assert_eq!(
             grown_height(
@@ -294,7 +313,8 @@ mod tests {
                 Some(0),
                 CallLayout::Beside,
                 [300.0, 500.0],
-                room_of
+                room_of,
+                Surface::of_channel
             ),
             500.0,
             "at most the cap"

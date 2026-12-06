@@ -870,6 +870,7 @@
   "call.more": "{{n}} more",
   "call.more_people": "{{n}} more, opens the people list",
   "call.people": "People in the call",
+  "call.others": "Others in the call, {{n}}",
   "call.stage_label.one": "Call in {{channel}}, {{count}} person",
   "call.stage_label.other": "Call in {{channel}}, {{count}} people",
   "call.person_talking": "{{name}}, speaking",

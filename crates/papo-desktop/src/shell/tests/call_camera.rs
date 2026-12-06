@@ -69,6 +69,8 @@ pub(super) fn post(rt: &mut Runtime<Shell>, call: ClientCall) {
         shell.client_call_posted(Some(call), tx);
     });
     rt.frame(FRAME_S);
+    // The stage is placed in the poll once its room is laid out: a frame later.
+    rt.frame(FRAME_S);
 }
 
 /// The commands sent, named for what they do.
@@ -360,6 +362,8 @@ fn granted(rt: &mut Runtime<Shell>) {
 #[test]
 fn every_press_made_while_access_is_asked_for_is_done_with_the_answer() {
     let (mut rt, mut inbox) = with_camera(false);
+    // Test camera runs here without its settings page, which the poll would stop it for.
+    rt.poll = None;
     open_hangout(&mut rt);
     post(&mut rt, call(7, false, false));
     sent(&mut inbox);

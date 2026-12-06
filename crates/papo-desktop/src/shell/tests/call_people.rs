@@ -62,6 +62,9 @@ fn the_strip_s_more_opens_the_people_list_talkers_first_then_a_to_z() {
 #[test]
 fn outside_the_call_a_row_turns_the_list_into_the_person_s_card() {
     let mut rt = crowded();
+    // No SDK here posts hangout's timeline, and the poll closes a card whose timeline isn't
+    // shown: this test reads the card before any poll.
+    rt.poll = None;
     click(&mut rt, STRIP_MORE_KEY);
     rt.frame(FRAME_S);
     click(&mut rt, &people_row_key(user(9)));

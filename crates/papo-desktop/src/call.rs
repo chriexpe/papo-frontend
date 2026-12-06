@@ -94,6 +94,11 @@ pub(crate) struct CallState {
 }
 
 impl CallState {
+    /// Who talks in the client's call, and who arrived when: what its places weigh.
+    pub(crate) fn talkers(&self) -> &Talkers {
+        &self.talkers
+    }
+
     /// Whether a list of the call's people holds its order (`Event::OrderHeld`).
     pub(crate) fn order_held(&self) -> bool {
         self.held_order.is_some()

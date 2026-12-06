@@ -1,7 +1,5 @@
-//! The video stage's tiles (`docs/design.md` §17.2): everyone's camera tile, then a tile for each
-//! screen shared, laid out by `call_layout` (rows at one height, each tile shaped by its picture,
-//! square without one). While a tile is spotlit it fills the stage's room and everyone else goes
-//! to a 128 pt column on its right.
+//! A call's tiles (`docs/design.md` §17.2): a person's camera tile, or a screen shared. Where
+//! they go is `arrangement`'s.
 //!
 //! A tile shows its picture only once its presenter holds a frame of the current route
 //! (`CallVideo::has_picture`), fitted, never cropped; else, for a camera, the person's avatar at
@@ -16,8 +14,8 @@
 //! (`tile_buttons`). A press on a tile, or Enter or Space on it, spotlights it, or puts everyone
 //! back from the spotlit one; F opens the call viewer on it.
 //!
-//! Owns a tile's look and the arrangement; what each tile shows is `call::shown`'s and the
-//! presenters' (`call_videos`), which tile is spotlit `call_spotlight`'s.
+//! Owns a tile's look; what each tile shows is `call::shown`'s and the presenters'
+//! (`call_videos`), which tiles show and which is spotlit `call_places`'.
 
 use papo_sdk::{CameraTransmission, ScreenTransmission, VideoKind};
 use rune::{El, SurfaceFit, el, icon, row, text};
@@ -26,15 +24,13 @@ use super::Shown;
 use super::StagePlace;
 use super::tile_buttons::buttons;
 use crate::call::shown::{Person, PersonAudio, YourCamera};
-use crate::call_arrangement::{Arrangement, arrange, below_room, beside_room};
-use crate::call_layout::{Room, layout, tile_aspect};
 use crate::call_spotlight::TileKey;
 use crate::call_video::CallVideo;
 use crate::call_videos::VideoKey;
 use crate::design::{
-    FOCUS_RING_PT, Look, SPOTLIGHT_COLUMN_PT, STUCK_PICTURE_OPACITY, TILE_CHIP_GAP_PT,
-    TILE_CHIP_INSET_PT, TILE_CHIP_MARK_PT, TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS,
-    TILE_RADIUS, TILE_RING_PT, TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
+    FOCUS_RING_PT, Look, STUCK_PICTURE_OPACITY, TILE_CHIP_GAP_PT, TILE_CHIP_INSET_PT,
+    TILE_CHIP_MARK_PT, TILE_CHIP_PAD_PT, TILE_CHIP_PT, TILE_CHIP_RADIUS, TILE_RADIUS, TILE_RING_PT,
+    TYPE_SMALL_MEDIUM, TileInk, tile_avatar,
 };
 use crate::icons::{MIC_OFF, SCREEN_SHARE, WARNING};
 use crate::message_media::video_bar::glass;
@@ -50,92 +46,6 @@ pub(crate) fn tile_key(tile: TileKey) -> String {
     }
 }
 
-/// The tiles of `people` in `room`, spotlit or in the grid; `camera` is yours.
-pub(super) fn arrangement(
-    shown: &Shown<'_>,
-    people: &[Person],
-    camera: YourCamera,
-    room: Room,
-    look: &Look,
-) -> El {
-    let ink = TileInk::of(look);
-    let tiles = crate::call_spotlight::on_stage(people);
-    let drawn: Vec<Tile<'_>> = tiles
-        .iter()
-        .filter_map(|&key| {
-            let person = people.iter().find(|person| person.user == key.user)?;
-            Some(Tile {
-                key,
-                person,
-                spotlit: shown.spotlit == Some(key),
-            })
-        })
-        .collect();
-    // Every tile is the stage's own child wherever it goes (the grid, the spotlight, the
-    // column or row), so the keyboard stays on a tile that moves: focus follows an element's
-    // path.
-    let aspect_of =
-        |tile: &Tile<'_>| tile_aspect(picture(shown, tile).and_then(CallVideo::picture_aspect));
-    let place = |drawn: &[&Tile<'_>], room: Room, [left_pt, top_pt]: [f32; 2]| -> Vec<El> {
-        let aspects: Vec<f32> = drawn.iter().map(|tile| aspect_of(tile)).collect();
-        let laid = layout(&aspects, room);
-        laid.places(&aspects, room)
-            .into_iter()
-            .zip(drawn)
-            .map(|([x, y, width, height], drawn)| {
-                tile(shown, drawn, camera, [width, height], &ink, look).pin(
-                    Some(left_pt + x),
-                    Some(top_pt + y),
-                    None,
-                    None,
-                )
-            })
-            .collect()
-    };
-    let main: Vec<&Tile<'_>> = drawn.iter().filter(|tile| tile.spotlit).collect();
-    let others: Vec<&Tile<'_>> = drawn.iter().filter(|tile| !tile.spotlit).collect();
-    let spotlit_aspect = main.first().map(|tile| aspect_of(tile));
-    let tiles: Vec<El> = match arrange(shown.layout, spotlit_aspect, others.len(), room) {
-        Arrangement::Grid => place(&drawn.iter().collect::<Vec<_>>(), room, [0.0, 0.0]),
-        // Alone, or nobody else beside or below it: the picture takes the room.
-        Arrangement::Alone | Arrangement::Beside | Arrangement::Below if others.is_empty() => {
-            place(&main, room, [0.0, 0.0])
-        }
-        Arrangement::Alone => place(&main, room, [0.0, 0.0]),
-        Arrangement::Beside => {
-            let column_room = Room {
-                width_pt: SPOTLIGHT_COLUMN_PT,
-                height_pt: room.height_pt,
-            };
-            let mut tiles = place(&main, beside_room(room), [0.0, 0.0]);
-            tiles.extend(place(
-                &others,
-                column_room,
-                [room.width_pt - SPOTLIGHT_COLUMN_PT, 0.0],
-            ));
-            tiles
-        }
-        Arrangement::Below => {
-            let (main_room, row_room) = below_room(room);
-            let mut tiles = place(&main, main_room, [0.0, 0.0]);
-            tiles.extend(place(
-                &others,
-                row_room,
-                [0.0, room.height_pt - row_room.height_pt],
-            ));
-            tiles
-        }
-    };
-    el().key(if shown.place == StagePlace::Viewer {
-        "call-viewer-tiles"
-    } else {
-        "call-tiles"
-    })
-    .size(room.width_pt.max(0.0), room.height_pt.max(0.0))
-    .role("list")
-    .children(tiles)
-}
-
 /// One tile to draw: whose, which of their videos, and whether it is the spotlit one.
 pub(super) struct Tile<'a> {
     pub(super) key: TileKey,
@@ -144,7 +54,7 @@ pub(super) struct Tile<'a> {
 }
 
 /// The presenter of `tile`, while it has a picture to draw.
-fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
+pub(super) fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
     let (key, on) = match tile.key.kind {
         VideoKind::Screen => (
             VideoKey::Person(tile.key.user, VideoKind::Screen),
@@ -163,7 +73,7 @@ fn picture<'a>(shown: &Shown<'a>, tile: &Tile<'_>) -> Option<&'a CallVideo> {
 }
 
 /// One tile, `size` points.
-fn tile(
+pub(super) fn tile(
     shown: &Shown<'_>,
     drawn: &Tile<'_>,
     camera: YourCamera,

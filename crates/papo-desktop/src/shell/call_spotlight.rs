@@ -21,8 +21,12 @@ impl Shell {
         let Some(drawn) = self.drawn_stage() else {
             return;
         };
-        // What shows spotlit is what a press toggles: brought here, the featured picture too.
-        let (spotlit, _) = self.stage_spotlight(drawn);
+        // What shows spotlit is what a press toggles: the placed picture (brought here, the
+        // featured one too; none in a grid read from the room).
+        let spotlit = match self.calls.places.stage.placed() {
+            Some(placed) => placed.spotlit,
+            None => self.stage_spotlight(drawn).0,
+        };
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let tiles = on_stage(stage.people());
         if spotlit == Some(tile) {
@@ -30,6 +34,7 @@ impl Shell {
         } else {
             self.calls.spotlight.pressed(tile, &tiles);
         }
+        self.follow_call_videos();
     }
 
     /// The spotlight follows the client's call: a new call starts over, the newest share and

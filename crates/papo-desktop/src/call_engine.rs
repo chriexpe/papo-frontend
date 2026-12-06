@@ -33,7 +33,7 @@ impl CallMedia {
         ));
         let factory = papo_call::GstreamerMediaFactory::new(
             Arc::clone(&devices) as Arc<dyn papo_call::MediaDevices>,
-            papo_call::ReceiveSlots::default(),
+            receive_slots(),
         )
         .with_local_playback(local_playback.clone());
         CallMedia {
@@ -41,4 +41,15 @@ impl CallMedia {
             devices,
         }
     }
+}
+
+/// The lines the call engine receives on: how many videos a call receives at once is its
+/// `video` (§17.12 caps the video tiles at it, so a larger number shows more).
+pub(crate) fn receive_slots() -> papo_call::ReceiveSlots {
+    papo_call::ReceiveSlots::default()
+}
+
+/// How many videos the client's call receives at once.
+pub(crate) fn received_videos() -> usize {
+    usize::from(receive_slots().video)
 }

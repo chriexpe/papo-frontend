@@ -330,8 +330,11 @@ fn picture_alone_talker_transitions_keep_current_and_one_recent_without_churn() 
     );
     sent(&mut inbox);
 
-    // Open viewer on F=2's camera in Picture alone.
+    // Open viewer on F=2's camera, placed once its room is laid out, then in Picture alone.
     click(&mut rt, &format!("{}-full-screen", tile_key(2)));
+    rt.frame(FRAME_S);
+    rt.frame(FRAME_S);
+    sent(&mut inbox);
     pick_viewer_layout(&mut rt, "alone");
     let videos = video_commands(&mut inbox);
     expect_interest(&videos, &[camera(2)]);

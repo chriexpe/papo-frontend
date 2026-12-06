@@ -27,6 +27,8 @@ impl Shell {
     /// Brings the call's presenters in step with the call and the screen, and asks the SDK for
     /// what changed. Cheap when nothing did: it asks nothing then.
     pub(crate) fn follow_call_videos(&mut self) {
+        // What is received follows who is placed: place first, so both agree at once.
+        self.place_calls();
         let wanted = self.wanted_videos();
         let commands = self.calls.videos.reconcile(self.call.active(), &wanted);
         for (account, attempt, video) in commands {
@@ -60,11 +62,17 @@ impl Shell {
         // alike, §17.7), so only what it shows is wanted.
         let shown: Vec<TileKey> = if !on_screen {
             Vec::new()
-        } else if self.calls.presentation.viewer().is_some() {
-            self.call_viewer_tiles()
+        } else if let Some(tiles) = self.call_viewer_tiles() {
+            tiles
         } else {
+            // Only the tiles placed: a camera waiting in the avatar row isn't received.
             let mut tiles = if self.client_stage_drawn() && stage.has_video() {
-                crate::call_spotlight::on_stage(people)
+                self.calls
+                    .places
+                    .stage
+                    .placed()
+                    .map(crate::call_places::Placement::drawn)
+                    .unwrap_or_default()
             } else {
                 Vec::new()
             };

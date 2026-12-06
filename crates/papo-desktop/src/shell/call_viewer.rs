@@ -164,22 +164,27 @@ impl Shell {
                 .is_some_and(|viewer| viewer.layout == CallLayout::Alone && viewer.tile.is_some())
     }
 
-    /// The tiles the viewer shows: its picture and the talker's (plus at most one recent talker
-    /// in Picture alone), or everyone's.
-    pub(super) fn call_viewer_tiles(&self) -> Vec<TileKey> {
-        let Some(viewer) = self.calls.presentation.viewer() else {
-            return Vec::new();
-        };
+    /// The tiles the viewer shows, while it is open: its picture and the talker's (plus at most
+    /// one recent talker in Picture alone), or those placed; `Some` empty without a call, `None`
+    /// while closed or not placed yet.
+    pub(super) fn call_viewer_tiles(&self) -> Option<Vec<TileKey>> {
+        let viewer = self.calls.presentation.viewer()?;
         let Some(active) = self.call.active() else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let stage = self.call.stage(active.account, active.channel);
         let people = stage.people();
         match viewed(viewer.tile, people) {
             Some((tile, _)) if viewer.layout == CallLayout::Alone => {
-                alone_tiles(tile, people, &self.call.recent_talkers())
+                Some(alone_tiles(tile, people, &self.call.recent_talkers()))
             }
-            _ => on_stage(people),
+            // Not placed before its room is laid out: none yet, so what is received holds.
+            _ => self
+                .calls
+                .places
+                .viewer
+                .placed()
+                .map(crate::call_places::Placement::drawn),
         }
     }
 
@@ -196,9 +201,9 @@ impl Shell {
         let room = self.calls.viewer_room;
         let picked = viewed(viewer.tile, people);
         // The Grid, or nothing to show alone: everyone.
-        let (spotlit, layout) = match picked {
-            Some((tile, _)) if viewer.layout != CallLayout::Grid => (Some(tile), viewer.layout),
-            _ => (None, CallLayout::Grid),
+        let layout = match picked {
+            Some(_) if viewer.layout != CallLayout::Grid => viewer.layout,
+            _ => CallLayout::Grid,
         };
         let shown = crate::call_stage::Shown {
             stage: &stage,
@@ -208,7 +213,7 @@ impl Shell {
             widths: crate::call_stage::StageWidths::default(),
             videos: &self.calls.videos,
             video_height_pt: 0.0,
-            spotlit,
+            placement: self.calls.places.viewer.placed(),
             place: crate::call_stage::StagePlace::Viewer,
             layout,
             shrunk: false,

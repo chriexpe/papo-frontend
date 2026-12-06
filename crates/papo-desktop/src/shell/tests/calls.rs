@@ -42,6 +42,8 @@ pub(super) fn with_room(
         &[(hangout(), members)],
         &[(hangout(), VoiceCapability::Allowed)],
     );
+    // The app's poll: the call's places come from it, as in the window.
+    rt.poll = Some(Shell::poll);
     rt.update(move |shell, tx| {
         shell.calls.commands = Some(commands);
         shell.call_account_posted(lumen(), Some(view), tx);

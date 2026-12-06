@@ -51,6 +51,8 @@ pub(crate) struct CallSide {
     pub(super) stuck_wake_s: Option<f64>,
     /// When a speaker waiting their turn is featured (`call_spotlight`), to wake for it.
     pub(super) speaker_due: Option<Instant>,
+    /// Who is where on the stage and in the viewer (`call_places`).
+    pub(super) places: crate::call_places::CallPlaces,
     /// Which picture the stage spotlights (`call_spotlight`).
     pub(super) spotlight: crate::call_spotlight::Spotlight,
     /// How the call shows besides its stage (`call_presentation`).

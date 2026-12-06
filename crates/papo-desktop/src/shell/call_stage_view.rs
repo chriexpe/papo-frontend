@@ -18,9 +18,8 @@ use crate::call_spotlight::{TileKey, on_stage};
 use crate::call_stage::StagePlace;
 use crate::call_video::CallVideo;
 use crate::design::{
-    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, VIDEO_CONTROLS_ROW_PT,
-    VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT, VIDEO_STAGE_PAD_PT, video_stage_height,
-    video_stage_height_at,
+    HEADER_PILL_HEIGHT, HERE_VIDEO_PT, Look, SPACE_MD, STAGE_INSET_PT, TILE_GAP_PT,
+    VIDEO_STAGE_MAX_SHARE, VIDEO_STAGE_MIN_PT, video_stage_height, video_stage_height_at,
 };
 use crate::timeline::TimelineKey;
 
@@ -119,8 +118,14 @@ impl Shell {
         if drawn.here && !matches!(stage, crate::call::shown::Stage::Inside { .. }) {
             return None;
         }
-        let (spotlit, layout) = self.stage_spotlight(drawn);
+        let (_, layout) = self.stage_spotlight(drawn);
         let own_call = self.is_client_call(key);
+        let placement = self
+            .calls
+            .places
+            .stage
+            .placed()
+            .filter(|_| own_call && self.client_stage_drawn());
         let chat_hidden = !drawn.here && self.call_chat_hidden_here();
         let shown = crate::call_stage::Shown {
             stage: &stage,
@@ -130,7 +135,7 @@ impl Shell {
             widths: self.calls.stage_widths,
             videos: &self.calls.videos,
             video_height_pt: self.stage_height_pt(drawn, chat_hidden, look),
-            spotlit,
+            placement,
             place: if drawn.here {
                 StagePlace::Here
             } else {
@@ -154,7 +159,7 @@ impl Shell {
     /// How tall `drawn`'s video stage is: the whole conversation with its chat hidden, else
     /// its channel's dragged height, else the default (360 pt brought here), grown by itself
     /// while its tiles would be too small.
-    fn stage_height_pt(&self, drawn: DrawnStage, chat_hidden: bool, look: &Look) -> f32 {
+    pub(super) fn stage_height_pt(&self, drawn: DrawnStage, chat_hidden: bool, look: &Look) -> f32 {
         let conversation_pt = self.conversation_rect[3];
         if chat_hidden {
             // Under the header's pills (their row and its gap above and below), down to the
@@ -181,7 +186,9 @@ impl Shell {
         };
         let stage = self.call.stage(drawn.key.account, drawn.key.channel);
         let people = stage.people();
-        let tiles = on_stage(people);
+        // It grows for the tiles that earn one (§17.12), as many videos as are received; the
+        // rest are avatars in the row, which grow nothing.
+        let tiles = earning(people, crate::call_engine::received_videos());
         let aspects: Vec<f32> = tiles
             .iter()
             .map(|&tile| {
@@ -194,17 +201,64 @@ impl Shell {
             .collect();
         let (spotlit, chosen) = self.stage_spotlight(drawn);
         let spotlit = spotlit.and_then(|tile| tiles.iter().position(|&each| each == tile));
-        // Brought here, no controls row; in the channel, the controls' own row.
-        let under_pt = if drawn.here {
-            VIDEO_STAGE_PAD_PT
-        } else {
-            VIDEO_CONTROLS_ROW_PT
+        let surface_of = |room: Room| {
+            if drawn.here {
+                crate::call_scene::Surface::Here
+            } else {
+                crate::call_scene::Surface::of_channel(room)
+            }
         };
-        let room_of = |height_pt: f32| Room {
-            width_pt: width_pt - 2.0 * VIDEO_STAGE_PAD_PT,
-            height_pt: height_pt - VIDEO_STAGE_PAD_PT - under_pt,
+        // Someone without a tile of their own sits in the avatar row: its band and gap are no
+        // room for tiles.
+        let with_row = people
+            .iter()
+            .any(|person| !tiles.contains(&TileKey::camera(person.user)));
+        let room_of = |height_pt: f32| {
+            let room = crate::call_stage::video::tile_room(Some(width_pt), height_pt, drawn.here);
+            let band_pt = if with_row {
+                surface_of(room).measures().avatar_band_pt + TILE_GAP_PT
+            } else {
+                0.0
+            };
+            Room {
+                height_pt: (room.height_pt - band_pt).max(0.0),
+                ..room
+            }
         };
         let largest_pt = (conversation_pt * VIDEO_STAGE_MAX_SHARE).max(default_pt);
-        grown_height(&aspects, spotlit, chosen, [default_pt, largest_pt], room_of)
+        grown_height(
+            &aspects,
+            spotlit,
+            chosen,
+            [default_pt, largest_pt],
+            room_of,
+            surface_of,
+        )
     }
+}
+
+/// The tiles that earn a place on the stage: shares and cameras (others' as far as they are
+/// received, yours always), then talkers with the camera off.
+fn earning(people: &[crate::call::shown::Person], received: usize) -> Vec<TileKey> {
+    let mut left = received;
+    let mut tiles = Vec::new();
+    for tile in on_stage(people) {
+        let Some(person) = people.iter().find(|person| person.user == tile.user) else {
+            continue;
+        };
+        let video = match tile.kind {
+            papo_sdk::VideoKind::Screen => true,
+            papo_sdk::VideoKind::Camera => person.camera,
+        };
+        if video && !person.you {
+            if left == 0 {
+                continue;
+            }
+            left -= 1;
+        }
+        if video || person.talking {
+            tiles.push(tile);
+        }
+    }
+    tiles
 }

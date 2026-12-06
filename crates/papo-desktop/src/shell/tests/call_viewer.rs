@@ -32,6 +32,9 @@ fn a_tile_s_full_screen_opens_the_viewer_on_it_and_escape_closes_it() {
     post(&mut rt, call(7, false, true));
     assert_eq!(said(&mut inbox), ["bind 2 Camera", "interest [2]"]);
     click(&mut rt, &format!("{}-full-screen", their_tile()));
+    // Placed once its room is laid out: two frames later.
+    rt.frame(FRAME_S);
+    rt.frame(FRAME_S);
     assert!(rt.find(CALL_VIEWER_KEY).is_some());
     assert_eq!(
         said(&mut inbox),

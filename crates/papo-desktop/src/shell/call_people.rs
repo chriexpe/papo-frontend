@@ -13,6 +13,7 @@ use crate::call::Event;
 use crate::call::shown::Person;
 use crate::call_card::person_menu::{self, CallPerson};
 use crate::call_people::{self, CallPeople, people_row_key};
+use crate::call_stage::avatar_row::{ROW_MORE_KEY, VIEWER_ROW_MORE_KEY};
 use crate::call_stage::strip::STRIP_MORE_KEY;
 use crate::call_stage::strip_rest;
 use crate::design::{Look, PERSON_MENU_WIDTH_PT};
@@ -20,15 +21,21 @@ use crate::menu::{CardView, OpenMenu, Placement};
 use crate::timeline::TimelineKey;
 
 impl Shell {
-    /// "+n" on the strip of the stage drawn, keyed `anchor`: the people list beside it.
-    pub(crate) fn call_strip_more_pressed(&mut self, anchor: String, tx: &mut Tx) {
-        let Some(stage) = self.drawn_stage() else {
+    /// A "+n" keyed `anchor` (the strip's, or the avatar row's on the stage or in the call
+    /// viewer): the people list beside it, of the call it shows.
+    pub(crate) fn call_more_pressed(&mut self, anchor: String, tx: &mut Tx) {
+        let shows = if anchor == VIEWER_ROW_MORE_KEY {
+            self.call
+                .active()
+                .map(|active| (active.account, active.channel))
+        } else {
+            self.drawn_stage()
+                .map(|stage| (stage.key.account, stage.key.channel))
+        };
+        let Some((account, channel)) = shows else {
             return;
         };
-        let list = CallPeople {
-            account: stage.key.account,
-            channel: stage.key.channel,
-        };
+        let list = CallPeople { account, channel };
         let mut menu = OpenMenu::with_entries(
             Placement::Beside(anchor.clone()),
             anchor,
@@ -130,25 +137,32 @@ impl Shell {
         true
     }
 
-    /// The people list, or the menu or card it turned into, closes once the strip's "+n" it
-    /// grew from went (everyone fits again, or the video stage took the strip's place): it
-    /// would hang from nothing. Returns whether it closed.
+    /// The people list, or the menu or card it turned into, closes once the "+n" it grew from
+    /// went (everyone fits again, or another layout took its place): it would hang from
+    /// nothing. Returns whether it closed.
     pub(super) fn close_without_more(&mut self) -> bool {
-        let from_more = self
-            .nav
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.trigger == STRIP_MORE_KEY);
-        if !from_more {
+        let Some(trigger) = self.nav.menu.as_ref().map(|menu| menu.trigger.as_str()) else {
             return false;
-        }
-        let rest = self.drawn_stage().and_then(|drawn| {
-            let stage = self.call.stage(drawn.key.account, drawn.key.channel);
-            let shrunk =
-                self.is_client_call(drawn.key) && !drawn.here && self.calls.presentation.shrunk();
-            strip_rest(&stage, drawn.here, shrunk, self.calls.stage_widths)
-        });
-        if rest.is_some() {
+        };
+        let folded = |placed: Option<&crate::call_places::Placement>| {
+            placed.is_some_and(|placed| placed.more > 0)
+        };
+        let there = match trigger {
+            STRIP_MORE_KEY => self
+                .drawn_stage()
+                .and_then(|drawn| {
+                    let stage = self.call.stage(drawn.key.account, drawn.key.channel);
+                    let shrunk = self.is_client_call(drawn.key)
+                        && !drawn.here
+                        && self.calls.presentation.shrunk();
+                    strip_rest(&stage, drawn.here, shrunk, self.calls.stage_widths)
+                })
+                .is_some(),
+            ROW_MORE_KEY => folded(self.calls.places.stage.placed()),
+            VIEWER_ROW_MORE_KEY => folded(self.calls.places.viewer.placed()),
+            _ => return false,
+        };
+        if there {
             return false;
         }
         self.close_menu();

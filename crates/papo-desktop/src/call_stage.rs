@@ -29,12 +29,14 @@ use crate::icons::SPEAKER;
 use crate::shell::Shell;
 use crate::strings;
 
+mod arrangement;
+pub(crate) mod avatar_row;
 mod controls;
 mod stage_controls;
 pub(crate) mod strip;
 mod tile_buttons;
 pub(crate) mod tiles;
-mod video;
+pub(crate) mod video;
 pub(crate) mod viewer;
 pub(crate) mod your_share;
 
@@ -81,8 +83,9 @@ pub(crate) struct Shown<'a> {
     pub(crate) videos: &'a CallVideos,
     /// How tall the video stage is, from the conversation's height.
     pub(crate) video_height_pt: f32,
-    /// The spotlit tile, if one is (brought here: the one picture the call features).
-    pub(crate) spotlit: Option<crate::call_spotlight::TileKey>,
+    /// Who is where, as last placed (`call_places`); none before the first placement, or
+    /// where nothing is placed (the strip).
+    pub(crate) placement: Option<&'a crate::call_places::Placement>,
     /// Where the stage is drawn.
     pub(crate) place: StagePlace,
     /// How a spotlight arranges everyone else (`call_arrangement`).

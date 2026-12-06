@@ -6,9 +6,11 @@
 
 use rune::{Cursor, Drag, El, col, el, row};
 
+use crate::call_layout::Room;
+
 use super::controls::{call_controls, status};
 use super::stage_controls::ControlsExtra;
-use super::{CONTROLS_KEY, STAGE_KEY, Shown, StagePart, tiles};
+use super::{CONTROLS_KEY, STAGE_KEY, Shown, StagePart, arrangement};
 use crate::call::pill::Problem;
 use crate::call::shown::{Person, YourCamera};
 use crate::design::{
@@ -17,6 +19,21 @@ use crate::design::{
 };
 use crate::shell::Shell;
 use crate::strings;
+
+/// The tiles' room on a video stage `width_pt` wide (none before its first layout: no room)
+/// and `height_pt` tall: inside its padding, and above the controls' own row in its channel
+/// (brought `here`, it has none). The placement plans in it, and the view draws in it.
+pub(crate) fn tile_room(width_pt: Option<f32>, height_pt: f32, here: bool) -> Room {
+    let under_pt = if here {
+        VIDEO_STAGE_PAD_PT
+    } else {
+        VIDEO_CONTROLS_ROW_PT
+    };
+    Room {
+        width_pt: (width_pt.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT).max(0.0),
+        height_pt: (height_pt - VIDEO_STAGE_PAD_PT - under_pt).max(0.0),
+    }
+}
 
 /// The video stage: everyone's tiles, then the controls in their own row under them.
 pub(super) fn stage(
@@ -29,10 +46,7 @@ pub(super) fn stage(
     look: &Look,
 ) -> El {
     let height = shown.video_height_pt;
-    let room = crate::call_layout::Room {
-        width_pt: shown.widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
-        height_pt: height - VIDEO_STAGE_PAD_PT - VIDEO_CONTROLS_ROW_PT,
-    };
+    let room = tile_room(shown.widths.stage, height, false);
     let controls = row()
         .key(CONTROLS_KEY)
         .gap(CONTROL_GAP_PT)
@@ -72,7 +86,7 @@ pub(super) fn stage(
                         .min_h(0.0)
                         .px(VIDEO_STAGE_PAD_PT)
                         .pt(VIDEO_STAGE_PAD_PT)
-                        .child(tiles::arrangement(shown, people, camera, room, look)),
+                        .child(arrangement::arrangement(shown, people, camera, room, look)),
                 )
                 .child(
                     row()
@@ -92,10 +106,7 @@ const EDGE_PT: f32 = 6.0;
 /// The call's stage brought into another conversation (§17.4): 360 pt unless dragged, the featured picture
 /// spotlit and everyone else in the column, and no controls (the pill has them).
 pub(super) fn here(shown: &Shown<'_>, people: &[Person], camera: YourCamera, look: &Look) -> El {
-    let room = crate::call_layout::Room {
-        width_pt: shown.widths.stage.unwrap_or(0.0) - 2.0 * VIDEO_STAGE_PAD_PT,
-        height_pt: shown.video_height_pt - 2.0 * VIDEO_STAGE_PAD_PT,
-    };
+    let room = tile_room(shown.widths.stage, shown.video_height_pt, true);
     el().key(STAGE_KEY)
         .w_full()
         .h(shown.video_height_pt)
@@ -108,7 +119,7 @@ pub(super) fn here(shown: &Shown<'_>, people: &[Person], camera: YourCamera, loo
             shell.stage_measured(StagePart::Stage, rect[2]);
             shell.call_stage_drawn(rect[3]);
         })
-        .child(tiles::arrangement(shown, people, camera, room, look))
+        .child(arrangement::arrangement(shown, people, camera, room, look))
         .child(edge())
 }
 

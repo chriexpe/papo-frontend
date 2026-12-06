@@ -577,6 +577,7 @@ mod call_notice;
 mod call_people;
 mod call_person;
 mod call_pill;
+mod call_places;
 pub(crate) mod call_presentation;
 mod call_quit;
 pub(crate) mod call_screen;

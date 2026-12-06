@@ -127,6 +127,7 @@ mod attachments;
 mod audio;
 mod background;
 mod call;
+mod call_scale;
 mod call_video;
 mod cards;
 mod code_ink;
@@ -155,6 +156,7 @@ pub(crate) use background::{
     MAX_BACKGROUND_COLOURS,
 };
 pub(crate) use call::*;
+pub(crate) use call_scale::*;
 pub(crate) use call_video::*;
 pub(crate) use cards::*;
 pub(crate) use code_ink::CodeInk;
