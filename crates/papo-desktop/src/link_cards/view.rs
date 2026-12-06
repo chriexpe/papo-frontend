@@ -290,7 +290,8 @@ fn picture<S: TimelineHost>(
             fit: boxed.fit,
             hidden: false,
         };
-        return Some(video::single::<S>(base, &cell, style, look).child(inner_edge(look)));
+        let video = video::single::<S>(base, boxed.width_pt, &cell, style, look);
+        return Some(video.child(inner_edge(look)));
     }
     let shown = shown_picture(at, preview);
     let mut cell = if shown.key.is_some() {
