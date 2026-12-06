@@ -16,7 +16,7 @@ use rune::Tx;
 use super::Shell;
 use super::staged_files::read_staged;
 use crate::image_editor::trim::TrimEdit;
-use crate::playback::{Player, PlayerSetup, PlayerState, SeekMode};
+use crate::playback::{Player, PlayerSetup, PlayerState};
 
 /// How often the playhead moves while it plays.
 const PLAYHEAD_TICK: Duration = Duration::from_millis(33);
@@ -199,7 +199,7 @@ impl Shell {
         };
         let from_us = edit.trim.play_from_us();
         edit.trim.seek(from_us);
-        player.seek(edit.trim.player_ms(from_us), SeekMode::Accurate);
+        player.seek(edit.trim.player_ms(from_us));
         player.play();
         edit.playing = true;
         open.media.starting = Some(STARTING_TICKS);
@@ -271,15 +271,9 @@ impl Shell {
             return;
         };
         if edit.playing {
-            player.seek(
-                edit.trim.player_ms(edit.trim.play_from_us()),
-                SeekMode::Accurate,
-            );
+            player.seek(edit.trim.player_ms(edit.trim.play_from_us()));
         } else if open.media.preview.is_some() {
-            player.seek(
-                edit.trim.player_ms(edit.trim.playhead_us),
-                SeekMode::Accurate,
-            );
+            player.seek(edit.trim.player_ms(edit.trim.playhead_us));
         }
     }
 
@@ -294,7 +288,7 @@ impl Shell {
             return;
         };
         if !edit.playing && open.media.preview.is_some() {
-            player.seek(edit.trim.player_ms(at_us), SeekMode::Accurate);
+            player.seek(edit.trim.player_ms(at_us));
         }
     }
 }

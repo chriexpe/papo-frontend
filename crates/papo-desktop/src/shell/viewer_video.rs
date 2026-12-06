@@ -12,7 +12,7 @@ use super::Shell;
 use crate::design::{VIEWER_BAR_IDLE_S, VIEWER_SEEK_STEP_MS};
 use crate::media_store::MediaKey;
 use crate::message_media::video::VideoPress;
-use crate::playback::{PlaybackFailure, Player, PlayerSetup, PlayerState, PlayerStatus, SeekMode};
+use crate::playback::{PlaybackFailure, Player, PlayerSetup, PlayerState, PlayerStatus};
 use crate::video_store::Reading;
 use crate::video_surface::SurfaceSink;
 
@@ -24,7 +24,7 @@ const VIEWER_TICK_S: f64 = 0.25;
 pub(crate) struct ViewerVideo {
     pub(crate) key: MediaKey,
     pub(crate) surface: NativeSurface,
-    player: Option<Box<dyn Player>>,
+    pub(super) player: Option<Box<dyn Player>>,
     serial: u64,
     /// Its state and time as last read.
     pub(crate) status: PlayerStatus,
@@ -33,6 +33,8 @@ pub(crate) struct ViewerVideo {
     bar_until_s: Option<f64>,
     /// Its volume slider shows.
     pub(crate) volume_open: bool,
+    /// Active pointer drag on the seek bar: the last target sent.
+    seeking_ms: Option<u64>,
 }
 
 impl ViewerVideo {
@@ -113,6 +115,7 @@ impl Shell {
             muted: false,
             bar_until_s: Some(tx.clock() + VIEWER_BAR_IDLE_S),
             volume_open: false,
+            seeking_ms: None,
         });
         if failure.is_some() {
             return;
@@ -183,7 +186,11 @@ impl Shell {
             return false;
         };
         if let Some(player) = &video.player {
-            video.status = player.status();
+            let status = player.status();
+            video.status = PlayerStatus {
+                duration_ms: status.duration_ms.or(video.status.duration_ms),
+                ..status
+            };
         }
         true
     }
@@ -221,7 +228,12 @@ impl Shell {
                 player.set_muted(!on);
             }
             VideoPress::Seek { share, done } => {
-                let duration_ms = video.status.duration_ms.unwrap_or_default();
+                let Some(duration_ms) = video.status.duration_ms.filter(|&d| d > 0) else {
+                    if done {
+                        video.seeking_ms = None;
+                    }
+                    return;
+                };
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -229,12 +241,12 @@ impl Shell {
                     reason = "a share of a video's length"
                 )]
                 let position_ms = (f64::from(share.clamp(0.0, 1.0)) * duration_ms as f64) as u64;
-                let mode = if done {
-                    SeekMode::Accurate
-                } else {
-                    SeekMode::Keyframe
-                };
-                player.seek(position_ms, mode);
+                let same = video.seeking_ms == Some(position_ms);
+                video.seeking_ms = (!done).then_some(position_ms);
+                if same {
+                    return;
+                }
+                player.seek(position_ms);
                 video.status.position_ms = position_ms;
             }
             VideoPress::SeekBy(by_ms) => {
@@ -244,7 +256,7 @@ impl Shell {
                     .position_ms
                     .saturating_add_signed(by_ms)
                     .min(end);
-                player.seek(position_ms, SeekMode::Keyframe);
+                player.seek(position_ms);
                 video.status.position_ms = position_ms;
             }
             VideoPress::Volume(volume) => {
@@ -318,7 +330,11 @@ impl Shell {
         };
         let before = (video.status, video.bar_shown());
         if let Some(player) = &video.player {
-            video.status = player.status();
+            let status = player.status();
+            video.status = PlayerStatus {
+                duration_ms: status.duration_ms.or(video.status.duration_ms),
+                ..status
+            };
         }
         if video.bar_until_s.is_some_and(|until| until <= clock_s) {
             video.bar_until_s = None;

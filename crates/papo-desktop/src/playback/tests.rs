@@ -290,3 +290,88 @@ fn a_video_probes_through_ranged_reads() {
     assert!(probe.poster.is_some(), "its first frame, read by ranges");
     assert!(source.reads.load(Ordering::Relaxed) > 0);
 }
+
+/// A `WebM` of `seconds` with only one keyframe at the very start (`keyframe-max-dist=9999`),
+/// matching real clips whose GOP spans the entire video.
+fn single_keyframe_webm(size_px: [i32; 2], seconds: i32) -> Arc<[u8]> {
+    papo_call::init_gstreamer().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("single-kf.webm");
+    let frames = seconds * 30;
+    let description = format!(
+        "videotestsrc num-buffers={frames} ! video/x-raw,width={},height={},framerate=30/1 \
+         ! vp8enc deadline=1 keyframe-max-dist=9999 ! webmmux ! filesink location={}",
+        size_px[0],
+        size_px[1],
+        path.display()
+    );
+    let pipeline = gst::parse::launch(&description).unwrap();
+    pipeline.set_state(gst::State::Playing).unwrap();
+    let bus = pipeline.bus().unwrap();
+    let message = bus
+        .timed_pop_filtered(
+            gst::ClockTime::from_seconds(30),
+            &[gst::MessageType::Eos, gst::MessageType::Error],
+        )
+        .unwrap();
+    assert!(matches!(message.view(), gst::MessageView::Eos(_)));
+    pipeline.set_state(gst::State::Null).unwrap();
+    Arc::from(std::fs::read(path).unwrap())
+}
+
+#[test]
+fn seeking_a_single_keyframe_video_lands_at_target_not_zero() {
+    struct Count(Arc<AtomicUsize>);
+    impl FrameSink for Count {
+        fn frame(&self, _frame: PackedNv12) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    if !encoders_installed() {
+        return;
+    }
+    let bytes = single_keyframe_webm([160, 120], 4);
+    let frames = Arc::new(AtomicUsize::new(0));
+    let player = engine(papo_call::LocalPlayback::new()).open(
+        in_memory(bytes),
+        PlayerSetup {
+            frame_px: Some([160, 120]),
+            playing: false,
+            start_ms: 0,
+            muted: true,
+            volume: 0.0,
+            looping: false,
+        },
+        Some(Arc::new(Count(Arc::clone(&frames)))),
+        Arc::new(|| {}),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while player.status().state == PlayerState::Loading {
+        assert!(std::time::Instant::now() < deadline, "timed out loading");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(player.status().state, PlayerState::Paused);
+
+    // Seeking past the midpoint must immediately report the target (never flash 0 while
+    // flushing) and settle near the target once decoded.
+    player.seek(2_500);
+    assert_eq!(player.status().position_ms, 2_500);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let settled = player.status().position_ms;
+    assert!(
+        (2_300..=2_700).contains(&settled),
+        "single-keyframe seek snapped away from target: {settled} ms"
+    );
+
+    // Rapid drag seeks coalesce cleanly onto the final target instead of resetting to 0.
+    for target in [1_000, 1_400, 1_800, 2_200, 2_800] {
+        player.seek(target);
+        assert_eq!(player.status().position_ms, target);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let after_drag = player.status().position_ms;
+    assert!(
+        (2_600..=3_000).contains(&after_drag),
+        "drag seek settled at wrong position: {after_drag} ms"
+    );
+}

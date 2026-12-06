@@ -16,7 +16,7 @@ use super::audio_reads::Running;
 use crate::audio_store::{AudioDesired, AudioKey, AudioStore};
 use crate::media_store::MediaKey;
 use crate::message_media::received::attachment_id;
-use crate::playback::{PlaybackFailure, Player, PlayerSetup, PlayerState, SeekMode};
+use crate::playback::{PlaybackFailure, Player, PlayerSetup, PlayerState};
 use crate::timeline::TimelineKey;
 
 /// The live player.
@@ -204,7 +204,7 @@ impl Shell {
         // A seek made while it opened.
         let position_ms = self.audio.store.position_ms(key);
         if position_ms != applied.start_ms {
-            player.seek(position_ms, SeekMode::Accurate);
+            player.seek(position_ms);
         }
         self.audio.live = Some(Live {
             key,
@@ -246,7 +246,7 @@ impl Shell {
     /// Moves the live player of audio `key` to `position_ms`, if it has one.
     pub(super) fn seek_audio_player(&mut self, key: AudioKey, position_ms: u64) {
         if let Some(live) = self.audio.live.as_mut().filter(|live| live.key == key) {
-            live.player.seek(position_ms, SeekMode::Accurate);
+            live.player.seek(position_ms);
             self.audio.shown = None;
             self.audio.next_clock_s = None;
         }
