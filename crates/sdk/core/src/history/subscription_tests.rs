@@ -415,3 +415,55 @@ async fn a_failed_publication_keeps_read_marks_on_the_last_accepted_payloads() {
         Some(super::MessageKey::from_message(&message(2)).unwrap())
     );
 }
+
+#[tokio::test]
+async fn batch_parent_authorship_belongs_only_to_the_observed_readable_publication() {
+    use std::collections::HashMap;
+    let store = super::channel::HistoryStore::default();
+    let account = Uuid::from_u128(20);
+    let id = Uuid::nil();
+    let channel = store.channel(id).await;
+    let mut parent = message(1);
+    parent.author_id = Some(account.to_string());
+    let mut webhook = message(2);
+    webhook.author_id = Some(account.to_string());
+    webhook.webhook_id = Some(Uuid::from_u128(9).to_string());
+    let old = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[webhook, parent]);
+        channel.publish(&state, Generation(1)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    let query = || {
+        (1..=3)
+            .map(|i| (Uuid::from_u128(i), None))
+            .collect::<HashMap<_, _>>()
+    };
+    // Dense requests walk canonical UUIDs outside the publication lock.
+    let mut dense = (1..=150)
+        .map(|id| (Uuid::from_u128(id), None))
+        .collect::<HashMap<_, _>>();
+    store.held_authorship(id, &old, account, &mut dense).await;
+    assert_eq!(dense[&Uuid::from_u128(1)], Some(true));
+    assert_eq!(dense[&Uuid::from_u128(2)], Some(false));
+    assert_eq!(dense[&Uuid::from_u128(3)], None);
+    let mut parents = query();
+    store.held_authorship(id, &old, account, &mut parents).await;
+    assert_eq!(parents[&Uuid::from_u128(1)], Some(true));
+    assert_eq!(parents[&Uuid::from_u128(2)], Some(false));
+    assert_eq!(parents[&Uuid::from_u128(3)], None);
+    let mut late = message(3);
+    late.author_id = Some(account.to_string());
+    {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[late]);
+        channel.publish(&state, Generation(1)).unwrap();
+    }
+    let mut stale = query();
+    store.held_authorship(id, &old, account, &mut stale).await;
+    assert_eq!(parents, stale);
+    channel.quarantine();
+    let mut sealed = query();
+    store.held_authorship(id, &old, account, &mut sealed).await;
+    assert!(sealed.values().all(Option::is_none));
+}

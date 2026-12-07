@@ -468,4 +468,63 @@ impl super::HistoryStore {
             super::LocatedMessage::Deleted | super::LocatedMessage::Unknown => None,
         })
     }
+    /// Resolves one batch of requested authors in the observed chronological history.
+    /// Detached pins and deleted rows cannot supply parent evidence.
+    pub(crate) async fn held_authorship(
+        &self,
+        channel_id: papo_api::Uuid,
+        observed: &HistorySnapshot,
+        account_user: papo_api::Uuid,
+        requested: &mut std::collections::HashMap<papo_api::Uuid, Option<bool>>,
+    ) {
+        // Limit work under the writer's publication lock to one normal history page.
+        // A dense batch shares the canonical immutable key sequence instead.
+        const DIRECT_PARENT_LIMIT: usize = 100;
+        if requested.is_empty() {
+            return;
+        }
+        let mut keys = None;
+        if let Some(channel) = self.existing(channel_id).await {
+            let publication = channel
+                .publication
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if publication.check().is_err() {
+                return;
+            }
+            if publication.incarnation.is_some()
+                && publication
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|current| std::ptr::eq(current.as_ref(), observed))
+            {
+                if requested.len() <= DIRECT_PARENT_LIMIT {
+                    for (id, own) in requested {
+                        *own = publication.payloads.get(id.as_bytes()).and_then(|p| {
+                            super::authorship::authored_by_account(&p.message, account_user)
+                        });
+                    }
+                    return;
+                }
+                keys = Some(publication.keys.clone());
+            }
+        }
+        let mut remaining = requested.len();
+        let mut keys = keys.as_ref().map(imbl::Vector::iter);
+        for message in &observed.messages {
+            let id = match &mut keys {
+                Some(keys) => keys.next().map(|key| key.message_id),
+                // A superseded or partially rebuilt publication cannot supply keys for the
+                // observed snapshot. Scan those immutable payloads once.
+                None => message.id.as_deref().and_then(|id| id.parse().ok()),
+            };
+            if let Some(own) = id.and_then(|id| requested.get_mut(&id)) {
+                *own = super::authorship::authored_by_account(message, account_user);
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
+            }
+        }
+    }
 }

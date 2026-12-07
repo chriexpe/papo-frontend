@@ -126,12 +126,14 @@ fn missing_boundary_never_proves_exact_even_with_complete_history() {
                     .unwrap();
             assert_eq!(
                 counts::mentions(
+                    &session,
+                    Uuid::from_u128(2),
                     &snapshot,
                     evidence,
                     policy(&NotificationSettings::default()),
-                    session.account().user(),
                     false
                 )
+                .await
                 .unwrap(),
                 UnreadCount::AtLeast(0)
             );
@@ -169,12 +171,14 @@ fn complete_and_incomplete_ranges_and_material_unknowns_remain_distinct() {
                         .unwrap();
                 assert_eq!(
                     counts::mentions(
+                        &session,
+                        Uuid::from_u128(2),
                         &snapshot,
                         evidence,
                         policy(&NotificationSettings::default()),
-                        session.account().user(),
                         false
                     )
+                    .await
                     .unwrap(),
                     expected
                 );
@@ -193,12 +197,14 @@ fn complete_and_incomplete_ranges_and_material_unknowns_remain_distinct() {
                     .unwrap();
             assert_eq!(
                 counts::mentions(
+                    &session,
+                    Uuid::from_u128(2),
                     &snapshot,
                     evidence,
                     policy(&NotificationSettings::default()),
-                    session.account().user(),
                     false
                 )
+                .await
                 .unwrap(),
                 UnreadCount::AtLeast(1)
             );
@@ -234,12 +240,14 @@ fn parent_arrival_read_movement_and_policy_filtering_use_their_owners() {
                         .unwrap();
                 assert_eq!(
                     counts::mentions(
+                        &session,
+                        Uuid::from_u128(2),
                         &snapshot,
                         evidence,
                         policy(&NotificationSettings::default()),
-                        session.account().user(),
                         false
                     )
+                    .await
                     .unwrap(),
                     expected
                 );
@@ -259,12 +267,14 @@ fn parent_arrival_read_movement_and_policy_filtering_use_their_owners() {
                     .unwrap();
             assert_eq!(
                 counts::mentions(
+                    &session,
+                    Uuid::from_u128(2),
                     &snapshot,
                     evidence,
                     policy(&NotificationSettings::default()),
-                    session.account().user(),
                     false
                 )
+                .await
                 .unwrap(),
                 UnreadCount::Exact(0)
             );
@@ -278,17 +288,72 @@ fn parent_arrival_read_movement_and_policy_filtering_use_their_owners() {
                     .unwrap();
             assert_eq!(
                 counts::mentions(
+                    &session,
+                    Uuid::from_u128(2),
                     &snapshot,
                     evidence,
                     policy(&settings),
-                    session.account().user(),
                     false
                 )
+                .await
                 .unwrap(),
                 UnreadCount::Exact(0)
             );
             assert_eq!(counts::has_unread(UnreadCount::AtLeast(1)), Some(true));
             assert_eq!(counts::has_unread(UnreadCount::AtLeast(0)), None);
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn a_reply_to_a_nonperson_parent_cannot_count_as_a_reply_to_the_local_user() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut client, session) = crate::notifications::tests::fixture(directory.path());
+    client
+        .block_on(async {
+            install_reading(&session, ReadState::default()).await;
+            let user = session.account().user();
+            let mut parent = (*message(1, user)).clone();
+            parent.author_id = Some(user.to_string());
+            parent.content = Some("parent".into());
+            let mut reply = (*message(2, user)).clone();
+            reply.content = Some("reply".into());
+            reply.reply_to = parent.id.clone();
+            let mut bridged = parent.clone();
+            bridged.external_author = Some(papo_api::wire::ExternalAuthor::default());
+            let mut webhook = parent.clone();
+            webhook.webhook_id = Some(Uuid::from_u128(50).to_string());
+            let mut redacted = parent;
+            redacted.author_id = None;
+            for (held, expected) in [
+                (webhook, UnreadCount::Exact(0)),
+                (bridged, UnreadCount::Exact(0)),
+                (redacted, UnreadCount::AtLeast(0)),
+            ] {
+                let snapshot = snapshot(
+                    session.generation(),
+                    vec![Arc::new(held), Arc::new(reply.clone())],
+                    true,
+                );
+                let channel = Uuid::from_u128(2);
+                let read = channel_read_evidence(&session, session.generation(), channel)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    counts::mentions(
+                        &session,
+                        Uuid::from_u128(2),
+                        &snapshot,
+                        read,
+                        policy(&NotificationSettings::default()),
+                        false
+                    )
+                    .await
+                    .unwrap(),
+                    expected
+                );
+            }
         })
         .unwrap();
     client.shutdown().unwrap();

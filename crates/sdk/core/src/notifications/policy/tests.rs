@@ -49,16 +49,16 @@ fn reply_requires_valid_held_parent_authorship_not_its_identifier_alone() {
         Classification::Unknown
     );
     assert_eq!(
-        classify(&item, ACCOUNT, false, Some(ACCOUNT)),
+        classify(&item, ACCOUNT, false, Some(true)),
         Classification::KnownTrigger(Provenance::ReplyToAccount)
     );
     assert_eq!(
-        classify(&item, ACCOUNT, false, Some(OTHER)),
+        classify(&item, ACCOUNT, false, Some(false)),
         Classification::KnownNonTrigger
     );
     item.reply_to = Some(String::new());
     assert_eq!(
-        classify(&item, ACCOUNT, false, Some(ACCOUNT)),
+        classify(&item, ACCOUNT, false, Some(true)),
         Classification::Unknown
     );
 }
@@ -134,7 +134,7 @@ fn non_self_dm_is_positive_and_own_message_is_negative_even_with_every_trigger()
         crate::mentions::encode_user_mention(ACCOUNT)
     ));
     assert_eq!(
-        classify(&item, ACCOUNT, true, Some(ACCOUNT)),
+        classify(&item, ACCOUNT, true, Some(true)),
         Classification::KnownNonTrigger
     );
 }
