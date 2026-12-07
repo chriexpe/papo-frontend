@@ -336,29 +336,22 @@ pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
             continue;
         }
         if let Some(state) = image.channels.get_mut(channel) {
-            if let Some(server) = unresolved.get(channel) {
-                let point = snapshot
-                    .messages
-                    .iter()
-                    .map(|message| {
-                        MessageKey::from_message(message).map_err(|_| ClientError::ResourceData)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .find(|point| point.message_id == server.message_id);
-                if let Some(point) = point {
-                    let mark = UploadedPoint {
-                        server: server.clone(),
-                        created_at_us: Some(point.created_at_us),
-                        known_point: state.uploaded_point.max(Some(point)),
-                    };
-                    if !save_admitted_mark(session, *channel, generation, mark).await? {
-                        continue;
-                    }
-                    session.inner.epochs.validate(generation)?;
-                    state.uploaded_point = state.uploaded_point.max(Some(point));
-                    unresolved.remove(channel);
+            if let Some(server) = unresolved.get(channel)
+                && let crate::LocatedMessage::Held { key: point, .. } = snapshot
+                    .locate(server.message_id)
+                    .map_err(|_| ClientError::ResourceData)?
+            {
+                let mark = UploadedPoint {
+                    server: server.clone(),
+                    created_at_us: Some(point.created_at_us),
+                    known_point: state.uploaded_point.max(Some(point)),
+                };
+                if !save_admitted_mark(session, *channel, generation, mark).await? {
+                    continue;
                 }
+                session.inner.epochs.validate(generation)?;
+                state.uploaded_point = state.uploaded_point.max(Some(point));
+                unresolved.remove(channel);
             }
             counts::update(state, snapshot, heads.get(channel).copied())
                 .map_err(|_| ClientError::ResourceData)?;

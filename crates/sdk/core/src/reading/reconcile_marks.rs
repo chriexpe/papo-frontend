@@ -75,11 +75,13 @@ pub(super) async fn resolve(
     }
     let history = session.history(channel).await?;
     let cached = history.subscribe().await?.snapshot;
-    for message in &cached.messages {
-        let point = MessageKey::from_message(message).map_err(|_| ClientError::ResourceData)?;
-        if point.message_id == server.message_id {
-            return Ok(Some(point));
-        }
+    match cached
+        .locate(server.message_id)
+        .map_err(|_| ClientError::ResourceData)?
+    {
+        crate::LocatedMessage::Held { key, .. } => return Ok(Some(key)),
+        crate::LocatedMessage::Deleted => return Ok(None),
+        crate::LocatedMessage::Unknown => {}
     }
     let page = connection
         .client
