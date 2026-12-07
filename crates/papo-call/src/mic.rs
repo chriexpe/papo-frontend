@@ -16,7 +16,9 @@ use crate::{
     device_route::DeviceRoute,
     diagnostics,
     negotiation::{opus_caps, sender},
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence},
+    pipeline::{
+        Branch, MediaResult, RequestedPad, call_audio_mixer, element, filter, live_silence,
+    },
     platform::MediaDevices,
     send_chain::SendChain,
     transmission_gate::TransmissionGate,
@@ -69,8 +71,7 @@ impl Mic {
         processing: Processing,
         gate: &TransmissionGate,
     ) -> MediaResult<Self> {
-        let input = element("audiomixer")?;
-        input.set_property("ignore-inactive-pads", true);
+        let input = call_audio_mixer()?;
         let input_volume = element("volume")?;
         input_volume.set_property("volume", gain(input_volume_percent));
         let sending = SendChain::new(gate)?;

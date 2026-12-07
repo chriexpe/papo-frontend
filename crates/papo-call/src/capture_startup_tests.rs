@@ -157,6 +157,71 @@ async fn run_promise(fire: impl FnOnce(&gst::Promise)) -> Option<gst::Structure>
         .expect("GStreamer promise dropped")
 }
 
+/// Delays the two permanent silence sources after negotiation of raw audio but before their
+/// first buffer. Both the microphone's Opus line and the speaker must survive a late first
+/// input on a busy host. The sink is linked after both sources are installed in the real graph.
+#[tokio::test]
+async fn a_late_first_audio_buffer_still_opens_the_call_and_feeds_the_speaker() {
+    struct Output(gst::Element);
+    impl MediaDevices for Output {
+        fn speaker(&self) -> Option<gst::Element> {
+            Some(self.0.clone())
+        }
+    }
+
+    init_gstreamer().unwrap();
+    let output = gst::ElementFactory::make("fakesink")
+        .property("sync", false)
+        .property("async", false)
+        .build()
+        .unwrap();
+    let sink = output.static_pad("sink").unwrap();
+    let delayed = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&delayed);
+    sink.connect_linked(move |sink, _| {
+        let graph = sink
+            .parent_element()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        for source in graph.iterate_sources().into_iter().flatten() {
+            if source
+                .factory()
+                .is_some_and(|factory| factory.name() == "audiotestsrc")
+            {
+                let observed = Arc::clone(&observed);
+                source.static_pad("src").unwrap().add_probe(
+                    gst::PadProbeType::BUFFER,
+                    move |_, _| {
+                        observed.fetch_add(1, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(200));
+                        gst::PadProbeReturn::Remove
+                    },
+                );
+            }
+        }
+    });
+    let (heard, mut speaker) = mpsc::channel(1);
+    sink.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        let _ = heard.try_send(());
+        gst::PadProbeReturn::Remove
+    });
+
+    let engine = NegotiatedEngine::start(Arc::new(Output(output))).await;
+    tokio::time::timeout(PATIENCE, speaker.recv())
+        .await
+        .expect("speaker got audio")
+        .expect("speaker open");
+    assert_eq!(
+        delayed.load(Ordering::Relaxed),
+        2,
+        "both audio sources were delayed"
+    );
+    engine.drain().await;
+}
+
 /// Builds a blocking `HostScreen` whose release callback asserts `filesrc` is already in `Null`
 /// and counts how many times release runs.
 fn blocking_host_screen() -> (BlockingSource, Arc<dyn ScreenSource>, Arc<AtomicUsize>) {
