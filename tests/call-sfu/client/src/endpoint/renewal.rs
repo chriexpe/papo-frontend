@@ -17,11 +17,71 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::time::Instant;
 
 const TONE: f64 = 520.0;
+
+/// Only the SDK's credential scheduler reads this wall clock. GStreamer and the
+/// Go backend keep real time, as do the SDK's REST and native resource deadlines.
+struct RenewalClock {
+    now: tokio::sync::watch::Sender<SystemTime>,
+    scheduled: Mutex<Option<SystemTime>>,
+}
+
+impl RenewalClock {
+    fn new() -> Self {
+        Self {
+            now: tokio::sync::watch::channel(SystemTime::now()).0,
+            scheduled: Mutex::new(None),
+        }
+    }
+
+    fn pass_scheduled_deadline(&self, stored: &CredentialSnapshot) -> Result {
+        let scheduled = self
+            .scheduled
+            .lock()
+            .unwrap()
+            .ok_or("scheduler has no live deadline")?;
+        let expiry = stored.session_expiry().ok_or("no server token expiry")?;
+        // Include the second rounding used by cookie claims. This is an early
+        // refresh: the Go server still regards the original cookie as valid.
+        let due = scheduled + Duration::from_mins(1);
+        assert!(SystemTime::now() < scheduled && due < expiry.expires_at);
+        self.now.send_replace(due);
+        Ok(())
+    }
+}
+
+impl papo_sdk::WallClock for RenewalClock {
+    fn now(&self) -> SystemTime {
+        *self.now.borrow()
+    }
+
+    fn sleep_until(&self, deadline: SystemTime) -> papo_sdk::WallSleep<'_> {
+        *self.scheduled.lock().unwrap() = Some(deadline);
+        let mut clock = self.now.subscribe();
+        Box::pin(async move {
+            drop(clock.wait_for(|now| *now >= deadline).await);
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Trigger<'a> {
+    Explicit,
+    Scheduled(&'a RenewalClock),
+}
+
+impl Trigger<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Scheduled(_) => "scheduled",
+        }
+    }
+}
 
 #[derive(Default)]
 struct Sources {
@@ -60,6 +120,7 @@ fn negotiated_call_survives_public_credential_refresh() -> Result {
     let directory = tempfile::tempdir()?;
     let store = Arc::new(ScriptedSecretStore::default());
     let sources = Sources::default();
+    let clock = Arc::new(RenewalClock::new());
     let devices = Arc::new(Devices {
         tone_hz: TONE,
         pattern: SYNTHETIC,
@@ -72,6 +133,7 @@ fn negotiated_call_survives_public_credential_refresh() -> Result {
         DataRoot::new(directory.path()),
         store.clone(),
         ClientConfig {
+            clock: clock.clone(),
             insecure_loopback: true,
             media_engine: Some(Arc::new(GstreamerMediaFactory::new(
                 devices,
@@ -83,7 +145,7 @@ fn negotiated_call_survives_public_credential_refresh() -> Result {
     let result = client.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(45),
-            exercise(&client, &store, &sources, &address, &password),
+            exercise(&client, &store, &sources, &clock, &address, &password),
         )
         .await
     });
@@ -99,6 +161,7 @@ async fn exercise(
     client: &Client,
     store: &ScriptedSecretStore,
     sources: &Sources,
+    clock: &RenewalClock,
     address: &str,
     password: &str,
 ) -> Result {
@@ -171,8 +234,9 @@ async fn exercise(
             "PAPO_CALL_PROOF_CODEC"
         )?))
     );
-    measure_rotation(client, &session, store, &mut peer, owner).await?;
-    session.auth().connected_devices().await?;
+    for trigger in [Trigger::Explicit, Trigger::Scheduled(clock)] {
+        measure_rotation(client, &session, store, &mut peer, owner, trigger).await?;
+    }
     assert_eq!(session.auth().state(), AuthState::Ready);
     assert_eq!(session.generation(), generation);
     assert_eq!(connection.borrow().state, ConnectionState::Online);
@@ -268,6 +332,7 @@ async fn measure_rotation(
     store: &ScriptedSecretStore,
     peer: &mut Endpoint,
     owner: Uuid,
+    trigger: Trigger<'_>,
 ) -> Result {
     let registry = client.handle().subscribe_registry();
     let key = SecretKey::new(
@@ -292,27 +357,52 @@ async fn measure_rotation(
         Operation::Write,
         Behavior::Delay(Duration::from_millis(2200)),
     );
-    let rotating = session.clone();
-    let rotation = tokio::spawn(async move { rotating.auth().refresh().await });
+    let explicit = match trigger {
+        Trigger::Explicit => {
+            let rotating = session.clone();
+            Some(tokio::spawn(async move { rotating.auth().refresh().await }))
+        }
+        Trigger::Scheduled(clock) => {
+            clock.pass_scheduled_deadline(&prior)?;
+            None
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
     while store.calls(Operation::Write) == writes {
-        if rotation.is_finished() {
-            return Err("renewal finished without reaching its credential write".into());
+        if Instant::now() >= deadline
+            || explicit
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+        {
+            return Err(format!(
+                "{} renewal did not reach credential storage",
+                trigger.name()
+            )
+            .into());
         }
         pump(peer).await?;
     }
     let during = Samples::window(peer, owner).await?;
     assert!(
-        !rotation.is_finished(),
-        "sample the real refresh while its write is outstanding"
+        credential()?.same_session(&prior),
+        "media was measured during the outstanding write"
     );
-    rotation.await??;
-    assert!(
-        !credential()?.same_session(&prior),
-        "new backend credential stored"
-    );
+    if let Some(task) = explicit {
+        task.await??;
+    }
+    // For the automatic case, wait until the scheduler itself submits the new
+    // cookie before any new REST operation can ask the owner for a credential.
+    while credential()?.same_session(&prior) {
+        if Instant::now() >= deadline {
+            return Err(format!("{} renewal did not settle", trigger.name()).into());
+        }
+        pump(peer).await?;
+    }
+    session.auth().connected_devices().await?;
+    assert_eq!(store.calls(Operation::Write), writes + 1);
     let after = Samples::window(peer, owner).await?;
     for (label, span) in [("before", &before), ("during", &during), ("after", &after)] {
-        span.verify(label)?;
+        span.verify(&format!("{} {label}", trigger.name()))?;
     }
     for frames in [
         &[&before.camera, &during.camera, &after.camera],
