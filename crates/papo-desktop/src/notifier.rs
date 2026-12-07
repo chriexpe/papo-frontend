@@ -11,6 +11,8 @@
 //! the shell's (`shell/notified`).
 
 pub(crate) mod text;
+#[cfg(test)]
+mod visibility_workload;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -100,6 +102,8 @@ async fn tell_session(session: Session, mut seen: watch::Receiver<Option<Timelin
             log::debug!("the seen channel was not told: {error}");
             return;
         }
+        #[cfg(test)]
+        visibility_workload::WRITES.set(visibility_workload::WRITES.get() + 1);
         if seen
             .wait_for(|seen| for_account(seen) != channel)
             .await

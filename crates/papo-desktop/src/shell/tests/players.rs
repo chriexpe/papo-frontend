@@ -521,3 +521,5 @@ fn wpe_starts_lazily_on_play_and_unavailable_restores_the_poster() {
     );
     assert_eq!(opened(), Vec::<String>::new(), "no player loads");
 }
+
+mod retention;
