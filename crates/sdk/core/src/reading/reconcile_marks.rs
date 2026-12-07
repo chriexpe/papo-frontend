@@ -53,14 +53,48 @@ pub(super) fn head_point(head: &crate::MessageHead) -> MessageKey {
     }
 }
 
+/// Connection generation and channel authority that own one asynchronous read-mark lookup or upload.
+#[derive(Clone, Copy)]
+pub(super) struct MarkScope {
+    pub(super) channel: Uuid,
+    pub(super) generation: crate::Generation,
+    pub(super) incarnation: u64,
+}
+
+impl MarkScope {
+    pub(super) fn check(self, session: &Session) -> Result<(), ClientError> {
+        if session
+            .inner
+            .reading
+            .positions
+            .check_writable(self.channel, self.generation, self.incarnation)
+            .is_some()
+        {
+            return Err(ClientError::Superseded);
+        }
+        Ok(())
+    }
+
+    /// Denials and grants use the same epoch lock for their synchronous state changes.
+    pub(super) fn apply<T>(
+        self,
+        session: &Session,
+        action: impl FnOnce() -> T,
+    ) -> Result<T, ClientError> {
+        session.inner.epochs.apply(self.generation, || {
+            self.check(session)?;
+            Ok(action())
+        })?
+    }
+}
+
 /// A deleted anchor with a previously resolved key stays ordered. The pinned protocol
 /// has no lookup-by-id endpoint: at most one newest-page read is attempted when absent.
 /// Failure to find it is unknown, never a fabricated ordering from `recorded_at`.
 pub(super) async fn resolve(
     session: &Session,
     connection: &ResourceConnection,
-    generation: crate::Generation,
-    channel: Uuid,
+    scope: MarkScope,
     server: &ServerReadPoint,
     state: &ReadState,
     head: Option<MessageKey>,
@@ -71,16 +105,33 @@ pub(super) async fn resolve(
     // A cold disk row can resolve an older or deleted mark even when the newest page
     // does not contain it. Load it only on this asynchronous resolution path.
     let (history, snapshot) = session
-        .history_for_readback(channel, &connection.cache, generation)
-        .await?;
+        .history_for_readback(
+            scope.channel,
+            &connection.cache,
+            scope.generation,
+            scope.incarnation,
+        )
+        .await
+        .map_err(readback_error)?;
     match cached(Some(&snapshot), server, state, head)? {
         Cached::Resolved(point) => return Ok(Some(point)),
         Cached::Deleted => return Ok(None),
         Cached::Unknown => {}
     }
-    Ok(history
-        .latest_read_point(connection, generation, server.message_id)
-        .await?)
+    history
+        .latest_read_point(connection, scope.generation, server.message_id)
+        .await
+        .map_err(readback_error)
+}
+
+// A request can be interrupted by a temporary quarantine before its caller
+// observes the grant. Its old response does not invalidate the socket generation.
+fn readback_error(error: crate::HistoryError) -> ClientError {
+    if error.is_sealed() || matches!(error, crate::HistoryError::Unverified) {
+        ClientError::Superseded
+    } else {
+        error.into()
+    }
 }
 
 pub(super) enum Cached {

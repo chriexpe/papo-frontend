@@ -26,6 +26,23 @@ impl PositionCoordinator {
             .map_or(0, |entry| entry.epoch)
     }
 
+    /// A previously admitted mark may reach the FULL worker after a denial or a
+    /// temporary quarantine. A regrant's resource install can store fresh evidence
+    /// before publishing the new image and clearing the prior denial.
+    pub(crate) fn admits_server_mark(&self, channel: Uuid, expected_epoch: u64) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !state.closed
+            && !state.quarantined.contains(&channel)
+            && state
+                .revocation_epochs
+                .get(&channel)
+                .map_or(0, |entry| entry.epoch)
+                == expected_epoch
+    }
+
     pub(in crate::reading) fn restrict_reading(
         &self,
         image: &mut crate::ReadingSnapshot,

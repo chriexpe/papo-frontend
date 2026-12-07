@@ -1,6 +1,9 @@
 //! Debounced per-channel read uploads; durable points survive cancellation and only current completions are adopted.
 
-use super::{counts, reconcile_marks};
+use super::{
+    counts,
+    reconcile_marks::{self, MarkScope},
+};
 use crate::MessageKey;
 use crate::{
     ClientError, ConnectionState, Session,
@@ -77,11 +80,30 @@ async fn run(session: &Session, channel: Uuid, wake: &Notify) {
             result = once(session, channel, epoch.generation) => result,
         };
         delay = match result {
-            Ok(()) => DEBOUNCE,
-            Err(ClientError::Closed) => return,
+            Ok(()) | Err(ClientError::Superseded) => DEBOUNCE,
+            Err(ClientError::Closed) if session.is_closed() => return,
             Err(_) => RETRY,
         };
     }
+}
+
+fn pending(
+    session: &Session,
+    generation: crate::Generation,
+    channel: Uuid,
+) -> Result<Option<(MarkScope, MessageKey)>, ClientError> {
+    session.inner.epochs.apply(generation, || {
+        let ticket = MarkScope {
+            channel,
+            generation,
+            incarnation: session.inner.reading.positions.revocation_epoch(channel),
+        };
+        ticket.check(session)?;
+        Ok(session
+            .reading_state(channel)
+            .and_then(|state| state.pending())
+            .map(|point| (ticket, point)))
+    })?
 }
 
 async fn once(
@@ -89,11 +111,7 @@ async fn once(
     channel: Uuid,
     generation: crate::Generation,
 ) -> Result<(), ClientError> {
-    session.inner.epochs.validate(generation)?;
-    let Some(point) = session
-        .reading_state(channel)
-        .and_then(|state| state.pending())
-    else {
+    let Some((ticket, point)) = pending(session, generation, channel)? else {
         return Ok(());
     };
     let (connected_generation, connection) = session
@@ -107,6 +125,7 @@ async fn once(
     if connected_generation != generation {
         return Err(ClientError::Superseded);
     }
+    ticket.apply(session, || ())?;
     match session
         .client
         .inner
@@ -119,17 +138,34 @@ async fn once(
         )) => {
             // A deleted target cannot be uploaded again; accepting it never advances
             // another account, and the already-durable ordered point remains usable.
-            return confirm(session, channel, generation, point, None, None).await;
+            return confirm(session, ticket, point, None, None).await;
         }
         Err(error) => return Err(error),
     }
-    session.inner.epochs.validate(generation)?;
+    ticket.apply(session, || ())?;
+    // A channel/DM GET can be overtaken by a newer metadata commit while it is
+    // in flight. Retain just the source row and current head for that channel.
+    let (channel_row, dm_row) = {
+        let resources = session.inner.resources.borrow();
+        (
+            resources.channels.get_arc(channel),
+            resources.dms.get_arc(channel),
+        )
+    };
+    let prior_head = session
+        .inner
+        .reading
+        .heads
+        .lock()
+        .await
+        .get(&channel)
+        .copied();
     let RemoteMark {
         message,
         recorded_at,
         head,
     } = remote_mark(session, &connection, channel).await?;
-    session.inner.epochs.validate(generation)?;
+    ticket.apply(session, || ())?;
     let mut accepted = point;
     let mut acknowledgement = None;
     let mut unresolved = None;
@@ -140,17 +176,7 @@ async fn once(
         };
         let state = session.reading_state(channel).unwrap_or_default();
         let head = head.as_ref().map(reconcile_marks::head_point);
-        match reconcile_marks::resolve(
-            session,
-            &connection,
-            generation,
-            channel,
-            &server,
-            &state,
-            head,
-        )
-        .await?
-        {
+        match reconcile_marks::resolve(session, &connection, ticket, &server, &state, head).await? {
             Some(remote) if remote >= accepted => {
                 accepted = remote;
                 acknowledgement = server.recorded_at;
@@ -160,20 +186,22 @@ async fn once(
         }
         if let Some(head) = head {
             let mut heads = session.inner.reading.heads.lock().await;
-            session.inner.epochs.apply(generation, || {
-                heads.insert(channel, head);
+            ticket.apply(session, || {
+                let current = session.inner.resources.borrow();
+                if same_row(channel_row.as_deref(), current.channels.get(channel))
+                    && same_row(dm_row.as_deref(), current.dms.get(channel))
+                    && heads.get(&channel).copied() == prior_head
+                {
+                    heads.insert(channel, head);
+                }
             })?;
         }
     }
-    confirm(
-        session,
-        channel,
-        generation,
-        accepted,
-        acknowledgement,
-        unresolved,
-    )
-    .await
+    confirm(session, ticket, accepted, acknowledgement, unresolved).await
+}
+
+fn same_row<T>(before: Option<&T>, current: Option<&T>) -> bool {
+    before.map(std::ptr::from_ref) == current.map(std::ptr::from_ref)
 }
 
 struct RemoteMark {
@@ -227,14 +255,18 @@ async fn remote_mark(
 
 async fn confirm(
     session: &Session,
-    channel: Uuid,
-    generation: crate::Generation,
+    ticket: MarkScope,
     point: MessageKey,
     recorded_at: Option<String>,
     unresolved: Option<ServerReadPoint>,
 ) -> Result<(), ClientError> {
+    let MarkScope {
+        channel,
+        generation,
+        incarnation,
+    } = ticket;
     let _serial = session.inner.reading.serial.lock().await;
-    session.inner.epochs.validate(generation)?;
+    ticket.apply(session, || ())?;
     let mut image = (**session.inner.reading.image.borrow()).clone();
     let Some(state) = image.channels.get_mut(&channel) else {
         return Ok(());
@@ -253,11 +285,11 @@ async fn confirm(
         .filter(|mark| mark.message_id != point.message_id)
         .cloned();
     let unresolved = unresolved.or(current_unresolved);
-    session
+    let saved = session
         .client
         .inner
         .registry
-        .save_uploaded_read(
+        .save_uploaded_read_at(
             Arc::clone(&session.inner),
             channel,
             generation,
@@ -269,9 +301,13 @@ async fn confirm(
                 created_at_us: unresolved.is_none().then_some(point.created_at_us),
                 known_point: Some(point),
             },
+            incarnation,
         )
         .await?;
-    session.inner.epochs.validate(generation)?;
+    if !saved {
+        return Ok(());
+    }
+    ticket.apply(session, || ())?;
     state.uploaded_point = Some(point);
     if let Some((_, snapshot)) = session
         .inner
@@ -297,7 +333,7 @@ async fn confirm(
     }
     {
         let mut marks = session.inner.reading.unresolved.lock().await;
-        session.inner.epochs.apply(generation, || {
+        ticket.apply(session, || {
             if let Some(server) = unresolved {
                 marks.insert(channel, server);
             } else {

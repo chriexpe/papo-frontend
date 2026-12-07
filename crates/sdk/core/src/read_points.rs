@@ -163,6 +163,7 @@ impl Registry {
             .map_err(ClientError::from)
     }
 
+    #[cfg(test)]
     pub(crate) async fn save_uploaded_read(
         &self,
         session: Arc<SessionInner>,
@@ -201,7 +202,7 @@ impl Registry {
         let bytes = serde_json::to_vec(&uploaded).map_err(|_| StorageError::InvalidState)?;
         self.writer.write(move |tx| {
             session.epochs.apply(generation, || {
-                if expected_epoch != session.reading.positions.revocation_epoch(channel) {
+                if !session.reading.positions.admits_server_mark(channel, expected_epoch) {
                     return Ok(false);
                 }
                 let account = session.account;
