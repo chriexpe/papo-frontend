@@ -258,11 +258,11 @@ impl ConversationStore {
     pub(crate) fn pending_write(&self) -> Option<Write> {
         self.stored
             .pending()
-            .map(|settings| self.write_of(settings))
+            .map(|settings| self.file.write(entries(settings)))
     }
 
     /// The write that saves `settings`: the keys that differ from what the
-    /// file holds (`rune::prefs` rewrites the file once per key).
+    /// file holds.
     pub(crate) fn write_of(&self, settings: &ConversationSettings) -> Write {
         let saved = entries(self.stored.saved());
         let entries = entries(settings)

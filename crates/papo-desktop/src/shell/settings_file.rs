@@ -79,6 +79,7 @@ impl Shell {
         let waiting = [
             self.appearance.pending_write(),
             self.conversations.pending_write(),
+            self.players.settings.pending_write(),
             self.general.pending_write(),
             self.content.trusted.pending_write(),
             self.member_folds_pending(),

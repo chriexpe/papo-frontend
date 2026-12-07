@@ -7,7 +7,7 @@
 //! `rune::prefs` rewrites the whole file on each `set`, from the copy it
 //! read. Two writes that overlap would each put back the other's keys as
 //! they were, so every write goes through [`Write::run`]: it takes one lock
-//! for the whole program, reads the file afresh and sets its keys. Each
+//! for the whole program, reads the file afresh and atomically replaces it. Each
 //! write is numbered when it is made, and a key takes a write only if it is
 //! newer than the last that key took, so writes that run out of order (at
 //! exit, say) never put an older value back. The lock holds file I/O on
@@ -95,23 +95,53 @@ impl Write {
             return Ok(());
         };
         // A write that panicked held the lock over a file it either wrote
-        // whole or not at all (`rune::prefs` replaces the file atomically).
+        // whole or not at all (one atomic rename).
         let mut taken = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut prefs = Prefs::at(path.clone());
-        for (key, value) in &self.entries {
-            let slot = (path.clone(), *key);
-            if taken.get(&slot).is_some_and(|last| *last > self.number) {
-                // A newer write already set this key.
-                continue;
-            }
-            taken.insert(slot, self.number);
-            prefs.set(key, value).map_err(|error| {
-                log::warn!("the setting {key} was not saved: {error}");
-                NotSaved
-            })?;
+        let current: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(key, _)| {
+                taken
+                    .get(&(path.clone(), *key))
+                    .is_none_or(|last| *last < self.number)
+            })
+            .collect();
+        if current.is_empty() {
+            return Ok(());
+        }
+        replace_settings(path, &current).map_err(|error| {
+            log::warn!("the device settings were not saved: {}", error.kind());
+            NotSaved
+        })?;
+        for (key, _) in current {
+            taken.insert((path.clone(), *key), self.number);
         }
         Ok(())
     }
+}
+
+/// Keeps Rune's flat JSON format and any unknown keys. A read error leaves the file intact.
+/// The replacement becomes visible only after every key has been serialized and synced.
+fn replace_settings(path: &std::path::Path, entries: &[&(&str, Value)]) -> std::io::Result<()> {
+    use std::{fs, io};
+    let mut values: serde_json::Map<String, Value> = match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(error) => return Err(error),
+    };
+    for &&(key, ref value) in entries {
+        values.insert(key.to_owned(), value.clone());
+    }
+    let directory = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    fs::create_dir_all(directory)?;
+    let file = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer_pretty(file.as_file(), &values)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -171,6 +201,27 @@ mod tests {
             Prefs::at(&path).get::<String>("theme").as_deref(),
             Some("oled")
         );
+    }
+
+    #[test]
+    fn failed_batch_leaves_older_writes_eligible_and_can_be_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.json");
+        let file = SettingsFile::of(&Prefs::at(&path));
+        let older = file.write(vec![("first", json!(1)), ("second", json!(1))]);
+        let newer = file.write(vec![("first", json!(2)), ("second", json!(2))]);
+        std::fs::create_dir(&path).unwrap();
+        assert!(newer.run().is_err());
+        std::fs::remove_dir(&path).unwrap();
+        older.run().unwrap();
+        let on_disk = Prefs::at(&path);
+        assert_eq!(on_disk.get::<u8>("first"), Some(1));
+        assert_eq!(on_disk.get::<u8>("second"), Some(1));
+        newer.run().unwrap();
+        older.run().unwrap();
+        let on_disk = Prefs::at(&path);
+        assert_eq!(on_disk.get::<u8>("first"), Some(2));
+        assert_eq!(on_disk.get::<u8>("second"), Some(2));
     }
 
     #[test]
