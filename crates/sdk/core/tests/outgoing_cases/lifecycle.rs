@@ -147,44 +147,58 @@ fn discarding_unknown_fails_its_dependents_and_never_sends_them_without_the_pare
 
 #[test]
 fn confirmed_receipts_plateau_and_release_files_after_full_acknowledgement() -> Result {
-    let f = Fixture::new(Config::default())?;
-    f.run(async {
-        let (session, channel) = signed_in(&f).await?;
+    fn assert_retained(image: &papo_sdk::OutgoingSnapshot) {
+        assert_eq!(image.operations.len(), 256);
+        for (op, expected) in image.operations.iter().zip(15..=270) {
+            assert_eq!(op.id, id(expected));
+            assert_eq!(op.state, OperationState::Sent);
+            assert_eq!(op.attempts, 1);
+        }
+    }
+
+    let mut f = Fixture::new(Config::default())?;
+    let account = {
+        let (session, channel) = f.run(signed_in(&f))??;
         let queue = session.outgoing();
-        queue
-            .enqueue(
-                channel,
-                id(1),
+        // Each send must reach a durable receipt within the fixture deadline. Slow FULL
+        // commits across 270 successful sends need not fit a single operation's deadline.
+        for n in 1..=270 {
+            let kind = if n == 1 {
                 OperationKind::Message(OutgoingMessage {
                     attachments: vec![OutgoingAttachment::from_bytes("proof.bin", vec![0, 255, 1])],
                     ..Default::default()
-                }),
-                UnixMicros(0),
-            )
-            .await?;
-        let first = state(&session, id(1), OperationState::Sent).await?;
-        let OperationKind::Message(body) = first.kind.as_ref() else {
-            return Err("creation changed kind".into());
-        };
-        assert!(body.attachments[0].is_released());
-        assert_eq!(body.attachments[0].size_bytes(), 0);
-        for n in 2..=270 {
-            queue
-                .enqueue(channel, id(n), message(), UnixMicros(0))
-                .await?;
-            state(&session, id(n), OperationState::Sent).await?;
+                })
+            } else {
+                message()
+            };
+            let receipt = f
+                .run(async {
+                    queue.enqueue(channel, id(n), kind, UnixMicros(0)).await?;
+                    state(&session, id(n), OperationState::Sent).await
+                })
+                .map_err(|error| format!("receipt {n}/270: {error}"))??;
+            assert_eq!(receipt.attempts, 1);
+            if n == 1 {
+                let OperationKind::Message(body) = receipt.kind.as_ref() else {
+                    return Err("creation changed kind".into());
+                };
+                assert!(body.attachments[0].is_released());
+                assert_eq!(body.attachments[0].size_bytes(), 0);
+            }
         }
-        let image = queue.subscribe().await?.borrow().clone();
-        assert_eq!(image.operations.len(), 256);
-        assert!(
-            image
-                .operations
-                .iter()
-                .all(|op| op.state == OperationState::Sent)
-        );
-        assert!(image.operations.iter().all(|op| op.id != id(1)));
+        assert_retained(&f.run(queue.subscribe())??.borrow());
         let staging = papo_sdk::DataRoot::new(f.profile.path()).outgoing_files(session.account());
         assert_eq!(std::fs::read_dir(staging)?.count(), 0);
+        session.account()
+    };
+
+    f.reopen()?;
+    f.run(async {
+        let restored = f.client().handle().session(account)?;
+        fixture::online(&restored).await?;
+        let image = restored.outgoing().subscribe().await?.borrow().clone();
+        assert_retained(&image);
+        assert_eq!(f.server().outgoing_request_counts().await.requests, 270);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
