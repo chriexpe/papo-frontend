@@ -161,6 +161,10 @@ fn a_download_no_request_waits_on_is_never_sent() -> Result {
         tokio::time::sleep(Duration::from_millis(50)).await;
         gone.abort();
         shared_gone.abort();
+        // abort() schedules cancellation. Keep both slots occupied until the two
+        // callers have actually dropped their fetch futures.
+        assert!(matches!(gone.await, Err(error) if error.is_cancelled()));
+        assert!(matches!(shared_gone.await, Err(error) if error.is_cancelled()));
         f.server().take_media_observations().await;
         drop(holds);
         for busy in busy {
