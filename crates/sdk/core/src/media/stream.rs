@@ -182,6 +182,9 @@ impl MediaStream {
 impl MediaService {
     /// Opens a whole video (`Attachment`, `EmbedVideo` or `Blob`) for reading by ranges: from
     /// this account's held file, else downloading as it is read. Disk first, like `fetch`.
+    /// Admission happens when opening the stream. Bytes already available to that
+    /// stream remain readable across later access changes. New opens and promotion
+    /// into the account cache are separately fenced.
     /// # Errors
     /// Returns invalid data for another source, a file past the attachment limit as too large,
     /// and lifecycle, backend, filesystem or storage failures.
