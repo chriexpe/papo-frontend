@@ -366,3 +366,14 @@ fn cameras_too_wide_for_the_column_past_the_receive_cap_leave_the_column_full() 
         "{placement:?}"
     );
 }
+
+#[test]
+fn a_folded_strip_prioritizes_an_unseen_share_then_a_camera() {
+    let mut members = people(9, &[8]);
+    members.last_mut().unwrap().sharing = true;
+    let mut strip = super::PeoplePlaces::default();
+    strip.place(&members, 3, &talkers(9), Instant::now());
+    let shown = strip.placed().unwrap();
+    assert!(shown.people.contains(&user(9)) && shown.people.contains(&user(8)));
+    assert_eq!(shown.more, 6);
+}

@@ -143,7 +143,7 @@ impl Shell {
         let test_changed = test != self.voice.camera_test_drawn;
         self.voice.camera_test_drawn = test;
         if refresh.changed {
-            self.follow_call_videos();
+            self.calls.interest_pending = true;
         }
         refresh.changed || test_changed
     }

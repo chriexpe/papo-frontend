@@ -75,7 +75,7 @@ impl Shell {
             return false;
         }
         self.spotlight_follows_call(tx);
-        self.follow_call_videos();
+        self.calls.interest_pending = true;
         true
     }
 }

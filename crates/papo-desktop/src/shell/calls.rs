@@ -54,6 +54,9 @@ pub(crate) struct CallSide {
     pub(super) speaker_due: Option<Instant>,
     /// Who is where on the stage and in the viewer (`call_places`).
     pub(super) places: crate::call_places::CallPlaces,
+    pub(super) growth: std::cell::RefCell<Option<(super::call_stage_view::Growth, f32)>>,
+    /// Presenter changes waiting for the placement at the end of the current poll.
+    pub(super) interest_pending: bool,
     /// Which picture the stage spotlights (`call_spotlight`).
     pub(super) spotlight: crate::call_spotlight::Spotlight,
     /// How the call shows besides its stage (`call_presentation`).
@@ -327,7 +330,7 @@ impl Shell {
         self.calls.wake_s = None;
         let before = self.call_drawn();
         self.call_step(Event::Tick, tx);
-        self.follow_call_videos();
+        self.calls.interest_pending = true;
         before != self.call_drawn()
     }
 

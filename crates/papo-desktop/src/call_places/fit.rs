@@ -105,7 +105,7 @@ impl SurfacePlaces {
 
 /// A video that may take a tile besides the spotlit picture: its shape, and whether it is yours
 /// (never received, so never counted against the receive cap).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VideoShape {
     pub(crate) shape: f32,
     pub(crate) yours: bool,

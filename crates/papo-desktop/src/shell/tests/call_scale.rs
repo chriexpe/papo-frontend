@@ -266,3 +266,32 @@ fn two_folded_into_a_channel_s_strip_who_start_together_come_up_one_hold_apart()
         "{placed:?}"
     );
 }
+
+/// Headless desktop workload, including placement, subscription projection and Rune layout.
+#[test]
+#[ignore = "run explicitly to measure a crowded call during resize"]
+#[expect(clippy::print_stderr, reason = "explicit benchmark output")]
+fn crowded_call_resize_cost() {
+    let (mut rt, _inbox) = crowded(40);
+    let mut costs = Vec::new();
+    for index in 0..110 {
+        if index == 10 {
+            crate::call_growth::MEASUREMENTS.set(0);
+        }
+        let started = Instant::now();
+        let width = if index % 2 == 0 { 1000.0 } else { 1310.0 };
+        rt.set_viewport((width, 900.0), 1.0);
+        rt.frame(FRAME_S);
+        rt.frame(FRAME_S);
+        if index >= 10 {
+            costs.push(started.elapsed().as_micros());
+        }
+    }
+    costs.sort_unstable();
+    eprintln!(
+        "40-person resize, two frames: p50={} us p95={} us growth_passes={}",
+        costs[49],
+        costs[94],
+        crate::call_growth::MEASUREMENTS.get()
+    );
+}
