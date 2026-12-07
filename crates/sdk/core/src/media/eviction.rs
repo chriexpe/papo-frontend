@@ -31,11 +31,12 @@ impl MediaStore {
                 }).await?;
                 if retired && !self.pins.contains(&digest) {
                     let path = self.root.media_content(&digest);
+                    let verified = self.verified.clone();
                     let lease = std::sync::Arc::clone(&self.lease);
                     let gate = std::sync::Arc::clone(&gate);
                     tokio::task::spawn_blocking(move || {
                         let (_lease, _gate) = (lease, gate);
-                        super::files::unlink(&path)
+                        verified.unlink_content(&digest, &path)
                     })
                     .await
                     .map_err(|_| MediaError::TaskStopped)??;
@@ -111,6 +112,7 @@ impl MediaStore {
             .await?;
         let path = self.root.media_content(&digest);
         let lease = std::sync::Arc::clone(&self.lease);
+        let verified = self.verified.clone();
         let removed_bytes = tokio::task::spawn_blocking(move || {
             let (_lease, _gate) = (lease, gate);
             let bytes = match std::fs::File::open(&path) {
@@ -120,7 +122,7 @@ impl MediaStore {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
                 Err(_) => return Err(MediaError::Filesystem),
             };
-            super::files::unlink(&path)?;
+            verified.unlink_content(&digest, &path)?;
             Ok::<_, MediaError>(bytes)
         })
         .await

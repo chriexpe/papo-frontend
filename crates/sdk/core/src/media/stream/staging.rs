@@ -147,6 +147,30 @@ impl Instance {
 pub(in crate::media) struct Verified(Arc<Mutex<HashMap<[u8; 32], Instance>>>);
 
 impl Verified {
+    #[cfg(test)]
+    pub(in crate::media) fn usage(&self) -> (usize, usize) {
+        let entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            entries.len(),
+            entries.capacity() * size_of::<([u8; 32], Instance)>(),
+        )
+    }
+
+    /// Physical retirement also retires the identity we verified for this path.
+    pub(in crate::media) fn unlink_content(
+        &self,
+        digest: &[u8; 32],
+        path: &Path,
+    ) -> Result<(), MediaError> {
+        unlink(path)?;
+        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if entries.remove(digest).is_some() && entries.len().saturating_mul(4) < entries.capacity()
+        {
+            entries.shrink_to_fit();
+        }
+        Ok(())
+    }
+
     /// `digest`'s file at `path` was just written from bytes hashed to it.
     pub(in crate::media) fn record(&self, digest: [u8; 32], path: &Path) {
         if let Some(instance) = Instance::of(path) {

@@ -161,17 +161,22 @@ impl MediaStore {
                                 [candidate.digest.as_slice()],
                             )?;
                         }
-                        eligible.push(candidate.path);
+                        eligible.push(candidate);
                     }
                 }
                 Ok(eligible)
             })
             .await?;
         let lease = Arc::clone(&self.lease);
+        let verified = self.verified.clone();
         tokio::task::spawn_blocking(move || {
             let (_lease, _gate) = (lease, gate);
-            for path in eligible {
-                super::files::unlink(&path)?;
+            for candidate in eligible {
+                if candidate.partial {
+                    super::files::unlink(&candidate.path)?;
+                } else {
+                    verified.unlink_content(&candidate.digest, &candidate.path)?;
+                }
             }
             Ok::<_, MediaError>(())
         })
