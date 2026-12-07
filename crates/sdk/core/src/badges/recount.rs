@@ -2,6 +2,9 @@
 //! unrelated history. This worker never pins history, hydrates evidence or owns read/access facts.
 
 #[cfg(test)]
+#[path = "reply_benchmark.rs"]
+mod reply_benchmark;
+#[cfg(test)]
 #[path = "recount_tests.rs"]
 mod tests;
 

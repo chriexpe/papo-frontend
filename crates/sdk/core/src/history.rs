@@ -3,6 +3,8 @@
 pub(crate) mod access;
 mod authorship;
 #[cfg(test)]
+pub(crate) mod benchmark_fixture;
+#[cfg(test)]
 mod cache_fixture;
 mod channel;
 mod chunk_id;
