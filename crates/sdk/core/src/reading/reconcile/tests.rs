@@ -144,3 +144,58 @@ async fn delete(session: &Session, connection: &ResourceConnection, id: Uuid) {
         .await
         .unwrap();
 }
+
+#[test]
+fn resident_mark_from_before_a_same_generation_regrant_cannot_enter_the_registry() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut client, session) = crate::notifications::tests::fixture(directory.path());
+    client
+        .block_on(async {
+            let channel = Uuid::from_u128(2);
+            let other = Uuid::from_u128(3);
+            let (connection, _) = admit(&session, channel, other).await;
+            let generation = session.generation();
+            let incarnation = session.inner.reading.positions.revocation_epoch(channel);
+            let point = MessageKey {
+                created_at_us: 7,
+                message_id: Uuid::from_u128(4),
+            };
+            let mark = UploadedPoint {
+                server: ServerReadPoint {
+                    message_id: point.message_id,
+                    recorded_at: None,
+                },
+                created_at_us: Some(point.created_at_us),
+                known_point: Some(point),
+            };
+            delete(&session, &connection, channel).await;
+            admit(&session, channel, other).await;
+            assert_eq!(
+                session
+                    .inner
+                    .history
+                    .admission
+                    .read()
+                    .await
+                    .channel(channel),
+                Some(ChannelAdmission::Allowed)
+            );
+            assert!(
+                !save_admitted_mark(&session, channel, generation, mark, incarnation)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !session
+                    .client
+                    .inner
+                    .registry
+                    .load_read_points(session.account())
+                    .await
+                    .unwrap()
+                    .contains_key(&channel)
+            );
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}
