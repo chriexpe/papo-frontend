@@ -25,26 +25,24 @@ pub(crate) async fn run<Task>(
 {
     let mut sessions = client.subscribe_session_changes();
     let mut tasks = JoinSet::new();
-    let mut running: HashMap<AccountId, AbortHandle> = HashMap::new();
+    let mut running: HashMap<AccountId, (Session, AbortHandle)> = HashMap::new();
     loop {
         sessions.borrow_and_update();
         let registry = Arc::clone(&client.subscribe_registry().borrow());
-        let open: Vec<Session> = registry
-            .accounts
-            .iter()
-            .filter_map(|account| client.session(account.id).ok())
-            .collect();
-        running.retain(|account, task| {
-            let kept = open.iter().any(|session| session.account() == *account);
-            if !kept {
+        running.retain(|account, (owner, task)| {
+            if owner.is_closed() {
                 task.abort();
                 closed(*account);
+                return false;
             }
-            kept && !task.is_finished()
+            !task.is_finished()
         });
-        for session in open {
-            if let Entry::Vacant(slot) = running.entry(session.account()) {
-                slot.insert(tasks.spawn(start(session)));
+        for account in &registry.accounts {
+            if let Entry::Vacant(slot) = running.entry(account.id)
+                && let Ok(session) = client.session(account.id)
+            {
+                let task = tasks.spawn(start(session.clone()));
+                slot.insert((session, task));
             }
         }
         loop {

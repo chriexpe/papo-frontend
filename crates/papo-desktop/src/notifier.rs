@@ -12,12 +12,12 @@
 
 pub(crate) mod text;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use papo_sdk::{
     ClientHandle, MessageKey, NotificationDelivery, NotificationService, NotificationSettings,
-    NotificationTarget, Session, Uuid,
+    NotificationTarget, Session,
 };
 use tokio::sync::watch;
 
@@ -90,18 +90,21 @@ pub(crate) async fn tell_seen(client: ClientHandle, seen: watch::Receiver<Option
 /// Tells `session` its seen channel now and at every change.
 async fn tell_session(session: Session, mut seen: watch::Receiver<Option<TimelineKey>>) {
     let notifications = session.notifications();
-    loop {
-        let channels: BTreeSet<Uuid> = seen
-            .borrow_and_update()
-            .filter(|key| key.account == session.account())
+    let for_account = |seen: &Option<TimelineKey>| {
+        seen.filter(|key| key.account == session.account())
             .map(|key| key.channel)
-            .into_iter()
-            .collect();
-        if let Err(error) = notifications.set_visible_channels(channels) {
+    };
+    loop {
+        let channel = for_account(&seen.borrow_and_update());
+        if let Err(error) = notifications.set_visible_channels(channel.into_iter().collect()) {
             log::debug!("the seen channel was not told: {error}");
             return;
         }
-        if seen.changed().await.is_err() {
+        if seen
+            .wait_for(|seen| for_account(seen) != channel)
+            .await
+            .is_err()
+        {
             return;
         }
     }
