@@ -194,6 +194,7 @@ fn global_media_eviction_uses_last_access_and_retires_all_shared_refs() {
         assert!(store.evict_one().await.unwrap().is_some());
         assert!(store.root.media_content(&first).exists());
         assert!(!store.root.media_content(&second).exists());
+        assert_eq!(store.verified.usage().0, 1);
         for owner in [account(&address(1), 1), account(&address(1), 2)] {
             assert!(
                 store
@@ -276,5 +277,28 @@ fn explicit_collection_revisits_files_scanned_before_they_expired() {
         assert!(paths.iter().all(|path| path.exists()));
         store.collect_at(grace, created + grace).await.unwrap();
         assert!(paths.iter().all(|path| !path.exists()));
+    });
+}
+
+/// Measure actual digest memo entries and a lower bound for its reserved bucket storage
+/// after verified content files leave the encoded store. Includes the physical orphan scan.
+#[test]
+#[ignore = "creates and collects 2048 distinct encoded files"]
+#[expect(clippy::print_stderr, reason = "explicit retained-memory measurement")]
+fn verified_memo_after_encoded_collection() {
+    let fixture = Fixture::new();
+    let store = MediaStore::new(fixture.storage()).unwrap();
+    fixture.runtime().block_on(async {
+        let mut paths = Vec::new();
+        for item in 0u64..2048 {
+            let digest = store.install(Arc::from(item.to_le_bytes().as_slice())).await.unwrap();
+            paths.push(store.root.media_content(&digest));
+        }
+        let filled = store.verified.usage();
+        assert_eq!(filled.0, paths.len());
+        store.collect(std::time::Duration::ZERO).await.unwrap();
+        assert!(paths.iter().all(|path| !path.exists()));
+        eprintln!("digest memo (entries, reserved bucket payload bytes) installed={filled:?} collected={:?}", store.verified.usage());
+        assert_eq!(store.verified.usage(), (0, 0));
     });
 }
