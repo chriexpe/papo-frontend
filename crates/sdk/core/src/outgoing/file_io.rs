@@ -168,7 +168,11 @@ impl Registry {
             let (_guard, _token, _lease) = (guard, token, lease);
             let mut notified = false;
             let gate = oversized_video.then(|| {
-                files::SourceGate::new(&root, session.client.inner.outgoing_source_reserved.clone())
+                files::SourceGate::new(
+                    &root,
+                    session.client.inner.outgoing_source_reserved.clone(),
+                    session.client.inner.config.disk.staging_bytes,
+                )
             });
             let (reference, (_serial, pin)) = files::stage_reader_published(
                 &root,

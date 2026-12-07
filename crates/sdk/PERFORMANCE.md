@@ -135,8 +135,11 @@ creation timestamps use the existing 7c seed convention.
 filesystem allocated-size APIs, not SQLite row sizes or logical file lengths.
 Content-addressed files count once. Directory entries, exported client files,
 OS credentials and process memory are outside this file-allocation report.
-Concurrent writers can change allocation during maintenance; final pressure is
-always measured again, never inferred from deleted row counts.
+`staging_bytes` is the subset of outgoing allocation used by active copies,
+oversized editable originals and export scratch. Up to `staging_budget_bytes`
+(2 GiB by default) is charged to a separate allowance. Ordinary published
+sendable blobs remain charged to the cache budget. The total physical ceiling
+is the sum of the two budgets. Maintenance remeasures after reclamation.
 
 Before eviction, maintenance checkpoints WALs and incrementally vacuums already
 free cache pages in 64-page turns. It then retires global LRU media refs/files,

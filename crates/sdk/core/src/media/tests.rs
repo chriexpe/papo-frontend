@@ -227,11 +227,22 @@ fn orphan_scan_is_bounded_and_resumes_through_a_large_prefix() {
         paths.push(path);
     }
     fixture.runtime().block_on(async {
-        assert!(!store.collect_step(Duration::ZERO, now).await.unwrap());
+        assert!(
+            !store
+                .collect_step(Duration::ZERO, now)
+                .await
+                .unwrap()
+                .finished
+        );
         let removed = paths.iter().filter(|path| !path.exists()).count();
         assert!((1..=100).contains(&removed));
         let mut turns = 1;
-        while !store.collect_step(Duration::ZERO, now).await.unwrap() {
+        while !store
+            .collect_step(Duration::ZERO, now)
+            .await
+            .unwrap()
+            .finished
+        {
             turns += 1;
             assert!(turns <= 4);
         }
@@ -261,7 +272,7 @@ fn explicit_collection_revisits_files_scanned_before_they_expired() {
         paths.push(path);
     }
     fixture.runtime().block_on(async {
-        assert!(!store.collect_step(grace, created).await.unwrap());
+        assert!(!store.collect_step(grace, created).await.unwrap().finished);
         assert!(paths.iter().all(|path| path.exists()));
         store.collect_at(grace, created + grace).await.unwrap();
         assert!(paths.iter().all(|path| !path.exists()));

@@ -5,8 +5,7 @@ mod source;
 mod verify;
 use sink::StagingSink;
 pub(super) use source::{
-    EXPORT_ROOM_BYTES, MAX_PROFILE_SOURCE_BYTES, MAX_SOURCE_BYTES, SourceGate, SourceReservation,
-    blob_path, oversized_on_disk,
+    EXPORT_ROOM_BYTES, MAX_SOURCE_BYTES, SourceGate, SourceReservation, blob_path,
 };
 pub(super) use verify::{open_for_upload, open_source, verify, verify_staged_metadata};
 

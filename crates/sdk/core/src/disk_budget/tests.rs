@@ -11,6 +11,7 @@ fn client(root: crate::DataRoot, budget_bytes: u64) -> crate::Client {
             disk: crate::DiskBudget {
                 bytes: budget_bytes,
                 maintenance_interval: Duration::from_hours(1),
+                ..crate::DiskBudget::default()
             },
             ..crate::ClientConfig::default()
         },
@@ -166,10 +167,27 @@ fn allocation_includes_database_wal_shm_and_counts_shared_bytes_once() {
         file.sync_all().unwrap();
         expected += fs2::FileExt::allocated_size(&file).unwrap();
     }
-    let report = measurement::measure(&root, expected).unwrap();
+    let report = measurement::measure(
+        &root,
+        DiskBudget {
+            bytes: expected,
+            ..DiskBudget::default()
+        },
+    )
+    .unwrap();
     assert_eq!(report.allocated_bytes, expected);
     assert!(!report.pressure);
-    assert!(measurement::measure(&root, expected - 1).unwrap().pressure);
+    assert!(
+        measurement::measure(
+            &root,
+            DiskBudget {
+                bytes: expected - 1,
+                ..DiskBudget::default()
+            }
+        )
+        .unwrap()
+        .pressure
+    );
 }
 
 #[test]

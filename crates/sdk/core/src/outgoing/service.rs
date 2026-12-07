@@ -159,8 +159,8 @@ impl OutgoingService {
     /// local file readers or sources that unblock promptly.
     /// # Errors
     /// Returns [`OutgoingError::InvalidInput`] above 100 MiB (above 1 GiB for a video, which
-    /// may be staged to be trimmed or fitted under the limit, within the profile's 2 GiB of such
-    /// sources; [`StagedAttachment::needs_preparation`]), [`OutgoingError::Source`] on reader
+    /// may be staged to be trimmed or fitted under the limit, within the configured staging allowance
+    /// (2 GiB by default); [`StagedAttachment::needs_preparation`]), [`OutgoingError::Source`] on reader
     /// failure, or account/storage failures.
     pub async fn stage_attachment<R>(&self, reader: R) -> Result<StagedAttachment, OutgoingError>
     where

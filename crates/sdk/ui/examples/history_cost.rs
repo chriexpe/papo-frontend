@@ -44,6 +44,7 @@ fn run() -> Result {
                 papo_sdk::DiskBudget {
                     bytes: 2 * 1024 * 1024,
                     maintenance_interval: Duration::from_hours(1),
+                    ..papo_sdk::DiskBudget::default()
                 }
             } else {
                 papo_sdk::DiskBudget::default()

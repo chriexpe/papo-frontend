@@ -110,6 +110,7 @@ impl Registry {
             stop: ExportStop::new(stop, session.inner.root.clone()),
             progress: ExportProgress::new(progress, 0, 1000),
             reserved: session.client.inner.outgoing_source_reserved.clone(),
+            staging_budget: session.client.inner.config.disk.staging_bytes,
         };
         let lease = self.lease.clone();
         // The slot's permit stays until the output is staged; the hold on the account's files
