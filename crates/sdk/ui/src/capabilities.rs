@@ -305,6 +305,17 @@ pub struct ServerCapabilities {
     pub reset_other_password: bool,
 }
 impl ServerCapabilities {
+    /// Projects server settings from this account's resource image, including servers
+    /// without readable channels. Missing role or owner evidence remains unavailable.
+    /// # Errors
+    /// Returns the underlying permission data error for incomplete observations.
+    pub fn for_account(
+        snapshot: &ResourceSnapshot,
+        user: Uuid,
+    ) -> Result<Self, PermissionDataError> {
+        global_permissions(snapshot, user).map(Self::from_grants)
+    }
+
     /// Uses the actual pinned route/middleware gates rather than similarly named stored flags.
     #[must_use]
     pub const fn from_grants(global: GlobalPermissions) -> Self {

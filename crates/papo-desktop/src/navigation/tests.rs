@@ -15,6 +15,7 @@ fn id(name: &str) -> ServerId {
 
 fn server(name: &str, channels: &[&str]) -> ServerEntry {
     ServerEntry {
+        capabilities: None,
         id: id(name),
         name: name.to_owned(),
         address: format!("{name}.example.invalid"),

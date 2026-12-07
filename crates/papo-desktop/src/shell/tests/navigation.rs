@@ -24,6 +24,7 @@ pub(super) fn ana(server: &str) -> AccountEntry {
 
 pub(super) fn entry(name: &str, channels: &[&str]) -> ServerEntry {
     ServerEntry {
+        capabilities: None,
         id: named(name),
         name: name.to_owned(),
         address: format!("{name}.example.invalid"),

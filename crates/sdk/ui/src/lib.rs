@@ -152,5 +152,5 @@ pub use channel_list::{
 };
 pub use server_list::{
     AccountListStream, AccountListSubscription, AccountListUpdate, ServerListService,
-    ServerListSnapshot, ServerListStream, ServerListSubscription, ServerListUpdate,
+    ServerListSnapshot, ServerListStream, ServerListSubscription, ServerListUpdate, shown_account,
 };

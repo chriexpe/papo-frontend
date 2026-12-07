@@ -1,8 +1,6 @@
 //! Server settings › Roles and People and moderation, headless: the roles with their counts,
 //! a role's page, the members and the banned, Ban asking first, and the people search.
 
-use std::sync::Arc;
-
 use papo_sdk::{Channel, Generation, ResourceSnapshot, Role, RoleSummary, UserSummary};
 
 use super::navigation::click;
@@ -128,9 +126,9 @@ fn lumen(key: TimelineKey) -> ResourceSnapshot {
 /// Server settings open on `page` for the account's own Lumen.
 pub(super) fn on(page: PageId) -> Runtime<Shell> {
     let mut rt = conversation("");
-    rt.update(|shell, _tx| {
-        let open = shell.tabs.shown_mut().unwrap();
-        open.resources = Some(Arc::new(lumen(open.key)));
+    rt.update(|shell, tx| {
+        let key = shell.tabs.shown().unwrap().key;
+        server_settings::publish_resources(shell, lumen(key), tx);
     });
     rt.frame(FRAME_S);
     click(&mut rt, SERVER_OPTIONS_KEY);
