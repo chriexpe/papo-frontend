@@ -53,6 +53,7 @@ pub(crate) struct Players {
     pub(super) cursors: HashMap<PlayerKey, Cursor>,
     /// Where each player was last started from: its card's media place.
     pub(super) ats: HashMap<PlayerKey, MediaAt>,
+    pub(super) sources: HashMap<PageId, super::player_source::Source>,
     /// The sites that have stored data, as the WebView thread last said.
     pub(crate) sites_with_data: BTreeSet<PlayerProvider>,
     /// When the next player falls due for release, on the window's clock.
@@ -89,6 +90,7 @@ impl Players {
             focused: None,
             cursors: HashMap::new(),
             ats: HashMap::new(),
+            sources: HashMap::new(),
             sites_with_data: BTreeSet::new(),
             next_release_s: None,
             waker: None,
@@ -212,6 +214,11 @@ impl Shell {
         player: &papo_sdk_ui::ProviderPlayer,
         muted: bool,
     ) {
+        if !self.watch_player_source(key, page, player) {
+            let commands = self.players.store.close(key);
+            self.run_player_commands(commands);
+            return;
+        }
         let Some(views) = self.players.views() else {
             let commands = self.players.store.failed(page);
             self.run_player_commands(commands);
@@ -241,6 +248,7 @@ impl Shell {
     }
 
     fn close_page(&mut self, page: PageId) {
+        self.players.sources.remove(&page);
         if let Some(views) = self.players.views() {
             views.close(page);
         }
@@ -255,6 +263,7 @@ impl Shell {
         self.players.ringing.retain(|key| live.contains(key));
         self.players.sent.retain(|key, _| live.contains(key));
         self.players.hovered.retain(|key| live.contains(key));
+        self.players.cursors.retain(|key, _| live.contains(key));
         if self.players.focused.is_some_and(|key| !live.contains(&key)) {
             self.players.focused = None;
         }

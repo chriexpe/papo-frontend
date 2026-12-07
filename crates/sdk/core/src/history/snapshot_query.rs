@@ -84,7 +84,7 @@ impl HistorySnapshot {
 
     /// Locates a message known only by its ID (a saved reading position keeps no timestamp).
     /// An ID carries no position, so this is linear in the held messages, newest first; a caller
-    /// holding a full key asks `coverage()?.resolve(key)` instead. Locating a message proves
+    /// holding a full key asks `resolve(key)` instead. Locating a message proves
     /// nothing about coverage around it.
     /// # Errors
     /// Returns `InvalidMessageKey` if the matching message lacks a valid key.
@@ -159,14 +159,14 @@ impl MessageLocator<'_> {
     }
 }
 
-impl HistoryCoverage<'_> {
+impl HistorySnapshot {
     /// Resolves `key` to the held message it denotes: an exact key, or a legacy millisecond
     /// read mark naming a held message within one millisecond. A deleted anchor is reported,
     /// never matched to another message, so resolution cannot reopen read content.
     /// # Errors
     /// Returns `InvalidMessageKey` if a compared message lacks a valid key.
     pub fn resolve(&self, key: MessageKey) -> Result<ResolvedKey, InvalidMessageKey> {
-        let messages = &self.snapshot.messages;
+        let messages = &self.messages;
         let index = partition(messages, |held| held < key)?;
         if let Some(message) = messages.get(index)
             && MessageKey::from_message(message)? == key
@@ -177,7 +177,7 @@ impl HistoryCoverage<'_> {
                 deleted: false,
             });
         }
-        let deleted = self.snapshot.tombstones.contains(&key.message_id);
+        let deleted = self.tombstones.contains(&key.message_id);
         if !deleted && key.created_at_us % LEGACY_MARK_TOLERANCE_US == 0 {
             let earliest = key.created_at_us.saturating_sub(LEGACY_MARK_TOLERANCE_US);
             let latest = key.created_at_us.saturating_add(LEGACY_MARK_TOLERANCE_US);
@@ -202,6 +202,15 @@ impl HistoryCoverage<'_> {
             index: None,
             deleted,
         })
+    }
+}
+
+impl HistoryCoverage<'_> {
+    /// Resolves a held or deleted message in the underlying snapshot.
+    /// # Errors
+    /// Returns `InvalidMessageKey` if a compared message lacks a valid key.
+    pub fn resolve(&self, key: MessageKey) -> Result<ResolvedKey, InvalidMessageKey> {
+        self.snapshot.resolve(key)
     }
 
     /// The held messages strictly between `after` and `before` (`None` is unbounded), and
