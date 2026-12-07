@@ -102,6 +102,34 @@ impl Sites {
         Ok(session)
     }
 
+    pub(super) fn played(&self, site: &str) {
+        if let Err(error) = super::site_storage::played(&self.root, site) {
+            log::warn!("provider play time could not be recorded: {error}");
+        }
+    }
+
+    /// WebKit alone touches its active network-process files. Cookies and origin data are
+    /// outside this mask. Explicit Clear data keeps its broader, user-requested scope.
+    pub(super) fn trim_cache(&mut self, site: &str) -> bool {
+        const DISK_CACHE: u32 = 1 << 1;
+        let Ok(session) = self.session(site) else {
+            return false;
+        };
+        // SAFETY: the current session owns the data manager, and the loaded symbol table is static.
+        unsafe {
+            let manager = (self.wpe.webkit_network_session_get_website_data_manager)(session);
+            (self.wpe.webkit_website_data_manager_clear)(
+                manager,
+                DISK_CACHE,
+                0,
+                std::ptr::null_mut(),
+                cache_cleared,
+                std::ptr::from_ref(self.wpe).cast_mut().cast(),
+            );
+        }
+        true
+    }
+
     /// Finds whether `site` kept anything, and reports it.
     pub(super) fn report(&mut self, site: &str) {
         if !self.directory(site).exists() {
@@ -242,4 +270,22 @@ unsafe extern "C" fn cleared(manager: *mut GObject, result: *mut c_void, data: g
             pending,
         );
     }
+}
+
+unsafe extern "C" fn cache_cleared(manager: *mut GObject, result: *mut c_void, data: gpointer) {
+    let mut error: *mut GError = std::ptr::null_mut();
+    // SAFETY: WebKit completes this operation on its originating WPE context.
+    let done = unsafe {
+        ((*data.cast::<Wpe>()).webkit_website_data_manager_clear_finish)(
+            manager.cast(),
+            result,
+            &raw mut error,
+        )
+    };
+    // SAFETY: the result owns the GError returned by its finish call.
+    let reason = unsafe { take_error(error) };
+    if done == GFALSE {
+        log::warn!("provider HTTP cache was not cleared: {reason}");
+    }
+    super::runtime::maintenance::cache_cleared();
 }

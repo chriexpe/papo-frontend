@@ -185,6 +185,7 @@ pub(crate) struct SettingsPanel {
     pub(crate) domain_refused: bool,
     /// The last measured cache and attachment staging allocations.
     pub(crate) storage_usage: Option<crate::diagnostics::StorageUsage>,
+    pub(crate) provider_storage: Option<crate::web_view::site_storage::Usage>,
     /// The cache is being cleared.
     pub(crate) clearing: bool,
     /// The destructive row asking its question, if one is.
@@ -219,6 +220,7 @@ impl SettingsPanel {
             domain: TextEdit::new(""),
             domain_refused: false,
             storage_usage: None,
+            provider_storage: None,
             clearing: false,
             asking: None,
             editing: None,

@@ -36,6 +36,7 @@ pub(crate) struct DiagnosticsFacts {
     /// Its account's connection, once the SDK said.
     pub(crate) link: Option<Link>,
     pub(crate) storage_usage: Option<crate::diagnostics::StorageUsage>,
+    pub(crate) provider_storage: Option<crate::web_view::site_storage::Usage>,
     pub(crate) clearing: bool,
     pub(crate) asking: Option<RowId>,
 }

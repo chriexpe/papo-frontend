@@ -31,6 +31,16 @@ impl Shell {
                 true
             }
             WebEvent::Page(page, event) => self.page_event(page, event, tx),
+            WebEvent::Storage(usage) => {
+                let Some(panel) = self.settings.as_mut() else {
+                    return false;
+                };
+                if panel.provider_storage == Some(usage) {
+                    return false;
+                }
+                panel.provider_storage = Some(usage);
+                true
+            }
             WebEvent::SiteData { site, has_data } => {
                 let Some(provider) = PlayerProvider::from_key(&site) else {
                     return false;

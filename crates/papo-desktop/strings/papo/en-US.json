@@ -553,6 +553,8 @@
   "settings.cache": "Media cache",
   "settings.attachment_staging": "Temporary attachment files",
   "settings.staging_usage": "{{used}} of {{budget}} used",
+  "settings.provider_storage": "Embedded player storage",
+  "settings.provider_storage_sub": "{{cache}} cache, {{data}} site data. Above {{target}}, idle sites release cached files. Cookies and site data stay until you clear them.",
   "settings.cache_sub": "{{size}} used",
   "settings.clear_cache": "Clear media cache",
   "settings.clear_cache_sub": "Media will download again",

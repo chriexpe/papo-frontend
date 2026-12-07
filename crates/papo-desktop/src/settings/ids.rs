@@ -249,6 +249,7 @@ pub(crate) enum RowId {
     Reconnect,
     Cache,
     AttachmentStaging,
+    ProviderStorage,
     ClearCache,
     Version,
     Field,

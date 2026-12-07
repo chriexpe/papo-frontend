@@ -76,6 +76,18 @@ pub(super) fn diagnostics(cx: &Context<'_>) -> Vec<Group> {
                 kind: Kind::Info,
             },
             Row {
+                id: RowId::ProviderStorage,
+                title: strings::settings_provider_storage().to_owned(),
+                sub: facts.provider_storage.map(|usage| {
+                    strings::settings_provider_storage_sub(
+                        &strings::size(usage.cache_bytes),
+                        &strings::size(usage.persistent_bytes),
+                        &strings::size(crate::web_view::site_storage::TARGET_BYTES),
+                    )
+                }),
+                kind: Kind::Info,
+            },
+            Row {
                 id: RowId::ClearCache,
                 title: strings::settings_clear_cache().to_owned(),
                 sub: Some(strings::settings_clear_cache_sub().to_owned()),

@@ -34,6 +34,7 @@ mod page;
 mod policy;
 #[cfg(target_os = "linux")]
 mod runtime;
+pub(crate) mod site_storage;
 #[cfg(target_os = "linux")]
 mod sites;
 
@@ -54,6 +55,8 @@ pub(crate) enum WebEvent {
     Unavailable(String),
     /// Something happened in page `0`.
     Page(PageId, PageEvent),
+    /// Current profile-wide provider storage after an idle-cache sweep.
+    Storage(site_storage::Usage),
     /// Whether `site` has cookies or other data stored.
     SiteData { site: String, has_data: bool },
 }
@@ -160,15 +163,24 @@ impl WebViews {
     /// `render_node` (the one Rune draws on, R-013), keeping sites' data under `root`, then
     /// reports [`WebEvent::Ready`] or [`WebEvent::Unavailable`] to `events`.
     pub(crate) fn start(root: PathBuf, render_node: Option<String>, events: Events) -> WebViews {
+        Self::with_storage_target(root, render_node, events, site_storage::TARGET_BYTES)
+    }
+
+    fn with_storage_target(
+        root: PathBuf,
+        render_node: Option<String>,
+        events: Events,
+        target_bytes: u64,
+    ) -> WebViews {
         #[cfg(target_os = "linux")]
         {
             WebViews {
-                thread: runtime::Thread::start(root, render_node, events),
+                thread: runtime::Thread::start(root, render_node, events, target_bytes),
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (root, render_node);
+            let _ = (root, render_node, target_bytes);
             events(WebEvent::Unavailable(
                 "no WebView on this platform yet".into(),
             ));
@@ -242,3 +254,6 @@ enum PageCall {
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod storage_native;
