@@ -207,7 +207,7 @@ impl Pair {
 }
 
 /// Synthetic screens counting their releases in `released`.
-fn screen(released: &Arc<AtomicUsize>) -> Arc<dyn ScreenSource> {
+pub(super) fn screen(released: &Arc<AtomicUsize>) -> Arc<dyn ScreenSource> {
     let released = Arc::clone(released);
     let look = SyntheticCamera {
         width_px: SCREEN_PX[0],
