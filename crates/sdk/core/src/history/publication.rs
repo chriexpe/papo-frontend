@@ -71,15 +71,16 @@ impl Publication {
         Ok(())
     }
 
-    /// Only accepted state can supply an embed-only change absent from the raw snapshot.
-    pub(super) fn represents(&self, state: &State, snapshot: &Arc<HistorySnapshot>) -> bool {
+    pub(super) fn accepts_snapshot(&self, snapshot: &Arc<HistorySnapshot>) -> bool {
         self.check().is_ok()
-            && self.incarnation == Some((state.cache_instance, state.set_id))
-            && self.revision == state.model.revision
             && self
                 .snapshot
                 .as_ref()
                 .is_some_and(|held| Arc::ptr_eq(held, snapshot))
+    }
+
+    pub(super) fn source_revision(&self) -> Option<super::message_source::SourceRevision> {
+        Some((self.incarnation?, self.revision))
     }
 
     fn publish(&mut self, state: &State, generation: Generation) -> Result<(), HistoryError> {

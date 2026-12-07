@@ -350,3 +350,64 @@ fn public_subscription_receives_idle_session_stop_and_keeps_its_first_close_reas
     drop(handle);
     client.shutdown().unwrap();
 }
+
+#[test]
+fn an_unpolled_message_observer_never_reserves_the_canonical_writer_lane() {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    use std::time::Duration;
+    let (_directory, mut client, history) = fixture();
+    client
+        .block_on(async {
+            let generation = history.session.generation();
+            {
+                let mut state = history.channel.state.lock().await;
+                let embeds = papo_api::gateway::MessageEmbedsUpdateEvent {
+                    channel_id: history.channel().to_string(),
+                    message_id: Uuid::from_u128(9).to_string(),
+                    embeds: vec![],
+                };
+                state
+                    .model
+                    .event(
+                        &papo_api::gateway::KnownEvent::MessageEmbedsUpdate(Box::new(embeds)),
+                        generation.get(),
+                    )
+                    .unwrap();
+
+                history.channel.publish(&state, generation).unwrap();
+            }
+            let mut detached = super::cache_fixture::message(9);
+            detached.channel_id = Some(history.channel().to_string());
+            let key = super::MessageKey::from_message(&detached).unwrap();
+            let mut observer = history
+                .observe_message(key, Some(Arc::new(detached)))
+                .await
+                .unwrap();
+            let held = history.channel.state.lock().await;
+            let mut parked = Box::pin(observer.next_message());
+            assert!(
+                poll_fn(|cx| Poll::Ready(parked.as_mut().poll(cx)))
+                    .await
+                    .is_pending()
+            );
+            drop(held);
+            // The consumer leaves its stream idle. The gateway still has to commit a delete.
+            let writer = tokio::time::timeout(Duration::from_secs(1), history.channel.state.lock())
+                .await
+                .expect("a parked source reader must not hold or reserve the canonical lock");
+            drop(writer);
+            drop(parked);
+            // Canceling the unfinished poll must leave the same published partial
+            // update available, even if there is no further gateway event.
+            let resumed = tokio::time::timeout(Duration::from_secs(1), observer.next_message())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(resumed.embeds.as_ref().is_some_and(Vec::is_empty));
+            history.channel.close(HistoryClosedReason::ChannelDeleted);
+            assert!(observer.next_message().await.is_none());
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}
