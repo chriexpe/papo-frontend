@@ -109,8 +109,9 @@ impl SourceReservation {
         Self { reserved, taken: 0 }
     }
 
-    /// Sample durable and in-flight usage together. A publisher holds its reservation
-    /// until after rename, so a scan cannot miss bytes moving between the two owners.
+    /// Claim before scanning, so later writers count these bytes even if they start during
+    /// the scan. Earlier writers were either already published or in `held_at_claim`.
+    /// Overlap with a rename can conservatively count one source twice for this attempt.
     pub(in crate::outgoing) fn take(
         &mut self,
         root: &Path,
@@ -118,19 +119,30 @@ impl SourceReservation {
         limit: u64,
         unwritten: u64,
     ) -> std::io::Result<bool> {
-        let mut held = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
-        let published = oversized_on_disk(root)?;
-        let Some(after) = held.checked_add(bytes) else {
-            return Ok(false);
+        let mut claim = Self::new(Arc::clone(&self.reserved));
+        let held_at_claim = {
+            let mut held = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(after) = held.checked_add(bytes).filter(|after| *after <= limit) else {
+                return Ok(false);
+            };
+            *held = after;
+            claim.taken = bytes;
+            after
         };
-        if after > limit.saturating_sub(published) {
+        let published = oversized_on_disk(root)?;
+        if held_at_claim > limit.saturating_sub(published) {
             return Ok(false);
         }
-        if fs2::available_space(root)? < FREE_SPACE_FLOOR.saturating_add(unwritten) {
+        // Other writers may not yet have written any of the space they claimed. Our own
+        // previous slices have already been written and are reflected by the filesystem.
+        let other_claims = held_at_claim - bytes - self.taken;
+        let headroom = FREE_SPACE_FLOOR
+            .saturating_add(unwritten)
+            .saturating_add(other_claims);
+        if fs2::available_space(root)? < headroom {
             return Err(ErrorKind::StorageFull.into());
         }
-        *held = after;
-        self.taken += bytes;
+        self.taken += std::mem::take(&mut claim.taken);
         Ok(true)
     }
 }
@@ -276,6 +288,25 @@ mod tests {
             !third.take(root.path(), MAX_SOURCE_BYTES, limit, 0).unwrap(),
             "published sources count too"
         );
+    }
+
+    #[test]
+    fn a_failed_disk_measurement_releases_only_its_new_claim() {
+        let root = tempfile::tempdir().unwrap();
+        let reserved = Arc::new(Mutex::new(0));
+        let mut first = SourceReservation::new(Arc::clone(&reserved));
+        let mut second = SourceReservation::new(Arc::clone(&reserved));
+        assert!(first.take(root.path(), 20, 100, 0).unwrap());
+        assert!(second.take(root.path(), 30, 100, 0).unwrap());
+        assert!(
+            first
+                .take(&root.path().join("missing"), 10, 100, 0)
+                .is_err()
+        );
+        assert_eq!(*reserved.lock().unwrap(), 50);
+        assert!(second.take(root.path(), 50, 100, 0).unwrap());
+        drop(first);
+        assert_eq!(*reserved.lock().unwrap(), 80);
     }
 
     #[test]
