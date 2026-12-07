@@ -42,7 +42,6 @@ pub(super) struct State {
     pub changed: Vec<[u8; 16]>,
     pub committed_from: u64,
     pub committed_revision: u64,
-    pub(super) physical_deletes: Vec<crate::account_cache::history::HistoryKey>,
     pub(super) retention_version: u64,
     pub(super) last_write_rows: usize,
 }
@@ -122,6 +121,17 @@ impl State {
         channel: [u8; 16],
         epoch: &crate::generation::Epoch,
     ) -> Result<(), HistoryError> {
+        self.persist_retiring(cache, channel, epoch, &[]).await
+    }
+
+    /// Includes physical retirement of an evicted prefix in the same versioned commit.
+    pub(super) async fn persist_retiring(
+        &mut self,
+        cache: &AccountCache,
+        channel: [u8; 16],
+        epoch: &crate::generation::Epoch,
+        retired: &[[u8; 16]],
+    ) -> Result<(), HistoryError> {
         let generation = epoch.generation;
         let next_layout = structural_layout(&self.model)?;
         let mut upserts = Vec::new();
@@ -172,7 +182,9 @@ impl State {
         })?;
         let set_id = self.set_id.ok_or(HistoryError::Unverified)?;
         let row_count = upserts.len();
-        let submitted_rows = row_count + self.physical_deletes.len() + 1;
+        let deletes =
+            super::retention::physical_deletes(&self.model, &self.layout, &next_layout, retired)?;
+        let submitted_rows = row_count + deletes.len() + 1;
         let written_bytes =
             metadata.len() + upserts.iter().map(|row| row.payload.len()).sum::<usize>();
         if generation.get() == 0 {
@@ -183,7 +195,7 @@ impl State {
                     self.committed_revision,
                     metadata,
                     upserts,
-                    self.physical_deletes.clone(),
+                    deletes,
                 )
                 .await?;
         } else {
@@ -194,12 +206,11 @@ impl State {
                     (generation, epoch.cancel.clone()),
                     metadata,
                     upserts,
-                    self.physical_deletes.clone(),
+                    deletes,
                     Some((self.retention_version, self.committed_revision)),
                 )
                 .await?;
         }
-        self.physical_deletes.clear();
         self.last_write_rows = submitted_rows;
         self.counters
             .persisted_rows
