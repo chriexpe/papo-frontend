@@ -138,7 +138,12 @@ pub(super) async fn first(client: &Client, fixture: Option<&TestServer>) -> Resu
 }
 
 pub(super) async fn restarted(client: &Client, checkpoint: Checkpoint) -> Result<()> {
-    let session = client.handle().session(checkpoint.account)?;
+    let handle = client.handle();
+    let session = tokio::time::timeout(
+        Duration::from_secs(30),
+        handle.wait_for_session(checkpoint.account),
+    )
+    .await??;
     wait_connection(&session, true).await?;
     let mut reading = session.subscribe_reading();
     tokio::time::timeout(Duration::from_secs(30), async {

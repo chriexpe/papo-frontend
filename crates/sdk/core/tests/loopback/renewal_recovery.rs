@@ -233,8 +233,13 @@ fn a_refusal_after_a_lost_rotation_stays_safe_across_restarts() -> Result {
     for _ in 0..2 {
         fixture.reopen()?;
         fixture.run(async {
-            let session = fixture.client().handle().session(account)?;
-            assert_eq!(session.auth().state(), AuthState::Expired);
+            let auth = fixture.client().handle().account_auth(account)?;
+            assert_eq!(auth.state(), AuthState::Expired);
+            assert!(matches!(
+                fixture.client().handle().session(account),
+                Err(papo_sdk::ClientError::Unverified)
+            ));
+
             Ok::<_, Box<dyn std::error::Error>>(())
         })??;
         fixture.close_client()?;

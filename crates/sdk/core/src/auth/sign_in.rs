@@ -233,6 +233,7 @@ async fn install(
         client.inner.config.clock.now(),
     );
     inner.epochs.apply(epoch.generation, || {
+        client.inner.pool.admit_private(&inner);
         inner.auth.send_replace(AuthState::Ready)
     })?;
     drop(credential);

@@ -193,10 +193,8 @@ pub(crate) struct Bridge {
     ended: std_mpsc::Receiver<()>,
 }
 
-/// How long the exit fence waits for the bridge thread. Opening a profile can
-/// wait on the keyring (an unlock prompt) and on each saved account's server,
-/// up to the SDK's own deadlines per account; past this the process ends
-/// without it, and the OS releases the profile lock.
+/// How long the exit fence waits for local profile recovery and shutdown. Per-account
+/// remote verification runs on cancelable SDK workers after the profile opens.
 const FENCE_DEADLINE: Duration = Duration::from_secs(10);
 
 impl Bridge {

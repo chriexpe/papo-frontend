@@ -23,6 +23,8 @@ use tokio::sync::{Mutex, watch};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthState {
+    /// A saved account is checking its stored credential and identity at startup.
+    Restoring,
     /// A private server requires its shared password before user authentication.
     NeedsServerPassword,
     /// No usable signed-in credentials are available.
@@ -167,10 +169,10 @@ impl AuthService {
         state: AuthState,
     ) -> Result<(), ClientError> {
         if let (Some(session), Some(epoch)) = (&self.session, epoch) {
-            session
-                .inner
-                .epochs
-                .apply(epoch.generation, || self.state.send_replace(state))?;
+            session.inner.epochs.apply(epoch.generation, || {
+                self.state
+                    .send_replace(session.inner.admitted_auth_state(state))
+            })?;
         } else {
             self.validate(epoch)?;
             self.state.send_replace(state);

@@ -15,6 +15,15 @@ use a configured user server. Output contains counts and measurements only.
 Linux SDK CI runs all scenarios and uploads their JSON Lines artifacts. Structural
 assertions fail the run; durations are advisory and are not CI thresholds.
 
+## Cold account startup
+
+Run `cargo test --locked -p papo-sdk --features test-support --test account_startup -- --nocapture --test-threads=1`.
+The two-account cases measure from profile reopen. The ordinary case reports local
+open and both accounts reaching Online. The held case delays one previously valid
+identity response for up to 30 seconds, reports the other account reaching Online,
+then measures shutdown while the delayed response is still held. Each server and
+profile is local to the fixture.
+
 ## Scenarios and hard assertions
 
 - **History:** hydrate 10k/100k messages, then observe independent live/focused

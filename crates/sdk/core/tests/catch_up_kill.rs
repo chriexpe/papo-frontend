@@ -251,7 +251,7 @@ fn catch_up_kill_child() {
     let client = Client::open(DataRoot::new(root), store, cfg).unwrap();
     client
         .block_on(async {
-            let session = client.handle().session(account).unwrap();
+            let session = client.handle().wait_for_session(account).await.unwrap();
             fixture::online(&session).await.unwrap();
             let history = session.history(channel()).await.unwrap();
             history

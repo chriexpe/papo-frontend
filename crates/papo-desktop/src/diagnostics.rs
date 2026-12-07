@@ -70,10 +70,7 @@ pub(crate) async fn clear_media(client: ClientHandle) -> (bool, Option<u64>) {
 
 /// Starts a new connection for `account`.
 pub(crate) fn reconnect(client: &ClientHandle, account: AccountId) {
-    match client
-        .session(account)
-        .and_then(|session| session.reconnect())
-    {
+    match client.reconnect_account(account) {
         Ok(()) => log::info!("Diagnostics: reconnecting an account"),
         Err(error) => log::info!("Diagnostics: an account did not reconnect: {error}"),
     }

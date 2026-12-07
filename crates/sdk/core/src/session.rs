@@ -28,6 +28,8 @@ pub(crate) struct SessionInner {
     pub resources: Arc<crate::observable::StateCell<Arc<crate::ResourceSnapshot>>>,
     pub activity: Arc<crate::observable::StateCell<crate::ActivitySnapshot>>,
     pub typing_command: watch::Sender<Option<Generated<(papo_api::Uuid, tokio::time::Instant)>>>,
+    /// True after fresh identity verification and restoration of the account's private state.
+    pub private_ready: AtomicBool,
     pub driver_running: AtomicBool,
     pub auth_serial: tokio::sync::Mutex<()>,
     /// Held through the revision switch and installation. A failed install requires a full reload.
@@ -58,6 +60,20 @@ pub(crate) struct SessionInner {
     pub calls: Arc<crate::calls::SessionCalls>,
 }
 impl SessionInner {
+    /// An operation whose failure leaves a verified account usable cannot publish readiness
+    /// for a cold account still waiting for identity verification and hydration.
+    pub(crate) fn admitted_auth_state(&self, state: AuthState) -> AuthState {
+        if state == AuthState::Ready
+            && !self
+                .private_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            AuthState::NeedsServer
+        } else {
+            state
+        }
+    }
+
     #[cfg(test)]
     pub fn new(
         account: AccountId,
@@ -113,6 +129,7 @@ impl SessionInner {
             ))),
             activity: crate::activity::cell(generation),
             typing_command: watch::channel(None).0,
+            private_ready: AtomicBool::new(auth_state == AuthState::Ready),
             driver_running: AtomicBool::new(false),
             auth_serial: tokio::sync::Mutex::new(()),
             resource_serial: Arc::new(tokio::sync::Mutex::new(())),
@@ -271,6 +288,32 @@ impl Session {
     pub fn resource_admission(&self) -> crate::AdmissionDiagnostics {
         self.inner.admission.snapshot()
     }
+    /// Wait on this exact incarnation, without acquiring any network or cache resource.
+    pub(crate) async fn wait_for_private(self) -> Result<Self, ClientError> {
+        let admitted = || {
+            self.inner
+                .private_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+        };
+        if !admitted() {
+            let mut auth = self.inner.auth.subscribe();
+            tokio::select! {
+                biased;
+                () = self.inner.root.cancelled() => return Err(ClientError::Closed),
+                changed = auth.wait_for(|state| {
+                    admitted() || matches!(state, AuthState::SignedOut | AuthState::Expired | AuthState::NeedsServerPassword)
+                }) => { changed.map_err(|_| ClientError::Closed)?; }
+            }
+        }
+        if self.inner.root.is_cancelled() {
+            return Err(ClientError::Closed);
+        }
+        if !admitted() {
+            return Err(ClientError::Unverified);
+        }
+        Ok(self)
+    }
+
     /// Requests a new connection generation, canceling old socket and REST work.
     /// # Errors
     /// Returns `SignedOut` without a usable account or `Closed` if the session was revoked.

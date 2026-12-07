@@ -24,6 +24,9 @@ pub enum ClientError {
     /// The requested identity is unavailable.
     #[error("identity not found")]
     NotFound,
+    /// The saved account has no freshly verified identity in this client.
+    #[error("account identity has not been verified")]
+    Unverified,
     /// Authenticated identity did not match the expected account.
     #[error("account identity mismatch")]
     Identity,

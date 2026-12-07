@@ -20,7 +20,7 @@ pub(crate) struct Credentials {
     root: CancellationToken,
     serial: Mutex<()>,
     /// A rotation and terminal deletion exclude admission from the shared cookie jar.
-    pub(super) jar: Mutex<Option<Jar>>,
+    pub(super) jar: std::sync::Arc<Mutex<Option<Jar>>>,
     pub(crate) renewal: Renewal,
 }
 
@@ -30,7 +30,7 @@ impl Credentials {
             key,
             root,
             serial: Mutex::default(),
-            jar: Mutex::default(),
+            jar: std::sync::Arc::default(),
             renewal: Renewal::default(),
         }
     }

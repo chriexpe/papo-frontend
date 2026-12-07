@@ -223,7 +223,7 @@ fn recovered(session: &Session) {
         was_expired = *state == AuthState::Expired;
         let recovered = was_expired || *state == AuthState::NeedsServer;
         if recovered {
-            *state = AuthState::Ready;
+            *state = session.inner.admitted_auth_state(AuthState::Ready);
         }
         recovered
     });

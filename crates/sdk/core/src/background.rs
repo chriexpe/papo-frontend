@@ -114,7 +114,7 @@ impl ClientHandle {
         account: AccountId,
         deadline: Instant,
     ) -> Result<BackgroundReport, ClientError> {
-        self.session(account)?;
+        let expected = self.account_shell(account)?;
         let this = self.clone();
         let dropped = CancelOnDrop(CancellationToken::new());
         let token = dropped.0.clone();
@@ -124,7 +124,7 @@ impl ClientHandle {
                 deadline,
                 CancellationToken::new(),
                 token,
-                Some(account),
+                Some(expected),
             )
             .await
         })
@@ -143,7 +143,7 @@ async fn run(
     deadline: Instant,
     cancel: CancellationToken,
     dropped: CancellationToken,
-    account: Option<AccountId>,
+    expected: Option<crate::Session>,
 ) -> Result<BackgroundReport, ClientError> {
     let preemption = {
         let token = client
@@ -154,20 +154,24 @@ async fn run(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         token.child_token()
     };
-    let accounts = client
-        .inner
-        .registry_rx
-        .borrow()
-        .accounts
-        .iter()
-        .map(|a| a.id)
-        .filter(|id| account.is_none_or(|account| account == *id))
-        .collect::<Vec<_>>();
+    let accounts = expected.map_or_else(
+        || {
+            client
+                .inner
+                .registry_rx
+                .borrow()
+                .accounts
+                .iter()
+                .map(|a| (a.id, client.account_shell(a.id)))
+                .collect::<Vec<_>>()
+        },
+        |session| vec![(session.account(), Ok(session))],
+    );
     let mut report = BackgroundReport::default();
     if client.inner.background.interactive.load(Ordering::Acquire) > 0 {
         report.accounts = accounts
             .into_iter()
-            .map(|account| BackgroundAccountResult {
+            .map(|(account, _)| BackgroundAccountResult {
                 account,
                 outcome: BackgroundOutcome::Preempted,
             })
@@ -176,8 +180,7 @@ async fn run(
     }
     let mut jobs = tokio::task::JoinSet::new();
     let slots = Arc::clone(&client.inner.background.slots);
-    for account in accounts {
-        let session = client.session(account);
+    for (account, session) in accounts {
         let cancel = cancel.clone();
         let dropped = dropped.clone();
         let preemption = preemption.clone();
@@ -247,11 +250,13 @@ async fn account_job(
 ) -> (BackgroundOutcome, Vec<crate::NotificationDelivery>) {
     let mut deliveries = Vec::new();
     let work = async {
+        // A cold or temporarily offline account waits on its own restoration. Only an
+        // admitted session consumes a shared slot for the network catch-up.
+        let session = session?.wait_for_private().await?;
         let _permit = slots
             .acquire()
             .await
             .map_err(|_| crate::NotificationError::from(ClientError::Closed))?;
-        let session = session.map_err(crate::NotificationError::from)?;
         catch_up(&session, &mut deliveries).await
     };
     let result = tokio::select! {

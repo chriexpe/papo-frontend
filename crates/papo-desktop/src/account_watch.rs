@@ -108,10 +108,10 @@ fn summarize(
     for account in &registry.accounts {
         // An account just saved may not have its session yet; the session
         // change that adds it wakes this loop again.
-        let Ok(session) = client.session(account.id) else {
+        let Ok(auth) = client.account_auth(account.id) else {
             continue;
         };
-        let mut auth = session.auth().subscribe();
+        let mut auth = auth.subscribe();
         let state = *auth.borrow_and_update();
         auth_changes.spawn(async move {
             if auth.changed().await.is_err() {
@@ -181,7 +181,11 @@ mod tests {
         ] {
             assert!(must_sign_in(state), "{state:?}");
         }
-        for state in [AuthState::Ready, AuthState::NeedsServer] {
+        for state in [
+            AuthState::Restoring,
+            AuthState::Ready,
+            AuthState::NeedsServer,
+        ] {
             assert!(!must_sign_in(state), "{state:?}");
         }
     }

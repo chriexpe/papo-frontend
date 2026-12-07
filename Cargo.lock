@@ -4278,6 +4278,7 @@ dependencies = [
  "papo-call",
  "papo-sdk",
  "papo-sdk-ui",
+ "papo-test-server",
  "rune",
  "rune-fx",
  "rune-highlights",
