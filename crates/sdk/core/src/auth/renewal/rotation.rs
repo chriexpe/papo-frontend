@@ -20,6 +20,11 @@ use crate::{
 
 type Slot<'a> = MutexGuard<'a, Option<crate::auth::credentials::Jar>>;
 
+/// Refresh can change the server cookie before its response reaches the client. Bound the
+/// first wait independently of ordinary REST requests so a lost response leaves room for
+/// the recovery attempt and generation turnover within the server's one-minute grace.
+const FIRST_DEADLINE: Duration = Duration::from_secs(30);
+
 /// How long the one immediate retry of a refresh with an unknown outcome may take. With the
 /// first attempt's request deadline it stays inside the backend's grace minute, during which
 /// the generation's clones may still present the cookie that refresh may have replaced.
@@ -121,11 +126,11 @@ async fn refresh(
     retry: bool,
 ) -> Result<Result<papo_api::wire::RefreshResponse, ClientError>, ClientError> {
     let request_timeout = session.client.inner.config.request_timeout;
-    let deadline = if retry {
-        RETRY_DEADLINE.min(request_timeout)
+    let deadline = request_timeout.min(if retry {
+        RETRY_DEADLINE
     } else {
-        request_timeout
-    };
+        FIRST_DEADLINE
+    });
     tokio::select! {
         biased;
         () = session.inner.root.cancelled() => Err(ClientError::Closed),
