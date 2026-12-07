@@ -251,7 +251,6 @@ async fn negotiated(schedule: NativeSchedule) {
     use papo_sdk::{InitialMediaSettings, MediaCommand};
     papo_call::init_gstreamer().unwrap();
     let host = Arc::new(Host::default());
-    let local = papo_call::LocalPlayback::new();
     let factory = GstreamerMediaFactory::new(
         host.clone(),
         ReceiveSlots {
@@ -259,11 +258,9 @@ async fn negotiated(schedule: NativeSchedule) {
             video: 0,
             screen_audio: 0,
         },
-    )
-    .with_local_playback(local.clone());
+    );
     let call = NegotiatedCall::start_with_factory(
         &factory,
-        &local,
         InitialMediaSettings {
             processing: AudioProcessing::OFF,
             ..InitialMediaSettings::default()

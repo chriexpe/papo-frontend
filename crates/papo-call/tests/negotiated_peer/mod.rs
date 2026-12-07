@@ -379,12 +379,22 @@ impl NegotiatedCall {
             },
             ..InitialMediaSettings::default()
         };
-        Self::start_with_factory(&factory, local, settings).await
+        let call = Self::start_with_factory(&factory, settings).await;
+        for _ in 0..200 {
+            if local.route().through_call() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            local.route().through_call(),
+            "negotiated call offered LocalPlayback"
+        );
+        call
     }
 
     pub(crate) async fn start_with_factory(
         factory: &GstreamerMediaFactory,
-        local: &LocalPlayback,
         settings: InitialMediaSettings,
     ) -> Self {
         let (sink, mut reports) = MediaReportSink::channel(256);
@@ -460,16 +470,6 @@ impl NegotiatedCall {
                 }],
             })
             .unwrap();
-        for _ in 0..200 {
-            if local.route().through_call() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(
-            local.route().through_call(),
-            "negotiated call offered LocalPlayback"
-        );
         Self {
             lease,
             reports,
@@ -480,7 +480,12 @@ impl NegotiatedCall {
     pub(crate) async fn end(mut self) {
         self.lease.stop();
         tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(report) = self.reports.recv().await {
+            loop {
+                let report = self
+                    .reports
+                    .recv()
+                    .await
+                    .expect("call closed before Drained");
                 if matches!(report.kind, MediaReportKind::Drained) {
                     return;
                 }
