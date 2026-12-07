@@ -203,7 +203,12 @@ fn held_read_allows_other_account_hits_and_survives_eviction_collection_and_ref_
                 reading.await.unwrap(),
                 Err(MediaError::Unavailable)
             ));
-            while !store.collect_step(Duration::ZERO, now).await.unwrap() {}
+            while !store
+                .collect_step(Duration::ZERO, now)
+                .await
+                .unwrap()
+                .finished
+            {}
             assert!(!path.exists());
         })
         .unwrap();

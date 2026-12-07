@@ -4,7 +4,7 @@
 //! Owns the admission of those bytes: only a file whose first bytes say video (an ISO media file
 //! that is not audio or a picture, or Matroska/`WebM`) may pass [`MAX_FILE_BYTES`], and all
 //! oversized sources of the profile, with the scratch space exports write, stay within
-//! [`MAX_PROFILE_SOURCE_BYTES`]. Leaves to `content` that such a source never reaches dispatch
+//! the configured staging allowance. Leaves to `content` that such a source never reaches dispatch
 //! without a prepared result under the limit, and to `files` its staging and collection.
 
 use super::{MAX_FILE_BYTES, digest_hex};
@@ -12,19 +12,17 @@ use std::{
     fs,
     io::ErrorKind,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 /// The largest editable source the SDK stages, in bytes (1 GiB).
 pub(in crate::outgoing) const MAX_SOURCE_BYTES: u64 =
     crate::outgoing::content::MAX_EDITABLE_VIDEO_BYTES;
 
-/// What all of a profile's oversized sources and export scratch space may take, in bytes
-/// (2 GiB).
-pub(in crate::outgoing) const MAX_PROFILE_SOURCE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Leave space for SQLite commits and recovery while writing large files.
+const FREE_SPACE_FLOOR: u64 = 32 * 1024 * 1024;
+/// Check physical space and the published sources once per slice of a growing copy.
+const RESERVATION_SLICE: u64 = 8 * 1024 * 1024;
 
 /// The scratch space one export may take: its output up to a quarter past the attachment limit
 /// (an encode's overshoot is measured, not cut), and its work files. Sources leave this much of
@@ -102,36 +100,44 @@ pub(in crate::outgoing) fn oversized_on_disk(root: &Path) -> std::io::Result<u64
 
 /// Bytes held against the profile's source budget while they are written, released on drop.
 pub(in crate::outgoing) struct SourceReservation {
-    reserved: Arc<AtomicU64>,
+    reserved: Arc<Mutex<u64>>,
     taken: u64,
 }
 
 impl SourceReservation {
-    pub(in crate::outgoing) const fn new(reserved: Arc<AtomicU64>) -> Self {
+    pub(in crate::outgoing) const fn new(reserved: Arc<Mutex<u64>>) -> Self {
         Self { reserved, taken: 0 }
     }
 
-    /// Holds `bytes` more if the profile, with `on_disk` already used, stays within `limit`;
-    /// false (and nothing held) otherwise. A source takes up to
-    /// [`MAX_PROFILE_SOURCE_BYTES`] less one export's room, an export up to the whole budget.
-    pub(in crate::outgoing) fn take(&mut self, bytes: u64, on_disk: u64, limit: u64) -> bool {
-        let fits = self
-            .reserved
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |held| {
-                let after = held.checked_add(bytes)?;
-                (after.checked_add(on_disk)? <= limit).then_some(after)
-            })
-            .is_ok();
-        if fits {
-            self.taken += bytes;
+    /// Sample durable and in-flight usage together. A publisher holds its reservation
+    /// until after rename, so a scan cannot miss bytes moving between the two owners.
+    pub(in crate::outgoing) fn take(
+        &mut self,
+        root: &Path,
+        bytes: u64,
+        limit: u64,
+        unwritten: u64,
+    ) -> std::io::Result<bool> {
+        let mut held = self.reserved.lock().unwrap_or_else(PoisonError::into_inner);
+        let published = oversized_on_disk(root)?;
+        let Some(after) = held.checked_add(bytes) else {
+            return Ok(false);
+        };
+        if after > limit.saturating_sub(published) {
+            return Ok(false);
         }
-        fits
+        if fs2::available_space(root)? < FREE_SPACE_FLOOR.saturating_add(unwritten) {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        *held = after;
+        self.taken += bytes;
+        Ok(true)
     }
 }
 
 impl Drop for SourceReservation {
     fn drop(&mut self) {
-        self.reserved.fetch_sub(self.taken, Ordering::AcqRel);
+        *self.reserved.lock().unwrap_or_else(PoisonError::into_inner) -= self.taken;
     }
 }
 
@@ -140,16 +146,16 @@ impl Drop for SourceReservation {
 pub(in crate::outgoing) struct SourceGate {
     root: std::path::PathBuf,
     head: Vec<u8>,
-    on_disk: Option<u64>,
+    budget: u64,
     reservation: SourceReservation,
 }
 
 impl SourceGate {
-    pub(in crate::outgoing) fn new(root: &Path, reserved: Arc<AtomicU64>) -> Self {
+    pub(in crate::outgoing) fn new(root: &Path, reserved: Arc<Mutex<u64>>, budget: u64) -> Self {
         Self {
             root: root.to_path_buf(),
             head: Vec::with_capacity(HEAD_BYTES),
-            on_disk: None,
+            budget,
             reservation: SourceReservation::new(reserved),
         }
     }
@@ -161,28 +167,31 @@ impl SourceGate {
     }
 
     /// Whether the copy may grow from `before` to `after` bytes.
-    pub(super) fn admit(&mut self, before: u64, after: u64) -> bool {
+    pub(super) fn admit(&mut self, before: u64, after: u64) -> std::io::Result<bool> {
         if after <= MAX_FILE_BYTES {
-            return true;
+            return Ok(true);
         }
         if after > MAX_SOURCE_BYTES || !is_video_head(&self.head) {
-            return false;
+            return Ok(false);
         }
-        let on_disk = match self.on_disk {
-            Some(on_disk) => on_disk,
-            None => match oversized_on_disk(&self.root) {
-                Ok(on_disk) => *self.on_disk.insert(on_disk),
-                Err(_) => return false,
-            },
-        };
-        // The whole file counts once it is oversized.
-        let added = if before <= MAX_FILE_BYTES {
-            after
-        } else {
-            after - before
-        };
+        if after <= self.reservation.taken {
+            return Ok(true);
+        }
+        let limit = self.budget.saturating_sub(EXPORT_ROOM_BYTES);
+        let target = after
+            .next_multiple_of(RESERVATION_SLICE)
+            .min(MAX_SOURCE_BYTES);
+        let bytes = target - self.reservation.taken;
+        if self
+            .reservation
+            .take(&self.root, bytes, limit, target - before)?
+        {
+            return Ok(true);
+        }
+        // A last short slice can still fit exactly at the configured limit.
+        let exact = after - self.reservation.taken;
         self.reservation
-            .take(added, on_disk, MAX_PROFILE_SOURCE_BYTES - EXPORT_ROOM_BYTES)
+            .take(&self.root, exact, limit, after - before)
     }
 }
 
@@ -196,6 +205,7 @@ mod tests {
     //! Only video may grow past the attachment limit, and never past the profile's budget.
 
     use super::*;
+    const BUDGET: u64 = 2 * 1024 * 1024 * 1024;
 
     #[test]
     fn video_heads_are_recognised_and_audio_or_pictures_are_not() {
@@ -213,63 +223,79 @@ mod tests {
     #[test]
     fn a_gate_admits_a_video_past_the_attachment_limit_within_the_budgets() {
         let root = tempfile::tempdir().unwrap();
-        let reserved = Arc::new(AtomicU64::new(0));
-        let mut gate = SourceGate::new(root.path(), Arc::clone(&reserved));
+        let reserved = Arc::new(Mutex::new(0));
+        let mut gate = SourceGate::new(root.path(), Arc::clone(&reserved), BUDGET);
         gate.observe(b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2");
-        assert!(gate.admit(0, MAX_FILE_BYTES));
-        assert!(gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1));
-        assert_eq!(reserved.load(Ordering::Acquire), MAX_FILE_BYTES + 1);
-        assert!(!gate.admit(MAX_SOURCE_BYTES, MAX_SOURCE_BYTES + 1));
-        drop(gate);
+        assert!(gate.admit(0, MAX_FILE_BYTES).unwrap());
+        assert!(gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1).unwrap());
         assert_eq!(
-            reserved.load(Ordering::Acquire),
-            0,
-            "released when the copy ends"
+            *reserved.lock().unwrap(),
+            (MAX_FILE_BYTES + 1).next_multiple_of(RESERVATION_SLICE)
         );
+        assert!(!gate.admit(MAX_SOURCE_BYTES, MAX_SOURCE_BYTES + 1).unwrap());
+        drop(gate);
+        assert_eq!(*reserved.lock().unwrap(), 0, "released when the copy ends");
     }
 
     #[test]
     fn a_gate_refuses_anything_but_video_past_the_attachment_limit() {
         let root = tempfile::tempdir().unwrap();
-        let mut gate = SourceGate::new(root.path(), Arc::new(AtomicU64::new(0)));
+        let mut gate = SourceGate::new(root.path(), Arc::new(Mutex::new(0)), BUDGET);
         gate.observe(b"%PDF-1.7 and more bytes here");
-        assert!(gate.admit(0, MAX_FILE_BYTES));
-        assert!(!gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1));
+        assert!(gate.admit(0, MAX_FILE_BYTES).unwrap());
+        assert!(!gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1).unwrap());
     }
 
     #[test]
     fn the_profile_budget_counts_other_copies_in_flight() {
-        let reserved = Arc::new(AtomicU64::new(0));
-        let limit = MAX_PROFILE_SOURCE_BYTES;
+        let reserved = Arc::new(Mutex::new(0));
+        let root = tempfile::tempdir().unwrap();
+        let limit = BUDGET;
         let mut first = SourceReservation::new(Arc::clone(&reserved));
         let mut second = SourceReservation::new(Arc::clone(&reserved));
-        assert!(first.take(MAX_SOURCE_BYTES, 0, limit));
-        assert!(second.take(MAX_SOURCE_BYTES, 0, limit));
-        let mut third = SourceReservation::new(Arc::clone(&reserved));
-        assert!(!third.take(1, 0, limit), "2 GiB already held");
-        drop(first);
-        assert!(third.take(1, 0, limit));
-        let on_disk = MAX_SOURCE_BYTES;
+        assert!(first.take(root.path(), MAX_SOURCE_BYTES, limit, 0).unwrap());
         assert!(
-            !third.take(MAX_SOURCE_BYTES, on_disk, limit),
-            "on disk counts too"
+            second
+                .take(root.path(), MAX_SOURCE_BYTES, limit, 0)
+                .unwrap()
+        );
+        let mut third = SourceReservation::new(Arc::clone(&reserved));
+        assert!(
+            !third.take(root.path(), 1, limit, 0).unwrap(),
+            "2 GiB already held"
+        );
+        drop(first);
+        assert!(third.take(root.path(), 1, limit, 0).unwrap());
+        let blobs = root.path().join("outgoing/server/account");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::File::create(blobs.join("published"))
+            .unwrap()
+            .set_len(MAX_SOURCE_BYTES)
+            .unwrap();
+        assert!(
+            !third.take(root.path(), MAX_SOURCE_BYTES, limit, 0).unwrap(),
+            "published sources count too"
         );
     }
 
     #[test]
     fn sources_always_leave_an_exports_room() {
         let root = tempfile::tempdir().unwrap();
-        let reserved = Arc::new(AtomicU64::new(0));
+        let reserved = Arc::new(Mutex::new(0));
         let mut others = SourceReservation::new(Arc::clone(&reserved));
-        let held = MAX_PROFILE_SOURCE_BYTES - EXPORT_ROOM_BYTES - MAX_FILE_BYTES;
-        assert!(others.take(held, 0, u64::MAX));
-        let mut gate = SourceGate::new(root.path(), Arc::clone(&reserved));
+        let held = BUDGET - EXPORT_ROOM_BYTES - MAX_FILE_BYTES;
+        assert!(others.take(root.path(), held, u64::MAX, 0).unwrap());
+        let mut gate = SourceGate::new(root.path(), Arc::clone(&reserved), BUDGET);
         gate.observe(b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2");
         assert!(
-            !gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1),
+            !gate.admit(MAX_FILE_BYTES, MAX_FILE_BYTES + 1).unwrap(),
             "it would eat the export's room"
         );
         let mut export = SourceReservation::new(reserved);
-        assert!(export.take(EXPORT_ROOM_BYTES, 0, MAX_PROFILE_SOURCE_BYTES));
+        assert!(
+            export
+                .take(root.path(), EXPORT_ROOM_BYTES, BUDGET, 0)
+                .unwrap()
+        );
     }
 }

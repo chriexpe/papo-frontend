@@ -58,7 +58,8 @@ pub(super) struct Inputs {
     pub(super) grid: Option<TrimGrid>,
     pub(super) stop: ExportStop,
     pub(super) progress: ExportProgress,
-    pub(super) reserved: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) reserved: std::sync::Arc<std::sync::Mutex<u64>>,
+    pub(super) staging_budget: u64,
 }
 
 impl Inputs {
@@ -69,9 +70,15 @@ impl Inputs {
         let staging = crate::DataRoot::new(&self.root).outgoing_files(self.account);
         let source = files::blob_path(&staging, &self.source.digest);
         let mut reservation = SourceReservation::new(std::sync::Arc::clone(&self.reserved));
-        let on_disk = files::oversized_on_disk(&self.root).map_err(io_failure)?;
-        let budget = files::MAX_PROFILE_SOURCE_BYTES;
-        if !reservation.take(files::EXPORT_ROOM_BYTES, on_disk, budget) {
+        if !reservation
+            .take(
+                &self.root,
+                files::EXPORT_ROOM_BYTES,
+                self.staging_budget,
+                files::EXPORT_ROOM_BYTES,
+            )
+            .map_err(io_failure)?
+        {
             return Err(ExportError::Failed(ExportFailure::Io(
                 std::io::ErrorKind::StorageFull,
             )));

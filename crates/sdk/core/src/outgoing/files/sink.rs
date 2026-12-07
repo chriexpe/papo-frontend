@@ -47,6 +47,7 @@ impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
             Some(gate) => {
                 gate.observe(bytes);
                 gate.admit(self.total_bytes, total)
+                    .map_err(|error| self.fail(SinkStop::Storage(error.kind())))?
             }
             None => total <= MAX_FILE_BYTES,
         };

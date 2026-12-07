@@ -105,7 +105,7 @@ pub(crate) struct ClientInner {
     pub outgoing_export: Arc<tokio::sync::Semaphore>,
     /// Bytes of oversized sources and export scratch space this client is still writing,
     /// beyond what is already on disk ([`crate::outgoing`]'s source budget).
-    pub outgoing_source_reserved: Arc<std::sync::atomic::AtomicU64>,
+    pub outgoing_source_reserved: Arc<std::sync::Mutex<u64>>,
     pub media: crate::media::MediaStore,
     pub push: crate::notifications::push::PushState,
     pub background: crate::background::BackgroundState,
@@ -191,7 +191,7 @@ impl Client {
                 outgoing_staging: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_collection: Arc::new(tokio::sync::Semaphore::new(1)),
                 outgoing_export: Arc::new(tokio::sync::Semaphore::new(1)),
-                outgoing_source_reserved: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                outgoing_source_reserved: Arc::new(std::sync::Mutex::new(0)),
                 call_lease: Arc::new(crate::calls::ClientCallLease::default()),
                 voice_recording: crate::outgoing::RecordingSlot::default(),
             }),
