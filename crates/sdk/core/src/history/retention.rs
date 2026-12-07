@@ -4,10 +4,14 @@
 use super::{
     HistoryError,
     model::Model,
-    persisted_layout::structural_layout,
+    persisted_layout::{Layout, partition},
     persistence::{State, Stored},
 };
-use crate::{AccountCache, Session, account_cache::history::HistoryKey, generation::Epoch};
+use crate::{
+    AccountCache, Session,
+    account_cache::history::{HistoryKey, HistoryTable},
+    generation::Epoch,
+};
 use std::sync::Arc;
 #[cfg(test)]
 mod tests;
@@ -108,32 +112,11 @@ impl State {
         epoch: &Epoch,
     ) -> Result<bool, HistoryError> {
         let old_order = self.model.order.len();
-        let old_layout = structural_layout(&self.model)?;
         let deleted = self.model.evict_prefix()?;
         if self.model.order.len() == old_order {
             return Ok(false);
         }
-        let next = structural_layout(&self.model)?;
-        for ((table, id), _) in old_layout.iter().filter(|(key, _)| !next.contains_key(key)) {
-            self.physical_deletes.push(HistoryKey {
-                table: super::persisted_layout::partition(*table)?,
-                id: *id,
-            });
-        }
-        for id in &deleted {
-            for table in [
-                crate::account_cache::history::HistoryTable::Messages,
-                crate::account_cache::history::HistoryTable::Items,
-            ] {
-                if table == crate::account_cache::history::HistoryTable::Messages
-                    && self.model.entries.contains_key(id)
-                {
-                    continue;
-                }
-                self.physical_deletes.push(HistoryKey { table, id: *id });
-            }
-        }
-        if let Err(error) = self.persist(cache, channel, epoch).await {
+        if let Err(error) = self.persist_retiring(cache, channel, epoch, &deleted).await {
             self.reset();
             return Err(error);
         }
@@ -147,6 +130,39 @@ impl State {
         self.changed.extend(deleted);
         Ok(true)
     }
+}
+
+/// Only a retention transaction physically removes rows. Compare the next structural keys
+/// with the committed layout that persistence already owns, preserving pinned messages.
+pub(super) fn physical_deletes(
+    model: &Model,
+    committed: &Layout,
+    next: &Layout,
+    retired: &[[u8; 16]],
+) -> Result<Vec<HistoryKey>, HistoryError> {
+    let mut rows = Vec::new();
+    if retired.is_empty() {
+        return Ok(rows);
+    }
+    for (table, id) in committed.keys().filter(|key| !next.contains_key(key)) {
+        rows.push(HistoryKey {
+            table: partition(*table)?,
+            id: *id,
+        });
+    }
+    for id in retired {
+        if !model.entries.contains_key(id) {
+            rows.push(HistoryKey {
+                table: HistoryTable::Messages,
+                id: *id,
+            });
+        }
+        rows.push(HistoryKey {
+            table: HistoryTable::Items,
+            id: *id,
+        });
+    }
+    Ok(rows)
 }
 
 /// One candidate retains a cold model only until a live account owns the canonical state.
