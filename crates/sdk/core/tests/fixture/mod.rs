@@ -183,6 +183,19 @@ pub async fn wait_for(
     }
 }
 
+/// Wait for the initial remote history overlap and read-mark work observed by a test.
+#[allow(dead_code)]
+pub async fn caught_up(session: &Session, generation: Generation) -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while session.history_diagnostics().await?.work.catchup_generation < generation.get() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    Ok(())
+}
+
 pub async fn online(session: &Session) -> Result<Generation> {
     let mut status = session.subscribe_connection();
     Ok(wait_for(&mut status, |status| {

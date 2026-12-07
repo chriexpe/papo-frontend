@@ -82,10 +82,39 @@ pub(crate) async fn run(
     crate::notifications::live::start(connection.client.session(session.account)?);
     replay(session, epoch, socket, connection, &mut journal).await?;
     session.status(epoch.generation, ConnectionState::Online)?;
+    // Journal order is settled and every denial is sealed before any catch-up page can
+    // start. Page tickets protect newer live changes while remote overlap is outstanding.
+    let catchup = async {
+        crate::history::reconnect::refresh(session, connection, epoch.generation).await?;
+        crate::reading::remote_marks::run(session, connection, epoch.generation).await
+    };
+    tokio::select! {
+        result = pump(session, epoch, socket, connection, &mut journal) => result,
+        result = catchup => {
+            if result.is_err() {
+                let _guard = resource_commit::reserve(session).await;
+                session.epochs.validate(epoch.generation)?;
+                // An incomplete catch-up cannot certify retained history for the next
+                // connection. Preserve the switched cache and seal access until a full grant.
+                crate::history::access::quarantine_failed_install(session).await?;
+                session.resource_recovery.send_replace(Some(epoch.generation));
+            }
+            result
+        }
+    }
+}
+
+async fn pump(
+    session: &Arc<SessionInner>,
+    epoch: &Epoch,
+    socket: &mut dyn Socket,
+    connection: &ResourceConnection,
+    journal: &mut VecDeque<Event>,
+) -> Result<(), ClientError> {
     loop {
         let event = next(session, epoch, socket).await?;
         journal.push_back(event);
-        replay(session, epoch, socket, connection, &mut journal).await?;
+        replay(session, epoch, socket, connection, journal).await?;
     }
 }
 

@@ -38,6 +38,11 @@ fn channel() -> Uuid {
     CHANNEL.parse().unwrap()
 }
 
+async fn settled(session: &papo_sdk::Session) -> Result {
+    let generation = fixture::online(session).await?;
+    fixture::caught_up(session, generation).await
+}
+
 fn server_config() -> Config {
     Config {
         history: vec![HistorySeed {
@@ -72,7 +77,7 @@ fn run_kill_mode(mode: &str) -> Result {
         let auth: AuthService = handle.auth(server)?;
         register(&auth, "killcatch").await?;
         let session = login(&auth, "killcatch").await?;
-        fixture::online(&session).await?;
+        settled(&session).await?;
         let history = session.history(channel()).await?;
         history
             .page(HistoryQuery {
@@ -173,7 +178,7 @@ fn verify_after_kill(
     f.reopen()?;
     f.run(async {
         let session = f.client().handle().session(account)?;
-        fixture::online(&session).await?;
+        settled(&session).await?;
         let history = session.history(channel()).await?;
         history
             .page(HistoryQuery {
@@ -252,7 +257,7 @@ fn catch_up_kill_child() {
     client
         .block_on(async {
             let session = client.handle().session(account).unwrap();
-            fixture::online(&session).await.unwrap();
+            settled(&session).await.unwrap();
             let history = session.history(channel()).await.unwrap();
             history
                 .page(HistoryQuery {

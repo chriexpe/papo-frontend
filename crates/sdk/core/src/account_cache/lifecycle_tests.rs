@@ -237,3 +237,26 @@ fn interrupted_staging_never_becomes_visible_and_is_pruned_after_next_publicatio
         .unwrap();
     worker.join().unwrap();
 }
+
+#[test]
+fn obsolete_history_fault_cannot_discard_a_reopened_account_cache() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut worker = StorageWorker::shared(WorkerConfig::default()).unwrap();
+    let caches = setup(&directory, &worker);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let old = caches.open(account()).await.unwrap();
+        caches.close(account()).await.unwrap();
+        let new = caches.open(account()).await.unwrap();
+        let image = super::resource_fixtures::roster(2, Generation(2));
+        new.replace(&image).await.unwrap();
+        caches.invalidate_current(&old).await.unwrap();
+        assert_eq!(new.load(Generation(2)).await.unwrap().members.len(), 2);
+        assert!(Arc::ptr_eq(&new, &caches.open(account()).await.unwrap()));
+        caches.close(account()).await.unwrap();
+    });
+    worker
+        .shutdown(Instant::now() + Duration::from_secs(3))
+        .unwrap();
+    worker.join().unwrap();
+}

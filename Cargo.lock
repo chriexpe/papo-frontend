@@ -4311,6 +4311,7 @@ dependencies = [
  "chrono",
  "fs2",
  "futures-core",
+ "futures-util",
  "getrandom 0.3.4",
  "image",
  "imbl",

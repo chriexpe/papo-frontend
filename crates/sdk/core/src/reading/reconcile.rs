@@ -2,7 +2,7 @@
 
 use super::{
     ReadState, UnreadCount, counts,
-    reconcile_marks::{Mark, marks, resolve},
+    reconcile_marks::{self, Mark, marks},
     upload,
 };
 use crate::{
@@ -143,16 +143,15 @@ async fn build_channel_image(
             } else if same_generation && previously_unresolved.get(&channel) == Some(&server) {
                 None
             } else {
-                resolve(
-                    handle,
-                    connection,
-                    snapshot.generation,
-                    channel,
+                match reconcile_marks::cached(
+                    session.history.resident_snapshot(channel).await.as_deref(),
                     &server,
                     &state,
                     heads.get(&channel).copied(),
-                )
-                .await?
+                )? {
+                    reconcile_marks::Cached::Resolved(point) => Some(point),
+                    reconcile_marks::Cached::Unknown | reconcile_marks::Cached::Deleted => None,
+                }
             };
             if point.is_none() {
                 unresolved.insert(channel, server.clone());

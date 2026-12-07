@@ -77,7 +77,10 @@ impl<'a> Account<'a> {
         let auth = handle.auth(server_id)?;
         register(&auth, username).await?;
         let session = login(&auth, username).await?;
-        fixture::online(&session).await?;
+        let generation = fixture::online(&session).await?;
+        // The seeded page is already current, including its pin read. Fault injection
+        // from a second SQLite connection must not contend with setup's background writes.
+        fixture::caught_up(&session, generation).await?;
         let history = session.history(Uuid::parse_str(CHANNEL)?).await?;
         let page = history
             .page(HistoryQuery {

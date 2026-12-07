@@ -221,6 +221,16 @@ impl super::channel::HistoryStore {
         self.changes.subscribe()
     }
 
+    /// A published resident image. A reading rebuild must not open cold conversations
+    /// or update their LRU position while holding the resource writer.
+    pub(crate) async fn resident_snapshot(&self, id: Uuid) -> Option<Arc<HistorySnapshot>> {
+        self.existing(id)
+            .await?
+            .subscribe()
+            .ok()
+            .map(|sub| sub.snapshot)
+    }
+
     pub(crate) async fn snapshots(&self) -> Vec<(Uuid, Arc<HistorySnapshot>)> {
         self.channels
             .lock()

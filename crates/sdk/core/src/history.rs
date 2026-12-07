@@ -24,6 +24,7 @@ mod merge;
 mod message_key;
 mod model;
 mod mutations;
+mod open;
 pub(crate) mod operation_receipts;
 mod ordering;
 pub(crate) mod own_reactions;

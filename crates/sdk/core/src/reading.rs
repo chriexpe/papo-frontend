@@ -11,6 +11,7 @@ pub(crate) mod position_publish;
 pub(crate) mod positions;
 pub(crate) mod reconcile;
 pub(crate) mod reconcile_marks;
+pub(crate) mod remote_marks;
 #[cfg(test)]
 mod tests;
 mod upload;

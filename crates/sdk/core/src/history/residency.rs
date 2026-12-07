@@ -49,14 +49,22 @@ impl HistoryStore {
     }
 
     pub(super) async fn diagnostics(&self) -> HistoryDiagnostics {
-        let channels = self.channels.lock().await;
+        // Classify before retaining the inspection Arc. A backend denial can hold this
+        // channel's state while sealing its incarnation under the map lock.
+        let channels: Vec<_> = self
+            .channels
+            .lock()
+            .await
+            .values()
+            .map(|channel| (pinned(channel), Arc::clone(channel)))
+            .collect();
         let mut report = HistoryDiagnostics {
             work: self.counters.snapshot(),
             ..HistoryDiagnostics::default()
         };
-        for channel in channels.values() {
-            let bytes = retained_bytes(channel).await;
-            if pinned(channel) {
+        for (is_pinned, channel) in channels {
+            let bytes = retained_bytes(&channel).await;
+            if is_pinned {
                 report.pinned_channels += 1;
                 report.pinned_bytes = report.pinned_bytes.saturating_add(bytes);
             } else {

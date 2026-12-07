@@ -337,9 +337,6 @@ async fn install(
     {
         crate::reading::reconcile::resources(session, connection, &snapshot).await?;
     }
-    if complete {
-        crate::history::reconnect::refresh(session, connection, snapshot.generation).await?;
-    }
     if visibility_changed || !changed.is_empty() {
         session.publish_resources(snapshot)?;
     }
