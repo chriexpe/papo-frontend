@@ -40,8 +40,10 @@ use std::{
     },
     time::Instant,
 };
+use tokio_util::task::TaskTracker;
 
 pub(crate) struct Camera {
+    capture_workers: TaskTracker,
     publish: bool,
     facing: CameraFacing,
     preview: Option<Arc<dyn VideoDestination>>,
@@ -112,8 +114,13 @@ impl Feed for CameraCapture {
 }
 
 impl Camera {
-    pub fn new(settings: &InitialMediaSettings, events: EventQueue) -> Self {
+    pub fn new(
+        settings: &InitialMediaSettings,
+        events: EventQueue,
+        capture_workers: TaskTracker,
+    ) -> Self {
         Self {
+            capture_workers,
             publish: settings.camera_on,
             facing: settings.camera_facing,
             preview: None,
@@ -239,7 +246,7 @@ impl Camera {
                     cancelled: Some(cancelled),
                     terminal_failure: None,
                 });
-                tokio::task::spawn_blocking(move || {
+                self.capture_workers.spawn_blocking(move || {
                     let result = CameraCapture::open(
                         source,
                         format,
@@ -290,26 +297,26 @@ impl Camera {
         }) && self.wanted()
             && !self.failed;
         if !current {
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return steps;
         }
         let Some(mut pending) = self.opening.take() else {
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return steps;
         };
         match &self.encoder {
             Encoder::Chosen { .. } => {}
             Encoder::Missing => {
-                tokio::task::spawn_blocking(move || drop(opened));
+                self.capture_workers.spawn_blocking(move || drop(opened));
                 return self.fail(CameraFailure::Unavailable, host.negotiated, steps);
             }
             Encoder::NotYet => {
-                tokio::task::spawn_blocking(move || drop(opened));
+                self.capture_workers.spawn_blocking(move || drop(opened));
                 return steps;
             }
         }
         if let Some(failure) = pending.terminal_failure {
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return self.fail(failure, host.negotiated, steps);
         }
         match opened.result {

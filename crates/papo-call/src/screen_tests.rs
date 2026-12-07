@@ -80,7 +80,7 @@ fn host_screen() -> (Arc<dyn ScreenSource>, Arc<AtomicBool>) {
 fn sharing() -> (Screen, mpsc::Receiver<Event>) {
     let (tx, flowing) = mpsc::channel(8);
     let events = EventQueue::new(tx, CancellationToken::new());
-    let mut screen = Screen::new(events);
+    let mut screen = Screen::new(events, Default::default());
     screen.set_codec(Codec::Vp8);
     (screen, flowing)
 }
@@ -172,6 +172,7 @@ async fn one_offer_introduces_one_new_line() {
     let mut camera = Camera::new(
         &InitialMediaSettings::default(),
         EventQueue::new(camera_tx, CancellationToken::new()),
+        Default::default(),
     );
     camera.set_codec(Codec::Vp8);
     let (mut screen, mut screen_rx) = sharing();
@@ -256,7 +257,10 @@ async fn a_screen_this_engine_cannot_capture_fails_the_share_at_once() {
 async fn a_share_asked_for_before_the_codec_waits_for_it() {
     let graph = Graph::new();
     let (tx, _flowing) = mpsc::channel(8);
-    let mut screen = Screen::new(EventQueue::new(tx, CancellationToken::new()));
+    let mut screen = Screen::new(
+        EventQueue::new(tx, CancellationToken::new()),
+        Default::default(),
+    );
     let (source, _released) = host_screen();
     screen.set_share(Some(source), 1);
     let steps = screen.reconcile(&graph.host(false)).await;

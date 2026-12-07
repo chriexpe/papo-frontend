@@ -83,7 +83,7 @@ fn shown() -> Arc<dyn VideoDestination> {
 fn camera() -> (Camera, mpsc::Receiver<Event>) {
     let (tx, flowing) = mpsc::channel(8);
     let events = EventQueue::new(tx, CancellationToken::new());
-    let mut camera = Camera::new(&InitialMediaSettings::default(), events);
+    let mut camera = Camera::new(&InitialMediaSettings::default(), events, Default::default());
     camera.set_codec(Codec::Vp8);
     (camera, flowing)
 }
@@ -574,6 +574,7 @@ async fn dropped_queued_camera_opened_and_full_queue_return_source_to_null_and_c
     let mut full_cam = Camera::new(
         &InitialMediaSettings::default(),
         EventQueue::new(tx, overflow.clone()),
+        Default::default(),
     );
     full_cam.set_codec(Codec::Vp8);
     full_cam.set_publish(true, 1);

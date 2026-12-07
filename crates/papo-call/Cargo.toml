@@ -29,8 +29,11 @@ log = "0.4"
 # Local video sender SSRCs draw from OS entropy to avoid signalled CSRC values.
 getrandom = "0.3"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
 # The SDK's side of a recording (`recording_sink`), for the voice recorder's own tests.
 papo-sdk = { path = "../sdk/core", features = ["test-support"] }
+# Loopback SDK call switching with the production media factory and an isolated profile.
+papo-test-server = { path = "../sdk/test-server" }
+tempfile = "3"
