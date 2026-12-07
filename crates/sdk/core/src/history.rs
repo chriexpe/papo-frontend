@@ -33,6 +33,8 @@ mod pins;
 mod publication;
 #[cfg(test)]
 mod reaction_pin_tests;
+#[cfg(test)]
+mod read_mark_benchmark;
 mod receipt;
 pub(crate) mod reconnect;
 #[cfg(test)]
