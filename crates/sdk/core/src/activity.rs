@@ -59,6 +59,10 @@ pub struct Typing {
     pub expires_at: Instant,
 }
 
+/// Ordered live presence shared by snapshots and their UI projections. Retained versions
+/// keep their own values while subsequent updates copy only the changed tree path.
+pub type PresenceMap = imbl::OrdMap<Uuid, Presence>;
+
 /// Atomic memory-only live image, capacity-one coalescing on subscription.
 #[derive(Clone, Debug)]
 pub struct ActivitySnapshot {
@@ -67,7 +71,7 @@ pub struct ActivitySnapshot {
     /// Connection owning every entry.
     pub generation: Generation,
     /// Last live presence by backend user identity.
-    pub presence: BTreeMap<Uuid, Presence>,
+    pub presence: PresenceMap,
     /// Whether this connection's `presence_sync` arrived, so `presence` is everyone connected
     /// and someone missing from it is offline. Before it, a missing person is unknown.
     pub presence_synced: bool,
@@ -79,7 +83,7 @@ impl ActivitySnapshot {
         Self {
             version: 0,
             generation,
-            presence: BTreeMap::new(),
+            presence: PresenceMap::new(),
             presence_synced: false,
             typing: BTreeMap::new(),
         }

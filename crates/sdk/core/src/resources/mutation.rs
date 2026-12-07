@@ -161,11 +161,7 @@ impl AdmittedMutation {
         }
         next.install_user_observations(people, &deleted_roles, &refreshed_profiles);
         for id in additions {
-            if !next.members.contains(id)
-                && let Some(user) = next.users.get(id)
-            {
-                next.members.insert(next.insertion_position(user), id);
-            }
+            next.insert_member(id);
         }
         next.remove_deleted_assignments(&deleted_roles);
         for id in self.invalidate_profiles {
@@ -190,6 +186,7 @@ impl ResourceSnapshot {
         if let Some(roster) = roster {
             orphan_candidates.extend(self.members.iter());
             self.members.replace(roster.iter().map(|row| row.id));
+            self.members_chronological = None;
             for user in roster {
                 user.overlay(people);
             }
@@ -230,8 +227,9 @@ impl ResourceSnapshot {
     }
 
     fn member_summary(&mut self, user: UserRecord, refreshed_profiles: &HashSet<Uuid>) {
+        let previous = self.users.get(user.id);
         if !refreshed_profiles.contains(&user.id)
-            && self.users.get(user.id).is_some_and(|old| {
+            && previous.is_some_and(|old| {
                 old.username != user.username
                     || old.nickname != user.nickname
                     || old.typing != user.typing
@@ -239,23 +237,13 @@ impl ResourceSnapshot {
         {
             self.profiles.remove(user.id);
         }
+        if self.members_chronological.is_some()
+            && self.members.contains(user.id)
+            && previous.and_then(|old| old.created_at.as_ref()) != user.created_at.as_ref()
+        {
+            self.members_chronological = None;
+        }
         self.users.set(user.id, user);
-    }
-
-    fn insertion_position(&self, user: &UserRecord) -> usize {
-        let key = |user: &UserRecord| {
-            user.created_at
-                .as_deref()
-                .and_then(|value| crate::parse_message_timestamp_us(value).ok())
-                .map(|time| (time, user.id))
-        };
-        let Some(new) = key(user) else {
-            return self.members.len();
-        };
-        self.members
-            .iter()
-            .position(|id| self.users.get(id).and_then(key).is_none_or(|old| old > new))
-            .unwrap_or(self.members.len())
     }
 
     fn remove_deleted_assignments(&mut self, deleted: &HashSet<Uuid>) {

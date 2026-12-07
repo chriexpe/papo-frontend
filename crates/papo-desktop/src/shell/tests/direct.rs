@@ -81,7 +81,7 @@ fn a_row_says_the_persons_presence_and_typing_while_they_type() {
         "Lia, on Lumen",
         "no presence while not live"
     );
-    let presence = BTreeMap::from([(
+    let presence = [(
         lia(),
         Presence {
             user: lia(),
@@ -89,7 +89,9 @@ fn a_row_says_the_persons_presence_and_typing_while_they_type() {
             status_message: None,
             typing_phrase: None,
         },
-    )]);
+    )]
+    .into_iter()
+    .collect();
     let typing = BTreeMap::from([(
         row.id.channel,
         vec![TypingItem {
