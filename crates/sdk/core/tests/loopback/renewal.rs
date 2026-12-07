@@ -161,6 +161,10 @@ fn an_expired_but_renewable_saved_session_restores_without_a_password() -> Resul
         let session = signed_in(&fixture, server, "returning").await?;
         Ok::<_, Box<dyn std::error::Error>>((session.account(), stored(&fixture, &session)?))
     })??;
+    let who_before = fixture.run(fixture.server().whoami_requests())?;
+    let reads_before = fixture
+        .store
+        .calls(papo_sdk::secret::test_store::Operation::Read);
     fixture.close_client()?;
     // Two days later: the token expired a day ago; the cookie is kept for thirty.
     tokio::runtime::Builder::new_current_thread()
@@ -172,6 +176,14 @@ fn an_expired_but_renewable_saved_session_restores_without_a_password() -> Resul
         online(&session).await?;
         assert_eq!(session.auth().state(), AuthState::Ready);
         assert_eq!(fixture.server().refresh_requests().await, 1);
+        assert_eq!(fixture.server().whoami_requests().await - who_before, 1);
+        assert_eq!(
+            fixture
+                .store
+                .calls(papo_sdk::secret::test_store::Operation::Read)
+                - reads_before,
+            1
+        );
         let renewed = stored(&fixture, &session)?;
         assert!(
             renewed.is_some() && renewed != cookie,

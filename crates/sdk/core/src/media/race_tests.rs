@@ -76,7 +76,11 @@ fn denial_queued_on_media_gate_cannot_revoke_a_reconnected_generations_grant() {
             let store = &session.client.inner.media;
             let old = session.inner.epochs.current();
             let gate = store.gate.lock().await;
-            let denied = store.revoke_denied(&session, old.generation, &source);
+            let joined = store
+                .flights
+                .join(session.account(), old.generation, &source)
+                .unwrap();
+            let denied = service::deny_save(&session, &old, &source, joined, not_found());
             tokio::pin!(denied);
             std::future::poll_fn(|cx| {
                 assert!(denied.as_mut().poll(cx).is_pending());
@@ -102,10 +106,7 @@ fn denial_queued_on_media_gate_cannot_revoke_a_reconnected_generations_grant() {
                 .await
                 .unwrap();
             drop(gate);
-            assert!(matches!(
-                denied.await,
-                Err(MediaError::Session(error)) if matches!(*error, ClientError::Superseded)
-            ));
+            denied.await;
             // A callback already admitted before reconnect must also reject on the writer thread.
             assert!(matches!(
                 store.revoke_family(&session, old.generation, &source).await,

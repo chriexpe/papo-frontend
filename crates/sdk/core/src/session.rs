@@ -2,9 +2,7 @@
 
 use crate::{
     AccountId, AuthService, AuthState, ClientError, ClientHandle, ConnectionState,
-    ConnectionStatus, Generated, Generation, ServerAddress,
-    generation::Epochs,
-    secret::{SecretError, SecretFailure, SecretKey, SecretStoreBoundary, SecretValue},
+    ConnectionStatus, Generated, Generation, ServerAddress, generation::Epochs, secret::SecretKey,
 };
 use papo_api::gateway::Event;
 use std::sync::{
@@ -17,7 +15,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub(crate) struct SessionInner {
     pub account: AccountId,
     pub address: ServerAddress,
-    pub key: SecretKey,
+    pub credentials: crate::auth::Credentials,
     pub root: CancellationToken,
     pub driver_cancel: CancellationToken,
     pub epochs: Epochs,
@@ -31,13 +29,7 @@ pub(crate) struct SessionInner {
     pub activity: Arc<crate::observable::StateCell<crate::ActivitySnapshot>>,
     pub typing_command: watch::Sender<Option<Generated<(papo_api::Uuid, tokio::time::Instant)>>>,
     pub driver_running: AtomicBool,
-    pub secret_serial: tokio::sync::Mutex<()>,
     pub auth_serial: tokio::sync::Mutex<()>,
-    /// The credential gate: this generation's one authenticated cookie jar, shared by every
-    /// consumer, which renewal rotates in place while holding the lock.
-    pub verified_rest: tokio::sync::Mutex<Option<(Generation, papo_api::RestClient)>>,
-    /// What is known about the session token in use, and its renewal.
-    pub renewal: crate::auth::renewal::Renewal,
     /// Held through the revision switch and installation. A failed install requires a full reload.
     pub resource_serial: Arc<tokio::sync::Mutex<()>>,
     pub resource_observation: AtomicU64,
@@ -104,7 +96,7 @@ impl SessionInner {
         Arc::new(Self {
             account,
             address,
-            key,
+            credentials: crate::auth::Credentials::new(key, root.clone()),
             root,
             driver_cancel,
             epochs,
@@ -122,10 +114,7 @@ impl SessionInner {
             activity: crate::activity::cell(generation),
             typing_command: watch::channel(None).0,
             driver_running: AtomicBool::new(false),
-            secret_serial: tokio::sync::Mutex::new(()),
             auth_serial: tokio::sync::Mutex::new(()),
-            verified_rest: tokio::sync::Mutex::new(None),
-            renewal: crate::auth::renewal::Renewal::default(),
             resource_serial: Arc::new(tokio::sync::Mutex::new(())),
             resource_observation: AtomicU64::new(0),
             resource_recovery: watch::channel(None).0,
@@ -219,42 +208,6 @@ impl SessionInner {
                 .send_replace(ConnectionStatus { generation, state })
         })?;
         Ok(())
-    }
-    async fn acquire_secret_slot(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Result<tokio::sync::MutexGuard<'_, ()>, SecretError> {
-        tokio::select! {
-            biased;
-            () = self.root.cancelled() => Err(SecretError::Failure(SecretFailure::Canceled)),
-            () = cancel.cancelled() => Err(SecretError::Failure(SecretFailure::Canceled)),
-            guard = self.secret_serial.lock() => Ok(guard),
-        }
-    }
-    pub async fn read_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        cancel: &CancellationToken,
-    ) -> Result<Option<SecretValue>, SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.read(self.key, cancel).await
-    }
-    pub async fn write_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        value: SecretValue,
-        cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.write(self.key, value, cancel).await
-    }
-    pub async fn delete_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.delete(self.key, cancel).await
     }
 }
 
@@ -390,4 +343,4 @@ pub enum SessionEventError {
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
-mod tests;
+pub(crate) mod tests;

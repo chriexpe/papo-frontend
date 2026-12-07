@@ -94,3 +94,45 @@ fn an_unexpected_expiry_met_by_an_ordinary_read_is_renewed_behind_it() -> Result
     })??;
     fixture.finish()
 }
+
+#[test]
+fn call_startup_recovers_an_unexpected_ice_cookie_refusal() -> Result {
+    let (mut fixture, clock) = clocked(Config::default())?;
+    fixture.config.media_engine = Some(std::sync::Arc::new(papo_sdk::FakeMediaFactory::new()));
+    fixture.reopen()?;
+    fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "ice-recovery").await?;
+        let channel = fixture
+            .server()
+            .create_voice_channel("voice")
+            .await?
+            .id
+            .ok_or("channel id")?
+            .parse()?;
+        let mut resources = session.subscribe_resources();
+        while resources
+            .borrow_and_update()
+            .channels
+            .get(channel)
+            .is_none()
+        {
+            resources.changed().await?;
+        }
+        // The established gateway is healthy, but the REST token has expired at the server.
+        fixture
+            .server()
+            .set_clock(clock.secs_after(25 * HOUR))
+            .await;
+        let call = session
+            .calls()
+            .join(channel, papo_sdk::CallSettings::default())?;
+        let mut phase = call.subscribe();
+        while phase.borrow_and_update().phase != papo_sdk::CallPhase::Joined {
+            phase.changed().await?;
+        }
+        assert_eq!(fixture.server().refresh_requests().await, 1);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}

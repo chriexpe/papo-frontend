@@ -158,7 +158,7 @@ fn failure_after_revision_switch_blocks_partial_writes_and_preserves_the_disk_im
             let stale = crate::session::SessionInner::new(
                 session.account(),
                 session.inner.address.clone(),
-                session.inner.key,
+                session.inner.credentials.key(),
                 Arc::clone(&session.client.inner.pool.next),
                 session.client.inner.pool.root.child_token(),
                 crate::AuthState::Ready,

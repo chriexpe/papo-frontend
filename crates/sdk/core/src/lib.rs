@@ -159,13 +159,13 @@ pub use resources::{
     RoleRecord, ServerRecord, SnapshotRows, UserRecord,
 };
 mod notifications;
+use auth::admission as scoped_request;
 pub use notifications::{
     AccountNotifications, ChannelNotificationMode, InboxCursor, InboxPage, NotificationDelivery,
     NotificationDiagnostics, NotificationError, NotificationPreview, NotificationRecord,
     NotificationSender, NotificationService, NotificationSettings, NotificationStatus,
     NotificationTarget, PushDevice, PushRegistration,
 };
-mod scoped_request;
 mod search;
 pub use search::{
     DateOrder, DateWords, DetachedMessageRequest, DetachedMessageUpdate, FilterValue, HasKind,

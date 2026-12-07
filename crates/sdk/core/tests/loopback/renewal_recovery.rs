@@ -250,3 +250,85 @@ fn a_refusal_after_a_lost_rotation_stays_safe_across_restarts() -> Result {
     })?;
     fixture.finish()
 }
+
+#[test]
+fn a_late_logout_cannot_delete_a_signed_in_replacement() -> Result {
+    let (mut fixture, _) = clocked(Config::default())?;
+    let account = fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let original = signed_in(&fixture, server, "replacement").await?;
+        let mut held = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/logout")
+            .await?;
+        let auth = original.auth();
+        let logout = tokio::spawn(async move { auth.logout().await });
+        held.wait_started().await?;
+        let replacement =
+            super::fixture::login(&fixture.client().handle().auth(server)?, "replacement").await?;
+        held.release();
+        let _superseded = logout.await?;
+        assert!(original.is_closed());
+        online(&replacement).await?;
+        replacement.auth().connected_devices().await?;
+        Ok::<_, Box<dyn std::error::Error>>(replacement.account())
+    })??;
+    fixture.reopen()?;
+    fixture.run(async {
+        online(&fixture.client().handle().session(account)?).await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn saving_an_already_rotated_cookie_verifies_and_recovers_the_account() -> Result {
+    use papo_sdk::secret::{
+        SecretStoreError,
+        test_store::{Behavior, Operation},
+    };
+    let (fixture, _) = clocked(Config {
+        rest: vec![RestStep {
+            method: "POST".into(),
+            path: "/auth/refresh".into(),
+            delay_ms: 0,
+            failure: Some(Failure {
+                status: 403,
+                slug: "banned".into(),
+            }),
+        }],
+        ..Config::default()
+    })?;
+    fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "retry-store").await?;
+        assert!(session.auth().refresh().await.is_err());
+        assert_eq!(session.auth().state(), AuthState::Expired);
+        // The refusal ends a generation. Wait for its replacement to park before testing
+        // recovery, so the driver cannot contribute an unrelated identity check.
+        wait_for(&mut session.subscribe_connection(), |state| {
+            state.state == ConnectionState::Offline
+        })
+        .await?;
+        let checks = fixture.server().whoami_requests().await;
+        fixture.store.push(
+            Operation::Write,
+            Behavior::Fail(SecretStoreError::Unavailable),
+        );
+        assert!(session.auth().refresh().await.is_err());
+        let requests = fixture.server().refresh_requests().await;
+        // Ordinary admission settles an unsaved rotation once. Explicit refresh instead
+        // promises a new rotation if another caller has already finished saving this one.
+        // Recovering from Expired can supersede the generation of this initiating read.
+        match session.auth().connected_devices().await {
+            Ok(_) | Err(papo_sdk::ClientError::Superseded) => {}
+            Err(error) => return Err(error.into()),
+        }
+        assert_eq!(session.auth().state(), AuthState::Ready);
+        online(&session).await?;
+        assert_eq!(fixture.server().refresh_requests().await, requests);
+        assert!(fixture.server().whoami_requests().await > checks);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}

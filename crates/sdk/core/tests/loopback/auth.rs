@@ -319,3 +319,39 @@ fn the_backend_s_sign_in_rejections_are_classified_by_reason() -> Result {
     })??;
     fixture.finish()
 }
+
+#[test]
+fn abandoning_a_server_password_grant_preserves_the_existing_account() -> Result {
+    let mut fixture = Fixture::new(Config {
+        public: false,
+        server_password: Some(password(2)),
+        ..Config::default()
+    })?;
+    let account = fixture.run(async {
+        let handle = fixture.client().handle();
+        let id = handle
+            .add_server(&fixture.server().base_url(), UnixMicros(0))
+            .await?
+            .id;
+        let auth = handle.auth(id)?;
+        let grant = || LoginServerRequest {
+            server_password: password(2),
+        };
+        auth.server_login(grant()).await?;
+        register(&auth, "kept-account").await?;
+        let session = login(&auth, "kept-account").await?;
+        online(&session).await?;
+        let before = super::renewal::stored(&fixture, &session)?;
+        session.auth().server_login(grant()).await?;
+        assert_eq!(session.auth().state(), AuthState::Ready);
+        let unchanged = super::renewal::stored(&fixture, &session)? == before;
+        assert!(unchanged, "server login replaced the active credential");
+        Ok::<_, Box<dyn std::error::Error>>(session.account())
+    })??;
+    fixture.reopen()?;
+    fixture.run(async {
+        online(&fixture.client().handle().session(account)?).await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
