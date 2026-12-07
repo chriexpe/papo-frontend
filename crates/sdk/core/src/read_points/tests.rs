@@ -313,3 +313,69 @@ fn unresolved_replacement_retains_previously_resolved_deleted_anchor_order() {
         serde_json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
     assert_eq!(restored.point(), Some(point(7, 7)));
 }
+
+#[test]
+fn a_queued_uploaded_mark_cannot_cross_an_active_quarantine() {
+    let fixture = Fixture::new();
+    fixture.runtime.block_on(async {
+        let channel = Uuid::from_u128(10);
+        let generation = fixture.session.epochs.current().generation;
+        let positions = &fixture.session.reading.positions;
+        let incarnation = positions.revocation_epoch(channel);
+        let writer = fixture.registry.writer.clone();
+        let (started, wait) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let holding = tokio::spawn(async move {
+            writer
+                .write(move |_| {
+                    started.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok::<_, StorageError>(())
+                })
+                .await
+                .unwrap();
+        });
+        wait.await.unwrap();
+        let mut save = std::pin::pin!(fixture.registry.save_uploaded_read_at(
+            Arc::clone(&fixture.session),
+            channel,
+            generation,
+            uploaded(point(1, 1)),
+            incarnation,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut save => panic!("the FULL writer is held"),
+            () = std::future::ready(()) => {},
+        }
+        positions.quarantine(&[channel]);
+        release.send(()).unwrap();
+        holding.await.unwrap();
+        assert!(!save.await.unwrap());
+        assert!(
+            fixture
+                .registry
+                .load_read_points(fixture.session.account)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Resuming the same incarnation makes fresh evidence eligible again.
+        positions.release(&[channel]);
+        assert!(
+            fixture
+                .registry
+                .save_uploaded_read_at(
+                    Arc::clone(&fixture.session),
+                    channel,
+                    generation,
+                    uploaded(point(2, 2)),
+                    incarnation,
+                )
+                .await
+                .unwrap()
+        );
+    });
+    fixture.finish();
+}

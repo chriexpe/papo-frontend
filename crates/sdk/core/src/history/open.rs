@@ -85,8 +85,20 @@ impl Session {
         channel: Uuid,
         cache: &AccountCache,
         generation: Generation,
+        incarnation: u64,
     ) -> Result<(HistoryHandle, Arc<super::HistorySnapshot>), HistoryError> {
         let channel = self.inner.history.verified_channel(channel).await?;
+        // Once this Arc is captured a later denial can seal only this handle. Before
+        // restoring it, reject obsolete work that found a replacement during lookup.
+        if self
+            .inner
+            .reading
+            .positions
+            .check_writable(channel.id, generation, incarnation)
+            .is_some()
+        {
+            return Err(crate::ClientError::Superseded.into());
+        }
         self.restore_history(&channel, cache, generation).await?;
         let snapshot = self
             .inner

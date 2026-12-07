@@ -5,9 +5,9 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 
-use super::reconcile_marks;
+use super::reconcile_marks::{self, MarkScope};
 use crate::{
-    ClientError, Generation, ServerReadPoint, Session, Uuid, read_points::UploadedPoint,
+    ClientError, Generation, ServerReadPoint, Session, read_points::UploadedPoint,
     reconcile::ResourceConnection, session::SessionInner,
 };
 
@@ -25,24 +25,42 @@ pub(crate) async fn run(
     let mut initial = true;
     loop {
         updates.borrow_and_update();
-        let pending = inner.reading.unresolved.lock().await.clone();
-        attempted.retain(|id, _| pending.contains_key(id));
-        let work = pending.into_iter().filter_map(|(id, mark)| {
-            let incarnation = inner.reading.positions.revocation_epoch(id);
-            let entry = (mark.clone(), incarnation);
-            if attempted.get(&id) == Some(&entry) {
-                return None;
-            }
-            attempted.insert(id, entry);
-            Some((id, mark, incarnation))
-        });
-        stream::iter(work)
-            .map(async |(channel, mark, incarnation)| {
-                resolve(&session, connection, generation, channel, mark, incarnation).await
+        let work: Vec<_> = {
+            let pending = inner.reading.unresolved.lock().await;
+            attempted.retain(|id, _| pending.contains_key(id));
+            // Capture the mark and its incarnation together, before queuing the read.
+            inner.epochs.apply(generation, || {
+                pending
+                    .iter()
+                    .filter_map(|(&channel, mark)| {
+                        let scope = MarkScope {
+                            channel,
+                            generation,
+                            incarnation: inner.reading.positions.revocation_epoch(channel),
+                        };
+                        if scope.check(&session).is_err()
+                            || attempted.get(&channel).is_some_and(|(prior, epoch)| {
+                                prior == mark && *epoch == scope.incarnation
+                            })
+                        {
+                            return None;
+                        }
+                        Some((scope, mark.clone()))
+                    })
+                    .collect()
+            })?
+        };
+        let mut results = stream::iter(work)
+            .map(async |(scope, mark)| {
+                let completed = resolve(&session, connection, scope, &mark).await?;
+                Ok::<_, ClientError>((scope, mark, completed))
             })
-            .buffer_unordered(4)
-            .try_collect::<()>()
-            .await?;
+            .buffer_unordered(4);
+        while let Some((scope, mark, completed)) = results.try_next().await? {
+            if completed {
+                attempted.insert(scope.channel, (mark, scope.incarnation));
+            }
+        }
         if initial {
             inner
                 .history
@@ -58,48 +76,43 @@ pub(crate) async fn run(
 async fn resolve(
     session: &Session,
     connection: &ResourceConnection,
-    generation: Generation,
-    channel: Uuid,
-    server: ServerReadPoint,
-    incarnation: u64,
-) -> Result<(), ClientError> {
+    scope: MarkScope,
+    server: &ServerReadPoint,
+) -> Result<bool, ClientError> {
+    let MarkScope {
+        channel,
+        generation,
+        incarnation,
+    } = scope;
     let reading = &session.inner.reading;
-    if reading
-        .positions
-        .check_writable(channel, generation, incarnation)
-        .is_some()
-    {
-        return Ok(());
+    if scope.check(session).is_err() {
+        return Ok(false);
     }
     let Some(state) = session.reading_state(channel) else {
-        return Ok(());
+        return Ok(false);
     };
     let head = reading.heads.lock().await.get(&channel).copied();
-    let result = reconcile_marks::resolve(
-        session, connection, generation, channel, &server, &state, head,
-    )
-    .await;
+    let result = reconcile_marks::resolve(session, connection, scope, server, &state, head).await;
     let _serial = reading.serial.lock().await;
     session.inner.epochs.validate(generation)?;
     let mut unresolved = reading.unresolved.lock().await;
-    if unresolved.get(&channel) != Some(&server)
-        || reading
-            .positions
-            .check_writable(channel, generation, incarnation)
-            .is_some()
-    {
-        return Ok(());
+    if unresolved.get(&channel) != Some(server) || scope.check(session).is_err() {
+        return Ok(false);
     }
-    let Some(point) = result? else {
-        return Ok(());
+    let point = match result {
+        // An interrupted request is eligible again when the reading image changes.
+        Err(ClientError::Superseded) => return Ok(false),
+        Ok(None) => return Ok(true),
+        Ok(Some(point)) => point,
+        Err(error) => return Err(error),
     };
     let mut image = (**reading.image.borrow()).clone();
     let Some(state) = image.channels.get_mut(&channel) else {
-        return Ok(());
+        return Ok(false);
     };
     state.uploaded_point = state.uploaded_point.max(Some(point));
     let saved = UploadedPoint {
-        server,
+        server: server.clone(),
         created_at_us: Some(point.created_at_us),
         known_point: state.uploaded_point,
     };
@@ -121,6 +134,7 @@ async fn resolve(
         })?;
         drop(unresolved);
         reading.publish(&session.inner, image).await?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
