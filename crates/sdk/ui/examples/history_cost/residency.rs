@@ -38,8 +38,14 @@ async fn exercise(client: &Client, server: &TestServer, count: usize) -> Result 
             assert_eq!(raw.messages.len(), 1);
             drop(history);
             let report = session.trim_history().await?;
-            assert!(report.idle_channels <= budget.idle_channels);
-            assert!(report.idle_bytes <= budget.idle_bytes);
+            assert!(
+                report.idle_channels <= budget.idle_channels,
+                "visit {index}: {report:?}"
+            );
+            assert!(
+                report.idle_bytes <= budget.idle_bytes,
+                "visit {index}: {report:?}"
+            );
         }
         let current = active.subscribe()?;
         assert_eq!(current.items.len(), baseline.items.len());

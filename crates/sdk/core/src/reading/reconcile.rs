@@ -320,7 +320,17 @@ fn start(session: &Session) {
 }
 
 pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
-    let serial = session.inner.reading.serial.lock().await;
+    refresh_reading(session).await?;
+    session
+        .inner
+        .history
+        .trim(session.client.inner.config.history)
+        .await;
+    Ok(())
+}
+
+pub(crate) async fn refresh_reading(session: &Session) -> Result<(), ClientError> {
+    let _serial = session.inner.reading.serial.lock().await;
     let generation = session.generation();
     session.inner.epochs.validate(generation)?;
     let snapshots = session.inner.history.snapshots().await;
@@ -364,12 +374,6 @@ pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
         session.inner.reading.publish(&session.inner, image).await?;
     }
     super::catch_up_sync::reconcile_catch_up_snapshots(session, generation, &snapshots).await?;
-    drop(serial);
-    session
-        .inner
-        .history
-        .trim(session.client.inner.config.history)
-        .await;
     Ok(())
 }
 
