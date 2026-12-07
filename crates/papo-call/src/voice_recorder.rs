@@ -3,9 +3,8 @@
 //! its bytes, its length and its level to the SDK's sink.
 //!
 //! Who has the microphone. A call's microphone comes first: a recording doesn't start while a
-//! call's microphone is open, and ends, kept, as soon as one opens. It counts as a capture of
-//! the microphone outside calls, as Test microphone's does, so a call about to open its
-//! microphone waits for it to let go (some devices can't be open twice). A recording doesn't
+//! call's microphone is open, and ends, kept, as soon as one opens. It holds the native-device permit
+//! until its graph releases the microphone, so the call can continue signalling while it waits. A recording doesn't
 //! start while a microphone test holds the device either: the first owner keeps it. The SDK
 //! keeps recordings out of calls before any of this; these rules hold the device itself.
 
@@ -43,8 +42,8 @@ impl VoiceRecorder for GstreamerMediaFactory {
             .ok_or(RecorderRefusal::MicrophoneBusy)?;
         let graph = RecordingGraph::open(self.devices.as_ref(), settings, held)
             .ok_or(RecorderRefusal::MicrophoneUnavailable)?;
-        // A call that opened its microphone while this one opened (the call waits for it only
-        // so long) keeps it: this one closes again.
+        // A call that requested the microphone during graph setup takes priority. Dropping
+        // this graph releases its real device and wakes the call's pending admission.
         if self.call_lines.open_line().is_some() {
             return Err(RecorderRefusal::MicrophoneBusy);
         }

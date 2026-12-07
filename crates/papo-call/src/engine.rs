@@ -51,8 +51,7 @@ mod send_rate;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
 
-/// The longest the call waits for a Test microphone to let the device go before opening it:
-/// the test looks every 50 ms.
+/// The grace period for a Settings camera to yield before the call opens its camera.
 const TEST_YIELD: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Bounded FIFO window of signalled CSRC IDs remembered for best-effort SSRC avoidance when
@@ -234,6 +233,11 @@ impl Engine {
         round_trip_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let overflow = self.overflow.clone();
+            let pending = self
+                .test_line
+                .as_ref()
+                .and_then(CallLineRegistration::pending_microphone);
+            let microphone = async { pending?.acquire_owned().await.ok() };
             tokio::select! {
                 biased;
                 () = stop.cancelled() => return Ok(()),
@@ -274,15 +278,24 @@ impl Engine {
                     send_reports(reports, attempt, update)?;
                     self.share_capture_state();
                 }
+                Some(permit) = microphone => {
+                    if let Some(line) = &mut self.test_line {
+                        line.accept_microphone(permit);
+                        let mut changed = Vec::new();
+                        self.mic_capture(&mut changed);
+                        self.share_capture_state();
+                        send_reports(reports, attempt, changed)?;
+                    }
+                }
             }
         }
     }
 
     /// Tells the device tests whether the call's microphone is open, so a test reads the call's
     /// level then and opens the device itself otherwise.
-    fn share_capture_state(&self) {
-        if let Some(line) = &self.test_line {
-            line.capture(self.mic.is_open());
+    fn share_capture_state(&mut self) {
+        if let Some(line) = &mut self.test_line {
+            line.capture_state(self.mic.is_open(), self.settings.muted);
         }
     }
 
