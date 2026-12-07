@@ -102,7 +102,7 @@ fn exercise(shell: &mut Shell, tx: &mut Tx, visited: usize) {
     shell.players_drawn(&std::collections::HashSet::new());
     assert_eq!(origins, pages);
     assert!(shell.players.sources.is_empty());
-    assert!(shell.players.store.live_pages().is_empty());
+    assert_eq!(shell.players.store.live_pages(), []);
     #[expect(clippy::print_stderr, reason = "component benchmark")]
     {
         eprintln!(
@@ -122,7 +122,7 @@ fn pressing_the_same_live_card_after_an_attachment_insert_updates_its_controls()
         let open = shell.tabs.shown_mut().unwrap();
         let (message, content) = open.message(key.message).unwrap();
         let mut message = (**message).clone();
-        message.attachments = Some(vec![Default::default()]);
+        message.attachments = Some(vec![papo_sdk::Attachment::default()]);
         let replacement = TimelineItem::Message {
             id: key.message,
             message: Arc::new(message),
