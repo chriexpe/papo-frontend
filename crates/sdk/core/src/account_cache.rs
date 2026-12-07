@@ -176,10 +176,33 @@ impl AccountCaches {
     /// # Errors
     /// Returns sanitized deletion or close errors. A close error is reported after discard.
     pub async fn invalidate(&self, account: AccountId) -> Result<(), CacheError> {
+        self.discard(account, None).await
+    }
+
+    /// A failed read can finish after a new writer opened this account.
+    pub(crate) async fn invalidate_current(
+        &self,
+        cache: &Arc<AccountCache>,
+    ) -> Result<(), CacheError> {
+        self.discard(cache.account, Some(Arc::clone(cache))).await
+    }
+
+    async fn discard(
+        &self,
+        account: AccountId,
+        expected: Option<Arc<AccountCache>>,
+    ) -> Result<(), CacheError> {
         let inner = Arc::clone(&self.inner);
         tokio::spawn(async move {
             let slot = inner.slot(account).await;
             let mut registered = slot.cache.lock().await;
+            if let Some(expected) = expected
+                && registered
+                    .as_ref()
+                    .is_none_or(|current| !Arc::ptr_eq(current, &expected))
+            {
+                return Ok(());
+            }
             let mut close_result = Ok(());
             if let Some(cache) = registered.as_ref() {
                 let mut closed = Arc::clone(&cache.serial).lock_owned().await;

@@ -26,6 +26,7 @@ mod message_source;
 pub use message_source::HistoryMessageObserver;
 mod model;
 mod mutations;
+mod open;
 pub(crate) mod operation_receipts;
 mod ordering;
 pub(crate) mod own_reactions;

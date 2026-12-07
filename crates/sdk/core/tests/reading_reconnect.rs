@@ -43,7 +43,8 @@ fn three_unread_channels_without_open_handles_reconnect_with_twelve_page_budget(
         let auth = handle.auth(server)?;
         register(&auth, "reconnect-cost").await?;
         let session = login(&auth, "reconnect-cost").await?;
-        fixture::online(&session).await?;
+        let generation = fixture::online(&session).await?;
+        fixture::caught_up(&session, generation).await?;
         let initial = fixture.server().read_request_counts().await;
         assert_eq!((initial.history_pages, initial.history_rows), (3, 180));
         for index in 0..CHANNELS {
@@ -63,6 +64,7 @@ fn three_unread_channels_without_open_handles_reconnect_with_twelve_page_budget(
         session.reconnect()?;
         let online = fixture::wait_for(&mut connection, |status| status.state == ConnectionState::Online && status.generation > offline.generation).await?;
         let elapsed_ms = started.elapsed().as_millis();
+        fixture::caught_up(&session, online.generation).await?;
         let after = fixture.server().read_request_counts().await;
         let pages = after.history_pages - before.history_pages;
         let rows = after.history_rows - before.history_rows;
@@ -82,7 +84,8 @@ fn three_unread_channels_without_open_handles_reconnect_with_twelve_page_budget(
     fixture.reopen()?;
     fixture.run(async {
         let session = fixture.client().handle().session(account)?;
-        fixture::online(&session).await?;
+        let generation = fixture::online(&session).await?;
+        fixture::caught_up(&session, generation).await?;
         for index in 0..CHANNELS {
             let seed = recipe(index, false);
             let state = session

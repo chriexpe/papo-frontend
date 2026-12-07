@@ -37,6 +37,8 @@ pub struct HistoryWork {
     pub cache_loads: u64,
     /// Idle channel models evicted without touching disk history.
     pub evictions: u64,
+    /// Latest generation whose initial open/unread channel overlap and mark lookup completed.
+    pub catchup_generation: u64,
     /// Largest reconnect gateway journal observed.
     pub reconnect_journal_peak: u64,
     /// Reconnect generations refused because their gateway journal overflowed.
@@ -62,6 +64,7 @@ pub struct HistoryDiagnostics {
 #[derive(Default)]
 pub(crate) struct Counters {
     pub version_high_water: AtomicU64,
+    pub catchup_generation: AtomicU64,
     pub publication_entries: AtomicU64,
     pub publication_encodes: AtomicU64,
     pub publications: AtomicU64,
@@ -75,6 +78,7 @@ pub(crate) struct Counters {
 impl Counters {
     pub fn snapshot(&self) -> HistoryWork {
         HistoryWork {
+            catchup_generation: self.catchup_generation.load(Ordering::Acquire),
             publication_entries: self.publication_entries.load(Ordering::Relaxed),
             publication_encodes: self.publication_encodes.load(Ordering::Relaxed),
             publications: self.publications.load(Ordering::Relaxed),

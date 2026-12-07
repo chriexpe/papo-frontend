@@ -81,8 +81,9 @@ async fn signed_in(fixture: &Fixture, username: &str) -> Result<Session> {
     let auth = handle.auth(server)?;
     register(&auth, username).await?;
     let session = login(&auth, username).await?;
-    fixture::online(&session).await?;
-    online(&session).await?;
+    let generation = online(&session).await?;
+    // These history fixtures start with their seeded snapshots and no background REST in flight.
+    fixture::caught_up(&session, generation).await?;
     Ok(session)
 }
 

@@ -22,6 +22,8 @@ base64 = "0.22.1"
 # Incremental staged-file upload streams reuse the locked bytes and futures-core versions.
 bytes = "1"
 futures-core = "0.3"
+# Poll bounded channel catch-up alongside the gateway without detaching tasks.
+futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }

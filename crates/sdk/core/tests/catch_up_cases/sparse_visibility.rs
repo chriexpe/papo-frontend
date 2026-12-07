@@ -10,6 +10,7 @@ fn sparse_discontinuous_report_on_loaded_history_keeps_unreported_interior_in_ca
     let fixture = Fixture::new(config(10))?;
     fixture.run(async {
         let session = signed_in(&fixture).await?;
+        super::fixture::caught_up(&session, session.generation()).await?;
         let snap = load_history(&session, channel()).await?;
         report_range(&session, channel(), 0..=0, VisibilityContinuity::Continuous).await?;
         report_range(

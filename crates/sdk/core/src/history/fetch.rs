@@ -46,16 +46,18 @@ pub(super) async fn page(
                 if handle.check(epoch.generation).is_err() {
                     return;
                 }
-                if matches!(error, HistoryError::Cache(_)) {
-                    let _ = handle
-                        .session
-                        .client
-                        .inner
-                        .caches
-                        .invalidate(handle.account())
-                        .await;
+                let inner = &handle.session.inner;
+                let _ = crate::connection_driver::discard_failed_cache(
+                    inner,
+                    &handle.session.client,
+                    &connection.cache,
+                    epoch.generation,
+                    &error.into(),
+                )
+                .await;
+                if *inner.resource_recovery.borrow() != Some(epoch.generation) {
+                    let _ = handle.session.reconnect_from(Some(epoch.generation));
                 }
-                let _ = handle.session.reconnect();
             }
         });
     }
@@ -89,7 +91,7 @@ pub(super) async fn server_page(
         .await;
     let response = match response {
         Ok(response) => response,
-        Err(error) => return Err(rejection(handle, connection, generation, error).await),
+        Err(error) => return Err(rejection(handle, &connection.cache, generation, error).await),
     };
     handle.check(generation)?;
     if response.channel_id.as_deref().map(Model::id).transpose()? != Some(ticket.channel) {
@@ -194,7 +196,7 @@ pub(super) async fn pins(
         .await;
     let response = match response {
         Ok(response) => response,
-        Err(error) => return Err(rejection(handle, connection, generation, error).await),
+        Err(error) => return Err(rejection(handle, &connection.cache, generation, error).await),
     };
     handle.check(generation)?;
     if response.channel_id.as_deref().map(Model::id).transpose()? != Some(ticket.channel) {
@@ -227,9 +229,44 @@ pub(super) async fn pins(
     Ok(())
 }
 
+impl HistoryHandle {
+    /// A read mark outside local coverage needs at most one bounded newest-page readback.
+    /// Keep the channel incarnation across REST so a 403/404 seals exactly its owner.
+    pub(crate) async fn latest_read_point(
+        &self,
+        connection: &crate::reconcile::ResourceConnection,
+        generation: Generation,
+        id: crate::Uuid,
+    ) -> Result<Option<crate::MessageKey>, HistoryError> {
+        self.check(generation)?;
+        let page = connection
+            .client
+            .inner
+            .request(connection.rest.messages(
+                self.channel.id,
+                &HistoryQuery {
+                    limit: Some(100),
+                    ..HistoryQuery::default()
+                },
+            ))
+            .await;
+        let page = match page {
+            Ok(page) => page,
+            Err(error) => return Err(rejection(self, &connection.cache, generation, error).await),
+        };
+        self.check(generation)?;
+        Ok(
+            super::validate_descending_page(self.channel.id, None, 100, &page)?
+                .points
+                .into_iter()
+                .find(|point| point.message_id == id),
+        )
+    }
+}
+
 async fn rejection(
     handle: &HistoryHandle,
-    connection: &CacheConnection,
+    cache: &Arc<crate::AccountCache>,
     generation: Generation,
     error: ClientError,
 ) -> HistoryError {
@@ -258,7 +295,7 @@ async fn rejection(
     if let Err(error) = super::access::deny(
         &handle.session.inner,
         &handle.session.client,
-        &connection.cache,
+        cache,
         handle.channel.id,
         Some(&handle.channel),
         reason,

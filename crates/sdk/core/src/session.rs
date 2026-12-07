@@ -328,13 +328,17 @@ impl Session {
     /// # Errors
     /// Returns `SignedOut` without a usable account or `Closed` if the session was revoked.
     pub fn reconnect(&self) -> Result<(), ClientError> {
+        self.reconnect_from(None)
+    }
+
+    pub(crate) fn reconnect_from(&self, expected: Option<Generation>) -> Result<(), ClientError> {
         if !matches!(
             *self.inner.auth.borrow(),
             AuthState::Ready | AuthState::NeedsServer
         ) {
             return Err(ClientError::SignedOut);
         }
-        self.inner.epochs.replace(None, |generation| {
+        self.inner.epochs.replace(expected, |generation| {
             crate::activity::clear(&self.inner, generation);
             let resources = self.inner.resources.borrow().clone();
             self.inner.calls.on_connection_status(

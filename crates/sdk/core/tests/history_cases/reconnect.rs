@@ -122,6 +122,7 @@ fn reconnect_budget_preserves_explicit_gap_offline_and_exact_cursor_fills_it_onl
         fixture.server().set_gateway_accepting(true).await;
         session.reconnect()?;
         let reconciled_generation = online(&session).await?;
+        super::fixture::caught_up(&session, reconciled_generation).await?;
         disconnect(&fixture, &session).await?;
         let disconnected_generation = session.generation();
         let mut cursor = None;
@@ -163,6 +164,45 @@ fn reconnect_budget_preserves_explicit_gap_offline_and_exact_cursor_fills_it_onl
             .await?;
         assert!(!filled.messages.is_empty());
         assert!(filled.gap.is_none());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn live_revocation_closes_an_open_channel_while_reconnect_overlap_is_still_held() -> Result {
+    let fixture = Fixture::new(config(8))?;
+    fixture.run(async {
+        let session = signed_in(&fixture, "held-revoke").await?;
+        let history = session.history(channel()).await?;
+        let old = session.generation();
+        disconnect(&fixture, &session).await?;
+        let mut hold = fixture
+            .server()
+            .hold_next_rest("GET", &format!("/channels/{CHANNEL}/messages"))
+            .await?;
+        fixture.server().set_gateway_accepting(true).await;
+        session.reconnect()?;
+        let current = online(&session).await?;
+        assert!(current > old);
+        hold.wait_started().await?;
+        let mut snapshots = session.subscribe_resources();
+        assert!(fixture.server().delete_channel(CHANNEL).await);
+        snapshots
+            .wait_for(|image| image.channels.get(channel()).is_none())
+            .await?;
+        assert!(matches!(
+            history.subscribe().await,
+            Err(HistoryError::Closed(_))
+        ));
+        hold.release();
+        super::fixture::caught_up(&session, current).await?;
+        assert!(matches!(
+            session.history(channel()).await,
+            Err(HistoryError::Unverified | HistoryError::Closed(_))
+        ));
+        assert!(session.reading_state(channel()).is_none());
+        assert_eq!(session.generation(), current);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
