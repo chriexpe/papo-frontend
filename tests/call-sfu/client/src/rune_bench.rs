@@ -2,7 +2,7 @@
 
 use super::{
     Result,
-    bench_audio::{AudioProbe, AudioStats},
+    bench_audio::AudioProbe,
     bench_profile::{LatchWriter, profile_spec},
     bench_report::{BenchReport, RunTimings, write_report},
     bench_session::receive,
@@ -82,10 +82,7 @@ pub(super) fn run(address: String) -> Result {
         })?;
 
     let shared = Arc::new(Mutex::new(SharedOutcome {
-        worker: Some(worker),
         stop_tx: Some(stop_tx),
-        audio_probe: Arc::clone(&audio_probe),
-        audio_stats: None,
         timings: RunTimings::default(),
         nv12_uploads: 0,
         bgra_uploads: 0,
@@ -109,7 +106,24 @@ pub(super) fn run(address: String) -> Result {
         .on_quit(State::close)
         .try_run();
 
-    let report = finalize(&shared)?;
+    let (timings, nv12_uploads, bgra_uploads) = {
+        let mut result = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Also release the worker if the window failed before its close callback.
+        result.stop();
+        (result.timings, result.nv12_uploads, result.bgra_uploads)
+    };
+    let audio_stats = worker
+        .join()
+        .map_err(|_| "benchmark media worker panicked")??;
+    let report = BenchReport {
+        timings,
+        nv12_uploads,
+        bgra_uploads,
+        audio_stats,
+        telemetry: telemetry::take_snapshot(),
+    };
     win_res?;
     write_report(&report_path, spec.name, warmup_secs, measure_secs, &report)?;
     Ok(())
@@ -123,57 +137,18 @@ fn env_u64(key: &str, default: u64) -> Result<u64> {
 }
 
 struct SharedOutcome {
-    worker: Option<std::thread::JoinHandle<std::result::Result<(), String>>>,
     stop_tx: Option<oneshot::Sender<()>>,
-    audio_probe: Arc<AudioProbe>,
-    audio_stats: Option<AudioStats>,
     timings: RunTimings,
     nv12_uploads: u64,
     bgra_uploads: u64,
 }
 
-fn finalize(shared: &Mutex<SharedOutcome>) -> Result<BenchReport> {
-    let (probe, already_stats, stop) = {
-        let mut guard = shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            Arc::clone(&guard.audio_probe),
-            guard.audio_stats.take(),
-            guard.stop_tx.take(),
-        )
-    };
-    let audio_stats = already_stats.unwrap_or_else(|| probe.snapshot());
-    if let Some(stop) = stop {
-        let _ = stop.send(());
-    }
-
-    let (worker, timings, nv12_uploads, bgra_uploads) = {
-        let mut guard = shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            guard.worker.take(),
-            guard.timings,
-            guard.nv12_uploads,
-            guard.bgra_uploads,
-        )
-    };
-
-    if let Some(worker) = worker {
-        match worker.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => return Err(err.into()),
-            Err(_) => return Err("benchmark media worker panicked".into()),
+impl SharedOutcome {
+    fn stop(&mut self) {
+        if let Some(stop) = self.stop_tx.take() {
+            let _ = stop.send(());
         }
     }
-    Ok(BenchReport {
-        timings,
-        nv12_uploads,
-        bgra_uploads,
-        audio_stats,
-        telemetry: telemetry::take_snapshot(),
-    })
 }
 
 #[derive(Default)]
@@ -214,22 +189,13 @@ impl State {
         let Some(shared) = &self.shared else {
             return;
         };
-        let audio_snapshot = self.audio_probe.as_ref().map(|probe| probe.snapshot());
-        let stop = {
-            let mut s = shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.timings = self.timings;
-            s.nv12_uploads = self.nv12_uploads;
-            s.bgra_uploads = self.bgra_uploads;
-            if s.audio_stats.is_none() {
-                s.audio_stats = audio_snapshot;
-            }
-            s.stop_tx.take()
-        };
-        if let Some(stop) = stop {
-            let _ = stop.send(());
-        }
+        let mut result = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        result.timings = self.timings;
+        result.nv12_uploads = self.nv12_uploads;
+        result.bgra_uploads = self.bgra_uploads;
+        result.stop();
     }
 
     fn close(&mut self, _: &mut Tx) {
