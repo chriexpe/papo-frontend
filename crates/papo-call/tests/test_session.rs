@@ -274,13 +274,19 @@ async fn when_the_call_ends_the_test_takes_the_microphone_back() {
     assert!(eventually(|| host.open_microphones().len() == 1).await);
     let (heard, level) = meter();
     let _test = factory.device_tests().test_microphone(SETTINGS, level);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let call_graph = host.call_graph().expect("call speaker has a graph");
+    assert_eq!(host.open_microphones(), [Some(call_graph.clone())]);
     call.end().await;
-    // The call let the device go before the test opened it: the meter reads it again.
+    assert!(
+        eventually(|| {
+            let open = host.open_microphones();
+            matches!(open.as_slice(), [Some(graph)] if *graph != call_graph)
+        })
+        .await
+    );
+    // Require a fresh sample from the settings microphone after the handoff.
+    *heard.lock().unwrap() = None;
     assert!(eventually(|| heard.lock().unwrap().is_some_and(|level| level > -20)).await);
-    let open = host.open_microphones();
-    assert_eq!(open.len(), 1);
-    assert_ne!(open[0], host.call_graph());
 }
 
 /// Whether this GStreamer decodes the test sound; a test that needs it says when not.
