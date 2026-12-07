@@ -98,6 +98,13 @@ impl EmbeddedPlayers {
         self.stored.written(settings, ok)
     }
 
+    /// The latest setting still waiting behind a running write at exit.
+    pub(crate) fn pending_write(&self) -> Option<Write> {
+        self.stored
+            .pending()
+            .map(|settings| self.write_of(settings))
+    }
+
     /// The write that saves `settings`.
     pub(crate) fn write_of(&self, settings: &PlayerSettings) -> Write {
         let allowed: Vec<&str> = settings.allowed.iter().map(|site| site.key()).collect();

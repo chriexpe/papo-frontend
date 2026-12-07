@@ -183,7 +183,7 @@ impl GeneralStore {
     pub(crate) fn pending_write(&self) -> Option<Write> {
         self.stored
             .pending()
-            .map(|settings| self.write_of(settings))
+            .map(|settings| self.file.write(entries(settings)))
     }
 
     /// The write that saves `settings`: the keys that differ from what the
@@ -256,6 +256,22 @@ mod tests {
             GeneralStore::read(&prefs).settings().language,
             Language::System
         );
+    }
+
+    #[test]
+    fn closing_while_a_setting_returns_to_its_original_value_keeps_the_latest_choice() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.json");
+        let mut store = GeneralStore::read(&Prefs::at(&path));
+        let initial = store.settings().clone();
+        let mut changed = initial.clone();
+        changed.confirm_links = !initial.confirm_links;
+        let saving = store.change(changed).unwrap();
+        let older = store.write_of(&saving);
+        assert!(store.change(initial.clone()).is_none());
+        store.pending_write().unwrap().run().unwrap();
+        older.run().unwrap();
+        assert_eq!(GeneralStore::read(&Prefs::at(&path)).settings(), &initial);
     }
 
     #[test]
