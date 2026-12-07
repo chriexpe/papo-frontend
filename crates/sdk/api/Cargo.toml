@@ -19,6 +19,8 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"]
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 cookie_store = { version = "=0.22.1", default-features = false }
 futures-util = { version = "0.3", features = ["sink"] }
+# Reads the session token's JWT claims; the locked version papo-sdk already uses.
+base64 = "0.22.1"
 
 [dev-dependencies]
 papo-test-server = { path = "../test-server" }

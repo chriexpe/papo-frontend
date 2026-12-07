@@ -49,7 +49,13 @@ impl RestClient {
             .await
             .map(|_| ())
     }
-    /// Explicitly rotates the current cookie; there is no automatic refresh.
+    /// Rotates the session cookie. The answer's cookie replaces the old one in this
+    /// transport's jar, which every clone shares, so the clones send the new cookie from
+    /// then on. The API never refreshes by itself; when to rotate is the SDK's policy.
+    ///
+    /// The backend accepts an expired or already-replaced token here (a replaced one gets
+    /// the current token back), but refuses a replaced token anywhere else once its grace
+    /// minute has passed, revoking every session of the user.
     /// # Errors
     /// Returns transport, problem or decoding failures.
     pub async fn refresh(&self) -> Result<RefreshResponse, Error> {

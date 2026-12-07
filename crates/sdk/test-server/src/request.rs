@@ -9,7 +9,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::{
     Config,
-    auth::cookie_value,
+    auth::{Admission, cookie_value},
     gateway,
     response::{Reply, problem},
     server::{MAX_BODY_BYTES, State, take_step},
@@ -69,7 +69,12 @@ pub(crate) async fn handle(
     let body = body.to_bytes();
     let (reply, hold) = {
         let mut state = state.lock().await;
-        let user_id = state.auth.user_id(cookie.as_deref()).map(str::to_owned);
+        let user_id = match state.auth.admit(&method, &path, cookie.as_deref()) {
+            Admission::User(user) => Some(user),
+            Admission::Refused => None,
+            Admission::Reused => return Ok(encode(problem(401, "connection-reused", &path))),
+            Admission::Banned => return Ok(encode(problem(403, "banned", &path).clear_cookie())),
+        };
         let reply = route(
             &mut state,
             &config,
@@ -129,7 +134,10 @@ async fn handle_message_upload(
     };
     let (reply, hold) = {
         let mut locked = state.lock().await;
-        let user_id = locked.auth.user_id(cookie).map(str::to_owned);
+        let user_id = match locked.auth.admit("POST", path, cookie) {
+            Admission::User(user) => Some(user),
+            Admission::Refused | Admission::Reused | Admission::Banned => None,
+        };
         locked.message_body = parsed.raw_body;
         locked.received_upload = Some(parsed.upload.clone());
         let reply = crate::message_requests::handle_create(
@@ -233,13 +241,15 @@ async fn upgrade(
     let cookie = cookie_value(request.headers()).map(str::to_owned);
     let path = request.uri().path().to_owned();
     let encode = |reply| encode(reply, base_url);
-    let state = state.lock().await;
+    let mut state = state.lock().await;
     if !state.gateway_accepting {
         return Ok(encode(problem(503, "unavailable", &path)));
     }
-    let user_id = state.auth.user_id(cookie.as_deref()).map(str::to_owned);
-    let Some(user_id) = user_id else {
-        return Ok(encode(problem(401, "unauthorized", &path)));
+    let user_id = match state.auth.admit("GET", &path, cookie.as_deref()) {
+        Admission::User(user) => user,
+        Admission::Refused => return Ok(encode(problem(401, "unauthorized", &path))),
+        Admission::Reused => return Ok(encode(problem(401, "connection-reused", &path))),
+        Admission::Banned => return Ok(encode(problem(403, "banned", &path))),
     };
     if !gateway::origin_allowed(request.headers(), &config.allowed_origins) {
         return Ok(encode(problem(403, "ws-upgrade", &path)));

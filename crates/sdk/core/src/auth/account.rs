@@ -1,64 +1,33 @@
-//! Authenticated account operations and credential rotation; wire requests remain typed API calls.
+//! Authenticated account operations and explicit credential rotation; wire requests remain typed API calls.
 
-use crate::{AuthService, AuthState, ClientError, Generated, secret::SecretValue};
+use crate::{AuthService, AuthState, ClientError, Generated};
 use papo_api::wire::{
     ChangePasswordRequest, ConnectedDevicesResponse, DropConnectionRequest, DropConnectionResponse,
     GenericResponse,
 };
 
 impl AuthService {
-    /// Explicitly rotates the session cookie, verifies identity and persists it before reconnecting.
+    /// Rotates the session cookie now, whatever its deadline, as the SDK does by itself
+    /// ahead of it. The new cookie is stored and the identity behind it verified before this
+    /// returns. The connection is kept: its socket, call and requests go on with the new
+    /// cookie, and generation-stamped results stay current.
     /// # Errors
-    /// Returns signed-out, backend, identity, superseded or uncertain credential errors.
+    /// Returns signed-out, closed, backend or identity failures. A refusal (401, 403) leaves
+    /// the account `Expired`; any other failure keeps the stored cookie for a later renewal.
     pub async fn refresh(&self) -> Result<(), ClientError> {
-        self.run(|this, epoch| async move {
-            let session = this.session.as_ref().ok_or(ClientError::SignedOut)?;
-            let epoch = epoch.as_ref().ok_or(ClientError::SignedOut)?;
-            let rest = this.transport(Some(epoch)).await?;
-            let result = async {
-                this.client.inner.request(rest.refresh()).await?;
-                let who = this.client.inner.request(rest.whoami()).await?;
-                let user = who
-                    .id
-                    .as_deref()
-                    .and_then(|value| value.parse::<papo_api::Uuid>().ok())
-                    .ok_or(ClientError::InvalidAuth)?;
-                if user != session.account().user() {
-                    return Err(ClientError::Identity);
-                }
-                this.validate(Some(epoch))?;
-                let snapshot = rest.credential_snapshot()?;
-                session
-                    .inner
-                    .write_secret(
-                        &this.client.inner.secrets,
-                        SecretValue::new(snapshot.expose_bytes().to_vec()),
-                        &epoch.cancel,
-                    )
-                    .await?;
-                // Requests until the reconnect use the rotated cookie: the client shared per
-                // connection is this one, verified just now.
-                let mut verified = session.inner.verified_rest.lock().await;
-                if verified
-                    .as_ref()
-                    .is_some_and(|(generation, _)| *generation == epoch.generation)
-                {
-                    *verified = Some((epoch.generation, rest.clone()));
-                }
-                drop(verified);
-                this.publish(Some(epoch), AuthState::Ready)
-            }
-            .await;
-            if let Err(error) = &result {
-                this.publish(Some(epoch), Self::failure_state(error, true))?;
-            }
-            result
-        })
-        .await?;
-        self.session
-            .as_ref()
-            .ok_or(ClientError::SignedOut)?
-            .reconnect()
+        let session = self.session.clone().ok_or(ClientError::SignedOut)?;
+        let this = self.clone();
+        self.client
+            .dispatch(async move {
+                this.validate(None)?;
+                let _serial = this.serial.lock().await;
+                let _account_serial = session.inner.auth_serial.lock().await;
+                // Outside `run`'s generation fence: a renewal outlives generations, and
+                // ending the current one is part of what a denied renewal does. Renewal
+                // publishes its own verdict; a transient failure changes no state.
+                super::renewal::renew(&session, super::renewal::Trigger::Explicit).await
+            })
+            .await
     }
     /// Revokes the remote cookie, deletes the local secret, then revokes all account handles.
     /// Local sign-out is attempted even if the remote request fails; uncertainty is never hidden.

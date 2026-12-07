@@ -63,6 +63,7 @@ mod resources;
 mod response;
 mod rest_hold;
 mod server;
+mod session_controls;
 mod voice;
 mod voice_ws;
 mod voice_ws_slots;

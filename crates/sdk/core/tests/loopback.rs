@@ -19,3 +19,11 @@ mod profiles;
 mod reconcile;
 #[path = "loopback/removal.rs"]
 mod removal;
+#[path = "loopback/renewal.rs"]
+mod renewal;
+#[path = "loopback/renewal_failures.rs"]
+mod renewal_failures;
+#[path = "loopback/renewal_recovery.rs"]
+mod renewal_recovery;
+#[path = "loopback/renewal_refusals.rs"]
+mod renewal_refusals;

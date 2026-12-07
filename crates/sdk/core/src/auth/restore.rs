@@ -1,7 +1,11 @@
 //! Startup session restoration after removal recovery; identity verification precedes Ready or gateway use.
+//!
+//! A stored cookie whose token has expired, or that a rotation may have replaced before
+//! the last run stopped, is renewed before anything else presents it: restoring needs no
+//! password while the server still renews the session.
 
 use crate::{
-    AuthState, ClientError, ClientHandle, SavedAccount, ServerAddress, secret::SecretKey,
+    AuthState, ClientError, ClientHandle, SavedAccount, ServerAddress, Session, secret::SecretKey,
     session::SessionInner,
 };
 use std::sync::Arc;
@@ -26,29 +30,29 @@ pub(crate) async fn restore(
         Arc::clone(&client.inner.call_lease),
     );
     let secret_result = inner.read_secret(&client.inner.secrets, &inner.root).await;
-    if let Ok(Some(_)) = &secret_result {
+    if let Ok(Some(secret)) = &secret_result {
+        let expiry = papo_api::CredentialSnapshot::import(secret.expose())
+            .ok()
+            .and_then(|snapshot| snapshot.session_expiry());
+        let pending = client.inner.registry.rotation_pending(account.id).await?;
+        inner.renewal.restored(expiry, pending);
         crate::reading::catch_up_sync::hydrate_from_storage(client, &inner).await?;
     }
     client.inner.pool.insert(Arc::clone(&inner)).await;
-    let result = async {
-        let Some(secret) = secret_result? else {
-            return Ok(false);
-        };
-        let rest = client
-            .inner
-            .transport(&inner.address, Some(secret.expose()))?;
-        let who = client.inner.request(rest.whoami()).await?;
-        let user = who
-            .id
-            .as_deref()
-            .and_then(|value| value.parse::<papo_api::Uuid>().ok())
-            .ok_or(ClientError::InvalidAuth)?;
-        if user != account.id.user() {
-            return Err(ClientError::Identity);
+    let result = match secret_result {
+        Ok(Some(_)) => {
+            let session = Session {
+                inner: Arc::clone(&inner),
+                client: client.clone(),
+            };
+            let epoch = inner.epochs.current();
+            crate::scoped_request::authenticated(&session, &epoch)
+                .await
+                .map(|_| true)
         }
-        Ok(true)
-    }
-    .await;
+        Ok(None) => Ok(false),
+        Err(error) => Err(error.into()),
+    };
     match result {
         Ok(true) => {
             inner.auth.send_replace(AuthState::Ready);
@@ -58,7 +62,12 @@ pub(crate) async fn restore(
             inner.auth.send_replace(AuthState::SignedOut);
         }
         Err(error) => {
-            let state = super::AuthService::failure_state(&error, true);
+            // Not a verdict on the credentials (storage, a stopped task): keep trying, as for
+            // an unreachable server, rather than claim a `Ready` that never connects.
+            let state = match super::AuthService::failure_state(&error, true) {
+                AuthState::Ready => AuthState::NeedsServer,
+                state => state,
+            };
             inner.auth.send_replace(state);
             if state == AuthState::NeedsServer {
                 crate::connection_driver::start(client.clone(), inner);

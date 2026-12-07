@@ -47,10 +47,10 @@ fn request(
 }
 
 #[test]
-fn refresh_replaces_the_cookie_but_preserves_its_connection_record() {
+fn refresh_rotates_into_a_new_connection_and_the_old_cookie_lasts_the_grace_minute() {
     let mut auth = Auth::new();
     let old = signed_in(&mut auth, "refresh-user");
-    let connection = auth.connections.get(&old).unwrap().clone();
+    let connection = auth.sessions.connection(&old).unwrap().to_owned();
     let reply = request(&mut auth, "/auth/refresh", Some(&old), &json!({}));
     assert_eq!(reply.status, 200);
     let cookie = reply.cookie.unwrap();
@@ -63,14 +63,14 @@ fn refresh_replaces_the_cookie_but_preserves_its_connection_record() {
     // Capability bytes must never be included in assertion diagnostics.
     let rotated = replacement != old;
     assert!(rotated);
-    assert!(auth.user_id(Some(&old)).is_none());
+    assert!(auth.user_id(Some(&old)).is_some());
     assert!(auth.user_id(Some(replacement)).is_some());
-    assert!(
-        auth.connections
-            .get(replacement)
-            .is_some_and(|current| *current == connection)
-    );
-    assert!(reply.body.unwrap().get("token").is_none());
+    let new_connection = auth.sessions.connection(replacement).unwrap();
+    assert_ne!(new_connection, connection);
+    let body = reply.body.unwrap();
+    assert_eq!(body["connection"]["id"], new_connection);
+    assert!(body["connection"]["expires_at"].is_string());
+    assert!(body.get("token").is_none());
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn dropping_another_accounts_connection_does_not_revoke_it() {
     let mut auth = Auth::new();
     let first = signed_in(&mut auth, "first-user");
     let second = signed_in(&mut auth, "second-user");
-    let connection = auth.connections.get(&second).unwrap().clone();
+    let connection = auth.sessions.connection(&second).unwrap().to_owned();
     let reply = request(
         &mut auth,
         "/auth/drop_connection",

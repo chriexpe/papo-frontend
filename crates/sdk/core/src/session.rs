@@ -33,7 +33,11 @@ pub(crate) struct SessionInner {
     pub driver_running: AtomicBool,
     pub secret_serial: tokio::sync::Mutex<()>,
     pub auth_serial: tokio::sync::Mutex<()>,
+    /// The credential gate: this generation's one authenticated cookie jar, shared by every
+    /// consumer, which renewal rotates in place while holding the lock.
     pub verified_rest: tokio::sync::Mutex<Option<(Generation, papo_api::RestClient)>>,
+    /// What is known about the session token in use, and its renewal.
+    pub renewal: crate::auth::renewal::Renewal,
     /// Held through the revision switch and installation. A failed install requires a full reload.
     pub resource_serial: Arc<tokio::sync::Mutex<()>>,
     pub resource_observation: AtomicU64,
@@ -121,6 +125,7 @@ impl SessionInner {
             secret_serial: tokio::sync::Mutex::new(()),
             auth_serial: tokio::sync::Mutex::new(()),
             verified_rest: tokio::sync::Mutex::new(None),
+            renewal: crate::auth::renewal::Renewal::default(),
             resource_serial: Arc::new(tokio::sync::Mutex::new(())),
             resource_observation: AtomicU64::new(0),
             resource_recovery: watch::channel(None).0,

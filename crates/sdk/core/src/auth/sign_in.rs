@@ -23,7 +23,7 @@ impl AuthService {
         request: RegisterRequest,
     ) -> Result<RegisterResponse, ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport(epoch.as_ref()).await?;
             let result = this.client.inner.request(rest.register(&request)).await;
             this.validate(epoch.as_ref())?;
             *this.temporary.lock().await = Some(rest);
@@ -42,7 +42,7 @@ impl AuthService {
     /// Returns typed backend, generation or credential persistence failures.
     pub async fn server_login(&self, request: LoginServerRequest) -> Result<(), ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport(epoch.as_ref()).await?;
             let result = this.client.inner.request(rest.login_server(&request)).await;
             this.validate(epoch.as_ref())?;
             if let Err(error) = result {
@@ -86,7 +86,7 @@ impl AuthService {
         let admitted = self.client.inner.pool.admit_login();
         let verified = self
             .run(move |this, epoch| async move {
-                let rest = this.transport(epoch.as_ref()).await?;
+                let rest = this.entry_transport(epoch.as_ref()).await?;
                 let result = async {
                     this.client.inner.request(rest.login(&request)).await?;
                     let identity = this.client.inner.request(rest.whoami()).await?;
@@ -143,7 +143,7 @@ impl AuthService {
         request: PasswordResetConsumeRequest,
     ) -> Result<GenericResponse, ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport(epoch.as_ref()).await?;
             let result = this
                 .client
                 .inner
@@ -228,6 +228,16 @@ async fn install(
         inner.auth.send_replace(AuthState::Expired);
         return Err(error.into());
     }
+    // A fresh sign-in replaced whatever a rotation in flight had left stored.
+    client
+        .inner
+        .registry
+        .set_rotation_pending(verified.account, false)
+        .await?;
+    inner.renewal.signed_in(
+        verified.rest.session_expiry(),
+        client.inner.config.clock.now(),
+    );
     inner.epochs.apply(epoch.generation, || {
         inner.auth.send_replace(AuthState::Ready)
     })?;

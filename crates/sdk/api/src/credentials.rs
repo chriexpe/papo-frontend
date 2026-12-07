@@ -1,10 +1,21 @@
 //! Owns opaque cookie snapshots and in-memory cookie scope; secret storage and generations belong to the SDK.
 
+mod session;
+
+pub use session::SessionExpiry;
+
 use crate::Error;
 use cookie_store::{Cookie, CookieExpiration, CookieStore};
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, ops::Deref, sync::RwLock};
+use std::{
+    collections::HashSet,
+    ops::Deref,
+    sync::{
+        RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use url::Url;
 
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
@@ -62,6 +73,32 @@ impl CredentialSnapshot {
         &self.bytes
     }
 
+    /// The deadline in the session token's own claims, if the snapshot holds a session
+    /// token with one. Not the cookie's retention, which outlives the token.
+    #[must_use]
+    pub fn session_expiry(&self) -> Option<SessionExpiry> {
+        let (_, store) = decode(&self.bytes).ok()?;
+        session::token(&store).and_then(session::expiry)
+    }
+
+    /// Whether this snapshot holds a session token.
+    #[must_use]
+    pub fn has_session(&self) -> bool {
+        decode(&self.bytes).is_ok_and(|(_, store)| session::token(&store).is_some())
+    }
+
+    /// Whether both snapshots hold the same session token, or neither holds one, without
+    /// exposing either. A rotation answered with a new token makes them differ.
+    #[must_use]
+    pub fn same_session(&self, other: &Self) -> bool {
+        let token = |snapshot: &Self| {
+            decode(&snapshot.bytes)
+                .ok()
+                .and_then(|(_, store)| session::token(&store).map(str::to_owned))
+        };
+        token(self) == token(other)
+    }
+
     pub(crate) fn restore(&self, base: &Url, loopback: bool) -> Result<CookieJar, Error> {
         let (scope, store) = decode(&self.bytes)?;
         if scope != *base {
@@ -70,6 +107,7 @@ impl CredentialSnapshot {
         Ok(CookieJar {
             store: RwLock::new(store),
             loopback,
+            session_changes: AtomicU64::new(0),
         })
     }
 }
@@ -152,6 +190,9 @@ fn normalized(cookie: &Cookie<'_>) -> String {
 pub(crate) struct CookieJar {
     store: RwLock<CookieStore>,
     loopback: bool,
+    /// Counts answers that set the session cookie, so a refusal can tell whether the cookie
+    /// it was sent with is still the one held.
+    session_changes: AtomicU64,
 }
 
 impl CookieJar {
@@ -159,7 +200,17 @@ impl CookieJar {
         Self {
             store: RwLock::new(CookieStore::default()),
             loopback,
+            session_changes: AtomicU64::new(0),
         }
+    }
+
+    pub(crate) fn session_changes(&self) -> u64 {
+        self.session_changes.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn session_expiry(&self) -> Option<SessionExpiry> {
+        let store = self.store.read().ok()?;
+        session::token(&store).and_then(session::expiry)
     }
 
     pub(crate) fn snapshot(&self, base: &Url) -> Result<CredentialSnapshot, Error> {
@@ -182,6 +233,9 @@ impl reqwest::cookie::CookieStore for CookieJar {
         };
         for header in headers {
             if let Some(cookie) = header.to_str().ok().and_then(|raw| parse_cookie(raw, url)) {
+                if session::is_session(&cookie) {
+                    self.session_changes.fetch_add(1, Ordering::AcqRel);
+                }
                 // Avoid cookie_store's convenience method, which logs cookie material.
                 let _ = store.insert(cookie, url);
             }

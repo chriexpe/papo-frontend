@@ -3,7 +3,7 @@
 pub mod administration;
 mod auth;
 mod credentials;
-pub use credentials::CredentialSnapshot;
+pub use credentials::{CredentialSnapshot, SessionExpiry};
 mod embeds;
 mod error;
 pub mod gateway;

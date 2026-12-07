@@ -60,6 +60,11 @@ pub(crate) fn problem(status: u16, slug: &str, path: &str) -> Reply {
             "token de autenticação ausente, inválido ou expirado",
         ),
         "username-taken" => ("Username já existe", "o username informado já está em uso"),
+        "banned" => ("Usuário banido", "usuário banido; autenticação revogada"),
+        "connection-reused" => (
+            "Sessão invalidada",
+            "token substituído foi reapresentado: todas as conexões foram revogadas",
+        ),
         "not-found" => ("Recurso não encontrado", "servidor não encontrado"),
         _ => ("Erro interno", "falha injetada pelo cenário"),
     };

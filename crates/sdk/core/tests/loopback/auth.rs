@@ -5,11 +5,12 @@ use papo_api::wire::{
     RegisterRequest,
 };
 use papo_sdk::{
-    AuthFailure, AuthState, ClientError, ConnectionState, SessionEventError, UnixMicros,
+    AuthFailure, AuthState, ClientError, ConnectionState, ConnectionStatus, SessionEventError,
+    UnixMicros,
 };
 use papo_test_server::{Config, Failure, RestStep};
 
-use super::fixture::{Fixture, Result, login, online, password, register, wait_for};
+use super::fixture::{Fixture, Result, login, online, password, register};
 
 #[test]
 fn private_server_gate_login_refresh_and_logout_follow_public_auth_states() -> Result {
@@ -39,17 +40,17 @@ fn private_server_gate_login_refresh_and_logout_follow_public_auth_states() -> R
         let account_auth = session.auth();
         let before = account_auth.connected_devices().await?;
         assert_eq!(before.value.connections.as_ref().map(Vec::len), Some(1));
-        let mut states = session.subscribe_connection();
         account_auth.refresh().await?;
-        wait_for(&mut states, |status| {
-            status.state == ConnectionState::Online && status.generation.get() > generation.get()
-        })
-        .await?;
+        // Rotation keeps the connection: same generation, still online, results still current.
+        assert_eq!(
+            *session.subscribe_connection().borrow(),
+            ConnectionStatus {
+                generation,
+                state: ConnectionState::Online
+            }
+        );
         assert_eq!(account_auth.state(), AuthState::Ready);
-        assert!(matches!(
-            session.current(before),
-            Err(ClientError::Superseded)
-        ));
+        assert!(session.current(before).is_ok());
         let after = account_auth.connected_devices().await?;
         assert_eq!(after.value.connections.as_ref().map(Vec::len), Some(1));
         let mut events = session.subscribe_events();
@@ -161,6 +162,11 @@ fn device_revocation_is_account_scoped_and_refresh_reports_expired_credentials()
         assert_eq!(first_auth.state(), AuthState::Expired);
         assert!(!second.is_closed());
         assert!(second.auth().connected_devices().await.is_ok());
+        // Signing in again through the refused account's own handle reaches the server.
+        let again = login(&first_auth, "device-one").await?;
+        online(&again).await?;
+        assert_eq!(again.auth().state(), AuthState::Ready);
+        again.auth().connected_devices().await?;
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()

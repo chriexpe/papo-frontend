@@ -1,6 +1,9 @@
 //! Owns deterministic registration, cookie sessions and discovery; leaves sockets and script timing outside.
 
 mod connections;
+mod sessions;
+
+pub(crate) use sessions::{Admission, DEFAULT_LIFETIME_SECS};
 
 use std::collections::BTreeMap;
 
@@ -14,6 +17,21 @@ use crate::{
 
 const CREATED_AT: &str = "2026-01-01T00:00:00Z";
 
+/// The `Auth` cookie's retention (`utils.SessionCookieMaxAge`), not the token's lifetime.
+const SESSION_COOKIE_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Routes the backend serves without its JWT middleware: a cookie sent to them is never
+/// judged, so a stale one there is not reuse.
+const PUBLIC_ROUTES: [(&str, &str); 7] = [
+    ("GET", "/server"),
+    ("POST", "/auth/register"),
+    ("POST", "/auth/login"),
+    ("POST", "/auth/login_server"),
+    ("POST", "/auth/password_reset"),
+    ("POST", "/auth/refresh"),
+    ("POST", "/auth/logout"),
+];
+
 struct User {
     id: String,
     username: String,
@@ -23,8 +41,7 @@ struct User {
 
 pub(crate) struct Auth {
     users: BTreeMap<String, User>,
-    sessions: BTreeMap<String, String>,
-    connections: BTreeMap<String, String>,
+    pub(crate) sessions: sessions::Sessions,
     resets: BTreeMap<String, String>,
     temporary: Vec<String>,
     next_id: u64,
@@ -40,8 +57,7 @@ impl Auth {
     pub(crate) fn new() -> Self {
         Self {
             users: BTreeMap::new(),
-            sessions: BTreeMap::new(),
-            connections: BTreeMap::new(),
+            sessions: sessions::Sessions::default(),
             resets: BTreeMap::new(),
             temporary: Vec::new(),
             next_id: 1,
@@ -55,7 +71,23 @@ impl Auth {
     }
 
     pub(crate) fn user_id(&self, cookie: Option<&str>) -> Option<&str> {
-        self.sessions.get(cookie?).map(String::as_str)
+        self.sessions.user(cookie?)
+    }
+
+    /// Judges the cookie of a `method` `path` request as the backend's middleware would:
+    /// public routes never judge it; the others may revoke on reuse or ban.
+    pub(crate) fn admit(&mut self, method: &str, path: &str, cookie: Option<&str>) -> Admission {
+        if PUBLIC_ROUTES.contains(&(method, path)) {
+            return self
+                .user_id(cookie)
+                .map_or(Admission::Refused, |user| Admission::User(user.to_owned()));
+        }
+        self.sessions.admit(cookie)
+    }
+
+    /// The user id of a registered `username`.
+    pub(crate) fn user_of(&self, username: &str) -> Option<&str> {
+        self.users.get(username).map(|user| user.id.as_str())
     }
 
     pub(crate) fn handle(
@@ -73,14 +105,13 @@ impl Auth {
             }
             ("POST", "/auth/login_server") => self.login_server(config, path, body),
             ("GET", "/auth/whoami") => self.whoami(path, cookie),
-            ("POST", "/auth/refresh") => self.refresh(path, cookie),
+            ("POST", "/auth/refresh") => self.refresh(config, path, cookie),
             ("GET", "/auth/connected_devices") => self.devices(path, cookie),
             ("POST", "/auth/drop_connection") => self.drop_connection(path, cookie, body),
             ("POST", "/auth/password_reset") => self.password_reset(config, path, body),
             ("POST", "/auth/logout") => {
                 if let Some(cookie) = cookie {
-                    self.sessions.remove(cookie);
-                    self.connections.remove(cookie);
+                    self.sessions.logout(cookie);
                 }
                 Reply::empty().clear_cookie()
             }
@@ -168,11 +199,11 @@ impl Auth {
                 200,
                 json!({"user": {"id": id, "username": user.username}, "connection_violation": false}),
             );
-            let token = self.id();
             let connection = self.id();
-            self.connections.insert(token.clone(), connection);
-            self.sessions.insert(token.clone(), id);
-            reply.with_cookie(&token, 2_592_000)
+            let issued = self
+                .sessions
+                .issue(&id, connection, config.session_lifetime_secs);
+            reply.with_cookie(&issued.token, SESSION_COOKIE_MAX_AGE_SECS)
         }
     }
 
@@ -235,7 +266,7 @@ impl Auth {
                 "theme": "system",
                 "notifications": {"enabled": true, "messagePreview": true, "sound": true, "mentions": true},
                 "display": {"fontSize": "medium", "messageDensity": "normal", "showTimestamps": true, "showAvatars": true}
-            }}, "connection_violation": false
+            }}, "connection_violation": self.sessions.violated(&user.id)
             }),
         )
     }
@@ -254,124 +285,4 @@ pub(crate) fn cookie_value(headers: &hyper::HeaderMap) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Owns clock-free handler lifecycle tests; leaves cookie transport to integration tests.
-
-    use super::*;
-
-    fn credentials() -> Vec<u8> {
-        let password: String = std::iter::once('A')
-            .chain((0_u8..16).map(|index| char::from(b'a' + index)))
-            .chain(std::iter::once('!'))
-            .collect();
-        serde_json::to_vec(&json!({"username": "tester", "password": password})).unwrap()
-    }
-
-    #[test]
-    fn registration_does_not_create_a_session() {
-        let mut auth = Auth::new();
-        let reply = auth.handle(
-            &Config::default(),
-            "POST",
-            "/auth/register",
-            None,
-            &credentials(),
-        );
-        assert_eq!(
-            (reply.status, reply.cookie.is_none(), auth.sessions.len()),
-            (201, true, 0)
-        );
-    }
-
-    #[test]
-    fn duplicate_registration_is_a_conflict() {
-        let mut auth = Auth::new();
-        auth.handle(
-            &Config::default(),
-            "POST",
-            "/auth/register",
-            None,
-            &credentials(),
-        );
-        assert_eq!(
-            auth.handle(
-                &Config::default(),
-                "POST",
-                "/auth/register",
-                None,
-                &credentials()
-            )
-            .status,
-            409
-        );
-    }
-
-    #[test]
-    fn private_server_requires_temporary_not_user_authorization() {
-        let mut auth = Auth::new();
-        let config = Config {
-            public: false,
-            ..Config::default()
-        };
-        assert_eq!(
-            auth.handle(&config, "POST", "/auth/register", None, &credentials())
-                .status,
-            401
-        );
-    }
-
-    #[test]
-    fn unknown_user_has_invalid_credentials_problem() {
-        let mut auth = Auth::new();
-        let reply = auth.handle(
-            &Config::default(),
-            "POST",
-            "/auth/login",
-            None,
-            &credentials(),
-        );
-        assert_eq!(reply.body.unwrap()["type"], "/errors/invalid-credentials");
-    }
-
-    #[test]
-    fn malformed_json_is_rejected_before_private_server_gate() {
-        let mut auth = Auth::new();
-        let config = Config {
-            public: false,
-            ..Config::default()
-        };
-        assert_eq!(
-            auth.handle(&config, "POST", "/auth/login", None, b"{")
-                .status,
-            400
-        );
-    }
-
-    #[test]
-    fn discovery_is_public_and_tracks_registered_member_count() {
-        let mut auth = Auth::new();
-        auth.handle(
-            &Config::default(),
-            "POST",
-            "/auth/register",
-            None,
-            &credentials(),
-        );
-        let reply = auth.handle(&Config::default(), "GET", "/server", None, b"");
-        assert_eq!(reply.body.unwrap()["member_count"], 1);
-    }
-
-    #[test]
-    fn absent_server_discovery_returns_not_found() {
-        let config = Config {
-            server_exists: false,
-            ..Config::default()
-        };
-        assert_eq!(
-            Auth::new()
-                .handle(&config, "GET", "/server", None, b"")
-                .status,
-            404
-        );
-    }
-}
+mod tests;

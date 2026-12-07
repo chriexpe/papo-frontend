@@ -37,7 +37,11 @@ impl Socket for ScriptSocket {
     }
 }
 impl Connector for Script {
-    fn connect<'a>(&'a self, _: &'a SessionInner, _: &'a Epoch) -> IoFuture<'a, Box<dyn Socket>> {
+    fn connect<'a>(
+        &'a self,
+        _: &'a Arc<SessionInner>,
+        _: &'a Epoch,
+    ) -> IoFuture<'a, Box<dyn Socket>> {
         Box::pin(async move {
             self.attempts.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(ScriptSocket(self.steps.lock().unwrap().pop_front())) as Box<dyn Socket>)
@@ -119,7 +123,11 @@ async fn removal_cancels_backoff_without_another_connection() {
 
 struct RateLimited;
 impl Connector for RateLimited {
-    fn connect<'a>(&'a self, _: &'a SessionInner, _: &'a Epoch) -> IoFuture<'a, Box<dyn Socket>> {
+    fn connect<'a>(
+        &'a self,
+        _: &'a Arc<SessionInner>,
+        _: &'a Epoch,
+    ) -> IoFuture<'a, Box<dyn Socket>> {
         Box::pin(async { Err(ClientError::Api(papo_api::Error::Http { status: 429 })) })
     }
 }
@@ -146,7 +154,11 @@ async fn rate_limited_identity_probe_backs_off_without_expiring_account() {
 
 struct PrivateServer;
 impl Connector for PrivateServer {
-    fn connect<'a>(&'a self, _: &'a SessionInner, _: &'a Epoch) -> IoFuture<'a, Box<dyn Socket>> {
+    fn connect<'a>(
+        &'a self,
+        _: &'a Arc<SessionInner>,
+        _: &'a Epoch,
+    ) -> IoFuture<'a, Box<dyn Socket>> {
         Box::pin(async {
             Err(ClientError::Api(papo_api::Error::Problem {
                 status: 403,
@@ -179,7 +191,11 @@ async fn background_private_server_gate_is_published_in_the_auth_observable() {
 
 struct PendingConnect;
 impl Connector for PendingConnect {
-    fn connect<'a>(&'a self, _: &'a SessionInner, _: &'a Epoch) -> IoFuture<'a, Box<dyn Socket>> {
+    fn connect<'a>(
+        &'a self,
+        _: &'a Arc<SessionInner>,
+        _: &'a Epoch,
+    ) -> IoFuture<'a, Box<dyn Socket>> {
         Box::pin(std::future::pending())
     }
 }
