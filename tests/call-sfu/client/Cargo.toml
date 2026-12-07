@@ -30,3 +30,7 @@ papo-call = { path = "../../../crates/papo-call" }
 papo-desktop = { path = "../../../crates/papo-desktop", optional = true }
 papo-sdk = { path = "../../../crates/sdk/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
+
+[dev-dependencies]
+papo-sdk = { path = "../../../crates/sdk/core", features = ["test-support"] }
+tempfile = "3"

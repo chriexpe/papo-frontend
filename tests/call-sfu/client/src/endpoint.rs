@@ -39,6 +39,9 @@ struct Devices {
     tone_hz: f64,
     pattern: &'static str,
     pcm: mpsc::Sender<Vec<i16>>,
+    /// The credential proof observes the state of each real source after shutdown.
+    #[cfg(test)]
+    microphones: Option<Arc<Mutex<Vec<gst::Element>>>>,
     /// How often the camera was opened.
     cameras_opened: Arc<AtomicUsize>,
     /// The camera opened last.
@@ -47,12 +50,17 @@ struct Devices {
 
 impl MediaDevices for Devices {
     fn microphone(&self) -> Option<gst::Element> {
-        gst::ElementFactory::make("audiotestsrc")
+        let microphone = gst::ElementFactory::make("audiotestsrc")
             .property("is-live", true)
             .property("freq", self.tone_hz)
             .property("volume", 0.3f64)
             .build()
-            .ok()
+            .ok()?;
+        #[cfg(test)]
+        if let Some(opened) = &self.microphones {
+            opened.lock().unwrap().push(microphone.clone());
+        }
+        Some(microphone)
     }
 
     fn camera(&self, _: CameraFacing) -> Option<gst::Element> {
@@ -236,6 +244,8 @@ impl Endpoint {
             pattern,
             tone_hz,
             pcm: pcm_tx,
+            #[cfg(test)]
+            microphones: None,
             cameras_opened: Arc::clone(&cameras_opened),
             camera: Arc::clone(&camera),
         });
@@ -770,3 +780,7 @@ pub(super) async fn whoami(rest: &RestClient) -> Result<Uuid> {
         .ok_or("user identity missing")?
         .parse()?)
 }
+
+#[cfg(test)]
+#[path = "endpoint/renewal.rs"]
+mod renewal;
