@@ -16,6 +16,7 @@ use crate::web_view::PageId;
 
 /// Last admitted viewer content, retained only for the lifetime of the native page.
 pub(super) struct Source {
+    pub(super) at: MediaAt,
     pub(super) message: Arc<Message>,
     pub(super) preview: LinkPreview,
     _stop: oneshot::Sender<()>,
@@ -27,10 +28,8 @@ impl Shell {
         key: PlayerKey,
         page: PageId,
         player: &ProviderPlayer,
+        at: MediaAt,
     ) -> bool {
-        let Some(at) = self.players.ats.get(&key).copied() else {
-            return false;
-        };
         let Some(message) = self.message_at(at) else {
             return false;
         };
@@ -62,6 +61,7 @@ impl Shell {
         self.players.sources.insert(
             page,
             Source {
+                at,
                 message,
                 preview,
                 _stop: stop,
@@ -93,7 +93,7 @@ impl Shell {
                             };
                             source.message = message;
                             source.preview = preview;
-                            shell.players.ats.insert(key, MediaAt { index, ..at });
+                            source.at.index = index;
                             shell.players.store.viewer() == Some(key)
                         });
                     }
@@ -111,7 +111,6 @@ impl Shell {
         }
         let commands = self.players.store.close(key);
         self.run_player_commands(commands);
-        self.players.ats.remove(&key);
         self.players.rects.remove(&key);
         self.sync_seen_channel();
         true

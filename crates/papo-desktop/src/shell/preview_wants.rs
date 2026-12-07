@@ -51,14 +51,14 @@ impl Shell {
                     else {
                         return None;
                     };
-                    matches!(card.video, Some(papo_sdk_ui::CardVideo::Provider(Some(_)))).then_some(
-                        crate::provider_players::PlayerKey {
-                            account,
-                            channel,
-                            message,
-                            embed: card.embed,
-                        },
-                    )
+                    (card.track.is_some()
+                        || matches!(card.video, Some(papo_sdk_ui::CardVideo::Provider(Some(_)))))
+                    .then_some(crate::provider_players::PlayerKey {
+                        account,
+                        channel,
+                        message,
+                        embed: card.embed,
+                    })
                 })
             })
             .collect();

@@ -93,18 +93,13 @@ impl Shell {
         let Some(address) = self.player_viewer_page() else {
             return;
         };
-        let Some(at) = self
-            .players
-            .store
-            .viewer()
-            .and_then(|key| self.players.ats.get(&key).copied())
-        else {
+        let Some(key) = self.players.store.viewer() else {
             return;
         };
         self.close_player_viewer(tx);
         let timeline = TimelineKey {
-            account: at.account,
-            channel: at.channel,
+            account: key.account,
+            channel: key.channel,
         };
         self.link_pressed(timeline, address, tx);
     }
@@ -134,9 +129,9 @@ impl Shell {
 /// The provider viewer, while open; dark in every theme as the image viewer's pills are.
 pub(super) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
     let key = shell.players.store.viewer()?;
-    let at = *shell.players.ats.get(&key)?;
     let surface = shell.players.surface(key)?;
     let source = shell.players.sources.get(&shell.players.store.page(key)?)?;
+    let at = source.at;
     let (_, descriptor) = player_of(at, &source.preview)?;
     let papo_sdk_ui::LinkPreview::Card(card) = &source.preview else {
         return None;
