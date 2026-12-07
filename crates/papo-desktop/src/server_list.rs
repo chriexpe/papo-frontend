@@ -17,7 +17,8 @@ use papo_sdk::{
     MAX_ICON_BYTES, MediaSource, RegistrySnapshot, ResourceSnapshot, SavedAccount, ServerId,
     Session, Uuid,
 };
-use papo_sdk_ui::{ServerBadgesSnapshot, ServerListService};
+use papo_sdk_ui::shown_account;
+use papo_sdk_ui::{ServerBadgesSnapshot, ServerCapabilities, ServerListService};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
@@ -63,6 +64,8 @@ impl std::fmt::Debug for ServerList {
 /// One server in the rail.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ServerEntry {
+    /// Server settings available to the shown account, independent of channel selection.
+    pub(crate) capabilities: Option<ServerCapabilities>,
     pub(crate) id: ServerId,
     /// The name its resource gives once an account is signed in, else its
     /// address as shown.
@@ -183,6 +186,8 @@ pub(crate) struct BlockedPerson {
 /// What one account session's resources say about its server.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct ServerResources {
+    /// Server settings available to the shown account, independent of channel selection.
+    pub(crate) capabilities: Option<ServerCapabilities>,
     pub(crate) name: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) icon: Option<Arc<[u8]>>,
@@ -214,6 +219,7 @@ pub(crate) fn project(
             let found = account.and_then(|account| resources.get(&account.id));
             let address = shown_address(saved.address.as_str()).to_owned();
             ServerEntry {
+                capabilities: found.and_then(|found| found.capabilities),
                 id,
                 name: found
                     .and_then(|found| found.name.clone())
@@ -270,14 +276,6 @@ pub(crate) fn project(
         direct: Badge::of_aggregate(&direct),
         account_badges,
     }
-}
-
-/// The account the channel list shows for server `id`: the active one, else
-/// the first saved.
-pub(crate) fn shown_account(accounts: &[SavedAccount], id: ServerId) -> Option<&SavedAccount> {
-    let mut on_server = accounts.iter().filter(|account| account.id.server() == id);
-    let first = on_server.clone().next();
-    on_server.find(|account| account.active).or(first)
 }
 
 /// The named text and call channels in the server's (backend) order, each with its badge from
@@ -457,12 +455,11 @@ fn read_resources(
         };
         let snapshot = Arc::clone(&wait_for_change(session.subscribe_resources(), changes));
         let badges = Arc::clone(&wait_for_change(session.subscribe_badges(), changes));
-        // An image from an earlier connection is stale until the SDK
-        // recounts for this one, as the aggregate already treats it.
-        let current = (badges.version != 0 && badges.generation == session.generation())
+        let current = (!session.is_closed() && badges.is_available_at(session.generation()))
             .then_some(badges.as_ref());
         let icon = icons.for_account(account.id, &session, icon_changes);
         let mut read = resources(&snapshot, current, icon);
+        read.capabilities = ServerCapabilities::for_account(&snapshot, account.id.user()).ok();
         read.own = OwnProfile::of(&snapshot, account.id.user());
         found.insert(account.id, read);
     }
@@ -502,6 +499,7 @@ fn resources(
         })
         .collect();
     ServerResources {
+        capabilities: None,
         name: server
             .and_then(|server| server.name.clone())
             .filter(|name| !name.trim().is_empty()),

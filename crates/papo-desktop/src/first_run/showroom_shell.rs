@@ -50,6 +50,7 @@ pub(crate) fn server_entry(showroom: &Showroom) -> ServerEntry {
         username: username.to_owned(),
     };
     ServerEntry {
+        capabilities: None,
         id: account.server(),
         name: strings::showroom_server().to_owned(),
         address: String::new(),

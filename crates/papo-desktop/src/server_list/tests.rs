@@ -101,6 +101,7 @@ fn a_signed_in_server_takes_its_name_owner_icon_and_channels_from_its_resources(
     let resources = HashMap::from([(
         ana.id,
         ServerResources {
+            capabilities: None,
             name: Some("Lumen".to_owned()),
             owner: Some("nadia".to_owned()),
             people: None,

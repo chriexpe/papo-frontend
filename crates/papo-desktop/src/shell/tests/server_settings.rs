@@ -19,13 +19,27 @@ fn shown(rt: &Runtime<Shell>, key: &str) -> bool {
 }
 
 /// A channel of Lumen, which the account owns (`owner` true) or only joined.
+pub(super) fn publish_resources(shell: &mut Shell, resources: ResourceSnapshot, tx: &mut rune::Tx) {
+    let open = shell.tabs.shown_mut().unwrap();
+    let account = open.key.account;
+    let caps = papo_sdk_ui::ServerCapabilities::for_account(&resources, account.user()).ok();
+    open.resources = Some(Arc::new(resources));
+    let mut rail = shell.nav.servers().clone();
+    rail.servers
+        .iter_mut()
+        .find(|server| server.id == account.server())
+        .unwrap()
+        .capabilities = caps;
+    shell.servers_changed(rail, tx);
+}
+
 fn lumen(owner: bool) -> Runtime<Shell> {
     let mut rt = conversation("");
-    rt.update(move |shell, _tx| {
-        let open = shell.tabs.shown_mut().unwrap();
+    rt.update(move |shell, tx| {
+        let open = shell.tabs.shown().unwrap();
         let me = open.key.account.user();
         let owner = if owner { me } else { Uuid::from_u128(0x4001) };
-        open.resources = Some(Arc::new(resources_owned_by(open.key, owner)));
+        publish_resources(shell, resources_owned_by(open.key, owner), tx);
     });
     rt.frame(FRAME_S);
     rt
@@ -35,6 +49,24 @@ fn lumen(owner: bool) -> Runtime<Shell> {
 fn the_gear_shows_only_for_an_account_that_may_use_a_page() {
     assert!(!shown(&lumen(false), SERVER_OPTIONS_KEY), "a member: no ⚙");
     assert!(shown(&lumen(true), SERVER_OPTIONS_KEY), "the owner: ⚙");
+}
+
+#[test]
+fn an_owner_can_open_settings_without_a_channel() {
+    let mut rail = lumen(true).state.nav.servers().clone();
+    for server in &mut rail.servers {
+        server.channels.clear();
+    }
+    let server = rail.servers[0].id;
+    let mut rt = app();
+    rt.update(move |shell, tx| {
+        shell.servers_changed(rail, tx);
+        shell.nav.select_server(server);
+    });
+    rt.frame(FRAME_S);
+    assert!(rt.state.tabs.shown().is_none());
+    click(&mut rt, SERVER_OPTIONS_KEY);
+    assert!(rt.state.settings().is_some());
 }
 
 #[test]
@@ -78,12 +110,12 @@ fn losing_the_permission_closes_server_settings() {
     click(&mut rt, SERVER_OPTIONS_KEY);
     assert!(rt.state.settings().is_some());
     // The account's resources now say someone else owns the server.
-    rt.update(|shell, _tx| {
+    rt.update(|shell, tx| {
         let open = shell.tabs.shown().unwrap();
         let (key, account) = (open.key, open.key.account);
         let resources = Arc::new(resources_owned_by(key, Uuid::from_u128(0x4001)));
         let ticket = shell.server_admin_ticket().unwrap();
-        shell.tabs.shown_mut().unwrap().resources = Some(Arc::clone(&resources));
+        publish_resources(shell, (*resources).clone(), tx);
         shell.server_admin_posted_for_test(account, ticket, resources);
     });
     rt.frame(FRAME_S);
