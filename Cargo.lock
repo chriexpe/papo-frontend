@@ -4212,6 +4212,8 @@ dependencies = [
  "gstreamer-webrtc",
  "log",
  "papo-sdk",
+ "papo-test-server",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]

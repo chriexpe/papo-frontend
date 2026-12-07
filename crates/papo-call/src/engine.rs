@@ -10,6 +10,7 @@
 //! nothing the call still held is heard after they do.
 
 use crate::{
+    GstreamerMediaFactory,
     audio_processing::{EchoReference, Processing},
     bandwidth_estimate::BandwidthEstimate,
     call_input::CallInputs,
@@ -17,7 +18,7 @@ use crate::{
     diagnostics,
     graph_events::{Event, EventQueue, connect},
     ice::IceConfig,
-    local_playback::{CallOffer, LocalPlayback},
+    local_playback::CallOffer,
     mic::Mic,
     negotiation::{Codec, Negotiation},
     pipeline::{Branch, MediaResult, element},
@@ -28,7 +29,7 @@ use crate::{
     screen::Screen,
     send_rate::{SendRate, Size, VideoTarget},
     slots::ReceiveSlots,
-    test_session::{CallLineRegistration, CallLines},
+    test_session::CallLineRegistration,
     transmission_gate::TransmissionGate,
     transport_metrics::TransportMetrics,
 };
@@ -108,16 +109,20 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(
-        devices: Arc<dyn MediaDevices>,
-        slots: ReceiveSlots,
+        factory: GstreamerMediaFactory,
         ice: Vec<IceServerConfig>,
         settings: InitialMediaSettings,
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
         gate: &TransmissionGate,
-        local_playback: &LocalPlayback,
-        call_lines: &CallLines,
+        capture_workers: tokio_util::task::TaskTracker,
     ) -> Result<Self, MediaStartError> {
+        let GstreamerMediaFactory {
+            devices,
+            slots,
+            local_playback,
+            call_lines,
+        } = factory;
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
         ensure_start_active(stop)?;
@@ -170,7 +175,7 @@ impl Engine {
         let inputs = reference
             .is_some()
             .then(|| CallInputs::new(&graph, audio.mixer()));
-        let playback_offer = CallOffer::new(local_playback, inputs);
+        let playback_offer = CallOffer::new(&local_playback, inputs);
         let test_line = Some(call_lines.open(mic.level_out.clone()));
         let mut engine = Self {
             graph,
@@ -180,8 +185,8 @@ impl Engine {
             audio,
             events,
             overflow,
-            camera: Camera::new(&settings, event_queue.clone()),
-            screen: Screen::new(event_queue),
+            camera: Camera::new(&settings, event_queue.clone(), capture_workers.clone()),
+            screen: Screen::new(event_queue, capture_workers),
             send_rate: SendRate::new(estimate.available()),
             rate_source: None,
             rate_screen: false,

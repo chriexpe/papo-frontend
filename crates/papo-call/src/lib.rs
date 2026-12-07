@@ -101,6 +101,7 @@ use tokio_util::sync::CancellationToken;
 use transmission_gate::TransmissionGate;
 
 /// Injectable GStreamer factory. Use with the SDK's asynchronous client runtime.
+#[derive(Clone)]
 pub struct GstreamerMediaFactory {
     devices: Arc<dyn MediaDevices>,
     slots: ReceiveSlots,
@@ -208,10 +209,7 @@ impl MediaEngineFactory for GstreamerMediaFactory {
         settings: InitialMediaSettings,
         reports: MediaReportSink,
     ) -> MediaStartFuture {
-        let devices = Arc::clone(&self.devices);
-        let slots = self.slots;
-        let local_playback = self.local_playback.clone();
-        let call_lines = self.call_lines.clone();
+        let factory = self.clone();
         Box::pin(async move {
             let runtime = Handle::try_current().map_err(|_| MediaStartError::Internal)?;
             let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
@@ -227,20 +225,20 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                 devices_queued: Arc::clone(&devices_queued),
             };
             let worker_reports = reports.clone();
+            let capture_workers = tokio_util::task::TaskTracker::new();
+            let engine_captures = capture_workers.clone();
             let worker = runtime.clone().spawn_blocking(move || {
                 if ready.is_closed() {
                     return false;
                 }
                 let engine = Engine::new(
-                    devices,
-                    slots,
+                    factory,
                     ice,
                     settings,
                     &stop,
                     devices_queued,
                     &gate,
-                    &local_playback,
-                    &call_lines,
+                    engine_captures,
                 );
                 match engine {
                     Ok(mut engine) => {
@@ -268,7 +266,12 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                 }
             });
             tokio::spawn(async move {
-                if let Ok(true) = worker.await {
+                let drained = worker.await;
+                // Only the engine submits capture opens and stale-result disposals. Its exit
+                // seals that set, even when a native state transition is still blocked.
+                capture_workers.close();
+                capture_workers.wait().await;
+                if let Ok(true) = drained {
                     let _ = reports
                         .send(MediaReport {
                             attempt,
