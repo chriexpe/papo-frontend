@@ -183,8 +183,8 @@ pub(crate) struct SettingsPanel {
     /// Trusted domains' field, and whether what it holds was refused.
     pub(crate) domain: TextEdit,
     pub(crate) domain_refused: bool,
-    /// The media cache's size in bytes, once measured.
-    pub(crate) cache_bytes: Option<u64>,
+    /// The last measured cache and attachment staging allocations.
+    pub(crate) storage_usage: Option<crate::diagnostics::StorageUsage>,
     /// The cache is being cleared.
     pub(crate) clearing: bool,
     /// The destructive row asking its question, if one is.
@@ -218,7 +218,7 @@ impl SettingsPanel {
             colour: ColourState::default(),
             domain: TextEdit::new(""),
             domain_refused: false,
-            cache_bytes: None,
+            storage_usage: None,
             clearing: false,
             asking: None,
             editing: None,

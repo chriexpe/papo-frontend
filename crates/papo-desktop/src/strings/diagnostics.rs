@@ -50,6 +50,16 @@ pub(crate) fn settings_cache() -> &'static str {
     text!("settings.cache")
 }
 
+/// Space used by temporary attachment originals and exports.
+pub(crate) fn settings_attachment_staging() -> &'static str {
+    text!("settings.attachment_staging")
+}
+
+/// The staging allocation and its configured allowance.
+pub(crate) fn settings_staging_usage(used: &str, budget: &str) -> String {
+    template!("settings.staging_usage", "used" => used, "budget" => budget)
+}
+
 /// "Clear media cache".
 pub(crate) fn settings_clear_cache() -> &'static str {
     text!("settings.clear_cache")

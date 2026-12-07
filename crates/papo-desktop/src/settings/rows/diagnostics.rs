@@ -60,8 +60,19 @@ pub(super) fn diagnostics(cx: &Context<'_>) -> Vec<Group> {
                 id: RowId::Cache,
                 title: strings::settings_cache().to_owned(),
                 sub: facts
-                    .cache_bytes
-                    .map(|bytes| strings::settings_cache_sub(&strings::size(bytes))),
+                    .storage_usage
+                    .map(|usage| strings::settings_cache_sub(&strings::size(usage.media))),
+                kind: Kind::Info,
+            },
+            Row {
+                id: RowId::AttachmentStaging,
+                title: strings::settings_attachment_staging().to_owned(),
+                sub: facts.storage_usage.map(|usage| {
+                    strings::settings_staging_usage(
+                        &strings::size(usage.staging),
+                        &strings::size(usage.staging_budget),
+                    )
+                }),
                 kind: Kind::Info,
             },
             Row {

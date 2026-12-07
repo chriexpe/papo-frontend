@@ -551,6 +551,8 @@
   "settings.reconnect": "Reconnect",
   "settings.group_cache": "Cache",
   "settings.cache": "Media cache",
+  "settings.attachment_staging": "Temporary attachment files",
+  "settings.staging_usage": "{{used}} of {{budget}} used",
   "settings.cache_sub": "{{size}} used",
   "settings.clear_cache": "Clear media cache",
   "settings.clear_cache_sub": "Media will download again",
