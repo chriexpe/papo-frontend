@@ -21,6 +21,7 @@ use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Tests of the microphone and the speaker, outside calls and during them. Cheap to clone; made
 /// by [`crate::GstreamerMediaFactory::device_tests`].
@@ -89,15 +90,26 @@ impl DeviceTests {
 
 /// The running call's microphone line, as the engine offers it to tests, and the camera both
 /// may want.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct CallLines {
     hub: Arc<Mutex<Option<CallLine>>>,
-    /// How many tests hold a microphone themselves.
-    own_captures: Arc<std::sync::atomic::AtomicUsize>,
+    /// The native device belongs to exactly one graph, from admission through release.
+    microphone: Arc<Semaphore>,
     /// How many tests hold a camera themselves.
     own_cameras: Arc<std::sync::atomic::AtomicUsize>,
     /// A call is about to open its camera, or has it open: a test's own capture lets go.
     call_wants_camera: Arc<AtomicBool>,
+}
+
+impl Default for CallLines {
+    fn default() -> Self {
+        Self {
+            hub: Arc::default(),
+            microphone: Arc::new(Semaphore::new(1)),
+            own_cameras: Arc::default(),
+            call_wants_camera: Arc::default(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -131,6 +143,7 @@ impl CallLines {
             lines: self.clone(),
             id,
             capture_open,
+            microphone: None,
         }
     }
 
@@ -145,34 +158,20 @@ impl CallLines {
             })
     }
 
-    /// Counts a test's own capture of the microphone until the guard is dropped.
-    pub fn own_capture(&self) -> OwnCaptureHeld {
-        // SeqCst with the call's `capture` and `test_holds_microphone`: a capture that counts
-        // itself and then looks for the call's line, against a call that says it opens and then
-        // looks for captures, never both miss each other (as for the camera).
-        self.own_captures.fetch_add(1, Ordering::SeqCst);
-        OwnCaptureHeld {
-            own_captures: Arc::clone(&self.own_captures),
-        }
+    /// A meter or recorder may own the device only while a call has no competing request.
+    pub fn claim_microphone(&self) -> Option<OwnedSemaphorePermit> {
+        let permit = self.microphone.clone().try_acquire_owned().ok()?;
+        self.open_line().is_none().then_some(permit)
     }
 
-    /// Counts a recording's or a test's own capture of the microphone until the guard is
-    /// dropped, unless a call's microphone is open or another own capture holds the device (a
-    /// recording still letting it go included): the first owner keeps it.
-    pub fn claim_microphone(&self) -> Option<OwnCaptureHeld> {
-        let held = self.own_capture();
-        let others = self.own_captures.load(Ordering::SeqCst) > 1;
-        (self.open_line().is_none() && !others).then_some(held)
-    }
-
-    /// Counts a test's own capture of the camera until the guard is dropped.
-    pub fn own_camera(&self) -> OwnCaptureHeld {
+    /// Counts a test's own camera capture until the guard is dropped.
+    pub fn own_camera(&self) -> CameraCaptureHeld {
         // SeqCst with `call_wants_camera` and the call's side: a test that counts itself first
         // and then looks, against a call that says it wants the camera and then looks, never
         // both miss each other.
         self.own_cameras.fetch_add(1, Ordering::SeqCst);
-        OwnCaptureHeld {
-            own_captures: Arc::clone(&self.own_cameras),
+        CameraCaptureHeld {
+            own_cameras: Arc::clone(&self.own_cameras),
         }
     }
 
@@ -188,20 +187,40 @@ impl CallLines {
 
 /// A call's line offered to tests; dropping it withdraws the line if it is still the one offered.
 pub(crate) struct CallLineRegistration {
+    microphone: Option<OwnedSemaphorePermit>,
     lines: CallLines,
     id: u64,
     capture_open: Arc<AtomicBool>,
 }
 
 impl CallLineRegistration {
-    /// Whether the call's microphone is open now (or about to open).
-    pub fn capture(&self, open: bool) {
-        self.capture_open.store(open, Ordering::SeqCst);
+    /// Signals incumbent capture owners to yield, taking the permit immediately if available.
+    pub fn request_microphone(&mut self) -> bool {
+        self.capture_open.store(true, Ordering::Release);
+        if self.microphone.is_none() {
+            self.microphone = self.lines.microphone.clone().try_acquire_owned().ok();
+        }
+        self.microphone.is_some()
     }
 
-    /// Whether a test still holds a microphone itself.
-    pub fn test_holds_microphone(&self) -> bool {
-        self.lines.own_captures.load(Ordering::SeqCst) > 0
+    /// The engine selects on this alongside mute, shutdown and signalling. The observed
+    /// release of the incumbent's real native graph makes the permit available.
+    pub fn pending_microphone(&self) -> Option<Arc<Semaphore>> {
+        (self.microphone.is_none() && self.capture_open.load(Ordering::Acquire))
+            .then(|| self.lines.microphone.clone())
+    }
+
+    pub fn accept_microphone(&mut self, permit: OwnedSemaphorePermit) {
+        self.microphone = Some(permit);
+    }
+
+    /// Called only after the graph operation finishes. An unfulfilled unmute keeps its
+    /// reservation pending, whereas a mute or failed open relinquishes it.
+    pub fn capture_state(&mut self, open: bool, muted: bool) {
+        if !open && (muted || self.microphone.is_some()) {
+            self.capture_open.store(false, Ordering::Release);
+            self.microphone = None;
+        }
     }
 
     /// Whether this call wants its camera (about to open it, or has it open).
@@ -217,14 +236,14 @@ impl CallLineRegistration {
     }
 }
 
-/// A test's own capture of a device, counted while this lives.
-pub(crate) struct OwnCaptureHeld {
-    own_captures: Arc<std::sync::atomic::AtomicUsize>,
+/// A Settings camera capture, counted while this lives.
+pub(crate) struct CameraCaptureHeld {
+    own_cameras: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl Drop for OwnCaptureHeld {
+impl Drop for CameraCaptureHeld {
     fn drop(&mut self) {
-        self.own_captures.fetch_sub(1, Ordering::AcqRel);
+        self.own_cameras.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -252,13 +271,13 @@ mod tests {
     fn a_call_s_line_is_offered_only_while_its_microphone_is_open() {
         let lines = CallLines::default();
         assert!(lines.open_line().is_none());
-        let first = lines.open(pad());
+        let mut first = lines.open(pad());
         assert!(lines.open_line().is_none(), "muted: the test opens its own");
-        first.capture(true);
+        assert!(first.request_microphone());
         let open = lines.open_line().unwrap();
         // The next call replaces it; the old one's end changes nothing.
-        let second = lines.open(pad());
-        second.capture(true);
+        let mut second = lines.open(pad());
+        assert!(!second.request_microphone());
         assert_ne!(lines.open_line().unwrap().id, open.id);
         drop(first);
         assert!(lines.open_line().is_some());

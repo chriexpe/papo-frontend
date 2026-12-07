@@ -76,7 +76,7 @@ fn contest<A: Send, B: Send, C: Send>(
     })
 }
 
-async fn signed_in(client: &Client, server: &TestServer) -> Result<(Session, Uuid)> {
+async fn signed_in(client: &Client, server: &TestServer) -> Result<(Session, Uuid, Uuid)> {
     let handle = client.handle();
     let id = handle
         .add_server(&server.base_url(), UnixMicros(0))
@@ -103,16 +103,22 @@ async fn signed_in(client: &Client, server: &TestServer) -> Result<(Session, Uui
         .id
         .ok_or("missing room")?
         .parse()?;
+    let text = server
+        .create_channel("composer")
+        .await?
+        .id
+        .ok_or("missing text channel")?
+        .parse()?;
     session
         .subscribe_resources()
-        .wait_for(|r| r.channels.get(channel).is_some())
+        .wait_for(|r| r.channels.get(channel).is_some() && r.channels.get(text).is_some())
         .await?;
     // The loopback signalling server's canned SDP answer isn't a media peer. The native
     // source, graph ownership and actual PCM are measured locally.
     server
         .push_voice_fault(VoiceFault::DropNextVoiceAnswer)
         .await;
-    Ok((session, channel))
+    Ok((session, channel, text))
 }
 
 async fn settings_reclaims(
@@ -182,7 +188,7 @@ fn public_call_settings_and_voice_recorder_can_start_together() -> Result {
 
 async fn public_starts(client: &Client, host: &Host, factory: &GstreamerMediaFactory) -> Result {
     let server = TestServer::start(Config::default()).await?;
-    let (session, channel) = signed_in(client, &server).await?;
+    let (session, channel, text) = signed_in(client, &server).await?;
     let heard = Arc::new(AtomicUsize::new(0));
     let (call, test, recording) = contest(
         || {
@@ -196,7 +202,7 @@ async fn public_starts(client: &Client, host: &Host, factory: &GstreamerMediaFac
             )
         },
         || meter(factory, &heard),
-        || session.outgoing().record_voice(channel, request()),
+        || session.outgoing().record_voice(text, request()),
     );
     let call = call?;
     match recording {
@@ -237,6 +243,7 @@ enum NativeSchedule {
     Simultaneous,
     RecordingFirst,
     SlowRelease,
+    MuteBeforeRelease,
 }
 
 async fn negotiated(schedule: NativeSchedule) {
@@ -276,7 +283,9 @@ async fn negotiated(schedule: NativeSchedule) {
             let ((), test, lease) = contest(unmute, || meter(&factory, &heard), recording);
             (test, lease)
         }
-        NativeSchedule::RecordingFirst | NativeSchedule::SlowRelease => {
+        NativeSchedule::RecordingFirst
+        | NativeSchedule::SlowRelease
+        | NativeSchedule::MuteBeforeRelease => {
             let lease = recording().expect("a muted call leaves the device free");
             assert!(
                 eventually(|| host
@@ -285,11 +294,20 @@ async fn negotiated(schedule: NativeSchedule) {
                 .await,
                 "recorder did not capture PCM"
             );
-            if matches!(schedule, NativeSchedule::SlowRelease) {
+            if matches!(
+                schedule,
+                NativeSchedule::SlowRelease | NativeSchedule::MuteBeforeRelease
+            ) {
                 host.delay_next_release();
             }
             let test = meter(&factory, &heard);
             unmute();
+            if matches!(schedule, NativeSchedule::MuteBeforeRelease) {
+                assert!(eventually(|| host.closing_slowly()).await);
+                call.lease
+                    .send(MediaCommand::SetMuted { muted: true })
+                    .unwrap();
+            }
             (test, Ok(lease))
         }
     };
@@ -312,6 +330,15 @@ async fn negotiated(schedule: NativeSchedule) {
         }
         Err(RecorderRefusal::MicrophoneBusy) => {}
         Err(other) => panic!("{schedule:?}: unexpected native recorder refusal {other:?}"),
+    }
+    if matches!(schedule, NativeSchedule::MuteBeforeRelease) {
+        // A cancelled reservation never briefly opens the call's device after the
+        // incumbent releases. Only the recorder and the independently resumed meter opened.
+        let before = heard.load(Ordering::Acquire);
+        settings_reclaims(&host, &heard, test, before).await;
+        assert_eq!(host.counts(), (2, 2, 0));
+        call.end().await;
+        return;
     }
     // Settings attaches to the call's send pad. Demand fresh readings after ownership flips.
     assert!(
@@ -339,6 +366,7 @@ async fn negotiated_call_unmute_settings_and_recording_share_one_exclusive_micro
         NativeSchedule::Simultaneous,
         NativeSchedule::RecordingFirst,
         NativeSchedule::SlowRelease,
+        NativeSchedule::MuteBeforeRelease,
     ] {
         tokio::time::timeout(PATIENCE * 4, negotiated(schedule))
             .await

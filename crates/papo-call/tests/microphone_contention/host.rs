@@ -20,12 +20,17 @@ struct Device {
     closes: usize,
     collisions: usize,
     slow_close: bool,
+    closing: bool,
 }
 
 impl Host {
     /// The next owner's actual native release takes longer than the old 200 ms grace.
     pub(super) fn delay_next_release(&self) {
         self.device.lock().unwrap().slow_close = true;
+    }
+
+    pub(super) fn closing_slowly(&self) -> bool {
+        self.device.lock().unwrap().closing
     }
 
     pub(super) fn counts(&self) -> (usize, usize, usize) {
@@ -87,6 +92,7 @@ mod imp {
             if transition == gst::StateChange::ReadyToNull
                 && std::mem::take(&mut state.lock().unwrap().slow_close)
             {
+                state.lock().unwrap().closing = true;
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
             let result = self.parent_change_state(transition);
@@ -94,6 +100,7 @@ mod imp {
                 || (transition == gst::StateChange::NullToReady && result.is_err())
             {
                 let mut device = state.lock().unwrap();
+                device.closing = false;
                 device.closes += 1;
                 device.owner = None;
             }
