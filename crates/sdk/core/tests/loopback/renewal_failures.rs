@@ -316,3 +316,37 @@ fn reconnect_during_logout_cannot_restore_the_deleted_secret() -> Result {
     );
     fixture.finish()
 }
+
+/// A long timeout for ordinary REST calls must leave room to recover a lost rotation
+/// before the backend stops accepting the previous credential on ordinary requests.
+#[test]
+#[ignore = "holds a real refresh response through its 30 second deadline"]
+fn a_long_rest_timeout_still_recovers_the_rotated_session_within_grace() -> Result {
+    let (mut fixture, clock) = clocked(Config::default())?;
+    fixture.config.request_timeout = Duration::from_secs(90);
+    fixture.reopen()?;
+    fixture.client().block_on(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "long-refresh").await?;
+        let before = stored(&fixture, &session)?;
+        let mut lost = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/refresh")
+            .await?;
+        advance(fixture.server(), &clock, 19 * HOUR).await;
+        lost.wait_started().await?;
+        tokio::time::timeout(
+            Duration::from_secs(45),
+            until(|| async { stored(&fixture, &session).is_ok_and(|current| current != before) }),
+        )
+        .await?;
+        assert_eq!(fixture.server().refresh_requests().await, 2);
+        advance(fixture.server(), &clock, 2 * 60).await;
+        session.auth().connected_devices().await?;
+        assert!(!fixture.server().connection_violation("long-refresh").await);
+        assert_eq!(fixture.server().active_sessions("long-refresh").await, 1);
+        lost.release();
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
