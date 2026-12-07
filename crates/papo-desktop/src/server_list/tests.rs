@@ -324,3 +324,29 @@ fn a_read_finding_no_icon_lets_the_held_one_go() {
         "the server removed its icon"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "server-list watch workload"]
+#[expect(
+    clippy::print_stderr,
+    reason = "reports the manual benchmark measurements"
+)]
+async fn many_accounts_one_change() {
+    let pairs: Vec<_> = (0..24).map(|_| watch::channel(0_usize)).collect();
+    let start = std::time::Instant::now();
+    let mut tasks_started = 0;
+    for tick in 1..=300 {
+        let mut waiters = JoinSet::new();
+        for (_, view) in &pairs {
+            wait_for_change(view.clone(), &mut waiters);
+            tasks_started += 1;
+        }
+        pairs[0].0.send_replace(tick);
+        waiters.join_next().await.unwrap().unwrap();
+    }
+    eprintln!(
+        "accounts=24 updates=300 watch_tasks={} elapsed_us={}",
+        tasks_started,
+        start.elapsed().as_micros()
+    );
+}

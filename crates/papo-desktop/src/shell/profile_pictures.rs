@@ -361,3 +361,7 @@ mod tests {
         assert_eq!(store.read_by(person().0), [person().1]);
     }
 }
+
+#[cfg(test)]
+#[path = "picture_workload.rs"]
+mod workload;
