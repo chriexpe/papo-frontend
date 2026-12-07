@@ -284,3 +284,35 @@ fn renewal_never_sends_an_outgoing_message_twice() -> Result {
     })??;
     fixture.finish()
 }
+
+#[test]
+fn reconnect_during_logout_cannot_restore_the_deleted_secret() -> Result {
+    let (mut fixture, _) = clocked(Config::default())?;
+    let account = fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "signing-out").await?;
+        let mut held = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/logout")
+            .await?;
+        let auth = session.auth();
+        let logout = tokio::spawn(async move { auth.logout().await });
+        held.wait_started().await?;
+        session.reconnect()?;
+        held.release();
+        // Reconnect may supersede the best-effort remote revocation.
+        let _remote = logout.await?;
+        assert!(session.is_closed());
+        assert!(
+            stored(&fixture, &session)?.is_none(),
+            "logout left a restorable cookie"
+        );
+        Ok::<_, Box<dyn std::error::Error>>(session.account())
+    })??;
+    fixture.reopen()?;
+    assert_eq!(
+        fixture.client().handle().session(account)?.auth().state(),
+        AuthState::SignedOut
+    );
+    fixture.finish()
+}

@@ -113,7 +113,7 @@ pub(crate) async fn drive(
         let mut admitted_at = None;
         let failure = match connected {
             Ok(mut socket) => {
-                admitted_at = Some(session.renewal.rotations());
+                admitted_at = Some(session.credentials.renewal.rotations());
                 let reconciles = socket.resources().is_some();
                 if !reconciles
                     && session

@@ -30,7 +30,7 @@ pub(crate) fn start(client: ClientHandle, session: Arc<SessionInner>) {
 }
 
 async fn run(session: &Session) {
-    let renewal = &session.inner.renewal;
+    let renewal = &session.inner.credentials.renewal;
     let config = &session.client.inner.config;
     let mut auth = session.inner.auth.subscribe();
     let mut attempt = 0_u32;

@@ -91,9 +91,9 @@ pub(super) fn denied(error: &MediaError) -> bool {
         error,
         MediaError::Transport(papo_api::media::MediaError::Api(
             papo_api::Error::Http {
-                status: 401 | 403 | 404 | 410
+                status: 403 | 404 | 410
             } | papo_api::Error::Problem {
-                status: 401 | 403 | 404 | 410,
+                status: 403 | 404 | 410,
                 ..
             }
         ))

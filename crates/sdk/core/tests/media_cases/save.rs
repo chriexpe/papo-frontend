@@ -220,3 +220,80 @@ fn a_save_that_ended_first_still_reports_its_end_once() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn an_older_save_denial_cannot_revoke_a_newer_grant() -> Result {
+    let f = Fixture::new(Config::default())?;
+    let folder = tempfile::tempdir()?;
+    f.run(async {
+        let (session, _) = accounts(&f).await?;
+        let id = Uuid::from_u128(2807);
+        let whole = MediaSource::Attachment(id);
+        serve(&f, &session, id, 403).await?;
+        let mut held = f
+            .server()
+            .hold_next_rest("GET", &format!("/attachments/{id}"))
+            .await?;
+        let save = session
+            .media()
+            .save_attachment(id, into(folder.path(), "held"));
+        held.wait_started().await?;
+        let range = MediaSource::Range {
+            source: Box::new(whole.clone()),
+            start_bytes: 0,
+            end_bytes: 1,
+        };
+        assert!(session.media().fetch(range).await.is_err());
+        serve(&f, &session, id, 200).await?;
+        session.media().fetch(whole.clone()).await?;
+        held.release();
+        assert_eq!(save.finished().await, Err(SaveFailure::Gone));
+        assert_eq!(
+            session.media().cached(whole).await?.value.bytes.as_ref(),
+            original()
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn rejected_fetch_stream_and_save_preserve_authorized_siblings_while_the_cookie_renews() -> Result {
+    let f = Fixture::new(Config::default())?;
+    let folder = tempfile::tempdir()?;
+    f.run(async {
+        let (session, _) = accounts(&f).await?;
+        let id = Uuid::from_u128(2808);
+        let thumbnail = MediaSource::Thumbnail(id);
+        let users = BTreeSet::from([session.account().user().to_string()]);
+        let thumb = encoded(format!("/attachments/{id}/thumbnail"), users);
+        f.server().set_encoded_media(thumb).await?;
+        let kept = session.media().fetch(thumbnail.clone()).await?.value.bytes;
+        serve(&f, &session, id, 401).await?;
+        let mut hold = f.server().hold_next_rest("POST", "/auth/refresh").await?;
+        let source = MediaSource::Attachment(id);
+        assert!(session.media().fetch(source.clone()).await.is_err());
+        hold.wait_started().await?;
+        assert_eq!(
+            session.media().cached(thumbnail.clone()).await?.value.bytes,
+            kept
+        );
+        hold.release();
+        assert!(session.media().stream(source.clone()).await.is_err());
+        assert_eq!(
+            session.media().cached(thumbnail.clone()).await?.value.bytes,
+            kept
+        );
+        let saved = session
+            .media()
+            .save_attachment(id, into(folder.path(), "rejected"))
+            .finished()
+            .await;
+        assert_eq!(saved, Err(SaveFailure::Unreachable));
+        assert_eq!(session.media().cached(thumbnail).await?.value.bytes, kept);
+        serve(&f, &session, id, 200).await?;
+        session.media().fetch(source).await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

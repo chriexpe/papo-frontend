@@ -1,6 +1,6 @@
 //! Authenticated account operations and explicit credential rotation; wire requests remain typed API calls.
 
-use crate::{AuthService, AuthState, ClientError, Generated};
+use crate::{AuthService, ClientError, Generated};
 use papo_api::wire::{
     ChangePasswordRequest, ConnectedDevicesResponse, DropConnectionRequest, DropConnectionResponse,
     GenericResponse,
@@ -35,47 +35,65 @@ impl AuthService {
     /// Returns backend or credential failures; an uncertain deletion requires read-back on reuse.
     pub async fn logout(&self) -> Result<(), ClientError> {
         let session = self.session.clone().ok_or(ClientError::SignedOut)?;
-        let _ = session.inner.calls.end_active(
-            crate::CallEndReason::LoggedOut,
-            Some(&self.client.inner.runtime),
-        );
-        session
-            .inner
-            .notifications
-            .push_closing
-            .store(true, std::sync::atomic::Ordering::Release);
-        let result = self
-            .run(|this, epoch| async move {
-                let session = this.session.as_ref().ok_or(ClientError::SignedOut)?;
-                session.inner.driver_cancel.cancel();
-                let push = crate::notifications::push::unregister_known(session).await;
-                let remote = match this.transport(epoch.as_ref()).await {
-                    Ok(rest) => this.client.inner.request(rest.logout()).await,
-                    Err(error) => Err(error),
-                };
-                this.validate(epoch.as_ref())?;
-                session
-                    .inner
-                    .delete_secret(&this.client.inner.secrets, &session.inner.root)
-                    .await?;
-                this.publish(epoch.as_ref(), AuthState::SignedOut)?;
-                match push {
-                    Ok(crate::PushRegistration::Unknown) | Err(_) => Err(ClientError::Timeout),
-                    _ => remote,
-                }
-            })
-            .await;
-        let client = self.client.clone();
-        let expected = std::sync::Arc::clone(&session.inner);
+        let this = self.clone();
         self.client
             .dispatch(async move {
-                let _guard = client.inner.mutation.lock().await;
-                client.inner.pool.stop_if_current(&expected).await;
-                Ok(())
+                let serial = session.inner.auth_serial.lock().await;
+                this.validate(None)?;
+                let _ = session.inner.calls.end_active(
+                    crate::CallEndReason::LoggedOut,
+                    Some(&this.client.inner.runtime),
+                );
+                session
+                    .inner
+                    .notifications
+                    .push_closing
+                    .store(true, std::sync::atomic::Ordering::Release);
+                session.inner.driver_cancel.cancel();
+                let epoch = session.inner.epochs.current();
+                let remote = tokio::select! {
+                    biased;
+                    () = session.inner.root.cancelled() => return Err(ClientError::Closed),
+                    () = epoch.cancel.cancelled() => Err(ClientError::Superseded),
+                    result = tokio::time::timeout(
+                        this.client.inner.config.request_timeout,
+                        this.revoke_remote(&session, &epoch),
+                    ) => result.unwrap_or(Err(ClientError::Timeout)),
+                };
+                drop(serial);
+                // Reauthentication can reuse the same keyring slot. Check ownership under
+                // the same mutation lock that installs its replacement, after remote I/O.
+                let _registry = this.client.inner.mutation.lock().await;
+                if !this
+                    .client
+                    .inner
+                    .pool
+                    .get(session.account())
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &session.inner))
+                {
+                    return Err(ClientError::Closed);
+                }
+                let deleted = super::forget_credential(&session).await;
+                this.client.inner.pool.stop_if_current(&session.inner).await;
+                deleted.and(remote)
             })
-            .await?;
-        result
+            .await
     }
+
+    async fn revoke_remote(
+        &self,
+        session: &crate::Session,
+        epoch: &crate::generation::Epoch,
+    ) -> Result<(), ClientError> {
+        let push = crate::notifications::push::unregister_known(session).await;
+        let rest = self.transport(Some(epoch)).await?;
+        let remote = self.client.inner.request(rest.logout()).await;
+        match push {
+            Ok(crate::PushRegistration::Unknown) | Err(_) => Err(ClientError::Timeout),
+            _ => remote,
+        }
+    }
+
     /// Lists connected devices with the generation that requested them.
     /// # Errors
     /// Returns signed-out, revoked, stale or typed REST failures.

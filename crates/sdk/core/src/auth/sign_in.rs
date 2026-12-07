@@ -23,7 +23,7 @@ impl AuthService {
         request: RegisterRequest,
     ) -> Result<RegisterResponse, ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.entry_transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport().await?;
             let result = this.client.inner.request(rest.register(&request)).await;
             this.validate(epoch.as_ref())?;
             *this.temporary.lock().await = Some(rest);
@@ -42,7 +42,7 @@ impl AuthService {
     /// Returns typed backend, generation or credential persistence failures.
     pub async fn server_login(&self, request: LoginServerRequest) -> Result<(), ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.entry_transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport().await?;
             let result = this.client.inner.request(rest.login_server(&request)).await;
             this.validate(epoch.as_ref())?;
             if let Err(error) = result {
@@ -52,20 +52,11 @@ impl AuthService {
                 )?;
                 return Err(error);
             }
-            if let Some(session) = &this.session {
-                let snapshot = rest.credential_snapshot()?;
-                session
-                    .inner
-                    .write_secret(
-                        &this.client.inner.secrets,
-                        SecretValue::new(snapshot.expose_bytes().to_vec()),
-                        &session.inner.root,
-                    )
-                    .await?;
-            } else {
-                *this.temporary.lock().await = Some(rest);
+            *this.temporary.lock().await = Some(rest);
+            if this.session.is_none() {
+                this.publish(epoch.as_ref(), AuthState::SignedOut)?;
             }
-            this.publish(epoch.as_ref(), AuthState::SignedOut)
+            Ok(())
         })
         .await
     }
@@ -86,7 +77,7 @@ impl AuthService {
         let admitted = self.client.inner.pool.admit_login();
         let verified = self
             .run(move |this, epoch| async move {
-                let rest = this.entry_transport(epoch.as_ref()).await?;
+                let rest = this.entry_transport().await?;
                 let result = async {
                     this.client.inner.request(rest.login(&request)).await?;
                     let identity = this.client.inner.request(rest.whoami()).await?;
@@ -143,7 +134,7 @@ impl AuthService {
         request: PasswordResetConsumeRequest,
     ) -> Result<GenericResponse, ClientError> {
         self.run(move |this, epoch| async move {
-            let rest = this.entry_transport(epoch.as_ref()).await?;
+            let rest = this.entry_transport().await?;
             let result = this
                 .client
                 .inner
@@ -210,20 +201,23 @@ async fn install(
         Arc::clone(&client.inner.call_lease),
     );
     let epoch = inner.epochs.current();
-    let task = inner.tasks.token();
+    let _task = inner.tasks.token();
+    // An account may be obtained as soon as its shell enters the pool. Admission, rotation
+    // and logout must wait until this incarnation has finished installing its credential.
+    let credential = inner.credentials.jar.lock().await;
     crate::reading::catch_up_sync::hydrate_from_storage(client, &inner).await?;
     client.inner.pool.insert(Arc::clone(&inner)).await;
     client.inner.publish_registry().await?;
     drop(guard);
     let snapshot = verified.rest.credential_snapshot()?;
     let result = inner
+        .credentials
         .write_secret(
             &client.inner.secrets,
             SecretValue::new(snapshot.expose_bytes().to_vec()),
             &epoch.cancel,
         )
         .await;
-    drop(task);
     if let Err(error) = result {
         inner.auth.send_replace(AuthState::Expired);
         return Err(error.into());
@@ -234,13 +228,14 @@ async fn install(
         .registry
         .set_rotation_pending(verified.account, false)
         .await?;
-    inner.renewal.signed_in(
+    inner.credentials.renewal.signed_in(
         verified.rest.session_expiry(),
         client.inner.config.clock.now(),
     );
     inner.epochs.apply(epoch.generation, || {
         inner.auth.send_replace(AuthState::Ready)
     })?;
+    drop(credential);
     auth.state.send_replace(AuthState::Ready);
     crate::connection_driver::start(client.clone(), Arc::clone(&inner));
     Ok(Session {

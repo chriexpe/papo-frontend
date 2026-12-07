@@ -29,13 +29,27 @@ pub(crate) async fn restore(
         client.inner.config.call,
         Arc::clone(&client.inner.call_lease),
     );
-    let secret_result = inner.read_secret(&client.inner.secrets, &inner.root).await;
+    let secret_result = inner
+        .credentials
+        .read_secret(&client.inner.secrets, &inner.root)
+        .await;
     if let Ok(Some(secret)) = &secret_result {
         let expiry = papo_api::CredentialSnapshot::import(secret.expose())
             .ok()
             .and_then(|snapshot| snapshot.session_expiry());
         let pending = client.inner.registry.rotation_pending(account.id).await?;
-        inner.renewal.restored(expiry, pending);
+        inner.credentials.renewal.restored(expiry, pending);
+        // This fenced read supplies both renewal's expiry and its candidate transport.
+        // An imported jar is never admitted until identity verification succeeds.
+        if let Ok(rest) = client
+            .inner
+            .transport(&inner.address, Some(secret.expose()))
+        {
+            *inner.credentials.jar.lock().await = Some(super::credentials::Jar {
+                verified_at: None,
+                rest,
+            });
+        }
         crate::reading::catch_up_sync::hydrate_from_storage(client, &inner).await?;
     }
     client.inner.pool.insert(Arc::clone(&inner)).await;

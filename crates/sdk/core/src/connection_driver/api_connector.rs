@@ -174,7 +174,7 @@ impl super::Connector for ApiConnector {
             let trigger = crate::auth::renewal::Trigger::Rejected { seen };
             match crate::auth::renewal::renew(&session, trigger).await {
                 // Renewed, or shared another renewal; unless that one was refused.
-                Ok(()) => session.inner.renewal.refusal(),
+                Ok(()) => session.inner.credentials.renewal.refusal(),
                 Err(error) => Some(error),
             }
         })
