@@ -59,7 +59,7 @@ fn share_sounds(commands: &[Command]) -> Vec<Vec<Uuid>> {
 #[test]
 fn a_share_is_heard_while_the_window_is_closed_to_the_tray() {
     let (mut rt, mut inbox) = with_room(&[2, 3], &[]);
-    rt.update(|shell, _| shell.window_left());
+    rt.update(Shell::window_left);
     rt.frame(FRAME_S);
     post_sharing(&mut rt, &[2]);
     assert_eq!(share_sounds(&sent(&mut inbox)), [vec![user(2)]]);

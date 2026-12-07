@@ -91,6 +91,20 @@ fn on_stage() -> (
 }
 
 #[test]
+fn losing_window_visibility_releases_the_microphone_test_on_its_own_page() {
+    let mut rt = super::app();
+    open(&mut rt);
+    click(&mut rt, "settings-nav-Voice");
+    listed(&mut rt, lists(), true);
+    click(&mut rt, "settings-mic-test");
+    assert!(rt.state.voice.mic_test.is_some());
+    rt.update(|shell, tx| shell.window_visibility(false, tx));
+    assert!(rt.state.voice.mic_test.is_none());
+    rt.update(|shell, tx| shell.window_visibility(true, tx));
+    assert!(rt.state.voice.mic_test.is_none());
+}
+
+#[test]
 fn test_microphone_runs_only_while_pressed_and_stops_when_its_page_goes() {
     let mut rt = super::app();
     open(&mut rt);

@@ -223,7 +223,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if hidden {
         // Before the tray and its watch can answer, so either one finding no
         // tray opens the window.
-        app.handle().update(|shell, _tx| shell.started_hidden());
+        app.handle().update(Shell::started_hidden);
     }
     let tray_grace = if hidden {
         TRAY_AT_LOGIN_GRACE

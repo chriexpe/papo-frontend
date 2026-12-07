@@ -127,8 +127,8 @@ impl Shell {
     /// Papo started hidden (at login, with Start in the tray on): the
     /// window is closed until the tray's icon opens it, or until no tray
     /// can show it.
-    pub(crate) fn started_hidden(&mut self) {
-        self.window_left();
+    pub(crate) fn started_hidden(&mut self, tx: &mut Tx) {
+        self.window_left(tx);
     }
 
     /// The language changed: the tooltip and the menu are written again.
@@ -227,17 +227,12 @@ impl Shell {
     /// The window closed while the app runs on: it is off screen, and the
     /// shown timeline keeps its place, since the window that comes back
     /// draws a new viewport (Wayland makes a new one).
-    pub(crate) fn window_left(&mut self) {
+    pub(crate) fn window_left(&mut self, tx: &mut Tx) {
         self.window.presence = Presence::Closed;
-        // Nobody sees the meter or the preview: the microphone and the camera close, and no
-        // video is received.
-        self.stop_microphone_test();
-        self.stop_camera_test();
-        self.follow_call_videos();
         if let Some(open) = self.tabs.shown_mut() {
             open.hide();
         }
-        self.sync_tray_menu();
+        self.enter_hidden_state(tx);
         self.call_left_to_tray();
     }
 
