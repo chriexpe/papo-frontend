@@ -43,15 +43,7 @@ pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) ->
         };
         nav_row(page, &summary, current == Some(page), look)
     });
-    let mut nav = col()
-        .w(NAV_WIDTH_PT)
-        .h_full()
-        .padding(look.space(NAV_PADDING))
-        .gap(look.space(SPACE_XS))
-        .border_sides([0.0, PANE_EDGE_PT, 0.0, 0.0], look.palette.line_subtle)
-        .role("navigation")
-        .label(strings::settings_title())
-        .child(search_field(panel, look));
+    let mut nav = col().w_full().gap(look.space(SPACE_XS));
     if let Some(account) = context.account {
         nav = nav
             .child(subject_tile(
@@ -73,8 +65,10 @@ pub(super) fn view(panel: &SettingsPanel, context: &Context<'_>, look: &Look) ->
                 look,
             ));
     }
-    nav.child(group_label(strings::settings_group_app(), look))
-        .children(pages)
+    let nav = nav
+        .child(group_label(strings::settings_group_app(), look))
+        .children(pages);
+    navigation(panel, strings::settings_title(), nav, look)
 }
 
 /// Server settings' nav: the search field, the server's tile (its image and name, opening
@@ -86,15 +80,7 @@ fn server_nav(
     current: Option<PageId>,
     look: &Look,
 ) -> El {
-    let mut nav = col()
-        .w(NAV_WIDTH_PT)
-        .h_full()
-        .padding(look.space(NAV_PADDING))
-        .gap(look.space(SPACE_XS))
-        .border_sides([0.0, PANE_EDGE_PT, 0.0, 0.0], look.palette.line_subtle)
-        .role("navigation")
-        .label(strings::server_settings_title())
-        .child(search_field(panel, look));
+    let mut nav = col().w_full().gap(look.space(SPACE_XS));
     for page in server.pages() {
         nav = nav.child(match page {
             PageId::ServerOverview => {
@@ -139,7 +125,31 @@ fn server_nav(
             ),
         });
     }
-    nav
+    navigation(panel, strings::server_settings_title(), nav, look)
+}
+
+/// Keep search available while long navigation lists scroll independently of the page.
+fn navigation(panel: &SettingsPanel, title: &str, pages: El, look: &Look) -> El {
+    col()
+        .w(NAV_WIDTH_PT)
+        .h_full()
+        .padding(look.space(NAV_PADDING))
+        .gap(look.space(SPACE_XS))
+        .border_sides([0.0, PANE_EDGE_PT, 0.0, 0.0], look.palette.line_subtle)
+        .role("navigation")
+        .label(title.to_owned())
+        .child(search_field(panel, look))
+        .child(
+            col()
+                .key("settings-nav-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(pages),
+        )
 }
 
 /// A group's name over its pages, in capitals.
@@ -281,8 +291,14 @@ fn nav_entry(page: PageId, name: &str, summary: &str, current: bool, lead: El, l
     } else {
         TYPE_BODY_MEDIUM
     };
+    let key = format!("settings-nav-{page:?}");
     row()
-        .key(format!("settings-nav-{page:?}"))
+        .key(key.clone())
+        .on_focus_change(move |_: &mut Shell, focused, tx| {
+            if focused {
+                tx.scroll_into_view(key.clone());
+            }
+        })
         .w_full()
         .py(look.space(NAV_ROW_PADDING))
         .px(NAV_ROW_INSET_PT)

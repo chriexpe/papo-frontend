@@ -154,6 +154,23 @@ fn inside(rt: &Runtime<Shell>, inner: &str, outer: &str) -> bool {
 }
 
 #[test]
+fn minimum_window_scrolls_focused_navigation_and_keeps_search_in_place() {
+    let mut rt = shape_page_at((360.0, 400.0));
+    let search = rect(&rt, crate::settings::SEARCH_KEY);
+    let last = "settings-nav-Diagnostics";
+    rt.accessibility_action(last, Action::Focus, None);
+    settles(&mut rt);
+    assert!(inside(&rt, last, "settings-nav-scroll"));
+    assert_eq!(rect(&rt, crate::settings::SEARCH_KEY), search);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(FRAME_S);
+    assert_eq!(rt.state.settings().unwrap().page(), PageId::Diagnostics);
+}
+
+#[test]
 fn a_short_window_keeps_a_sub_pages_controls_first_and_usable() {
     // The supported minimum height, wide enough that the width never decides.
     let mut rt = shape_page_at((1000.0, 400.0));
