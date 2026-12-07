@@ -353,3 +353,93 @@ fn a_ban_alone_lists_the_roster_again_without_waiting_for_presence() {
         .expect("the ban lists the roster again at once");
     assert_eq!(names(grouped(&next).1), ["lia", "me"]);
 }
+
+mod workload {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/roster/workload.rs"
+    ));
+}
+
+#[tokio::test]
+#[ignore = "large-roster workload"]
+async fn scaling_member_presence_projection() {
+    measure_groups(false);
+}
+
+#[tokio::test]
+#[ignore = "large-roster workload"]
+async fn scaling_member_typing_projection() {
+    measure_groups(true);
+}
+
+fn measure_groups(typing: bool) {
+    use futures_util::FutureExt;
+    let size = workload::size();
+    let image = roster(
+        1,
+        (0..size)
+            .map(|n| person(n as u128, &format!("person{n:05}"), ""))
+            .collect(),
+    );
+    let mut people = people(
+        1,
+        true,
+        (0..size)
+            .filter(|n| n % 2 == 0)
+            .map(|n| presence(n as u128, PresenceStatus::Online, Some("a status")))
+            .collect(),
+    );
+    let mut grouper = Grouper::default();
+    grouper.roster(&image);
+    let first = Arc::new(grouper.groups(&image, &people));
+    let (_publish, resources) = watch::channel(Arc::clone(&image));
+    let (send, input) = tokio::sync::mpsc::unbounded_channel();
+    let events = Box::pin(stream::unfold(input, |mut input| async move {
+        let next = input.recv().await?;
+        Some((next, input))
+    }));
+    let mut listings = Box::pin(changes(
+        (events, resources),
+        grouper,
+        (image, people.clone()),
+        first,
+    ));
+    workload::measure(|tick| {
+        if typing {
+            let channel = id(1);
+            if tick % 2 == 0 {
+                people.typing.insert(
+                    channel,
+                    vec![crate::TypingItem {
+                        user: id(3),
+                        phrase: None,
+                    }],
+                );
+            } else {
+                people.typing.remove(&channel);
+            }
+            send.send(people.clone()).unwrap();
+            assert!(
+                listings.next().now_or_never().is_none(),
+                "typing never publishes a roster"
+            );
+            return;
+        }
+        let (id, value) = presence(1, PresenceStatus::Busy, Some("a new status"));
+        if tick % 2 == 0 {
+            people.presence.insert(id, value);
+        } else {
+            people.presence.remove(&id);
+        }
+        send.send(people.clone()).unwrap();
+        let next = listings
+            .next()
+            .now_or_never()
+            .flatten()
+            .expect("changed member grouped");
+        let (online, offline) = grouped(&next);
+        assert_eq!(online.len() + offline.len(), size);
+        std::hint::black_box(next);
+    });
+}
