@@ -51,7 +51,10 @@ impl Shell {
         self.direct = rows;
         self.drop_unshown_dms();
         self.check_picked_dm();
-        if self.pick_awaited_dm(tx) || self.pick_restored_conversation(tx) {
+        if self.notified_account_shown(tx)
+            || self.pick_awaited_dm(tx)
+            || self.pick_restored_conversation(tx)
+        {
             return true;
         }
         if self.nav.direct_shown() {
@@ -126,7 +129,7 @@ impl Shell {
     /// Shows Direct in the server's place.
     pub(crate) fn select_direct(&mut self, tx: &mut Tx) {
         self.worked_outside();
-        self.waiting_notified = None;
+        self.cancel_notification_navigation();
         self.calls.go_waiting = None;
         self.awaited_dm = None;
         self.nav.select_direct();
@@ -140,6 +143,7 @@ impl Shell {
 
     /// Picks direct conversation `row`.
     pub(crate) fn pick_dm(&mut self, row: Arc<DirectMessageItem>, tx: &mut Tx) {
+        self.cancel_notification_navigation();
         self.worked_outside();
         self.awaited_dm = None;
         self.calls.go_waiting = None;

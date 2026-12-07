@@ -170,9 +170,35 @@ impl ClientHandle {
         server: ServerId,
         account: Option<AccountId>,
     ) -> Result<(), ClientError> {
+        self.select_account(server, account, None).await
+    }
+
+    pub(crate) async fn select_account(
+        &self,
+        server: ServerId,
+        account: Option<AccountId>,
+        owner: Option<Session>,
+    ) -> Result<(), ClientError> {
         let this = self.clone();
         self.dispatch(async move {
             let _guard = this.inner.mutation.lock().await;
+            if owner.as_ref().is_some_and(Session::is_closed) {
+                return Err(ClientError::Superseded);
+            }
+            // Check the last committed selection only after earlier mutations have published.
+            // An already-shown UI row can be older than a completed account switch.
+            if let Some(id) = account
+                && id.server() == server
+                && this
+                    .inner
+                    .registry_rx
+                    .borrow()
+                    .accounts
+                    .iter()
+                    .any(|saved| saved.id == id && saved.active)
+            {
+                return Ok(());
+            }
             this.inner
                 .registry
                 .set_active_account(server, account)

@@ -14,6 +14,14 @@ use super::Shell;
 use crate::notifier::Notified;
 use crate::timeline::TimelineKey;
 
+pub(super) struct Click {
+    notified: Notified,
+    owner: Option<papo_sdk::Session>,
+    ticket: crate::sdk_bridge::Ticket,
+    waiting_for_editor: bool,
+    selection: Option<super::accounts::Selection>,
+}
+
 impl Shell {
     /// Notification `id` was clicked: what it opens is checked on the
     /// account's connection now, then opened. Returns whether the view
@@ -25,20 +33,25 @@ impl Shell {
         let Some(sdk) = &self.sdk else {
             return false;
         };
+        if let Some(previous) = self
+            .waiting_notified
+            .take()
+            .and_then(|click| click.selection)
+        {
+            previous.cancel();
+        }
+        let ticket = self.notification_requests.issue();
         let updates = sdk.updates();
         sdk.run(move |client| async move {
-            let current = client.session(notified.target.account).and_then(|session| {
-                session
-                    .notifications()
-                    .current_target(&notified.target)
-                    .map_err(|_| papo_sdk::ClientError::NotFound)
-            });
-            match current {
-                Ok(target) => {
-                    let notified = Notified { target, ..notified };
-                    updates.send_tx(move |shell, tx| shell.open_notified(notified, tx));
-                }
-                Err(error) => log::debug!("a clicked notification opens nothing: {error}"),
+            if let Ok(session) = client.session(notified.target.account) {
+                let click = Click {
+                    notified,
+                    owner: Some(session),
+                    ticket,
+                    waiting_for_editor: false,
+                    selection: None,
+                };
+                updates.send_tx(move |shell, tx| shell.apply_notification(click, tx));
             }
         });
         false
@@ -46,49 +59,112 @@ impl Shell {
 
     /// Opens `notified`: once its account is the one its server shows, else
     /// after switching to it (`notified_account_shown`).
+    #[cfg(test)]
     pub(super) fn open_notified(&mut self, notified: Notified, tx: &mut Tx) -> bool {
+        let ticket = self.notification_requests.issue();
+        self.apply_notification(
+            Click {
+                notified,
+                owner: None,
+                ticket,
+                waiting_for_editor: false,
+                selection: None,
+            },
+            tx,
+        )
+    }
+
+    fn apply_notification(&mut self, mut click: Click, tx: &mut Tx) -> bool {
+        if !self.notification_requests.is_current(click.ticket) {
+            return false;
+        }
+        if let Some(owner) = &click.owner {
+            let Ok(current) = owner.notifications().current_target(&click.notified.target) else {
+                return false;
+            };
+            click.notified.target = current;
+        }
+        // Switching even the shown account can retire the draft behind its open editor.
+        if self.editor.is_some() {
+            click.waiting_for_editor = true;
+            self.waiting_notified = Some(click);
+            return false;
+        }
+        click.waiting_for_editor = false;
         // A click goes somewhere: a Go to still waiting for its account is dropped.
         self.calls.go_waiting = None;
-        let account = notified.target.account;
+        let account = click.notified.target.account;
         let Some(server) = self.nav.servers().get(account.server()) else {
             return false;
         };
-        if server.account.as_ref().map(|shown| shown.id) != Some(account) {
-            self.waiting_notified = Some(notified);
+        let shown = server
+            .account
+            .as_ref()
+            .is_some_and(|shown| shown.id == account);
+        if let Some(selection) = &click.selection {
+            if !selection.is_current() {
+                return false;
+            }
+        } else {
+            let selection = self.select_account_intent(account.server());
+            click.selection = Some(selection.clone());
             if let Some(sdk) = &self.sdk {
                 let updates = sdk.updates();
-                sdk.run(move |client| async move {
-                    if let Err(error) = client
-                        .set_active_account(account.server(), Some(account))
-                        .await
-                    {
+                let ticket = click.ticket;
+                let owner = click.owner.clone();
+                sdk.finish(move |client| async move {
+                    if let Err(error) = selection.apply(&client, account, owner.as_ref()).await {
                         log::warn!("the account was not switched: {error}");
-                        // Nothing will show it: the click opens nothing.
-                        updates.send(move |shell| shell.forget_notified(account));
+                        updates.send(move |shell| {
+                            if shell.notification_requests.is_current(ticket) {
+                                shell.waiting_notified = None;
+                            }
+                            false
+                        });
                     }
                 });
             }
+        }
+        if !shown {
+            self.waiting_notified = Some(click);
             return false;
         }
-        self.waiting_notified = None;
+        let dm = if click.notified.direct {
+            let target = &click.notified.target;
+            let row = self.direct.iter().find(|row| {
+                row.id.account == account
+                    && row.id.channel == target.channel
+                    && row.generation == target.generation
+            });
+            let Some(row) = row else {
+                // Registry selection and Direct's corresponding list arrive independently.
+                self.waiting_notified = Some(click);
+                return false;
+            };
+            Some(row.clone())
+        } else {
+            None
+        };
+        let notified = click.notified;
         // The message opens in front of what covered the conversation.
         self.close_settings();
+        self.close_viewer(tx);
+        self.close_player_viewer(tx);
+        self.close_call_viewer(tx);
+        self.close_members_sheet(tx);
+        self.close_call_card();
+        self.drop_emoji_picker();
+        self.close_jump();
+        self.close_shortcuts();
+        self.cancel_link();
+        self.cancel_resend();
+        self.cancel_delete();
         self.nav.dismiss_overlays();
         let key = TimelineKey {
             account,
             channel: notified.target.channel,
         };
-        if notified.direct {
-            let row = self
-                .direct
-                .iter()
-                .find(|row| row.id.account == account && row.id.channel == key.channel)
-                .cloned();
-            let Some(row) = row else {
-                // Closed in Direct since: Direct shows, the conversation not.
-                self.select_direct(tx);
-                return true;
-            };
+        if let Some(row) = dm {
             self.select_direct(tx);
             self.pick_dm(row, tx);
         } else {
@@ -105,16 +181,27 @@ impl Shell {
         true
     }
 
-    /// A click waiting for `account` to show opens nothing after all.
-    fn forget_notified(&mut self, account: papo_sdk::AccountId) -> bool {
-        if self
-            .waiting_notified
-            .as_ref()
-            .is_some_and(|waiting| waiting.target.account == account)
-        {
-            self.waiting_notified = None;
+    /// Retries a deferred click once the editor has settled its changes.
+    pub(super) fn notification_after_editor(&mut self, tx: &mut Tx) -> bool {
+        if self.editor.is_some() {
+            return false;
         }
-        false
+        let waiting = self
+            .waiting_notified
+            .take_if(|click| click.waiting_for_editor);
+        waiting.is_some_and(|click| self.apply_notification(click, tx))
+    }
+
+    /// A newer navigation supersedes both a posted click and one waiting for its account.
+    pub(super) fn cancel_notification_navigation(&mut self) {
+        self.notification_requests.issue();
+        if let Some(previous) = self
+            .waiting_notified
+            .take()
+            .and_then(|click| click.selection)
+        {
+            previous.cancel();
+        }
     }
 
     /// The server list changed: a click that waited for its account to show
@@ -123,7 +210,20 @@ impl Shell {
         let Some(waiting) = &self.waiting_notified else {
             return false;
         };
-        let account = waiting.target.account;
+        let account = waiting.notified.target.account;
+        if waiting
+            .owner
+            .as_ref()
+            .is_some_and(papo_sdk::Session::is_closed)
+            || self
+                .nav
+                .servers()
+                .get(account.server())
+                .is_none_or(|server| !server.accounts.iter().any(|saved| saved.id == account))
+        {
+            self.waiting_notified = None;
+            return false;
+        }
         let shown = self
             .nav
             .servers()
@@ -136,7 +236,7 @@ impl Shell {
         let Some(notified) = self.waiting_notified.take() else {
             return false;
         };
-        self.open_notified(notified, tx)
+        self.apply_notification(notified, tx)
     }
 
     /// The channel this window shows its account while it has the keyboard

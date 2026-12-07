@@ -245,6 +245,16 @@ impl Session {
     pub fn is_closed(&self) -> bool {
         self.inner.root.is_cancelled()
     }
+    /// Selects this server's active account while this session incarnation is still live.
+    /// # Errors
+    /// A replacement or removal supersedes the request. Storage failures are propagated.
+    pub async fn make_active(&self) -> Result<(), ClientError> {
+        let account = self.account();
+        self.client
+            .select_account(account.server(), Some(account), Some(self.clone()))
+            .await
+    }
+
     /// Returns the current request/socket epoch.
     #[must_use]
     pub fn generation(&self) -> Generation {

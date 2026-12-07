@@ -67,6 +67,7 @@ pub(crate) struct Shell {
     /// Held by each change to the server list the flow makes, and by each
     /// probe, so a probe sees the removals sent before it.
     registry_writes: Arc<tokio::sync::Mutex<()>>,
+    account_selections: accounts::Selections,
     /// Which server and channel are selected, the rail's order, the menu.
     nav: Navigation,
     /// Each server's decoded icon, and the bytes it was decoded from.
@@ -149,7 +150,8 @@ pub(crate) struct Shell {
     /// The notifications shown this run, for a click to open.
     notified: Arc<crate::notifier::Shown>,
     /// A clicked notification waiting for its account to be shown.
-    waiting_notified: Option<crate::notifier::Notified>,
+    waiting_notified: Option<notified::Click>,
+    notification_requests: RequestSlot,
     /// The last ⌛ press's number; each takes the next.
     seeks: u64,
     /// Each signed-in account's queue, quick reactions and people's
@@ -359,6 +361,7 @@ impl Default for Shell {
             images: None,
             scale: 1.0,
             registry_writes: Arc::default(),
+            account_selections: accounts::Selections::default(),
             nav: Navigation::default(),
             icons: HashMap::new(),
             icon_bytes: HashMap::new(),
@@ -396,6 +399,7 @@ impl Default for Shell {
             seen: tokio::sync::watch::channel(None).0,
             notified: Arc::default(),
             waiting_notified: None,
+            notification_requests: RequestSlot::default(),
             seeks: 0,
             activity: HashMap::new(),
             card: server_card::CardState::default(),
@@ -609,6 +613,7 @@ impl Shell {
 
 pub(crate) use media_presses::MediaAction;
 mod accounts;
+pub(crate) use accounts::Selection;
 mod activity;
 mod app_keys;
 pub(crate) mod appearance;
