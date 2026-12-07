@@ -321,8 +321,8 @@ impl Shell {
         self.close_settings();
         // Through the exit fence: quitting right after still signs out.
         sdk.finish(move |client| async move {
-            if let Ok(session) = client.session(account)
-                && let Err(error) = session.auth().logout().await
+            if let Ok(auth) = client.account_auth(account)
+                && let Err(error) = auth.logout().await
             {
                 log::warn!("an account's sign-out was not confirmed: {error}");
             }

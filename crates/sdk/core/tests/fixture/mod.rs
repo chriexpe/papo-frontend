@@ -96,7 +96,24 @@ impl Fixture {
         Ok(())
     }
 
+    /// Reopens the profile and waits for each account's initial auth verdict. Restart tests
+    /// use this when asserting settled durable state. Startup tests call `reopen_local`.
     pub fn reopen(&mut self) -> Result {
+        self.reopen_local()?;
+        self.run(async {
+            let client = self.client().handle();
+            let accounts = client.subscribe_registry().borrow().accounts.clone();
+            for account in &accounts {
+                let mut auth = client.account_auth(account.id)?.subscribe();
+                auth.wait_for(|state| *state != papo_sdk::AuthState::Restoring)
+                    .await?;
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })??;
+        Ok(())
+    }
+
+    pub fn reopen_local(&mut self) -> Result {
         self.close_client()?;
         self.client = Some(Client::open(
             DataRoot::new(self.profile.path()),

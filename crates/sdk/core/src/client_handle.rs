@@ -37,7 +37,8 @@ impl ClientHandle {
     pub fn subscribe_registry(&self) -> watch::Receiver<Arc<RegistrySnapshot>> {
         self.inner.registry_rx.clone()
     }
-    /// Subscribes before looking up account sessions to observe insertion, replacement and closure.
+    /// Subscribes before looking up account sessions to observe insertion, private admission,
+    /// replacement and closure.
     ///
     /// This bounded wakeup carries no authority or identity. After each change, resolve the
     /// required exact account through `session`; intermediate lifecycle changes may coalesce.
@@ -98,15 +99,40 @@ impl ClientHandle {
     /// # Errors
     /// Durable failures are returned; external cleanup failures are published in the registry.
     pub async fn remove_server(&self, id: ServerId) -> Result<(), ClientError> {
+        self.remove_server_when(id, false).await.map(|_| ())
+    }
+
+    /// Removes a saved server abandoned during sign-in if it still has no visible account.
+    /// The empty-account check and hiding the server commit together. Returns whether the
+    /// server was removed.
+    /// # Errors
+    /// Returns closed, missing server, or durable failures.
+    pub async fn remove_server_if_empty(&self, id: ServerId) -> Result<bool, ClientError> {
+        self.remove_server_when(id, true).await
+    }
+
+    async fn remove_server_when(
+        &self,
+        id: ServerId,
+        only_empty: bool,
+    ) -> Result<bool, ClientError> {
         let this = self.clone();
         self.dispatch(async move {
             let _guard = this.inner.mutation.lock().await;
-            this.inner.removals.begin_server(id).await?;
+            if !this
+                .inner
+                .removals
+                .begin_server_when(id, only_empty)
+                .await?
+            {
+                return Ok(false);
+            }
             // Publishing waits for lookups holding the old snapshot to finish registration.
             this.inner.publish_registry().await?;
             this.inner.pool.retire_server(id);
             this.inner.removals.resume().await?;
-            this.inner.publish_registry().await
+            this.inner.publish_registry().await?;
+            Ok(true)
         })
         .await
     }
@@ -170,10 +196,50 @@ impl ClientHandle {
             .ok_or(ClientError::NotFound)?;
         Ok(AuthService::for_server(self.clone(), saved.address.clone()))
     }
-    /// Gets a restored or newly authenticated account session, never another account's handle.
+    /// Observes or replaces a saved account's credential, including during cold startup.
+    /// This handle exposes no cached account data.
     /// # Errors
-    /// Returns missing/revoked account or closed client errors.
+    /// Returns a missing/revoked account or closed client error.
+    pub fn account_auth(&self, account: AccountId) -> Result<AuthService, ClientError> {
+        Ok(self.account_shell(account)?.auth())
+    }
+
+    /// Shortens reconnect backoff after a network or wake hint, including for a saved account
+    /// waiting to verify its identity after a transient failure.
+    /// # Errors
+    /// Returns the account lookup error or `SignedOut` if the account cannot reconnect yet.
+    pub fn reconnect_account(&self, account: AccountId) -> Result<(), ClientError> {
+        self.account_shell(account)?.reconnect()
+    }
+
+    /// Gets an account session after this client has freshly verified its identity. Subscribe
+    /// to session changes before looking it up to observe its first admission or replacement.
+    /// # Errors
+    /// Returns `Unverified` while private access is unavailable, or a missing/revoked account
+    /// or closed client error. [`Self::account_auth`] exposes the verification state.
     pub fn session(&self, account: AccountId) -> Result<Session, ClientError> {
+        let session = self.account_shell(account)?;
+        if !session
+            .inner
+            .private_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(ClientError::Unverified);
+        }
+        Ok(session)
+    }
+
+    /// Waits for the current account incarnation to verify its identity and load its private
+    /// state. A temporary outage may keep this pending; callers may cancel or set a deadline.
+    /// The wait ends if this account closes, is replaced, or needs an explicit sign-in.
+    /// # Errors
+    /// Returns the lookup error, `Closed` for a retired incarnation, or `Unverified` when
+    /// verification requires user action.
+    pub async fn wait_for_session(&self, account: AccountId) -> Result<Session, ClientError> {
+        self.account_shell(account)?.wait_for_private().await
+    }
+
+    pub(crate) fn account_shell(&self, account: AccountId) -> Result<Session, ClientError> {
         if self.is_closed() {
             return Err(ClientError::Closed);
         }

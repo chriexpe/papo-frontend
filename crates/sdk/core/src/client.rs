@@ -127,6 +127,9 @@ pub struct Client {
 impl Client {
     /// Locks the profile and resumes removals before restoring any account session.
     /// Never reads legacy-client files. Credentials are supplied only by the host capability.
+    /// Returns after local profile recovery and registry publication. Saved accounts verify
+    /// independently on owned workers. Use [`ClientHandle::account_auth`] for authentication
+    /// status and [`ClientHandle::subscribe_session_changes`] for private-session readiness.
     /// # Errors
     /// Returns `RuntimeContext` before creating a runtime, `ProfileInUse` for a second
     /// owner, configuration errors, or typed durable storage failures.

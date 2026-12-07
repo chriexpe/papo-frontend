@@ -311,8 +311,12 @@ fn reconnect_during_logout_cannot_restore_the_deleted_secret() -> Result {
     })??;
     fixture.reopen()?;
     assert_eq!(
-        fixture.client().handle().session(account)?.auth().state(),
+        fixture.client().handle().account_auth(account)?.state(),
         AuthState::SignedOut
     );
+    assert!(matches!(
+        fixture.client().handle().session(account),
+        Err(papo_sdk::ClientError::Unverified)
+    ));
     fixture.finish()
 }

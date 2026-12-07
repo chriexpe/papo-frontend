@@ -62,6 +62,12 @@ impl SessionPool {
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<()> {
         self.changes.subscribe()
     }
+    /// Wakes session consumers that skipped the account while its identity was unchecked.
+    pub(crate) fn admit_private(&self, session: &SessionInner) {
+        if !session.private_ready.swap(true, Ordering::AcqRel) {
+            self.changes.send_replace(());
+        }
+    }
     pub fn get(&self, account: AccountId) -> Option<Arc<SessionInner>> {
         self.sessions
             .lock()

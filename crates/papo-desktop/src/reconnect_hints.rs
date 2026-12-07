@@ -102,10 +102,7 @@ fn reconnect_all(client: &ClientHandle, hint: Hint) {
     let registry = std::sync::Arc::clone(&client.subscribe_registry().borrow());
     let mut reconnected = 0_usize;
     for account in &registry.accounts {
-        let Ok(session) = client.session(account.id) else {
-            continue;
-        };
-        match session.reconnect() {
+        match client.reconnect_account(account.id) {
             Ok(()) => reconnected += 1,
             Err(ClientError::SignedOut) => {}
             Err(error) => log::debug!("an account did not reconnect: {error}"),

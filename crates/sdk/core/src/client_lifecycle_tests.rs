@@ -141,3 +141,77 @@ fn server_removal_closes_bootstrap_auth_even_after_same_server_is_added_again() 
     assert!(handle.auth(id).is_ok());
     client.shutdown().unwrap();
 }
+
+#[test]
+fn a_cold_transport_initialization_failure_runs_the_retry_driver() {
+    use crate::secret::{SecretKey, SecretStore, SecretValue};
+    use crate::storage_tests::{Fixture, account, address};
+    use std::time::Duration;
+
+    let mut fixture = Fixture::new();
+    let server = address(1);
+    let account = account(&server, 1);
+    let snapshot = papo_api::RestClient::new(server.as_str())
+        .unwrap()
+        .credential_snapshot()
+        .unwrap();
+    fixture.runtime().block_on(async {
+        let registry = fixture.storage().registry();
+        registry
+            .add_server(server, crate::UnixMicros(0))
+            .await
+            .unwrap();
+        let generation = registry
+            .add_account(
+                account,
+                "returning".into(),
+                None,
+                None,
+                true,
+                crate::UnixMicros(0),
+            )
+            .await
+            .unwrap();
+        fixture
+            .secrets
+            .write(
+                SecretKey::new(account, generation),
+                SecretValue::new(snapshot.expose_bytes().to_vec()),
+            )
+            .await
+            .unwrap();
+    });
+    fixture.close();
+
+    // Literal-loopback mode rejects the persisted domain in the real transport constructor,
+    // before any network access. The state remains unverified, but the driver must retry.
+    let mut client = Client::open(
+        fixture.root(),
+        fixture.secrets.clone(),
+        ClientConfig {
+            insecure_loopback: true,
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+    client
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while fixture.secrets.calls(Operation::Read) < 2 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                client.handle().account_auth(account).unwrap().state(),
+                crate::AuthState::NeedsServer
+            );
+            assert!(matches!(
+                client.handle().session(account),
+                Err(ClientError::Unverified)
+            ));
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}

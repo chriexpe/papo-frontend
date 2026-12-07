@@ -168,7 +168,7 @@ impl AuthSource {
     fn resolve(self, client: &ClientHandle) -> Result<AuthService, ClientError> {
         match self {
             AuthSource::Server(server) => client.auth(server),
-            AuthSource::Account(account) => Ok(client.session(account)?.auth()),
+            AuthSource::Account(account) => client.account_auth(account),
         }
     }
 }

@@ -140,13 +140,27 @@ impl RemovalJobs {
     /// # Errors
     /// Returns `NotFound` for a hidden/missing server, or a storage failure.
     pub async fn begin_server(&self, server: ServerId) -> Result<(), StorageError> {
+        self.begin_server_when(server, false).await.map(|_| ())
+    }
+
+    pub(crate) async fn begin_server_when(
+        &self,
+        server: ServerId,
+        only_empty: bool,
+    ) -> Result<bool, StorageError> {
         self.registry.writer.write(move |tx| {
             crate::registry::visible_server(tx,server)?;
+            if only_empty && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM accounts WHERE server_id=? AND hidden=0)",
+                [server.as_bytes()], |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(false);
+            }
             tx.execute("UPDATE servers SET hidden=1 WHERE id=?",[server.as_bytes()])?;
             tx.execute("UPDATE accounts SET hidden=1,active=0 WHERE server_id=?",[server.as_bytes()])?;
             tx.execute("INSERT OR IGNORE INTO removal_jobs(server_id,user_id) SELECT server_id,user_id FROM accounts WHERE server_id=?",[server.as_bytes()])?;
             tx.execute("INSERT INTO removal_jobs(server_id,user_id) VALUES(?,NULL)",[server.as_bytes()])?;
-            Ok(())
+            Ok(true)
         }).await
     }
 

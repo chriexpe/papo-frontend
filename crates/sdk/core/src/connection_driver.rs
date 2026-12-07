@@ -44,10 +44,15 @@ pub(crate) trait Connector: Send + Sync {
     }
 }
 pub(crate) fn start(client: ClientHandle, session: Arc<SessionInner>) {
-    crate::outgoing::dispatch::start(crate::Session {
-        inner: Arc::clone(&session),
-        client: client.clone(),
-    });
+    if session
+        .private_ready
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        crate::outgoing::dispatch::start(crate::Session {
+            inner: Arc::clone(&session),
+            client: client.clone(),
+        });
+    }
     if session
         .driver_running
         .swap(true, std::sync::atomic::Ordering::AcqRel)
@@ -157,7 +162,8 @@ pub(crate) async fn drive(
             }
             continue;
         };
-        let auth_state = crate::AuthService::failure_state(&error, true);
+        let auth_state =
+            session.admitted_auth_state(crate::AuthService::failure_state(&error, true));
         if session
             .epochs
             .apply(epoch.generation, || session.auth.send_replace(auth_state))

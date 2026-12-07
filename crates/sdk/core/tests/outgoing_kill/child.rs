@@ -123,7 +123,7 @@ fn outgoing_child() {
 }
 
 async fn run_child_scenario(client: &Client, account: AccountId, mode: &str) {
-    let session = client.handle().session(account).unwrap();
+    let session = client.handle().wait_for_session(account).await.unwrap();
     fixture::online(&session).await.unwrap();
     let queue = session.outgoing();
     if mode == "staging" {
