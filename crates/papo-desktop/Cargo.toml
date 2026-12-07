@@ -105,7 +105,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # change is one atomic write (`appearance/stored.rs`); the version Rune's
 # prefs already lock.
 serde_json = "1"
-# Atomically replace a batch of device settings in the same directory.
+# Atomic settings replacement and private WPE filter storage.
 tempfile = "3"
 env_logger = "0.11"
 

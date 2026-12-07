@@ -20,6 +20,8 @@ use rune::NativeSurface;
 #[cfg(target_os = "linux")]
 mod classes;
 #[cfg(target_os = "linux")]
+mod document_filter;
+#[cfg(target_os = "linux")]
 mod frames;
 #[cfg(target_os = "linux")]
 mod glib;

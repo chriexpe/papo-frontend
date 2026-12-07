@@ -144,12 +144,22 @@ unsafe extern "C" fn load_changed(_web_view: Object, event: c_uint, data: gpoint
 unsafe extern "C" fn load_failed(
     _web_view: Object,
     _event: c_uint,
-    _address: *const c_char,
+    address: *const c_char,
     error: *mut GError,
     data: gpointer,
 ) -> gboolean {
     // SAFETY: see the module header; WebKit's error is borrowed for the call.
-    let (page, code) = unsafe { (page(data), error.as_ref().map_or(0, |error| error.code)) };
+    let (page, error) = unsafe { (page(data), error.as_ref()) };
+    let code = error.map_or(0, |error| error.code);
+    // WebKit reports blocked top-document loads here, including redirects. A subframe
+    // finishing does not consume the user gesture that belongs to this top document.
+    if error.is_some_and(|error| {
+        // SAFETY: WebKit owns the valid error and supplies this process's error quark.
+        error.domain == unsafe { (page.wpe.webkit_policy_error_quark)() }
+    }) {
+        // SAFETY: WebKit lent the failing URI for this callback.
+        clicked_document(page, &unsafe { text(address) });
+    }
     // Once the player's document is in, a later failure is a navigation the policy refused:
     // the player stays as it is.
     if !page.committed.get() && code != NETWORK_ERROR_CANCELLED {
@@ -200,15 +210,30 @@ unsafe extern "C" fn decide(
                         tell(page, PageEvent::OpenInBrowser(address));
                     }
                     false
-                } else {
-                    // The decision doesn't say which frame navigates: a click inside a frame of
-                    // the player (an ad, a consent box) stays there. The click is remembered,
-                    // and the main frame's response below sends it to the browser if it would
-                    // take the page off its player.
-                    if clicked && !(page.keeps)(&address) {
-                        page.clicked.replace(Some(address));
+                } else if (page.keeps)(&address) {
+                    if page.filter.permits(&address) {
+                        true
+                    } else {
+                        // Hold this particular decision until its exact approved address is in
+                        // WebKit's top-document filter. Nothing is fetched before admission.
+                        page.filter.admit(&address, decision);
+                        return GTRUE;
                     }
-                    true
+                } else {
+                    // WebKit marks every navigation initiated by the same user gesture,
+                    // including an iframe started inside the link's click handler.
+                    let mut candidates = page.clicked.borrow_mut();
+                    candidates.retain(|candidate| candidate != &address);
+                    if clicked {
+                        const MAX_CLICK_CANDIDATES: usize = 16;
+                        if candidates.len() == MAX_CLICK_CANDIDATES {
+                            candidates.pop_front();
+                        }
+                        candidates.push_back(address);
+                    }
+                    // WPE's navigation action has no reliable destination frame. Once armed,
+                    // the content filter enforces this boundary in the loader itself.
+                    page.filter.armed()
                 }
             }
             DECISION_RESPONSE => {
@@ -220,12 +245,11 @@ unsafe extern "C" fn decide(
                 let shown = (wpe.webkit_response_policy_decision_is_mime_type_supported)(decision)
                     != GFALSE;
                 let stays = !main || (page.keeps)(&address);
-                let clicked = page.clicked.take();
-                if main
-                    && !stays
-                    && let Some(clicked) = clicked
-                {
-                    tell(page, PageEvent::OpenInBrowser(clicked));
+                if main {
+                    if !stays {
+                        clicked_document(page, &address);
+                    }
+                    page.clicked.borrow_mut().clear();
                 }
                 // A download is a response no page shows.
                 shown && stays
@@ -239,6 +263,17 @@ unsafe extern "C" fn decide(
         }
     }
     GTRUE
+}
+
+/// Only the main load bearing the clicked URI may open the browser.
+fn clicked_document(page: &Page, address: &str) {
+    let mut candidates = page.clicked.borrow_mut();
+    if let Some(index) = candidates.iter().position(|clicked| clicked == address)
+        && let Some(clicked) = candidates.remove(index)
+    {
+        drop(candidates);
+        tell(page, PageEvent::OpenInBrowser(clicked));
+    }
 }
 
 unsafe extern "C" fn refuse_permission(

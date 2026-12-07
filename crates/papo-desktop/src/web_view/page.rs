@@ -46,12 +46,13 @@ pub(super) struct Page {
     /// Whether an address is still this player (the SDK's `ProviderPlayer::keeps`).
     pub(super) keeps: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     pub(super) events: Events,
+    pub(super) filter: std::rc::Rc<super::document_filter::Filter>,
     /// The player's document has started to load: later failures (a navigation the policy
     /// refused) leave it as it is.
     pub(super) committed: Cell<bool>,
-    /// The address of the last navigation the person clicked for that leaves the player, until
-    /// a response shows where it went (`policy`).
-    pub(super) clicked: std::cell::RefCell<Option<String>>,
+    /// Navigation candidates from a press, including frames started by the same gesture.
+    /// Only a matching main document is handed to the browser (`policy`).
+    pub(super) clicked: std::cell::RefCell<std::collections::VecDeque<String>>,
     painted: Cell<bool>,
     /// WPE's bits for the pointer buttons held.
     pub(super) buttons: Cell<u32>,
@@ -118,6 +119,10 @@ impl Page {
             }
             (web_view, view, (wpe.wpe_display_get_keymap)(display))
         };
+        let filter = super::document_filter::Filter::new(wpe, web_view).inspect_err(|_| {
+            // SAFETY: the view has not yet been handed to a page.
+            unsafe { gobject_sys::g_object_unref(web_view.cast()) };
+        })?;
         let frames = Frames::new(wpe, context, spec.surface.clone());
         // Leaked here and taken back by `close` only: its address is the data of its view and
         // signal handlers, so the box must never move while they can run.
@@ -130,9 +135,10 @@ impl Page {
             keymap,
             frames,
             keeps: spec.keeps,
+            filter,
             events,
             committed: Cell::new(false),
-            clicked: std::cell::RefCell::new(None),
+            clicked: std::cell::RefCell::default(),
             painted: Cell::new(false),
             buttons: Cell::new(0),
         }));
