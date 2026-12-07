@@ -123,6 +123,7 @@ gobject-sys = "0.21.5"
 rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f", features = ["codegen"] }
 
 [dev-dependencies]
+papo-test-server = { path = "../sdk/test-server" }
 papo-call = { path = "../papo-call", features = ["test-support"] }
 papo-sdk = { path = "../sdk/core", features = ["test-support"] }
 
