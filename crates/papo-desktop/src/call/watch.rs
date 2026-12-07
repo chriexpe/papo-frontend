@@ -40,10 +40,16 @@ pub(crate) async fn accounts<S: 'static>(
     apply: ApplyAccount<S>,
 ) {
     let closed = updates.clone();
+    let registry = client.clone();
     crate::session_tasks::run(
         client,
         |session| account(session, updates.clone(), apply),
-        move |account| closed.send_tx(move |state, tx| apply(state, account, None, tx)),
+        move |account| {
+            let registry = registry.clone();
+            closed.send_tx(move |state, tx| {
+                registry.session(account).is_err() && apply(state, account, None, tx)
+            });
+        },
     )
     .await;
 }
@@ -51,12 +57,16 @@ pub(crate) async fn accounts<S: 'static>(
 /// One account's rooms, until its session closes.
 async fn account<S: 'static>(session: Session, updates: Updates<S>, apply: ApplyAccount<S>) {
     let account = session.account();
-    let subscription = CallService::new(session).subscribe();
+    let post = |view| {
+        let owner = session.clone();
+        updates
+            .send_tx(move |state, tx| !owner.is_closed() && apply(state, account, Some(view), tx));
+    };
+    let subscription = CallService::new(session.clone()).subscribe();
     let snapshot = subscription.snapshot;
-    updates.send_tx(move |state, tx| apply(state, account, Some(snapshot), tx));
+    post(snapshot);
     let mut stream = subscription.stream;
     while let Some(view) = stream.next().await {
-        updates.send_tx(move |state, tx| apply(state, account, Some(view), tx));
+        post(view);
     }
-    updates.send_tx(move |state, tx| apply(state, account, None, tx));
 }

@@ -68,6 +68,7 @@ impl Shell {
         // A members watch that ended for this account may start again (`members_pane`).
         self.members.account_moved(account);
         match posted {
+            Posted::Opened => self.reset_account_activity(account),
             Posted::People(people) => {
                 self.activity.entry(account).or_default().people = Some(people);
                 // Presence and typing show where the account's people do: its
@@ -168,13 +169,18 @@ impl Shell {
                 {
                     self.awaited_dm = None;
                 }
-                self.dm_access.retain(|id, _| id.account != account);
-                self.emoji_images.forget(account);
+                self.reset_account_activity(account);
                 self.sync_timeline(Some(tx));
-                self.activity.remove(&account);
                 true
             }
         }
+    }
+
+    /// Drop facts supplied by the previous session before a new watch publishes its baselines.
+    fn reset_account_activity(&mut self, account: AccountId) -> bool {
+        self.dm_access.retain(|id, _| id.account != account);
+        self.emoji_images.forget(account);
+        self.activity.remove(&account).is_some()
     }
 
     /// Whether the shown conversation is `account`'s.

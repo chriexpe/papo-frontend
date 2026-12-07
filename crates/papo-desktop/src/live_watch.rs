@@ -28,6 +28,8 @@ use crate::sdk_bridge::Updates;
 
 /// What the shell hears about one account.
 pub(crate) enum Posted {
+    /// Baselines that follow come from a newly started session watch.
+    Opened,
     /// Its outgoing queue now.
     Outgoing(Arc<OutgoingSnapshot>),
     /// Its emoji count now, most used first.
@@ -53,11 +55,15 @@ pub(crate) type Apply<S> = fn(&mut S, AccountId, Posted, &mut Tx) -> bool;
 /// (`session_tasks`); a session that closes is posted as `Closed`.
 pub(crate) async fn run<S: 'static>(client: ClientHandle, updates: Updates<S>, apply: Apply<S>) {
     let closed = updates.clone();
+    let registry = client.clone();
     crate::session_tasks::run(
         client,
         |session| account_watch(session, updates.clone(), apply),
         move |account| {
-            closed.send_tx(move |state, tx| apply(state, account, Posted::Closed, tx));
+            let registry = registry.clone();
+            closed.send_tx(move |state, tx| {
+                registry.session(account).is_err() && apply(state, account, Posted::Closed, tx)
+            });
         },
     )
     .await;
@@ -67,8 +73,12 @@ pub(crate) async fn run<S: 'static>(client: ClientHandle, updates: Updates<S>, a
 /// session closes.
 async fn account_watch<S: 'static>(session: Session, updates: Updates<S>, apply: Apply<S>) {
     let account = session.account();
-    let post =
-        move |posted: Posted| updates.send_tx(move |state, tx| apply(state, account, posted, tx));
+    let owner = session.clone();
+    let post = move |posted: Posted| {
+        let owner = owner.clone();
+        updates.send_tx(move |state, tx| !owner.is_closed() && apply(state, account, posted, tx));
+    };
+    post(Posted::Opened);
     let mut outgoing = match session.outgoing().subscribe().await {
         Ok(outgoing) => outgoing,
         Err(error) => {
@@ -132,7 +142,6 @@ async fn account_watch<S: 'static>(session: Session, updates: Updates<S>, apply:
             }
             changed = outgoing.changed() => {
                 if changed.is_err() {
-                    post(Posted::Closed);
                     return;
                 }
                 post(Posted::Outgoing(Arc::clone(&outgoing.borrow_and_update())));
