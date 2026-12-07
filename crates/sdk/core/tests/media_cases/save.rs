@@ -24,17 +24,13 @@ async fn serve(f: &Fixture, session: &Session, id: Uuid, status: u16) -> Result 
     Ok(())
 }
 
-fn folder_names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .map(|entries| {
-            entries
-                .filter_map(std::result::Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+fn folder_names(folder: &Path) -> std::io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 fn into(folder: &Path, name: &str) -> SaveTarget {
@@ -76,7 +72,7 @@ fn a_save_writes_the_original_and_never_replaces_a_file() -> Result {
             .await;
         assert_eq!(escaped, Ok(folder.path().join("escape.bin")));
         assert_eq!(
-            folder_names(folder.path()),
+            folder_names(folder.path())?,
             ["escape.bin", "praia (1).jpg", "praia.jpg"]
         );
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -121,7 +117,7 @@ fn a_denied_original_is_gone_and_leaves_nothing() -> Result {
             .finished()
             .await;
         assert_eq!(saved, Err(SaveFailure::Gone));
-        assert_eq!(folder_names(folder.path()), Vec::<String>::new());
+        assert_eq!(folder_names(folder.path())?, Vec::<String>::new());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -146,7 +142,7 @@ fn a_cancelled_save_leaves_nothing() -> Result {
         save.cancel();
         assert_eq!(save.finished().await, Err(SaveFailure::Cancelled));
         held.release();
-        assert_eq!(folder_names(folder.path()), Vec::<String>::new());
+        assert_eq!(folder_names(folder.path())?, Vec::<String>::new());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -169,7 +165,7 @@ fn a_chosen_file_is_written_in_place() -> Result {
             .await;
         assert_eq!(saved, Ok(chosen.clone()));
         assert_eq!(std::fs::read(&chosen)?, original());
-        assert_eq!(folder_names(folder.path()), ["chosen.bin"]);
+        assert_eq!(folder_names(folder.path())?, ["chosen.bin"]);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -192,7 +188,7 @@ fn a_refused_save_keeps_the_file_it_would_have_replaced() -> Result {
             .await;
         assert_eq!(saved, Err(SaveFailure::Gone));
         assert_eq!(std::fs::read(&chosen)?, b"what was there");
-        assert_eq!(folder_names(folder.path()), ["keep.bin"]);
+        assert_eq!(folder_names(folder.path())?, ["keep.bin"]);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
