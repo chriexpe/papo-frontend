@@ -9,22 +9,30 @@ use crate::{MessageKey, NotificationSettings, history::benchmark_fixture};
 #[ignore = "release measurement of recent, broad and parent-dense unread intervals"]
 fn unread_reply_parent_cost() {
     for size in [200_u128, 10_000, 100_000] {
-        for (label, unread, parents) in [
-            ("recent", 100.min(size / 2), 4),
-            ("few", size / 2, 4),
-            ("many", size / 2, size / 2),
+        for (label, unread, parents, reply_every) in [
+            ("mixed", 100.min(size / 2), 4, 8),
+            ("recent", 100.min(size / 2), 4, 1),
+            ("few", size / 2, 4, 1),
+            ("many", size / 2, size / 2, 1),
         ] {
             let directory = tempfile::tempdir().unwrap();
             let (mut client, session) = crate::notifications::tests::fixture(directory.path());
             client
-                .block_on(measure(&session, size, label, unread, parents))
+                .block_on(measure(&session, size, label, unread, parents, reply_every))
                 .unwrap();
             client.shutdown().unwrap();
         }
     }
 }
 
-async fn measure(session: &Session, size: u128, label: &str, unread: u128, parents: u128) {
+async fn measure(
+    session: &Session,
+    size: u128,
+    label: &str,
+    unread: u128,
+    parents: u128,
+    reply_every: u128,
+) {
     const SAMPLES: usize = 31;
     let channel = Uuid::from_u128(2);
     let account = session.account().user();
@@ -37,18 +45,25 @@ async fn measure(session: &Session, size: u128, label: &str, unread: u128, paren
         };
         message.author_id = Some(author.to_string());
         message.content = Some("reply count fixture".into());
-        if id > boundary {
-            let parent = (id - boundary - 1) % parents + 1;
+        if id > boundary && (id - boundary - 1).is_multiple_of(reply_every) {
+            // Mixed conversations reply to recent held parents. The all-reply
+            // stress intervals also exercise replies reaching the oldest rows.
+            let offset = if reply_every == 1 {
+                0
+            } else {
+                boundary - parents
+            };
+            let parent = offset + ((id - boundary - 1) / reply_every) % parents + 1;
             message.reply_to = Some(Uuid::from_u128(parent).to_string());
         }
     })
     .await;
     let boundary_index = usize::try_from(boundary - 1).unwrap();
     let point = MessageKey::from_message(&snapshot.messages[boundary_index]).unwrap();
-    let expected = UnreadCount::Exact(unread.try_into().unwrap());
+    let expected = UnreadCount::Exact(unread.div_ceil(reply_every).try_into().unwrap());
     let state = ReadState {
         local_point: Some(point),
-        unread_count: expected,
+        unread_count: UnreadCount::Exact(unread.try_into().unwrap()),
         ..ReadState::default()
     };
     session.inner.reading.image.send_if_modified(|image| {
