@@ -36,7 +36,7 @@ impl Shell {
                     source: MediaSource::Attachment(id),
                     size: self
                         .own_sizes
-                        .get(&id)
+                        .get(&MediaKey::attachment(account, id))
                         .copied()
                         .unwrap_or_else(|| MediaSize::of(attachment)),
                 })

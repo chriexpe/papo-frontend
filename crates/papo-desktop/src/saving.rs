@@ -5,7 +5,7 @@
 //! Owns the state; the SDK writes the file (`MediaService::save_attachment`), the shell starts
 //! saves and follows them (`shell::saving`), and the views read [`SaveView`]s.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,6 +15,7 @@ use crate::media_store::MediaKey;
 
 /// How long the saved pill stays, in seconds.
 pub(crate) const SAVED_PILL_FOR_S: f64 = 4.0;
+const RECENT_SAVES: usize = 256;
 
 /// What a view shows of an attachment's save.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +34,7 @@ pub(crate) enum SaveView {
 /// The pill a save ends with: the file's name and where it went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SavedPill {
+    account: AccountId,
     pub(crate) name: String,
     pub(crate) path: PathBuf,
     /// Moves with every pill, so a timer for an earlier one does not close it.
@@ -54,6 +56,7 @@ struct Running {
 pub(crate) struct Saves {
     views: Arc<HashMap<MediaKey, SaveView>>,
     running: HashMap<MediaKey, Running>,
+    finished: VecDeque<MediaKey>,
     pill: Option<SavedPill>,
     last_serial: u64,
 }
@@ -79,6 +82,7 @@ impl Saves {
         cancel: impl Fn() + 'static,
         with_pill: bool,
     ) -> u64 {
+        self.finished.retain(|previous| *previous != key);
         if let Some(earlier) = self.running.remove(&key) {
             (earlier.cancel)();
         }
@@ -128,6 +132,7 @@ impl Saves {
                 if with_pill {
                     self.last_serial += 1;
                     self.pill = Some(SavedPill {
+                        account: key.account,
                         name: name.to_owned(),
                         path: path.clone(),
                         serial: self.last_serial,
@@ -140,6 +145,14 @@ impl Saves {
         };
         if state.is_finished() {
             self.running.remove(&key);
+            if view.is_some() {
+                self.finished.push_back(key);
+                if self.finished.len() > RECENT_SAVES
+                    && let Some(old) = self.finished.pop_front()
+                {
+                    Arc::make_mut(&mut self.views).remove(&old);
+                }
+            }
         }
         let views = Arc::make_mut(&mut self.views);
         match view {
@@ -163,6 +176,10 @@ impl Saves {
 
     /// Only accounts for which `kept` holds stay: the others' saves stop and their views go.
     pub(crate) fn keep_accounts(&mut self, kept: impl Fn(AccountId) -> bool) {
+        if self.pill.as_ref().is_some_and(|pill| !kept(pill.account)) {
+            self.pill = None;
+        }
+        self.finished.retain(|key| kept(key.account));
         self.running.retain(|key, running| {
             let keep = kept(key.account);
             if !keep {
@@ -216,6 +233,34 @@ mod tests {
             saved_bytes,
             total_bytes: Some(10),
         })
+    }
+
+    #[test]
+    fn terminal_views_are_bounded_while_running_saves_and_their_handles_survive() {
+        let mut saves = Saves::default();
+        let active = key();
+        let serial = saves.started(active, || panic!("active save cancelled"), false);
+        for n in 0..=RECENT_SAVES {
+            let file = MediaKey::attachment(active.account, Uuid::from_u128(100 + n as u128));
+            let saving = saves.started(file, || {}, true);
+            saves.updated(
+                file,
+                saving,
+                &SaveState::Saved(PathBuf::from("done")),
+                "done",
+            );
+        }
+        assert_eq!(saves.views.len(), RECENT_SAVES + 1);
+        assert!(saves.updated(active, serial, &saving(4), "still running"));
+        saves.updated(
+            active,
+            serial,
+            &SaveState::Saved(PathBuf::from("active")),
+            "active",
+        );
+        saves.keep_accounts(|_| false);
+        assert_eq!(saves.views.len(), 0);
+        assert!(saves.pill().is_none());
     }
 
     #[test]

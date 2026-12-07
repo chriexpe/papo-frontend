@@ -21,6 +21,7 @@ mod sound;
 
 /// The most live players.
 pub(crate) const MAX_LIVE: usize = 2;
+const RECENT_PLAYERS: usize = 128;
 /// How long a player below half shown stays live.
 pub(crate) const RELEASE_AFTER_S: f64 = 10.0;
 /// The share of its box a player shows to count as in view.
@@ -161,8 +162,28 @@ impl PlayerStore {
         self.viewer
     }
 
+    /// Live pages and the viewer keep their own lifecycle. Retire the least recently used
+    /// poster when the history of stopped, failed and asking cards reaches the limit.
+    fn trim_posters(&mut self) {
+        if self.entries.len() <= RECENT_PLAYERS {
+            return;
+        }
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|(key, entry)| entry.page.is_none() && self.viewer != Some(**key))
+            .min_by_key(|(_, entry)| entry.touched)
+            .map(|(key, _)| *key);
+        if let Some(oldest) = oldest {
+            self.entries.remove(&oldest);
+        }
+    }
+
     /// A press on play for a site not allowed: the ask opens on `key`'s poster.
     pub(crate) fn ask(&mut self, key: PlayerKey, player: ProviderPlayer) {
+        if self.page(key).is_some() {
+            return;
+        }
         let touched = self.tick();
         self.entries.insert(
             key,
@@ -175,6 +196,7 @@ impl PlayerStore {
                 muted: false,
             },
         );
+        self.trim_posters();
     }
 
     /// The ask is cancelled, or a player closed: the poster returns.
@@ -232,6 +254,7 @@ impl PlayerStore {
             };
             commands.extend(self.close(oldest));
         }
+        self.trim_posters();
         commands
     }
 

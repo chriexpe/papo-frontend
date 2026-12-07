@@ -211,9 +211,7 @@ pub(crate) struct Shell {
     /// asked.
     editor_openings: u64,
     /// People's photos and banners fetched this run.
-    pub(crate) profile_pictures: profile_pictures::ProfilePictures,
-    /// The photos avatars outside the profile cards show, read this run.
-    pub(crate) avatar_reads: avatar_reads::AvatarReads,
+    pub(crate) pictures: pictures::PictureCache,
     /// Pins and unpins on their way.
     pinning: reacting::Pinning,
     /// The server card's waiting and failed rows and its "Copied".
@@ -264,7 +262,7 @@ pub(crate) struct Shell {
     gif_places: received_media::GifPlaces,
     /// Sizes of attachments this device sent, read from the files: their received rows keep
     /// their unsent height.
-    own_sizes: Arc<HashMap<papo_sdk::Uuid, papo_sdk_ui::MediaSize>>,
+    own_sizes: Arc<HashMap<crate::media_store::MediaKey, papo_sdk_ui::MediaSize>>,
     /// The exact SDK source of each embed picture the shown views want (its revision whole).
     relayed: HashMap<crate::media_store::MediaKey, papo_sdk::MediaSource>,
     /// Saves of received media, and the saved pill.
@@ -424,8 +422,7 @@ impl Default for Shell {
             call_tray_notice: crate::tray_call_notice::TrayCallNotice::default(),
             editor: None,
             editor_openings: 0,
-            profile_pictures: profile_pictures::ProfilePictures::default(),
-            avatar_reads: avatar_reads::AvatarReads::default(),
+            pictures: pictures::PictureCache::default(),
             pinning: reacting::Pinning::default(),
             picker: None,
             picker_spare: rune::TextEdit::new(""),
@@ -505,6 +502,7 @@ impl BridgeHost for Shell {
     fn sdk_opened(&mut self, sdk: Sdk<Self>) {
         sdk.watch(|client, updates| account_watch::run(client, updates, Shell::accounts_changed));
         sdk.watch(|client, updates| server_list::run(client, updates, Shell::servers_changed));
+        sdk.watch(avatar_reads::watch);
         sdk.watch(|client, updates| live_watch::run(client, updates, Shell::activity_posted));
         sdk.watch(|client, updates| direct_list::run(client, updates, Shell::direct_posted));
         sdk.run(reconnect_hints::run);
@@ -678,6 +676,7 @@ mod notified;
 mod outgoing;
 mod own_pictures;
 mod picker;
+mod pictures;
 pub(crate) mod pins;
 mod pins_panel;
 mod player_events;
@@ -768,6 +767,6 @@ mod window_size;
 pub(crate) use new_message::{
     DIRECT_PILL_KEY, FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, candidate_key,
 };
-pub(crate) use profile_pictures::Pictures;
+pub(crate) use pictures::Pictures;
 pub(crate) use settings_choices::SettingChoice;
 pub(crate) use view::view;

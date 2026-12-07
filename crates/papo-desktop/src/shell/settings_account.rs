@@ -66,7 +66,7 @@ impl Shell {
             server: facts.server.clone(),
             pictures: self
                 .subject_account()
-                .and_then(|account| self.profile_pictures.get(account, account.user()))
+                .and_then(|account| self.pictures.get(account, account.user()))
                 .cloned()
                 .unwrap_or_default(),
         };

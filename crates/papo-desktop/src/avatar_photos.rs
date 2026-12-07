@@ -3,8 +3,7 @@
 //! a webhook's or a bridged author's. One without a photo, or whose photo has not landed,
 //! keeps the letter tile.
 //!
-//! Reading the photos is `shell::avatar_reads`'; the profile cards read their own, banner
-//! included (`shell::profile_pictures`).
+//! The picture cache supplies these pixels to rows and profile cards. Banners are card-only.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};

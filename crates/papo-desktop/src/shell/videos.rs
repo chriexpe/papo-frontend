@@ -613,7 +613,13 @@ impl Shell {
                 .cloned(),
             _ => None,
         })?;
-        Some(box_px(&attachment, bounds, &self.own_sizes, self.scale))
+        Some(box_px(
+            key.account,
+            &attachment,
+            bounds,
+            &self.own_sizes,
+            self.scale,
+        ))
     }
 }
 
@@ -642,13 +648,14 @@ fn steer(live: &mut Live, want: Desired) {
 
 /// A video's box in device pixels.
 fn box_px(
+    account: AccountId,
     attachment: &Attachment,
     bounds: MediaBounds,
-    own_sizes: &HashMap<papo_sdk::Uuid, papo_sdk_ui::MediaSize>,
+    own_sizes: &HashMap<MediaKey, papo_sdk_ui::MediaSize>,
     scale: f32,
 ) -> [u32; 2] {
     let size = attachment_id(attachment)
-        .and_then(|id| own_sizes.get(&id).copied())
+        .and_then(|id| own_sizes.get(&MediaKey::attachment(account, id)).copied())
         .unwrap_or_else(|| papo_sdk_ui::MediaSize::of(attachment));
     device_px(media_box(size, bounds), scale)
 }
@@ -669,7 +676,7 @@ pub(super) fn device_px(boxed: papo_sdk_ui::MediaBox, scale: f32) -> [u32; 2] {
 /// Where a message's videos are drawn and how large: what `videos_wanted` reads.
 pub(super) struct Wanting<'a> {
     pub(super) account: AccountId,
-    pub(super) own_sizes: &'a HashMap<papo_sdk::Uuid, papo_sdk_ui::MediaSize>,
+    pub(super) own_sizes: &'a HashMap<MediaKey, papo_sdk_ui::MediaSize>,
     pub(super) revealed: &'a std::collections::HashSet<MediaKey>,
     /// A video alone takes the Video size; an album's cells the album's box (Image size).
     pub(super) bounds: MediaBounds,
@@ -705,7 +712,13 @@ pub(super) fn videos_wanted(attachments: &[Attachment], wanting: &Wanting<'_>) -
             };
             Some(VideoWant {
                 key: MediaKey::attachment(wanting.account, id),
-                box_px: box_px(attachment, bounds, wanting.own_sizes, wanting.scale),
+                box_px: box_px(
+                    wanting.account,
+                    attachment,
+                    bounds,
+                    wanting.own_sizes,
+                    wanting.scale,
+                ),
                 in_album: in_album || wanting.still,
                 hidden: is_hidden(wanting.account, attachment, wanting.revealed),
             })

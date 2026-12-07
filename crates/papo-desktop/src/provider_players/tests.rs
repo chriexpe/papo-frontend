@@ -157,3 +157,19 @@ fn switching_players_off_releases_every_one() {
     assert_eq!(pages, vec![first]);
     assert_eq!(store.phase(key(2)), None);
 }
+
+#[test]
+fn thousands_of_posters_leave_the_live_viewer_and_its_page_alone() {
+    let mut store = PlayerStore::default();
+    store.start(key(1), player(), false, 0.0);
+    let page = store.page(key(1));
+    store.set_viewer(Some(key(1)));
+    for n in 2..1024 {
+        store.ask(key(n), player());
+    }
+    store.ask(key(1), player());
+    assert_eq!(store.page(key(1)), page);
+    assert_eq!(store.viewer(), Some(key(1)));
+    assert_eq!(store.entries.len(), RECENT_PLAYERS);
+    assert!(store.phase(key(2)).is_none());
+}

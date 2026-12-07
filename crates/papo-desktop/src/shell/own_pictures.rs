@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use papo_sdk::operations::profile::UpdateBannerRequest;
-use papo_sdk::{AccountId, StagedAttachment};
+use papo_sdk::{AccountId, ClientError, Session, StagedAttachment};
 use rune::{FileDialogOptions, Tx};
 
 use super::SettingChoice;
@@ -70,6 +70,7 @@ impl Shell {
         let Some(account) = self.subject_account() else {
             return;
         };
+        let owner = self.pictures.session(account);
         let title = match use_ {
             Use::Banner => strings::editor_banner(),
             Use::ServerImage => strings::editor_server_image(),
@@ -85,7 +86,13 @@ impl Shell {
         tx.open_file(
             options,
             move |shell: &mut Shell, answer, _tx| match answer {
-                Ok(Some(path)) => shell.stage_profile_picture(account, use_, path),
+                Ok(Some(path)) => match owner {
+                    Some(session) if !session.is_closed() => {
+                        shell.stage_profile_picture(session, use_, path);
+                    }
+                    None => shell.picture_unusable(account, use_),
+                    Some(_) => {}
+                },
                 Ok(None) => {}
                 Err(error) => log::warn!("the file chooser did not open: {error}"),
             },
@@ -94,20 +101,18 @@ impl Shell {
 
     /// Stages the picture at `path` off the UI thread, then opens the
     /// editor on it while the panel still shows `account`.
-    fn stage_profile_picture(&mut self, account: AccountId, use_: Use, path: PathBuf) {
+    fn stage_profile_picture(&mut self, session: Session, use_: Use, path: PathBuf) {
         let Some(sdk) = self.sdk.clone() else {
             return;
         };
         let updates = sdk.updates();
-        sdk.run(move |client| async move {
-            let staged = match client.session(account) {
-                Ok(session) => stage(&session, path).await,
-                Err(error) => {
-                    log::warn!("a picture for the profile was not staged: {error}");
-                    None
-                }
-            };
+        let account = session.account();
+        sdk.run(move |_| async move {
+            let staged = stage(&session, path).await;
             updates.send(move |shell| {
+                if session.is_closed() {
+                    return false;
+                }
                 match staged {
                     Some(staged) => shell.picked(account, use_, staged),
                     None => shell.picture_unusable(account, use_),
@@ -177,13 +182,14 @@ impl Shell {
             self.webhook_picture_ready(picture);
             return;
         }
+        let session = self.pictures.session(picture.account);
         let read = self.own_picture_read(picture.account);
         let work = picture.clone();
         self.account_call(
             row_of(picture.use_),
             Target::ProfilePicture(picture),
-            move |client| async move {
-                let session = client.session(work.account)?;
+            move |_| async move {
+                let session = session.ok_or(ClientError::Closed)?;
                 let profile = session.operations();
                 let (turns, crop) = (work.edit.quarter_turns, work.edit.crop);
                 match work.use_ {
@@ -213,29 +219,26 @@ impl Shell {
         let Some(account) = self.subject_account() else {
             return;
         };
+        let session = self.pictures.session(account);
         let read = self.own_picture_read(account);
-        self.account_call(
-            RowId::Banner,
-            Target::RemoveBanner,
-            move |client| async move {
-                let session = client.session(account)?;
-                let request = UpdateBannerRequest {
-                    banner: String::new(),
-                    banner_format: String::new(),
-                };
-                session.operations().update_banner(request).await?;
-                if let Some(read) = read {
-                    read.run(&session).await;
-                }
-                Ok(())
-            },
-        );
+        self.account_call(RowId::Banner, Target::RemoveBanner, move |_| async move {
+            let session = session.ok_or(ClientError::Closed)?;
+            let request = UpdateBannerRequest {
+                banner: String::new(),
+                banner_format: String::new(),
+            };
+            session.operations().update_banner(request).await?;
+            if let Some(read) = read {
+                read.run(&session).await;
+            }
+            Ok(())
+        });
     }
 }
 
 /// Opens `path` on a blocking worker and stages it; none when it can't be
 /// read or staged.
-pub(super) async fn stage(session: &papo_sdk::Session, path: PathBuf) -> Option<StagedAttachment> {
+pub(super) async fn stage(session: &Session, path: PathBuf) -> Option<StagedAttachment> {
     let opened = tokio::task::spawn_blocking(move || std::fs::File::open(path)).await;
     let Ok(Ok(file)) = opened else {
         log::warn!("a picture for the profile could not be read");
