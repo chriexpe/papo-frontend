@@ -6,6 +6,24 @@ use std::time::Duration;
 
 use super::*;
 
+/// WPE binds process-global state to its first UI thread. Production keeps that owner for
+/// the life of the shell. Give each native test the same lifetime, including in a suite.
+pub(super) fn in_web_process() -> bool {
+    const CASE: &str = "PAPO_WPE_NATIVE_TEST";
+    let thread = std::thread::current();
+    let test = thread.name().expect("named native test");
+    if std::env::var(CASE).as_deref() == Ok(test) {
+        return true;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--ignored", "--nocapture"])
+        .env(CASE, test)
+        .status()
+        .expect("start isolated WebKit host");
+    assert!(result.success(), "{test}: {result}");
+    false
+}
+
 fn start(root: &std::path::Path) -> (WebViews, mpsc::Receiver<WebEvent>) {
     let (sender, events) = mpsc::channel();
     let sender = std::sync::Mutex::new(sender);
@@ -34,6 +52,9 @@ fn wait_for(events: &mpsc::Receiver<WebEvent>, wanted: &WebEvent) -> Vec<WebEven
 #[test]
 #[ignore = "needs WPE WebKit and a GPU"]
 fn a_page_draws_its_first_frame_into_its_surface_at_the_boxs_pixels() {
+    if !in_web_process() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let (views, events) = start(root.path());
     wait_for(&events, &WebEvent::Ready);
@@ -64,6 +85,9 @@ fn a_clicked_main_document_opens_in_the_browser_while_the_player_keeps_its_frame
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    if !in_web_process() {
+        return;
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let address = format!("{base}/player");

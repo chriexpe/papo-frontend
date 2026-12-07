@@ -143,6 +143,9 @@ fn storage_event(
     reason = "native fixture records advisory before and after allocation"
 )]
 fn closing_the_last_page_of_an_over_budget_site_reclaims_cache_and_preserves_identity() {
+    if !super::tests::in_web_process() {
+        return;
+    }
     let test_dir = tempfile::tempdir().expect("native storage fixture");
     let (sender, events) = mpsc::channel();
     let sink: Events = Arc::new(move |event| {
