@@ -297,8 +297,8 @@ fn a_stream_a_denial_overtook_keeps_nothing() -> Result {
 
 #[test]
 fn signing_out_does_not_wait_on_a_stream_its_reader_paused() -> Result {
-    let f = Fixture::new(Config::default())?;
-    f.run(async {
+    let mut f = Fixture::new(Config::default())?;
+    let (stream, prefix, removed, source) = f.run(async {
         let (session, _) = accounts(&f).await?;
         let id = Uuid::from_u128(2907);
         // Past the read-ahead, so the download pauses for the reader.
@@ -308,7 +308,7 @@ fn signing_out_does_not_wait_on_a_stream_its_reader_paused() -> Result {
             .stream(MediaSource::Attachment(id))
             .await?
             .value;
-        stream.read(0, 1024).await?;
+        let prefix = stream.read(0, 1024).await?;
         // The stream stays open, its reader paused, while the account signs out.
         f.client()
             .handle()
@@ -318,6 +318,36 @@ fn signing_out_does_not_wait_on_a_stream_its_reader_paused() -> Result {
             stream.read(19 * 1024 * 1024, 1024).await.is_err(),
             "a read waiting on the stopped download ends"
         );
+        Ok::<_, Box<dyn std::error::Error>>((
+            stream,
+            prefix,
+            session.account(),
+            MediaSource::Attachment(id),
+        ))
+    })??;
+    // The transfer keeps its partial until its reader is dropped. Holding the reader
+    // does not keep the removed account or the now closed client's profile lock.
+    f.close_client()?;
+    f.reopen()?;
+    f.run(async {
+        assert!(f.client().handle().session(removed).is_err());
+        f.server().take_media_observations().await;
+        assert_eq!(stream.read(0, prefix.len()).await?, prefix);
+        assert!(stream.read(19 * 1024 * 1024, 1024).await.is_err());
+        assert!(f.server().take_media_observations().await.is_empty());
+        let handle = f.client().handle();
+        let accounts = handle.subscribe_registry().borrow().accounts.clone();
+        let other = accounts.first().ok_or("missing remaining account")?;
+        assert!(
+            handle
+                .session(other.id)?
+                .media()
+                .cached(source)
+                .await
+                .is_err()
+        );
+        drop(stream);
+        assert_eq!(partial_files(&f)?, 0);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
