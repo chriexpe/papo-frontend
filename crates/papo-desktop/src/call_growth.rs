@@ -29,6 +29,11 @@ pub(crate) struct Planned {
     pub(crate) videos: Vec<f32>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static MEASUREMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The least height from `from_pt` up to `to_pt`, in 8 pt steps, at which what the stage would
 /// draw is usable; `to_pt` when none is. `room_of` maps a stage height to its tiles' room,
 /// `planned` that room to what it would draw.
@@ -38,6 +43,8 @@ pub(crate) fn grown_height(
     planned: impl Fn(Room) -> Planned,
 ) -> f32 {
     const STEP_PT: f32 = 8.0;
+    #[cfg(test)]
+    MEASUREMENTS.update(|count| count + 1);
     let mut height_pt = from_pt;
     while height_pt < to_pt {
         if usable(&planned(room_of(height_pt))) {

@@ -7,7 +7,7 @@ use papo_sdk::{CallAttemptId, CallEndReason, CallError, CallPhase, LocalAudio};
 use papo_sdk_ui::VoiceCapability;
 
 use super::fixtures::{account_view, active, channel, ended, me, member};
-use super::shown::{JoinControls, Person, PersonAudio, Stage};
+use super::shown::{JoinControls, PersonAudio, Stage};
 use super::{CallState, Control, Effect, Event, Setback};
 
 /// A state that sees `channel(1)` with persons 2 and 3 in it, and may join it.
@@ -77,7 +77,7 @@ fn a_room_seen_from_outside_offers_join_and_nothing_else() {
     let Stage::Outside { people, join, .. } = state.stage(me(), channel(2)) else {
         panic!("not outside");
     };
-    assert_eq!(people, Vec::<Person>::new());
+    assert!(people.is_empty());
     assert!(join.is_some());
 }
 

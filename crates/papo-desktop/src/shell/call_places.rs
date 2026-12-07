@@ -45,7 +45,7 @@ impl Shell {
             tx.wake_after(due.saturating_duration_since((self.instants)()));
         }
         let changed = before != self.calls.places.revision();
-        if changed {
+        if std::mem::take(&mut self.calls.interest_pending) || changed {
             // Video is received for the tiles placed, and only for them.
             self.follow_placed_videos();
         }
@@ -66,7 +66,7 @@ impl Shell {
         [
             self.place_stage(call.as_ref(), &look, now),
             self.place_viewer(call.as_ref(), now),
-            self.place_strip(now),
+            self.place_strip(call.as_ref(), now),
             self.place_voice_room(call.as_ref(), &look, now),
         ]
         .into_iter()
@@ -75,15 +75,21 @@ impl Shell {
     }
 
     /// Places the strip of the stage drawn, joined or not, while it shows one.
-    fn place_strip(&mut self, now: Instant) -> Option<Instant> {
+    fn place_strip(&mut self, active: Option<&Stage>, now: Instant) -> Option<Instant> {
         let Some(drawn) = self.drawn_stage() else {
             self.calls.places.strip.forget();
             return None;
         };
-        let stage = self.call.stage(drawn.key.account, drawn.key.channel);
+        let other;
+        let stage = if let Some(active) = active.filter(|_| self.is_client_call(drawn.key)) {
+            active
+        } else {
+            other = self.call.stage(drawn.key.account, drawn.key.channel);
+            &other
+        };
         let drawn_as = self.stage_state(drawn);
         let shown =
-            strip_of(&stage, drawn_as).zip(strip_fits(&stage, drawn_as, self.calls.stage_widths));
+            strip_of(stage, drawn_as).zip(strip_fits(stage, drawn_as, self.calls.stage_widths));
         let Some(((people, _, _), fits)) = shown else {
             self.calls.places.strip.forget();
             return None;
@@ -116,7 +122,7 @@ impl Shell {
             self.calls.places.voice.forget();
             return None;
         }
-        let height_pt = self.stage_height_pt(drawn, false, look);
+        let height_pt = self.stage_height_pt(drawn, stage.people(), false, look);
         let [columns, rows] =
             voice_room_fits(tile_room(self.calls.stage_widths.stage, height_pt, false));
         self.calls
@@ -143,7 +149,7 @@ impl Shell {
             return None;
         }
         let chat_hidden = !drawn.here && self.call_chat_hidden_here();
-        let height_pt = self.stage_height_pt(drawn, chat_hidden, look);
+        let height_pt = self.stage_height_pt(drawn, stage.people(), chat_hidden, look);
         let room = tile_room(self.calls.stage_widths.stage, height_pt, drawn.here);
         let surface = if drawn.here {
             Surface::Here

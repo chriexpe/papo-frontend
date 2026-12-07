@@ -373,7 +373,7 @@ fn picture_alone_talker_transitions_keep_current_and_one_recent_without_churn() 
     set_clock_ms(13_500);
     rt.update(|shell, tx| {
         let wake = shell.calls.wake_s.expect("ring-hold wake scheduled");
-        shell.poll_call(wake, tx);
+        shell.poll(wake, tx);
     });
     assert!(
         video_commands(&mut inbox).is_empty(),
@@ -413,7 +413,7 @@ fn picture_alone_talker_transitions_keep_current_and_one_recent_without_churn() 
     set_clock_ms(16_400);
     rt.update(|shell, tx| {
         let wake = shell.calls.wake_s.expect("ring-hold wake scheduled");
-        shell.poll_call(wake, tx);
+        shell.poll(wake, tx);
     });
     // Now nobody is ringed; only the 1 most recent talker (C=5) stays.
     expect_interest(&video_commands(&mut inbox), &[camera(2), camera(5)]);
@@ -423,7 +423,7 @@ fn picture_alone_talker_transitions_keep_current_and_one_recent_without_churn() 
     set_clock_ms(expiry_ms);
     rt.update(|shell, tx| {
         let wake = shell.calls.wake_s.expect("recency expiry wake scheduled");
-        shell.poll_call(wake, tx);
+        shell.poll(wake, tx);
     });
     expect_interest(&video_commands(&mut inbox), &[camera(2)]);
 
@@ -487,7 +487,7 @@ fn hidden_window_asks_for_no_video_and_restores_the_same_set_when_shown_again() 
     set_clock_ms(49_000);
     rt.update(|shell, tx| {
         let wake = shell.calls.wake_s.expect("recency wake scheduled");
-        shell.poll_call(wake, tx);
+        shell.poll(wake, tx);
     });
     expect_interest(&video_commands(&mut inbox), &[screen(2)]);
 
@@ -507,7 +507,7 @@ fn hidden_window_asks_for_no_video_and_restores_the_same_set_when_shown_again() 
     set_clock_ms(60_000);
     rt.update(|shell, tx| {
         let wake = shell.calls.wake_s.expect("recency wake scheduled");
-        shell.poll_call(wake, tx);
+        shell.poll(wake, tx);
     });
     expect_interest(&video_commands(&mut inbox), &[screen(2)]);
 
