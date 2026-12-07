@@ -124,8 +124,7 @@ pub(crate) fn classify(
     dm: bool,
     parent_author: Option<Uuid>,
 ) -> Classification {
-    let author = message.author_id.as_deref().and_then(|id| id.parse().ok());
-    if author == Some(account) {
+    if !crate::authored_by_other(message, account) {
         return Classification::KnownNonTrigger;
     }
     let content = message.content.as_deref();
@@ -146,6 +145,10 @@ pub(crate) fn classify(
         .as_deref()
         .and_then(|id| id.parse::<Uuid>().ok())
         .is_some();
+    let author = message
+        .author_id
+        .as_deref()
+        .and_then(|id| id.parse::<Uuid>().ok());
     if dm && (author.is_some() || message.author_id.is_none() || webhook) {
         return Classification::KnownTrigger(Provenance::DirectMessage);
     }
@@ -257,8 +260,9 @@ impl ChannelPolicy {
 pub(crate) struct Candidate {
     pub channel: Uuid,
     pub message: Uuid,
+    /// The person who wrote the message, absent for webhook and bridged messages.
     pub author: Option<Uuid>,
-    /// The webhook that posted it; its `author` names no person.
+    /// The webhook that posted it.
     pub webhook: Option<Uuid>,
     /// The bridged or webhook identity the message speaks as.
     pub external: Option<papo_api::wire::ExternalAuthor>,

@@ -165,7 +165,11 @@ async fn process(
             let candidate = Candidate {
                 channel: super::id(Some(&message.channel_id))?,
                 message: super::id(Some(&message.id))?,
-                author: message.author_id.parse().ok(),
+                author: crate::history::person_author(
+                    Some(&message.author_id),
+                    message.webhook_id.as_deref(),
+                    message.external_author.as_ref(),
+                ),
                 webhook: message.webhook_id.as_deref().and_then(|id| id.parse().ok()),
                 external: message.external_author,
                 triggered: matches!(

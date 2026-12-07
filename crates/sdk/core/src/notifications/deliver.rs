@@ -26,7 +26,11 @@ pub(crate) fn record_candidate(
     Ok(Candidate {
         channel: super::id(record.channel_id.as_deref())?,
         message: super::id(record.message_id.as_deref())?,
-        author: record.author_id.as_deref().and_then(|id| id.parse().ok()),
+        author: crate::history::person_author(
+            record.author_id.as_deref(),
+            record.webhook_id.as_deref(),
+            record.external_author.as_ref(),
+        ),
         webhook: record.webhook_id.as_deref().and_then(|id| id.parse().ok()),
         external: record.external_author.clone(),
         content: record.message_content.clone().unwrap_or_default(),

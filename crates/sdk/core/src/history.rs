@@ -54,6 +54,7 @@ use papo_api::{HistoryCursor, HistoryOrder, wire::Message};
 use std::sync::Arc;
 
 pub use authorship::authored_by_other;
+pub(crate) use authorship::person_author;
 pub use channel::HistoryHandle;
 pub(crate) use channel::HistoryStore;
 pub use diagnostics::{HistoryBudget, HistoryDiagnostics, HistoryWork};
