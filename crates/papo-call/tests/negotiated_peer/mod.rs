@@ -363,7 +363,6 @@ impl NegotiatedCall {
             },
         )
         .with_local_playback(local.clone());
-        let (sink, mut reports) = MediaReportSink::channel(256);
         let settings = InitialMediaSettings {
             // The level these proofs were measured at.
             processing: AudioProcessing {
@@ -372,6 +371,15 @@ impl NegotiatedCall {
             },
             ..InitialMediaSettings::default()
         };
+        Self::start_with_factory(&factory, local, settings).await
+    }
+
+    pub(crate) async fn start_with_factory(
+        factory: &GstreamerMediaFactory,
+        local: &LocalPlayback,
+        settings: InitialMediaSettings,
+    ) -> Self {
+        let (sink, mut reports) = MediaReportSink::channel(256);
         let lease = factory
             .start(CallAttemptId::from_raw(1), vec![], settings, sink)
             .await
