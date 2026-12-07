@@ -214,8 +214,8 @@ fn epoch_change_after_snapshot_capture_keeps_the_new_badge_image_pending() {
         Some((new_generation, receiver, snapshot))
     });
     assert_eq!(
-        *subscription.snapshot.accounts[&account],
-        AccountBadges::default()
+        subscription.snapshot.accounts[&account].all.mention_count,
+        UnreadCount::AtLeast(5)
     );
     let update = subscription.stream.next().now_or_never().unwrap().unwrap();
     assert_eq!(
@@ -226,7 +226,47 @@ fn epoch_change_after_snapshot_capture_keeps_the_new_badge_image_pending() {
 }
 
 #[test]
-fn initial_or_wrong_generation_badges_are_unknown() {
+fn reconnect_keeps_only_the_open_accounts_last_admitted_image() {
+    let registry = registry();
+    let first = registry.accounts[0].id;
+    let second = registry.accounts[1].id;
+    let epoch = Generation::for_test(1);
+    let (_registry, registry_rx) = watch::channel(registry);
+    let (_changes, changes_rx) = watch::channel(());
+    let (first_tx, first_rx) = watch::channel(badges(1, epoch, 3));
+    let (second_tx, second_rx) = watch::channel(badges(1, epoch, 7));
+    let mut subscription = subscribe_sources(registry_rx, changes_rx, move |account| {
+        if account == first {
+            Some(source(Generation::for_test(2), first_rx.clone()))
+        } else {
+            Some(source(epoch, second_rx.clone()))
+        }
+    });
+    let held = Arc::clone(&subscription.snapshot.accounts[&first]);
+    assert_eq!(held.channels.mention_count, UnreadCount::Exact(3));
+    second_tx.send_replace(badges(2, epoch, 9));
+    let changed = subscription.stream.next().now_or_never().unwrap().unwrap();
+    assert!(Arc::ptr_eq(&held, &changed.snapshot.accounts[&first]));
+    assert_eq!(
+        changed.snapshot.accounts[&second].channels.mention_count,
+        UnreadCount::Exact(9)
+    );
+
+    let mut redacted = (*badges(2, epoch, 3)).clone();
+    redacted.channels.remove(&Uuid::from_u128(1));
+    first_tx.send_replace(Arc::new(redacted));
+    let changed = subscription.stream.next().now_or_never().unwrap().unwrap();
+    assert_eq!(
+        changed.snapshot.accounts[&first].channels.mention_count,
+        UnreadCount::Exact(0)
+    );
+    drop(first_tx);
+    let changed = subscription.stream.next().now_or_never().unwrap().unwrap();
+    assert_eq!(*changed.snapshot.accounts[&first], AccountBadges::default());
+}
+
+#[test]
+fn initial_or_future_generation_badges_are_unknown() {
     let registry = registry();
     let generation = Generation::for_test(1);
     for snapshot in [
