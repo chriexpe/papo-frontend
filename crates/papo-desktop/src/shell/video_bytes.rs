@@ -20,6 +20,22 @@ impl ByteSource for Streamed {
         self.stream.total_bytes()
     }
 
+    fn read_until_stopped(
+        &self,
+        offset: u64,
+        length: u64,
+        stopped: &tokio_util::sync::CancellationToken,
+    ) -> Option<Vec<u8>> {
+        let length = usize::try_from(length).ok()?;
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                () = stopped.cancelled() => None,
+                bytes = self.stream.read(offset, length) => bytes.ok(),
+            }
+        })
+    }
+
     fn read(&self, offset: u64, length: u64) -> Option<Vec<u8>> {
         let length = usize::try_from(length).ok()?;
         self.runtime
@@ -57,3 +73,6 @@ pub(super) async fn streamed(
         runtime: tokio::runtime::Handle::current(),
     }))
 }
+
+#[cfg(test)]
+mod tests;

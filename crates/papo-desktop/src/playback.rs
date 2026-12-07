@@ -142,6 +142,10 @@ pub(crate) trait Player: Send {
 
 /// What plays media: GStreamer in the app, a fake in tests.
 pub(crate) trait Engine: Send + Sync + 'static {
+    /// Stops players and waits for their workers and native media analyses after the UI loop, while SDK-backed byte
+    /// sources still have a runtime. Engines without workers need no shutdown.
+    fn drain(&self) {}
+
     /// Reads `bytes` (blocking: call it off the UI thread): length, size, sound, and the first
     /// frame scaled to fit `poster_px`. It reads only what the demuxer asks for.
     ///

@@ -275,6 +275,71 @@ impl ByteSource for Ranged {
 }
 
 #[test]
+fn player_exit_waits_for_a_native_appsrc_read_after_the_ui_drops_the_player() {
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Held {
+        started: mpsc::Sender<()>,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+    impl ByteSource for Held {
+        fn length_bytes(&self) -> Option<u64> {
+            Some(128)
+        }
+        fn read(&self, _: u64, _: u64) -> Option<Vec<u8>> {
+            if let Some(release) = self.release.lock().unwrap().take() {
+                self.started.send(()).unwrap();
+                let _ = release.recv();
+            }
+            None
+        }
+    }
+
+    let (started, reading) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let source = Arc::new(Held {
+        started,
+        release: Mutex::new(Some(held)),
+    });
+    let weak = Arc::downgrade(&source);
+    let gst = engine(papo_call::LocalPlayback::new());
+    let player = gst.open(
+        source,
+        PlayerSetup {
+            frame_px: None,
+            playing: false,
+            start_ms: 0,
+            muted: true,
+            volume: 0.0,
+            looping: false,
+        },
+        None,
+        Arc::new(|| {}),
+    );
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("GStreamer requested bytes");
+    drop(player);
+    let (done, drained) = mpsc::channel();
+    let fence = std::thread::spawn(move || {
+        gst.drain();
+        done.send(()).unwrap();
+    });
+    assert_eq!(
+        drained.recv_timeout(Duration::from_millis(50)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    release.send(()).unwrap();
+    drained.recv_timeout(Duration::from_secs(5)).unwrap();
+    fence.join().unwrap();
+    assert!(
+        weak.upgrade().is_none(),
+        "the native byte source was released"
+    );
+}
+
+#[test]
 fn a_video_probes_through_ranged_reads() {
     if !encoders_installed() {
         return;

@@ -7,6 +7,7 @@
 //! and its card are `shell/call_pill.rs`'s.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use papo_sdk::{AccountId, CallAttemptId, CallError, Uuid};
@@ -92,10 +93,9 @@ impl Shell {
         });
     }
 
-    /// Plays media through `local`, the handle the call engine offers its calls on, so a call's
-    /// echo canceller hears what Papo plays. Called once, before any player opens.
-    pub(crate) fn share_playback(&mut self, local: papo_call::LocalPlayback) {
-        self.videos.use_engine(crate::playback::engine(local));
+    /// Installs the playback engine shared with the call mixer and the process exit fence.
+    pub(crate) fn share_playback(&mut self, engine: Arc<dyn crate::playback::Engine>) {
+        self.videos.use_engine(engine);
     }
 
     /// The client's call now. Redraws only when what is drawn of it changes: a new round trip
