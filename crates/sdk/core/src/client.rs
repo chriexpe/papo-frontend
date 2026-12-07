@@ -38,6 +38,8 @@ pub struct ClientConfig {
     pub backoff: Backoff,
     /// Injectable jitter; tests use deterministic implementations.
     pub jitter: Arc<dyn Jitter>,
+    /// The wall clock session renewal schedules by; tests inject a controlled one.
+    pub clock: Arc<dyn crate::WallClock>,
     /// Call control timeouts and voice FIFO bounds.
     pub call: crate::CallConfig,
     /// Optional platform-supplied call media engine factory (injected by desktop/Android bootstrap).
@@ -68,6 +70,7 @@ impl Default for ClientConfig {
             disk: crate::DiskBudget::default(),
             backoff: Backoff::default(),
             jitter: Arc::new(RuntimeJitter::default()),
+            clock: Arc::new(crate::SystemClock),
             call: crate::CallConfig::default(),
             media_engine: None,
             voice_recorder: None,

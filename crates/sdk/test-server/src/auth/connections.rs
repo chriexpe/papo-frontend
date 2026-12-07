@@ -6,7 +6,7 @@ mod tests;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Auth, CREATED_AT};
+use super::{Auth, CREATED_AT, SESSION_COOKIE_MAX_AGE_SECS, sessions::Refusal};
 use crate::{
     Config,
     response::{Reply, problem},
@@ -24,24 +24,23 @@ struct ResetRequest {
 }
 
 impl Auth {
-    pub(super) fn refresh(&mut self, path: &str, cookie: Option<&str>) -> Reply {
-        let Some((token, user)) = cookie.and_then(|token| {
-            self.sessions
-                .get(token)
-                .map(|user| (token.to_owned(), user.clone()))
-        }) else {
+    pub(super) fn refresh(&mut self, config: &Config, path: &str, cookie: Option<&str>) -> Reply {
+        let Some(token) = cookie else {
             return problem(401, "unauthorized", path).clear_cookie();
         };
-        let Some(connection) = self.connections.remove(&token) else {
-            return problem(401, "unauthorized", path).clear_cookie();
-        };
-        self.sessions.remove(&token);
         let replacement = self.id();
-        self.sessions.insert(replacement.clone(), user);
-        self.connections
-            .insert(replacement.clone(), connection.clone());
-        Reply::json(200, json!({"connection": connection_record(&connection)}))
-            .with_cookie(&replacement, 2_592_000)
+        match self
+            .sessions
+            .refresh(token, replacement, config.session_lifetime_secs)
+        {
+            Ok(rotated) => Reply::json(
+                200,
+                json!({"connection": connection_record(&rotated.connection, rotated.expires_at)}),
+            )
+            .with_cookie(&rotated.token, SESSION_COOKIE_MAX_AGE_SECS),
+            Err(Refusal::Unauthorized) => problem(401, "unauthorized", path).clear_cookie(),
+            Err(Refusal::Banned) => problem(403, "banned", path).clear_cookie(),
+        }
     }
 
     pub(super) fn devices(&self, path: &str, cookie: Option<&str>) -> Reply {
@@ -50,10 +49,9 @@ impl Auth {
         };
         let connections: Vec<_> = self
             .sessions
-            .iter()
-            .filter(|(_, owner)| owner.as_str() == user)
-            .filter_map(|(token, _)| self.connections.get(token))
-            .map(|id| connection_record(id))
+            .active(user)
+            .into_iter()
+            .map(|active| connection_record(&active.connection, active.expires_at))
             .collect();
         Reply::json(200, json!({"connections": connections}))
     }
@@ -76,20 +74,17 @@ impl Auth {
         }
         let tokens: Vec<_> = self
             .sessions
-            .iter()
-            .filter(|(token, owner)| {
-                **owner == user
-                    && (all || self.connections.get(*token) == Some(&request.connection_id))
-            })
-            .map(|(token, _)| token.clone())
+            .active(&user)
+            .into_iter()
+            .filter(|active| all || active.connection == request.connection_id)
+            .map(|active| active.token)
             .collect();
         if tokens.is_empty() && !all {
             return problem(404, "not-found", path);
         }
         let clear = cookie.is_some_and(|cookie| tokens.iter().any(|token| token == cookie));
         for token in &tokens {
-            self.sessions.remove(token);
-            self.connections.remove(token);
+            self.sessions.revoke(token);
         }
         let reply = Reply::json(200, json!({"dropped": tokens.len()}));
         if clear { reply.clear_cookie() } else { reply }
@@ -116,22 +111,18 @@ impl Auth {
             return problem(410, "reset-link-invalid", path);
         };
         user.password = request.password;
-        let tokens: Vec<_> = self
-            .sessions
-            .iter()
-            .filter(|(_, owner)| **owner == user_id)
-            .map(|(token, _)| token.clone())
-            .collect();
-        for token in tokens {
-            self.sessions.remove(&token);
-            self.connections.remove(&token);
-        }
+        self.sessions.revoke_user(&user_id);
         Reply::json(200, json!({"response": "Password updated successfully"}))
     }
 }
 
-fn connection_record(id: &str) -> serde_json::Value {
-    json!({"id": id, "created_at": CREATED_AT, "expires_at": "2026-01-31T00:00:00Z"})
+/// A connection as the backend shows it: `expires_at` is its token's `exp`.
+fn connection_record(id: &str, expires_at: u64) -> serde_json::Value {
+    let expires_at = i64::try_from(expires_at)
+        .ok()
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    json!({"id": id, "created_at": CREATED_AT, "expires_at": expires_at})
 }
 
 fn valid_password(config: &Config, password: &str) -> bool {

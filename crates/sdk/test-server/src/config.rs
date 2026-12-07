@@ -33,6 +33,8 @@ pub struct Config {
     pub ignore_heartbeats: bool,
     /// Deterministic synthetic history channels created before binding the listener.
     pub history: Vec<crate::HistorySeed>,
+    /// Session token lifetime in seconds (`exp - iat`); the backend's is 24 hours.
+    pub session_lifetime_secs: u64,
 }
 
 impl Default for Config {
@@ -50,6 +52,7 @@ impl Default for Config {
             gateway: Vec::new(),
             ignore_heartbeats: false,
             history: Vec::new(),
+            session_lifetime_secs: crate::auth::DEFAULT_LIFETIME_SECS,
         }
     }
 }

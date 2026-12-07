@@ -190,11 +190,14 @@ mod last_place;
 mod registry;
 mod registry_record;
 pub mod removal;
+mod rotation_marker;
 pub mod secret;
 mod server;
 mod state_schema;
 mod storage;
 mod storage_error;
+mod wall_clock;
+pub use wall_clock::{SystemClock, WallClock, WallSleep};
 
 pub use storage::{Storage, StorageConfig, StorageShutdown};
 pub mod storage_worker;

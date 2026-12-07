@@ -228,6 +228,16 @@ async fn install(
         inner.auth.send_replace(AuthState::Expired);
         return Err(error.into());
     }
+    // A fresh sign-in replaced whatever a rotation in flight had left stored.
+    client
+        .inner
+        .registry
+        .set_rotation_pending(verified.account, false)
+        .await?;
+    inner.renewal.signed_in(
+        verified.rest.session_expiry(),
+        client.inner.config.clock.now(),
+    );
     inner.epochs.apply(epoch.generation, || {
         inner.auth.send_replace(AuthState::Ready)
     })?;

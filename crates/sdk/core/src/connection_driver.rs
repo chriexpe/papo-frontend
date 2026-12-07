@@ -7,6 +7,12 @@ use crate::{
 use papo_api::gateway::{Event, Gateway};
 use std::{future::Future, pin::Pin, sync::Arc};
 
+mod api_connector;
+
+use api_connector::ApiConnector;
+#[cfg(test)]
+use api_connector::publish_round_trip;
+
 type IoFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ClientError>> + Send + 'a>>;
 pub(crate) trait Socket: Send {
     fn next(&mut self) -> IoFuture<'_, Option<Event>>;
@@ -14,179 +20,29 @@ pub(crate) trait Socket: Send {
         None
     }
 }
-struct AccountSocket {
-    gateway: Gateway,
-    /// Where each acknowledged heartbeat's round trip is published.
-    round_trip: Arc<crate::observable::StateCell<Option<crate::RoundTrip>>>,
-    resources: crate::reconcile::ResourceConnection,
-    typing: tokio::sync::watch::Receiver<Option<Generated<(papo_api::Uuid, tokio::time::Instant)>>>,
-    voice: crate::calls::VoiceCommandReceiver,
-    voice_closed: bool,
-    calls: Arc<crate::calls::SessionCalls>,
-    generation: crate::Generation,
-    prefer_read: bool,
-}
-impl AccountSocket {
-    async fn send_voice_item(
-        &mut self,
-        item: Option<crate::calls::QueuedVoiceCommand>,
-    ) -> Result<(), ClientError> {
-        let Some(item) = item else {
-            self.voice_closed = true;
-            return Ok(());
-        };
-        if self.calls.should_send(&item, self.generation) {
-            self.gateway.send(&item.command).await?;
-        }
-        Ok(())
-    }
-
-    /// Publishes the round trip the event read completed, if it completed one, and
-    /// passes the event on unchanged.
-    fn measured(&mut self, event: Option<Event>) -> Option<Event> {
-        publish_round_trip(
-            &self.round_trip,
-            self.generation,
-            self.gateway.take_round_trip(),
-        );
-        event
-    }
-
-    async fn send_typing_if_fresh(&mut self) -> Result<(), ClientError> {
-        let command = self.typing.borrow_and_update().clone();
-        if let Some(command) = command
-            && command.generation == self.generation
-            && command.value.1.elapsed() < std::time::Duration::from_secs(10)
-        {
-            self.gateway
-                .send(&papo_api::gateway::Command::Typing {
-                    channel_id: command.value.0.to_string(),
-                })
-                .await?;
-        }
-        Ok(())
-    }
-}
-/// Publishes `measured`, a round trip the socket just completed, if any.
-fn publish_round_trip(
-    cell: &crate::observable::StateCell<Option<crate::RoundTrip>>,
-    generation: crate::Generation,
-    measured: Option<std::time::Duration>,
-) {
-    if let Some(round_trip) = measured {
-        cell.send_replace(Some(crate::RoundTrip {
-            generation,
-            round_trip,
-        }));
-    }
-}
-impl Socket for AccountSocket {
-    fn next(&mut self) -> IoFuture<'_, Option<Event>> {
-        Box::pin(async {
-            loop {
-                if self.prefer_read {
-                    tokio::select! {
-                        biased;
-                        result = self.gateway.next() => {
-                            self.prefer_read = false;
-                            return Ok(self.measured(result?));
-                        }
-                        item = self.voice.recv(), if !self.voice_closed => {
-                            self.send_voice_item(item).await?;
-                            self.prefer_read = true;
-                        }
-                        changed = self.typing.changed() => {
-                            if changed.is_err() { return Err(ClientError::Closed); }
-                            self.send_typing_if_fresh().await?;
-                        }
-                    }
-                } else {
-                    tokio::select! {
-                        biased;
-                        item = self.voice.recv(), if !self.voice_closed => {
-                            self.send_voice_item(item).await?;
-                            self.prefer_read = true;
-                        }
-                        result = self.gateway.next() => {
-                            self.prefer_read = false;
-                            return Ok(self.measured(result?));
-                        }
-                        changed = self.typing.changed() => {
-                            if changed.is_err() { return Err(ClientError::Closed); }
-                            self.send_typing_if_fresh().await?;
-                        }
-                    }
-                }
-            }
-        })
-    }
-    fn resources(&self) -> Option<crate::reconcile::ResourceConnection> {
-        Some(self.resources.clone())
-    }
-}
 impl Socket for Gateway {
     fn next(&mut self) -> IoFuture<'_, Option<Event>> {
         Box::pin(async { Ok(Gateway::next(self).await?) })
     }
 }
+type Recovery<'a> = Pin<Box<dyn Future<Output = Option<ClientError>> + Send + 'a>>;
 pub(crate) trait Connector: Send + Sync {
     fn connect<'a>(
         &'a self,
-        session: &'a SessionInner,
+        session: &'a Arc<SessionInner>,
         epoch: &'a Epoch,
     ) -> IoFuture<'a, Box<dyn Socket>>;
-}
-struct ApiConnector(ClientHandle);
-impl Connector for ApiConnector {
-    fn connect<'a>(
+    /// Renews after the server refused the cookie a connected socket's requests carried,
+    /// `seen` rotations in. `None` when renewed; otherwise the failure that stands.
+    fn recover<'a>(
         &'a self,
-        session: &'a SessionInner,
-        epoch: &'a Epoch,
-    ) -> IoFuture<'a, Box<dyn Socket>> {
-        Box::pin(async move {
-            let secret = session
-                .read_secret(&self.0.inner.secrets, &epoch.cancel)
-                .await?
-                .ok_or(ClientError::SignedOut)?;
-            session.epochs.validate(epoch.generation)?;
-            let rest = self
-                .0
-                .inner
-                .transport(&session.address, Some(secret.expose()))?;
-            let who = self.0.inner.request(rest.whoami()).await?;
-            session.epochs.validate(epoch.generation)?;
-            if who.id.as_deref().and_then(|id| id.parse().ok()) != Some(session.account.user()) {
-                return Err(ClientError::Identity);
-            }
-            crate::notifications::backend::remember(session, epoch.generation, who.settings)?;
-            *session.verified_rest.lock().await = Some((epoch.generation, rest.clone()));
-            let cache = self.0.inner.caches.for_reconcile(session.account).await?;
-            session.epochs.validate(epoch.generation)?;
-            let gateway =
-                tokio::time::timeout(self.0.inner.config.request_timeout, Gateway::connect(&rest))
-                    .await
-                    .map_err(|_| ClientError::Timeout)??;
-            session.epochs.validate(epoch.generation)?;
-            let voice = session.calls.attach_socket(epoch.generation);
-            Ok(Box::new(AccountSocket {
-                gateway,
-                round_trip: Arc::clone(&session.round_trip),
-                typing: session.typing_command.subscribe(),
-                voice,
-                voice_closed: false,
-                calls: Arc::clone(&session.calls),
-                generation: epoch.generation,
-                prefer_read: true,
-                resources: crate::reconcile::ResourceConnection {
-                    client: self.0.clone(),
-                    rest,
-                    cache,
-                },
-            }) as Box<dyn Socket>)
-        })
+        _session: &'a Arc<SessionInner>,
+        _seen: u64,
+        refusal: ClientError,
+    ) -> Recovery<'a> {
+        Box::pin(std::future::ready(Some(refusal)))
     }
 }
-
 pub(crate) fn start(client: ClientHandle, session: Arc<SessionInner>) {
     crate::outgoing::dispatch::start(crate::Session {
         inner: Arc::clone(&session),
@@ -204,6 +60,7 @@ pub(crate) fn start(client: ClientHandle, session: Arc<SessionInner>) {
         let _token = expiry_token;
         crate::activity::expire_loop(expiry_session).await;
     });
+    crate::auth::renewal::start(client.clone(), Arc::clone(&session));
     let token = session.tasks.token();
     let runtime = client.inner.runtime.clone();
     runtime.spawn(async move {
@@ -252,8 +109,11 @@ pub(crate) async fn drive(
             () = epoch.cancel.cancelled() => continue,
             result = connector.connect(session, &epoch) => result,
         };
+        // Rotations as the connection's cookie was admitted, once it was.
+        let mut admitted_at = None;
         let failure = match connected {
             Ok(mut socket) => {
+                admitted_at = Some(session.renewal.rotations());
                 let reconciles = socket.resources().is_some();
                 if !reconciles
                     && session
@@ -291,6 +151,12 @@ pub(crate) async fn drive(
         if session.epochs.validate(epoch.generation).is_err() {
             continue;
         }
+        let Some(error) = unless_renewed(connector, session, admitted_at, error).await else {
+            if !wait_backoff(config, session, epoch.generation, &mut attempt).await {
+                return;
+            }
+            continue;
+        };
         let auth_state = crate::AuthService::failure_state(&error, true);
         if session
             .epochs
@@ -313,6 +179,23 @@ pub(crate) async fn drive(
         if !wait_backoff(config, session, epoch.generation, &mut attempt).await {
             return;
         }
+    }
+}
+
+/// A refusal on a live connection (its admission already renewed for its own refusals) may
+/// only need renewing, say with a clock behind the server's: not `Expired` yet. `None`
+/// when renewed; otherwise the failure that stands.
+async fn unless_renewed(
+    connector: &dyn Connector,
+    session: &Arc<SessionInner>,
+    admitted_at: Option<u64>,
+    error: ClientError,
+) -> Option<ClientError> {
+    match admitted_at {
+        Some(seen) if crate::auth::renewal::is_rejection(&error) => {
+            connector.recover(session, seen, error).await
+        }
+        _ => Some(error),
     }
 }
 

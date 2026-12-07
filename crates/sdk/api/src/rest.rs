@@ -51,6 +51,13 @@ impl RestClient {
         self.cookies.snapshot(&self.base)
     }
 
+    /// The deadline in the current session token's own claims, if this transport holds a
+    /// session token with one. A refresh on any clone moves it.
+    #[must_use]
+    pub fn session_expiry(&self) -> Option<crate::SessionExpiry> {
+        self.cookies.session_expiry()
+    }
+
     /// Restores into a fresh independent transport, never sharing a prior response cookie jar.
     /// # Errors
     /// Rejects invalid addresses and snapshots bound to a different normalized base URL.
