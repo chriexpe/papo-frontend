@@ -22,6 +22,8 @@ pub(crate) mod live;
 mod live_edge;
 mod merge;
 mod message_key;
+mod message_source;
+pub use message_source::HistoryMessageObserver;
 mod model;
 mod mutations;
 pub(crate) mod operation_receipts;

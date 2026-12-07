@@ -143,3 +143,71 @@ fn page_in_flight_across_a_denial_is_neither_published_nor_reused_after_regrant(
     })??;
     fixture.finish()
 }
+
+#[test]
+fn detached_search_source_and_cached_payload_do_not_follow_a_same_generation_regrant() -> Result {
+    use papo_sdk::{DetachedMessageUpdate, SearchHit, SearchResult};
+
+    let fixture = Fixture::new(Config::default())?;
+    fixture.run(async {
+        let session = account(&fixture, "detached-grant").await?;
+        prepare(&fixture, &[(&session, "detached-grant")]).await?;
+        let generation = session.generation();
+        let id = "70000000-0000-4000-8000-000000000001";
+        let hit = SearchHit::fixture(
+            session.account(),
+            generation,
+            SearchResult {
+                r#type: Some("message".into()),
+                id: Some(id.into()),
+                channel_id: Some(CHANNEL.into()),
+                created_at: Some("2026-01-01T00:00:00Z".into()),
+                ..Default::default()
+            },
+        );
+        let request = session.hydrate_search_hit(&hit)?;
+        let DetachedMessageUpdate::Ready(payload) = request.next_batch().await? else {
+            return Err("missing detached search payload".into());
+        };
+        let old = request.source();
+        let history = old.history().await?;
+        let mut observer = history
+            .observe_message(papo_sdk::MessageKey::from_message(&payload)?, Some(payload))
+            .await?;
+        let mut events = session.subscribe_events();
+        fixture
+            .server()
+            .set_channel(restricted("denied", false))
+            .await?;
+        wait_event(&mut events, "channel_update").await?;
+        fixture
+            .server()
+            .set_channel(restricted("restored", true))
+            .await?;
+        wait_event(&mut events, "channel_update").await?;
+        assert_eq!(session.generation(), generation);
+        assert!(observer.next_message().await.is_none());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), observer.next_message())
+                .await?
+                .is_none()
+        );
+        assert!(!old.is_current());
+        assert!(matches!(
+            old.history().await,
+            Err(papo_sdk::HistoryError::Closed(_))
+        ));
+        fixture
+            .server()
+            .edit_message(id, "new payload", "2026-01-02T00:00:00Z")
+            .await?;
+        let next = session.hydrate_search_hit(&hit)?;
+        assert!(next.source().is_current());
+        let DetachedMessageUpdate::Ready(fresh) = next.next_batch().await? else {
+            return Err("missing regranted search payload".into());
+        };
+        assert_eq!(fresh.content.as_deref(), Some("new payload"));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
