@@ -856,12 +856,13 @@ fn a_switch_dropped_after_it_joined_leaves_the_call_nobody_received() -> Result 
     let h = CallHarness::open(Some(media.clone()), CallConfig::default())?;
     let (second, channel, first_lease) =
         h.run(first_account_in_a_held_call(&h, &media, "orphan"))??;
-    first_lease.set_auto_drain(true);
 
     let client = h.client().handle();
     let mut cx = Context::from_waker(Waker::noop());
     let mut switch = Box::pin(client.switch_call(second, channel, CallSettings::default()));
     assert!(matches!(switch.as_mut().poll(&mut cx), Poll::Pending));
+    spin_until("the first call to stop", || first_lease.is_stopped())?;
+    first_lease.emit(MediaReportKind::Drained);
     // The dispatched switch drains the first call and joins the second on its own; the caller
     // is never polled again, so the joined handle is never received. (The drop lands after the
     // join returned, so this covers the guard's side of the hand-over.)
