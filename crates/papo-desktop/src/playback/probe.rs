@@ -20,8 +20,13 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(15);
 pub(super) fn probe(
     bytes: Arc<dyn super::ByteSource>,
     poster_px: [u32; 2],
+    reads: &tokio_util::sync::CancellationToken,
 ) -> Result<Probe, PlaybackFailure> {
     init()?;
+    let bytes = Arc::new(super::source::PipelineSource {
+        bytes,
+        stopped: reads.clone(),
+    });
     let graph = pipeline::build(bytes, Mode::Probe, Some(poster_px), None, None)?;
     let outcome = preroll(&graph);
     let probe = outcome.map(|()| {
@@ -51,6 +56,7 @@ pub(super) fn probe(
             poster,
         }
     });
+    reads.cancel();
     let _ = graph.pipeline.set_state(gst::State::Null);
     drop(graph);
     super::memory::return_freed_memory();

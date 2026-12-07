@@ -10,6 +10,8 @@
 //! SDK's shutdown is `sdk_bridge`'s.
 
 mod exit_signals;
+mod exit_worker;
+pub(crate) use exit_worker::ExitWorker;
 mod single_instance;
 #[cfg(test)]
 mod tests;
@@ -141,6 +143,10 @@ impl Lifecycle {
     /// returning.
     pub(crate) fn quitting(&self) {
         self.quitting.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn quitting_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.quitting)
     }
 
     /// The end of the exit fence: lets go of Papo's name, so a launch waiting

@@ -49,6 +49,8 @@ futures-util = "0.3"
 # Drives the SDK client's own runtime from the bridge thread, and the lifecycle
 # thread's runtime (SIGTERM and SIGINT, the handoff's deadlines); the locked version.
 tokio = { version = "1", features = ["rt", "sync", "macros", "signal", "time"] }
+# Child cancellation interrupts one GStreamer consumer without revoking its SDK stream.
+tokio-util = { version = "0.7", features = ["rt"] }
 # The session and system buses: the single-instance name and handoff, logind's
 # sleep signal and the network monitor. zbus 6, which Rune and oo7 already lock.
 zbus = { version = "6.3", default-features = false, features = ["tokio", "proxy", "service"] }

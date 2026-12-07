@@ -20,6 +20,35 @@ pub(crate) trait ByteSource: Send + Sync + 'static {
     /// `[offset, offset + length)`, cut at the end (empty past it); none when it can't be read.
     /// Blocking: GStreamer calls it on its streaming thread.
     fn read(&self, offset: u64, length: u64) -> Option<Vec<u8>>;
+
+    /// Reads for one pipeline. Stopping its consumer interrupts a pending SDK range read.
+    fn read_until_stopped(
+        &self,
+        offset: u64,
+        length: u64,
+        stopped: &tokio_util::sync::CancellationToken,
+    ) -> Option<Vec<u8>> {
+        if stopped.is_cancelled() {
+            return None;
+        }
+        self.read(offset, length)
+    }
+}
+
+/// One player can stop its SDK range wait while a poster or a second player keeps reading.
+pub(super) struct PipelineSource {
+    pub(super) bytes: Arc<dyn ByteSource>,
+    pub(super) stopped: tokio_util::sync::CancellationToken,
+}
+
+impl ByteSource for PipelineSource {
+    fn length_bytes(&self) -> Option<u64> {
+        self.bytes.length_bytes()
+    }
+
+    fn read(&self, offset: u64, length: u64) -> Option<Vec<u8>> {
+        self.bytes.read_until_stopped(offset, length, &self.stopped)
+    }
 }
 
 /// Bytes held whole in memory.
