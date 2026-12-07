@@ -117,12 +117,12 @@ pub(crate) enum Classification {
 }
 
 /// Classifies held immutable message evidence without fetching parents or reconstructing permissions.
-/// `parent_author` must belong to this message's held parent; absent/deleted/malformed parents stay unknown.
+/// `parent_is_own` must belong to this message's held parent; absent/deleted/malformed parents stay unknown.
 pub(crate) fn classify(
     message: &crate::Message,
     account: Uuid,
     dm: bool,
-    parent_author: Option<Uuid>,
+    parent_is_own: Option<bool>,
 ) -> Classification {
     if !crate::authored_by_other(message, account) {
         return Classification::KnownNonTrigger;
@@ -137,7 +137,7 @@ pub(crate) fn classify(
         .reply_to
         .as_deref()
         .and_then(|id| id.parse::<Uuid>().ok());
-    if parent.is_some() && parent_author == Some(account) {
+    if parent.is_some() && parent_is_own == Some(true) {
         return Classification::KnownTrigger(Provenance::ReplyToAccount);
     }
     let webhook = message
@@ -160,7 +160,7 @@ pub(crate) fn classify(
         && content.is_some_and(crate::mentions::contains_everyone_mention);
     if content.is_none()
         || (dm && author.is_none() && !webhook)
-        || (message.reply_to.is_some() && (parent.is_none() || parent_author.is_none()))
+        || (message.reply_to.is_some() && (parent.is_none() || parent_is_own.is_none()))
         || everyone_unknown
     {
         Classification::Unknown
