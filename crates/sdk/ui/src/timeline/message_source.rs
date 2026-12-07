@@ -1,10 +1,10 @@
 //! Observation of one source message beyond a timeline window's lifetime. History owns
 //! admission, deletion and publication. This stream retains only the source's channel handle.
 
-use std::{ops::ControlFlow, sync::Arc};
+use std::sync::Arc;
 
 use futures_util::{Stream, StreamExt, stream};
-use papo_sdk::{HistoryError, HistorySnapshot, HistoryUpdate, Message, MessageKey};
+use papo_sdk::{HistoryError, HistoryMessageObserver, Message, MessageKey};
 
 use super::Timeline;
 
@@ -20,54 +20,24 @@ impl Timeline {
         &self,
         key: MessageKey,
     ) -> Result<impl Stream<Item = Arc<Message>> + Send + use<>, HistoryError> {
-        let history = self.inner.history.clone();
-        let mut updates = history.subscribe_when_readable().await?.updates;
-        updates.mark_changed();
-        Ok(stream::unfold(
-            (history, updates, None),
-            move |(history, mut updates, mut last)| async move {
-                loop {
-                    updates.changed().await.ok()?;
-                    let message = match &*updates.borrow_and_update() {
-                        HistoryUpdate::Reset(snapshot) => match observed(snapshot, key) {
-                            ControlFlow::Continue(message) => message,
-                            ControlFlow::Break(()) => return None,
-                        },
-                        HistoryUpdate::Closed(_) => return None,
-                        _ => continue,
-                    };
-                    if let Some(message) = message
-                        && !last
-                            .as_ref()
-                            .is_some_and(|held| Arc::ptr_eq(held, &message))
-                    {
-                        last = Some(Arc::clone(&message));
-                        return Some((message, (history, updates, last)));
-                    }
-                }
-            },
-        )
+        let observer = self.inner.history.observe_message(key, None).await?;
+        Ok(stream::unfold(observer, |mut observer| async move {
+            let message = observer.next_message().await?;
+            Some((message, observer))
+        })
         .fuse())
     }
-}
 
-/// Tombstones end observation. Missing rows can reappear in a later publication.
-fn observed(snapshot: &HistorySnapshot, key: MessageKey) -> ControlFlow<(), Option<Arc<Message>>> {
-    let Ok(found) = snapshot.resolve(key) else {
-        return ControlFlow::Continue(None);
-    };
-    if found.deleted {
-        return ControlFlow::Break(());
+    /// Follows the displayed source through complete and embed-only updates, including
+    /// those received after its chronological row has left the cache.
+    ///
+    /// # Errors
+    /// Returns the history owner's admission or identity error.
+    pub async fn observe_message(
+        &self,
+        message: Arc<Message>,
+    ) -> Result<HistoryMessageObserver, HistoryError> {
+        let key = MessageKey::from_message(&message).map_err(|_| HistoryError::InvalidPage)?;
+        self.inner.history.observe_message(key, Some(message)).await
     }
-    let held = found
-        .index
-        .and_then(|i| snapshot.messages.get(i))
-        .or_else(|| {
-            snapshot
-                .pins
-                .as_ref()?
-                .iter()
-                .find(|message| MessageKey::from_message(message).ok() == Some(key))
-        });
-    ControlFlow::Continue(held.cloned())
 }

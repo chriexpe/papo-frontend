@@ -66,9 +66,9 @@ mod images;
 mod media_export;
 pub use history::{
     HistoryBudget, HistoryChunk, HistoryClosedReason, HistoryCoverage, HistoryDiagnostics,
-    HistoryError, HistoryGap, HistoryHandle, HistoryPage, HistoryRange, HistorySnapshot,
-    HistorySource, HistorySubscription, HistoryUpdate, HistoryWork, InvalidMessageKey,
-    LocatedMessage, MessageKey, MessageLocator, ResolvedKey, authored_by_other,
+    HistoryError, HistoryGap, HistoryHandle, HistoryMessageObserver, HistoryPage, HistoryRange,
+    HistorySnapshot, HistorySource, HistorySubscription, HistoryUpdate, HistoryWork,
+    InvalidMessageKey, LocatedMessage, MessageKey, MessageLocator, ResolvedKey, authored_by_other,
     parse_message_timestamp_us,
 };
 pub use papo_api::wire::Message;
@@ -168,10 +168,11 @@ pub use notifications::{
 };
 mod search;
 pub use search::{
-    DateOrder, DateWords, DetachedMessageRequest, DetachedMessageUpdate, FilterValue, HasKind,
-    LocalDays, MAX_SEARCH_BYTES, MAX_SEARCH_CANDIDATES, SearchCalendar, SearchCursor, SearchDate,
-    SearchDraft, SearchError, SearchFilter, SearchHit, SearchKeyword, SearchNames, SearchPage,
-    SearchProblem, SearchQuery, SearchRequestHandle, SearchScope, SearchTarget, parse_search_date,
+    DateOrder, DateWords, DetachedMessageRequest, DetachedMessageSource, DetachedMessageUpdate,
+    FilterValue, HasKind, LocalDays, MAX_SEARCH_BYTES, MAX_SEARCH_CANDIDATES, SearchCalendar,
+    SearchCursor, SearchDate, SearchDraft, SearchError, SearchFilter, SearchHit, SearchKeyword,
+    SearchNames, SearchPage, SearchProblem, SearchQuery, SearchRequestHandle, SearchScope,
+    SearchTarget, parse_search_date,
 };
 mod session;
 mod session_pool;

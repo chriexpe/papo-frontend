@@ -27,12 +27,22 @@ const RING_AFTER_S: f64 = 0.5;
 const SHAPE_LONG_PX: f32 = 8192.0;
 
 impl Shell {
-    /// Message `message` of `account`, from the shown timeline or its pins.
+    /// Resolves a media location against the surface and channel that supplied it.
     pub(super) fn message_at(&self, at: MediaAt) -> Option<Arc<Message>> {
+        if at.surface == MediaSurface::Search {
+            let search = self
+                .search
+                .as_ref()
+                .filter(|search| search.account == at.account)?;
+            let message = search.hydrated.message(at.message)?;
+            return (message.channel_id.as_deref().and_then(|id| id.parse().ok())
+                == Some(at.channel))
+            .then(|| message.clone());
+        }
         let open = self
             .tabs
             .shown()
-            .filter(|open| open.key.account == at.account)?;
+            .filter(|open| open.key.account == at.account && open.key.channel == at.channel)?;
         open.items
             .iter()
             .find_map(|item| match item.as_ref() {
@@ -45,12 +55,6 @@ impl Shell {
                 open.pins
                     .get(at.message)
                     .map(|pin| Arc::clone(&pin.message))
-            })
-            .or_else(|| {
-                self.search
-                    .as_ref()
-                    .filter(|search| search.account == at.account)
-                    .and_then(|search| search.hydrated.message(at.message).cloned())
             })
     }
 

@@ -2,7 +2,7 @@
 
 mod detached;
 pub(crate) use detached::DetachedStore;
-pub use detached::{DetachedMessageRequest, DetachedMessageUpdate};
+pub use detached::{DetachedMessageRequest, DetachedMessageSource, DetachedMessageUpdate};
 mod dates;
 mod draft;
 mod grammar;

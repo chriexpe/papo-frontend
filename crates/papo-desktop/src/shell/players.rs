@@ -255,8 +255,9 @@ impl Shell {
     }
 
     fn close_page(&mut self, page: PageId) {
-        self.players.sources.remove(&page);
-        if let Some(views) = self.players.views() {
+        if self.players.sources.remove(&page).is_some()
+            && let Some(views) = self.players.views()
+        {
             views.close(page);
         }
         let live: HashSet<PlayerKey> = self
