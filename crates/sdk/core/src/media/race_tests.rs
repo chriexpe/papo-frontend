@@ -259,6 +259,7 @@ fn a_denial_reaching_a_flight_a_newer_picture_overtook_revokes_nothing() {
                     epoch.generation,
                     user,
                     &profile_with(user, b"newer"),
+                    || true,
                 )
                 .await
                 .unwrap();

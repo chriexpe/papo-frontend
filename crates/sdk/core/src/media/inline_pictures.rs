@@ -10,7 +10,6 @@
 use super::{MediaError, MediaSource, MediaStore, index::Reference};
 use crate::Session;
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
 
 /// What one answer says about its picture.
 enum Stated {
@@ -64,6 +63,7 @@ impl MediaStore {
         format: Option<&str>,
     ) -> Result<(), MediaError> {
         let stated = server_icon(blob, format);
+        let _gate = self.gate.lock().await;
         self.keep(session, generation, MediaSource::ServerIcon, stated)
             .await
     }
@@ -78,9 +78,15 @@ impl MediaStore {
         generation: crate::Generation,
         user: crate::Uuid,
         profile: &papo_api::wire::UserProfile,
+        current: impl FnOnce() -> bool,
     ) -> Result<(), MediaError> {
         let source = MediaSource::UserAvatar { user };
         let stated = avatar(profile);
+        let _gate = self.gate.lock().await;
+        session.inner.epochs.validate(generation)?;
+        if !current() {
+            return Ok(());
+        }
         // Only an answer that says what the avatar is stands in for fetching it.
         if !matches!(stated, Stated::Unusable) {
             self.refreshes.claim(session.account(), generation, &source);
@@ -95,7 +101,6 @@ impl MediaStore {
         source: MediaSource,
         stated: Stated,
     ) -> Result<(), MediaError> {
-        let _gate = Arc::clone(&self.gate).lock_owned().await;
         match stated {
             Stated::Picture(bytes) => {
                 // What this answer carries is newer than any download already running.

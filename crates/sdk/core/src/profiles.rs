@@ -1,6 +1,12 @@
 //! On-demand generation-stamped profile batches; member listing and live invalidation belong to reconcile.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use papo_api::{
     Uuid,
@@ -16,6 +22,56 @@ use crate::{
     resource_commit::{self, FetchResult, FetchStamp},
     resources::AdmittedMutation,
 };
+
+/// Profile readers share one batch lane. A publication only examines requested people while
+/// a REST response is outstanding, including intermediate changes that a watch coalesces.
+#[derive(Default)]
+pub(crate) struct ProfileBatches {
+    lane: tokio::sync::Mutex<()>,
+    active: Mutex<Weak<Pending>>,
+}
+
+struct Pending {
+    ids: Box<[Uuid]>,
+    changed: AtomicBool,
+}
+
+impl ProfileBatches {
+    fn watch(&self, ids: &[Uuid]) -> Arc<Pending> {
+        let batch = Arc::new(Pending {
+            ids: ids.into(),
+            changed: AtomicBool::new(false),
+        });
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(&batch);
+        batch
+    }
+
+    pub(crate) fn observe(
+        &self,
+        previous: &crate::ResourceSnapshot,
+        next: &crate::ResourceSnapshot,
+    ) {
+        let batch = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
+        if let Some(batch) = batch
+            && !batch.changed.load(Ordering::Acquire)
+            && batch.ids.iter().any(|&id| {
+                previous.users.get(id).map(std::ptr::from_ref)
+                    != next.users.get(id).map(std::ptr::from_ref)
+                    || previous.profiles.get(id).map(std::ptr::from_ref)
+                        != next.profiles.get(id).map(std::ptr::from_ref)
+            })
+        {
+            batch.changed.store(true, Ordering::Release);
+        }
+    }
+}
 
 impl Session {
     /// Fetches up to 1000 requested IDs in batches of at most 50, deduplicating IDs.
@@ -67,6 +123,7 @@ impl Session {
         };
         let mut profiles = Vec::new();
         for ids in users.chunks(50) {
+            let _batch = self.inner.profile_batches.lane.lock().await;
             let batch_start = profiles.len();
             let guard = resource_commit::reserve(&self.inner).await;
             if !self.inner.resources.borrow().has_display_baseline {
@@ -74,8 +131,11 @@ impl Session {
                     .bootstrap_display(&self.inner, epoch.generation, &guard)
                     .await?;
             }
-            let stamp =
+            let mut stamp =
                 FetchStamp::capture(&self.inner, epoch.generation, Refetch::Partial).await?;
+            let pending = self.inner.profile_batches.watch(ids);
+            let mut avatars = AvatarChanges::new(self, ids);
+            drop(guard);
             let request = ProfileBatchRequest {
                 ids: ids.iter().map(ToString::to_string).collect(),
             };
@@ -104,13 +164,17 @@ impl Session {
                     ..Default::default()
                 })
             })();
-            if fetched.is_ok() {
-                // Still under the resource serial, so ordered against an avatar change event.
-                self.keep_avatars(epoch, &profiles[batch_start..]).await;
+            let guard = resource_commit::reserve(&self.inner).await;
+            if pending.changed.load(Ordering::Acquire) || avatars.any_changed() {
+                return Err(ClientError::Superseded);
             }
+            drop(pending);
+            stamp.rebase_profiles(&self.inner)?;
             resource_commit::commit(&self.inner, &connection, guard, stamp, fetched)
                 .await?
                 .require_current()?;
+            self.keep_avatars(epoch, &profiles[batch_start..], &mut avatars)
+                .await;
         }
         Ok(Generated {
             generation: epoch.generation,
@@ -122,18 +186,65 @@ impl Session {
 impl Session {
     /// Stores the avatar each admitted profile carries, or removes one it says is gone. A media
     /// failure is a disk fault; the profiles are read all the same.
-    async fn keep_avatars(&self, epoch: &Epoch, profiles: &[UserProfile]) {
+    async fn keep_avatars(
+        &self,
+        epoch: &Epoch,
+        profiles: &[UserProfile],
+        changes: &mut AvatarChanges<'_>,
+    ) {
         let media = &self.client.inner.media;
         for profile in profiles {
             let Some(user) = profile.id.as_deref().and_then(|id| id.parse().ok()) else {
                 continue;
             };
             if let Err(error) = media
-                .keep_avatar(self, epoch.generation, user, profile)
+                .keep_avatar(self, epoch.generation, user, profile, || {
+                    changes.current(user)
+                })
                 .await
             {
                 crate::media::report_disk_fault(&self.client, &error);
             }
         }
+    }
+}
+
+/// Only observations for this batch matter. A dropped broadcast conservatively invalidates it.
+struct AvatarChanges<'a> {
+    ids: &'a [Uuid],
+    events: tokio::sync::broadcast::Receiver<crate::MediaSource>,
+    changed: HashSet<Uuid>,
+}
+
+impl<'a> AvatarChanges<'a> {
+    fn new(session: &Session, ids: &'a [Uuid]) -> Self {
+        Self {
+            ids,
+            events: session.inner.media_changed.subscribe(),
+            changed: HashSet::new(),
+        }
+    }
+
+    fn any_changed(&mut self) -> bool {
+        use tokio::sync::broadcast::error::TryRecvError;
+        loop {
+            match self.events.try_recv() {
+                Ok(crate::MediaSource::UserAvatar { user }) if self.ids.contains(&user) => {
+                    self.changed.insert(user);
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Closed | TryRecvError::Lagged(_)) => {
+                    self.changed.extend(self.ids);
+                    break;
+                }
+            }
+        }
+        !self.changed.is_empty()
+    }
+
+    fn current(&mut self, user: Uuid) -> bool {
+        self.any_changed();
+        !self.changed.contains(&user)
     }
 }

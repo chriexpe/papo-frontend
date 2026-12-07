@@ -73,13 +73,13 @@ impl MediaStore {
     ) -> Result<(), MediaError> {
         let _gate = self.gate.lock().await;
         // A removal grants nothing, so a newer connection does not undo it.
-        let removed = self.remove_reference(session, None, &avatar).await?;
-        // None was held (a first avatar, or one never read here): whoever shows the letter
-        // still hears that a picture exists now.
-        if !removed {
+        let removed = self.remove_reference(session, None, &avatar).await;
+        // The event invalidates an in-flight profile even for a first avatar or if
+        // removing the rebuildable reference fails. A successful deletion already rang.
+        if !matches!(removed, Ok(true)) {
             ring(announcer(session, &avatar).as_ref());
         }
-        Ok(())
+        removed.map(|_| ())
     }
     pub(crate) async fn opened(
         &self,
