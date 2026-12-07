@@ -69,7 +69,7 @@ impl PersonFacts {
                 .map(|server| server.name.clone())
                 .unwrap_or_default(),
             pictures: shell
-                .profile_pictures
+                .pictures
                 .get(key.account, user)
                 .cloned()
                 .unwrap_or_default(),

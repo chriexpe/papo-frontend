@@ -1,4 +1,6 @@
 use super::*;
+use rune::ImageCache;
+use std::sync::Arc;
 use std::time::Instant;
 
 fn avatar_bytes(index: usize) -> Arc<[u8]> {
@@ -31,12 +33,16 @@ fn single_source_change_cost() {
         .id();
     let account = AccountId::new(server, Uuid::from_u128(1001));
     let images = ImageCache::new(Arc::new(|| {}));
-    let mut store = ProfilePictures::default();
+    let mut store = PictureCache::default();
     let bytes: Vec<_> = (0..200).map(avatar_bytes).collect();
     let subject = Uuid::from_u128(200);
     for (index, bytes) in bytes.iter().enumerate() {
         let user = Uuid::from_u128(index as u128 + 1);
-        let image = images.load_scaled(bytes.clone(), AVATAR_DECODE_PT, 1.0);
+        let image = images.load_scaled(
+            bytes.clone(),
+            super::super::avatar_reads::CARD_PHOTO_PT,
+            1.0,
+        );
         image.wait().unwrap();
         store.read_for_test(
             account,
@@ -60,7 +66,10 @@ fn single_source_change_cost() {
     for sample in 0..21 {
         let replacement = avatar_bytes(sample + 1000);
         let start = Instant::now();
-        for user in store.read_by(account) {
+        for owner in store.changed(account, Some(&MediaSource::UserAvatar { user: subject })) {
+            let AvatarOwner::User(user) = owner else {
+                unreachable!()
+            };
             let previous = store
                 .get(account, user)
                 .unwrap()
@@ -74,7 +83,7 @@ fn single_source_change_cost() {
             } else {
                 bytes[usize::try_from(user.as_u128()).unwrap() - 1].clone()
             };
-            let image = images.load_scaled(src, AVATAR_DECODE_PT, 1.0);
+            let image = images.load_scaled(src, super::super::avatar_reads::CARD_PHOTO_PT, 1.0);
             image.wait().unwrap();
             requests += 1;
             decodes += usize::from(image.pixels().signature() != previous);
@@ -89,6 +98,9 @@ fn single_source_change_cost() {
         }
         elapsed.push(start.elapsed().as_micros());
     }
+    assert_eq!(requests, 21);
+    assert_eq!(decodes, 21);
+    assert!(resident_rgba_bytes as u64 <= MAX_RGBA_BYTES);
     elapsed.sort_unstable();
     eprintln!(
         "profile_count=200 resident_rgba_bytes={resident_rgba_bytes} requests/update={} new_decoded_images/update={} p50_us={} p95_us={}",

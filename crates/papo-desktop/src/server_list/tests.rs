@@ -282,47 +282,20 @@ fn a_server_takes_the_aggregate_of_the_account_its_rows_show() {
     );
 }
 
-#[test]
-fn an_icon_is_read_again_only_when_the_accounts_pictures_change() {
-    let account = AccountId::new(
-        server("https://papo.example.invalid").address.id(),
-        Uuid::nil(),
-    );
-    let mut icons = Icons::default();
-    icons.read.insert(account);
-    icons.read_ended(IconRead {
-        account,
-        bytes: Some(Arc::from(&b"icon"[..])),
-    });
-    // A read's own end wakes the watch; reading again then is what once spun.
-    assert!(
-        icons.read.contains(&account),
-        "not read again on its own end"
-    );
-    assert_eq!(
-        icons.held.get(&account).map(|bytes| &bytes[..]),
-        Some(&b"icon"[..])
-    );
-    icons.changed(account);
-    assert!(!icons.read.contains(&account), "read again after a change");
-}
-
-#[test]
-fn a_read_finding_no_icon_lets_the_held_one_go() {
-    let account = AccountId::new(
-        server("https://papo.example.invalid").address.id(),
-        Uuid::nil(),
-    );
-    let mut icons = Icons::default();
-    icons.held.insert(account, Arc::from(&b"icon"[..]));
-    icons.read_ended(IconRead {
-        account,
-        bytes: None,
-    });
-    assert!(
-        !icons.held.contains_key(&account),
-        "the server removed its icon"
-    );
+#[tokio::test]
+async fn only_icon_changes_and_lagged_streams_request_another_icon() {
+    let (sources, mut changes) = broadcast::channel(2);
+    let avatar = MediaSource::UserAvatar { user: Uuid::nil() };
+    sources.send(avatar.clone()).unwrap();
+    drop(sources);
+    assert!(!icon_changed(&mut changes).await);
+    let (sources, mut changes) = broadcast::channel(2);
+    sources.send(MediaSource::ServerIcon).unwrap();
+    assert!(icon_changed(&mut changes).await);
+    for _ in 0..3 {
+        sources.send(avatar.clone()).unwrap();
+    }
+    assert!(icon_changed(&mut changes).await);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -334,15 +307,17 @@ fn a_read_finding_no_icon_lets_the_held_one_go() {
 async fn many_accounts_one_change() {
     let pairs: Vec<_> = (0..24).map(|_| watch::channel(0_usize)).collect();
     let start = std::time::Instant::now();
-    let mut tasks_started = 0;
+    let mut waiters = JoinSet::new();
+    let (wake, mut changes) = watch::channel(());
+    let views: Vec<_> = pairs
+        .iter()
+        .map(|(_, view)| wake_on_change(view.clone(), &mut waiters, &wake))
+        .collect();
+    let tasks_started = waiters.len();
     for tick in 1..=300 {
-        let mut waiters = JoinSet::new();
-        for (_, view) in &pairs {
-            wait_for_change(view.clone(), &mut waiters);
-            tasks_started += 1;
-        }
         pairs[0].0.send_replace(tick);
-        waiters.join_next().await.unwrap().unwrap();
+        changes.changed().await.unwrap();
+        assert_eq!(*views[0].borrow(), tick);
     }
     eprintln!(
         "accounts=24 updates=300 watch_tasks={} elapsed_us={}",

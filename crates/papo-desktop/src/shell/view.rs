@@ -321,7 +321,7 @@ fn settings_panel(
         pictures: server_pictures.as_ref().or_else(|| {
             shell
                 .subject_account()
-                .and_then(|account| shell.profile_pictures.get(account, account.user()))
+                .and_then(|account| shell.pictures.get(account, account.user()))
         }),
         system: crate::settings::rows::SystemFacts {
             tray_shown: shell.tray_shown(),

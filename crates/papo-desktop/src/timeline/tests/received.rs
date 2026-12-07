@@ -195,9 +195,17 @@ fn a_sent_message_keeps_its_unsent_rows_height() {
         ]),
     );
     rt.update(move |host, _tx| {
-        let own: HashMap<Uuid, MediaSize> = [1, 2]
+        let own: HashMap<_, MediaSize> = [1, 2]
             .into_iter()
-            .map(|n| (attachment_id(n), MediaSize::exact(1600, 1200)))
+            .map(|n| {
+                (
+                    crate::media_store::MediaKey::attachment(
+                        host.open.key.account,
+                        attachment_id(n),
+                    ),
+                    MediaSize::exact(1600, 1200),
+                )
+            })
             .collect();
         host.media.own_sizes = Arc::new(own);
         host.open.update(

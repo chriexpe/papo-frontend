@@ -101,15 +101,41 @@ impl Shell {
         }
     }
 
-    /// Closes the timelines of accounts no longer saved.
-    pub(crate) fn retain_timelines(&mut self) {
-        let accounts: Vec<_> = self
+    /// Retires cached state and account-owned work when an account leaves the registry.
+    pub(crate) fn retain_saved_accounts(&mut self) {
+        let accounts: std::collections::HashSet<_> = self
             .nav
             .servers()
             .servers
             .iter()
             .flat_map(|server| server.accounts.iter().map(|account| account.id))
             .collect();
+        self.pictures
+            .retain_accounts(|account| accounts.contains(&account));
+        if self
+            .revealed
+            .iter()
+            .any(|key| !accounts.contains(&key.account))
+        {
+            Arc::make_mut(&mut self.revealed).retain(|key| accounts.contains(&key.account));
+        }
+        if self
+            .own_sizes
+            .keys()
+            .any(|key| !accounts.contains(&key.account))
+        {
+            Arc::make_mut(&mut self.own_sizes).retain(|key, _| accounts.contains(&key.account));
+        }
+        let retired: Vec<_> = self
+            .players
+            .store
+            .keys()
+            .filter(|key| !accounts.contains(&key.account))
+            .collect();
+        for key in retired {
+            let commands = self.players.store.close(key);
+            self.run_player_commands(commands);
+        }
         self.tabs
             .retain_accounts(|account| accounts.contains(&account));
         self.composer

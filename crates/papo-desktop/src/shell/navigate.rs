@@ -36,14 +36,6 @@ impl Shell {
             self.saves
                 .keep_accounts(|account| accounts.contains(&account));
             self.opening.retain(|key| accounts.contains(&key.account));
-            if self
-                .revealed
-                .iter()
-                .any(|key| !accounts.contains(&key.account))
-            {
-                std::sync::Arc::make_mut(&mut self.revealed)
-                    .retain(|key| accounts.contains(&key.account));
-            }
         }
         if let Some(images) = &self.images {
             self.icons
@@ -57,7 +49,14 @@ impl Shell {
                     .get(&server.id)
                     .is_none_or(|seen| !std::sync::Arc::ptr_eq(seen, bytes));
                 if fresh {
-                    self.icons.insert(server.id, images.load(bytes.to_vec()));
+                    self.icons.insert(
+                        server.id,
+                        images.load_scaled(
+                            std::sync::Arc::clone(bytes),
+                            crate::design::RAIL_TILE_PT,
+                            self.scale,
+                        ),
+                    );
                     self.icon_bytes
                         .insert(server.id, std::sync::Arc::clone(bytes));
                 }
@@ -86,7 +85,7 @@ impl Shell {
         // An account switch: the other account's conversation goes.
         self.drop_unshown_dms();
         self.restore_place(tx);
-        self.retain_timelines();
+        self.retain_saved_accounts();
         self.sync_timeline(Some(tx));
         self.notified_account_shown(tx);
         self.call_go_account_shown(tx);

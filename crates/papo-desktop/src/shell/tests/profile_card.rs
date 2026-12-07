@@ -247,9 +247,7 @@ fn a_banner_runs_across_the_top_of_the_card_and_the_photo_replaces_the_letter() 
             avatar: Some(images.rgba(2, 2, vec![255; 16])),
             banner: Some(images.rgba(3, 1, vec![255; 12])),
         };
-        shell
-            .profile_pictures
-            .read_for_test(account, lia(), pictures);
+        shell.pictures.read_for_test(account, lia(), pictures);
     });
     open_lias_card(&mut rt);
     let band = rt.presented("card-banner").map(|(rect, _)| rect);

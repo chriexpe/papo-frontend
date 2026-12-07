@@ -373,7 +373,7 @@ impl Shell {
     /// Account `account`'s queue changed: an unsent message that was just sent leaves the
     /// sizes this device read from its files, so the received message is drawn at the same
     /// size and its row keeps its height (§9).
-    pub(super) fn keep_own_sizes(&mut self, outgoing: &OutgoingSnapshot) {
+    pub(super) fn keep_own_sizes(&mut self, account: AccountId, outgoing: &OutgoingSnapshot) {
         for operation in &outgoing.operations {
             if operation.state != papo_sdk::OperationState::Sent {
                 continue;
@@ -392,10 +392,58 @@ impl Shell {
             }
             for (attachment, file) in received.iter().zip(entry.files.iter()) {
                 if let Some(id) = attachment_id(attachment)
-                    && !self.own_sizes.contains_key(&id)
+                    && file.media_size != MediaSize::of(attachment)
+                    && !self
+                        .own_sizes
+                        .contains_key(&MediaKey::attachment(account, id))
                 {
-                    Arc::make_mut(&mut self.own_sizes).insert(id, file.media_size);
+                    Arc::make_mut(&mut self.own_sizes)
+                        .insert(MediaKey::attachment(account, id), file.media_size);
                 }
+            }
+        }
+        if self.own_sizes.len() > 512 {
+            // Keep every outstanding receipt and the displayed timeline at its measured size.
+            // All other geometry can be read from the received attachment on demand.
+            let mut held = HashSet::new();
+            let accounts = self
+                .activity
+                .iter()
+                .filter(|(other, _)| **other != account)
+                .filter_map(|(other, activity)| Some((*other, activity.outgoing.as_deref()?)))
+                .chain(std::iter::once((account, outgoing)));
+            for (by, snapshot) in accounts {
+                for message in snapshot
+                    .operations
+                    .iter()
+                    .filter_map(|op| op.message.as_deref())
+                {
+                    held.extend(
+                        message
+                            .attachments
+                            .iter()
+                            .flatten()
+                            .filter_map(attachment_id)
+                            .map(|id| MediaKey::attachment(by, id)),
+                    );
+                }
+            }
+            if let Some(open) = self.tabs.shown() {
+                for item in &open.items {
+                    if let TimelineItem::Message { message, .. } = item.as_ref() {
+                        held.extend(
+                            message
+                                .attachments
+                                .iter()
+                                .flatten()
+                                .filter_map(attachment_id)
+                                .map(|id| MediaKey::attachment(open.key.account, id)),
+                        );
+                    }
+                }
+            }
+            if self.own_sizes.keys().any(|key| !held.contains(key)) {
+                Arc::make_mut(&mut self.own_sizes).retain(|key, _| held.contains(key));
             }
         }
     }
@@ -522,7 +570,7 @@ pub(super) fn shown_share(rect: [f32; 4], top_pt: f32, bottom_pt: f32) -> f32 {
 fn pictures_wanted(
     account: AccountId,
     attachments: &[Attachment],
-    own_sizes: &HashMap<Uuid, MediaSize>,
+    own_sizes: &HashMap<MediaKey, MediaSize>,
     revealed: &HashSet<MediaKey>,
     bounds: MediaBounds,
     scale: f32,
@@ -539,7 +587,7 @@ fn pictures_wanted(
             let attachment = &attachments[*index];
             let id = attachment_id(attachment)?;
             let size = own_sizes
-                .get(&id)
+                .get(&MediaKey::attachment(account, id))
                 .copied()
                 .unwrap_or_else(|| MediaSize::of(attachment));
             let drawn = match cells.as_ref().and_then(|cells| cells.get(place)) {
