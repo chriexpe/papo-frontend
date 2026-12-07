@@ -151,6 +151,14 @@ symbols! {
     webkit_website_policies_get_type: fn() -> GType;
     webkit_autoplay_policy_get_type: fn() -> GType;
     webkit_web_view_get_wpe_view: fn(Object) -> Object;
+    webkit_web_view_get_user_content_manager: fn(Object) -> Object;
+    webkit_user_content_filter_store_new: fn(*const c_char) -> Object;
+    webkit_user_content_filter_store_save: fn(Object, *const c_char, *mut glib_sys::GBytes, Object, AsyncReady, gpointer);
+    webkit_user_content_filter_store_save_finish: fn(Object, Object, *mut *mut GError) -> Object;
+    webkit_user_content_filter_unref: fn(Object);
+    webkit_user_content_manager_add_filter: fn(Object, Object);
+    webkit_user_content_manager_remove_filter_by_id: fn(Object, *const c_char);
+    webkit_policy_error_quark: fn() -> glib_sys::GQuark;
     webkit_web_view_get_settings: fn(Object) -> Object;
     webkit_settings_set_user_agent: fn(Object, *const c_char);
     webkit_web_view_load_request: fn(Object, Object);

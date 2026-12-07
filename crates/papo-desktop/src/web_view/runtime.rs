@@ -104,6 +104,7 @@ fn run(context: &Context, root: PathBuf, render_node: Option<&str>, events: &Eve
                 glib_sys::g_main_loop_unref(main_loop);
             }
             RUNTIME.set(None);
+            super::document_filter::drain(context);
         }
         Err(reason) => {
             log::info!("provider players are off: {reason}");
