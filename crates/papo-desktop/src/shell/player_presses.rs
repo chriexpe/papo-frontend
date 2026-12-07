@@ -34,8 +34,7 @@ impl Shell {
             PlayerEvent::Close => self.close_player(at, key, tx),
             PlayerEvent::OpenInBrowser => self.open_player_page(at, tx),
             PlayerEvent::Retry => {
-                self.players.ats.insert(key, at);
-                let commands = self.players.store.restart(key, false, tx.clock());
+                let commands = self.players.store.restart(key, at, false, tx.clock());
                 self.run_player_commands(commands);
             }
             PlayerEvent::Input(input) => {
@@ -135,7 +134,6 @@ impl Shell {
             self.open_player_page(at, tx);
             return;
         }
-        self.players.ats.insert(key, at);
         match self.players.store.phase(key) {
             // Its page takes the keyboard once it draws.
             Some(Phase::Loading { .. }) => {}
@@ -146,10 +144,11 @@ impl Shell {
                     let commands =
                         self.players
                             .store
-                            .start(key, descriptor.clone(), false, tx.clock());
+                            .start(key, descriptor.clone(), at, false, tx.clock());
                     self.run_player_commands(commands);
                 } else {
                     self.players.store.ask(key, descriptor.clone());
+                    self.players.trim_posters();
                     tx.focus(ask_play_key(key), true);
                 }
             }
@@ -177,10 +176,10 @@ impl Shell {
                 {
                     self.write_players(settings, None, tx);
                 }
-                let commands = self
-                    .players
-                    .store
-                    .start(key, descriptor.clone(), false, tx.clock());
+                let commands =
+                    self.players
+                        .store
+                        .start(key, descriptor.clone(), at, false, tx.clock());
                 self.run_player_commands(commands);
                 tx.focus(message_part_key(at.message), true);
             }

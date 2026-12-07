@@ -51,8 +51,6 @@ pub(crate) struct Players {
     pub(super) hovered: HashSet<PlayerKey>,
     pub(super) focused: Option<PlayerKey>,
     pub(super) cursors: HashMap<PlayerKey, Cursor>,
-    /// Where each player was last started from: its card's media place.
-    pub(super) ats: HashMap<PlayerKey, MediaAt>,
     pub(super) sources: HashMap<PageId, super::player_source::Source>,
     /// The sites that have stored data, as the WebView thread last said.
     pub(crate) sites_with_data: BTreeSet<PlayerProvider>,
@@ -89,7 +87,6 @@ impl Players {
             hovered: HashSet::new(),
             focused: None,
             cursors: HashMap::new(),
-            ats: HashMap::new(),
             sources: HashMap::new(),
             sites_with_data: BTreeSet::new(),
             next_release_s: None,
@@ -141,6 +138,10 @@ impl Players {
         }
     }
 
+    pub(super) fn trim_posters(&mut self) {
+        self.store.trim_posters(|key| self.rects.contains_key(key));
+    }
+
     /// The cursor `key`'s page asked for.
     pub(crate) fn cursor(&self, key: PlayerKey) -> Cursor {
         self.cursors.get(&key).copied().unwrap_or_default()
@@ -189,14 +190,18 @@ impl Shell {
 
     /// Carries out what the store decided.
     pub(super) fn run_player_commands(&mut self, commands: Vec<Command>) {
+        if commands.is_empty() {
+            return;
+        }
         for command in commands {
             match command {
                 Command::Open {
                     key,
+                    at,
                     page,
                     player,
                     muted,
-                } => self.open_page(key, page, &player, muted),
+                } => self.open_page(key, page, &player, muted, at),
                 Command::Close(page) => self.close_page(page),
                 Command::Mute(page, muted) => {
                     if let Some(views) = self.players.views() {
@@ -205,6 +210,7 @@ impl Shell {
                 }
             }
         }
+        self.players.trim_posters();
     }
 
     fn open_page(
@@ -213,8 +219,9 @@ impl Shell {
         page: PageId,
         player: &papo_sdk_ui::ProviderPlayer,
         muted: bool,
+        at: MediaAt,
     ) {
-        if !self.watch_player_source(key, page, player) {
+        if !self.watch_player_source(key, page, player, at) {
             let commands = self.players.store.close(key);
             self.run_player_commands(commands);
             return;
@@ -316,6 +323,7 @@ impl Shell {
     /// any other's is forgotten, so a live player whose row is gone counts as out of view.
     pub(super) fn players_drawn(&mut self, drawn: &HashSet<PlayerKey>) {
         self.players.rects.retain(|key, _| drawn.contains(key));
+        self.players.store.trim_posters(|key| drawn.contains(key));
     }
 
     /// Whose player `key` is.
