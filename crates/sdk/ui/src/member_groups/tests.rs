@@ -62,7 +62,7 @@ fn people(generation: u64, known: bool, connected: Vec<(Uuid, Presence)>) -> Acc
         generation: Generation::for_test(generation),
         live: true,
         presence_known: known,
-        presence: connected.into_iter().collect::<BTreeMap<_, _>>(),
+        presence: connected.into_iter().collect(),
         typing: BTreeMap::new(),
     }
 }
@@ -442,4 +442,53 @@ fn measure_groups(typing: bool) {
         assert_eq!(online.len() + offline.len(), size);
         std::hint::black_box(next);
     });
+}
+
+#[test]
+fn coalesced_presence_edits_match_full_grouping_and_preserve_unaffected_rows() {
+    let image = roster(
+        1,
+        (0..128)
+            .map(|n| person(n, &format!("name{n:03}"), ""))
+            .collect(),
+    );
+    let mut previous = people(1, true, vec![presence(3, PresenceStatus::Online, None)]);
+    let mut grouper = Grouper::default();
+    grouper.roster(&image);
+    let mut last = grouper.groups(&image, &previous);
+    let untouched = Arc::clone(&grouped(&last).0[0]);
+    // Both single-branch diffs and a bulk snapshot can arrive after watch coalescing.
+    for wave in [vec![7, 9], vec![9], (10..100).collect()] {
+        let mut next = previous.clone();
+        for n in wave {
+            let (id, state) = presence(n, PresenceStatus::Away, Some("live status"));
+            if next.presence.remove(&id).is_none() {
+                next.presence.insert(id, state);
+            }
+        }
+        let groups = grouper
+            .changed_presence(&image, &previous, &next, &last)
+            .unwrap();
+        let rebuilt = list(&image, &next);
+        assert_eq!(grouped(&groups), grouped(&rebuilt));
+        assert!(Arc::ptr_eq(&grouped(&groups).0[0], &untouched));
+        last = groups;
+        previous = next;
+    }
+    let mut phrase = previous.clone();
+    let user = id(3);
+    phrase.presence.get_mut(&user).unwrap().typing_phrase = Some("typing".into());
+    assert!(
+        grouper
+            .changed_presence(&image, &previous, &phrase, &last)
+            .is_none()
+    );
+    let stale = AccountActivity {
+        generation: Generation::for_test(2),
+        ..phrase
+    };
+    let reset = grouper
+        .changed_presence(&image, &previous, &stale, &last)
+        .unwrap();
+    assert!(matches!(reset.listing, MemberListing::Unsorted(_)));
 }

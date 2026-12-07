@@ -2,7 +2,7 @@
 //! Wire transport belongs to `papo-api`; UI projections and platform integration live above this crate.
 
 mod activity;
-pub use activity::{ActivitySnapshot, Presence, PresenceStatus, Typing};
+pub use activity::{ActivitySnapshot, Presence, PresenceMap, PresenceStatus, Typing};
 mod account;
 mod account_cache;
 mod auth;

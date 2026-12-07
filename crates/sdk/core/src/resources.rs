@@ -1,5 +1,6 @@
 //! Immutable account resource facts. Access decisions, transport and durable cache revisions have separate owners.
 
+mod member_order;
 mod mutation;
 mod records;
 mod tables;
@@ -30,6 +31,9 @@ pub struct ResourceSnapshot {
     pub users: EntityTable<UserRecord>,
     /// Ordered roster membership.
     pub members: ResourceIds,
+    // Learned when a dated join scans to the end of the actual membership order. A replacement
+    // roster or a changed creation date invalidates it. Not persisted.
+    members_chronological: Option<bool>,
     /// Requested profile details.
     pub profiles: ResourceTable<ProfileRecord>,
     /// Direct conversations in backend order.
@@ -54,6 +58,7 @@ impl ResourceSnapshot {
             roles: ResourceTable::default(),
             users: EntityTable::default(),
             members: ResourceIds::default(),
+            members_chronological: None,
             profiles: ResourceTable::default(),
             dms: ResourceTable::default(),
             blocks: ResourceIds::default(),

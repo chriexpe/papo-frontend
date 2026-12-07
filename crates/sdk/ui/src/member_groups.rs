@@ -113,16 +113,14 @@ fn changes(
             loop {
                 // `changed()` marks the image it waited for as seen, so `has_changed()` after it
                 // says no: the branch itself says the roster moved.
-                let (presence_moved, published) = tokio::select! {
+                let (previous, published) = tokio::select! {
                     next = activity.next() => {
                         let next = next?;
-                        let moved = !same_presence(&people, &next);
-                        people = next;
-                        (moved, false)
+                        (Some(std::mem::replace(&mut people, next)), false)
                     }
                     changed = resources.changed() => {
                         changed.ok()?;
-                        (false, true)
+                        (None, true)
                     }
                 };
                 // Always the newest roster: a connection's live view can be read before the
@@ -133,12 +131,14 @@ fn changes(
                 } else {
                     false
                 };
-                // Typing and most resource changes move no one: no grouping, nothing posted.
-                if !presence_moved && !roster_moved {
-                    continue;
-                }
-                let groups = grouper.groups(&image, &people);
-                if !same(&groups, &last) {
+                let groups = if roster_moved {
+                    grouper.rebuild(&image, &people, &last)
+                } else if let Some(previous) = previous {
+                    grouper.changed_presence(&image, &previous, &people, &last)
+                } else {
+                    None
+                };
+                if let Some(groups) = groups {
                     last = Arc::new(groups);
                     let state = (
                         activity,
@@ -183,7 +183,7 @@ struct Grouper {
     /// Members not banned, in order.
     entries: Vec<Entry>,
     /// The last listing's rows, for reuse when a row is unchanged.
-    listed: HashMap<Uuid, Arc<ListedMember>>,
+    listed: HashMap<Uuid, (usize, Arc<ListedMember>)>,
 }
 
 impl Grouper {
@@ -228,21 +228,11 @@ impl Grouper {
         let mut listed = HashMap::with_capacity(self.entries.len());
         let mut online = Vector::new();
         let mut offline = Vector::new();
-        for entry in &self.entries {
+        for (rank, entry) in self.entries.iter().enumerate() {
             let id = entry.member.id;
-            let presence = if known {
-                people.presence_mark(id)
-            } else {
-                None
-            };
-            let status = match presence {
-                Some(mark) if mark != PresenceMark::Offline => people.status_phrase(id),
-                _ => entry.saved_status.as_deref(),
-            }
-            .filter(|status| !status.trim().is_empty());
-            let row = self.row(entry, presence, status);
-            listed.insert(id, Arc::clone(&row));
-            match presence {
+            let row = self.project_row(entry, people, known);
+            listed.insert(id, (rank, Arc::clone(&row)));
+            match row.presence {
                 Some(PresenceMark::Offline) | None => offline.push_back(row),
                 Some(_) => online.push_back(row),
             }
@@ -259,14 +249,34 @@ impl Grouper {
         }
     }
 
-    /// `entry`'s row, the last listing's own when nothing in it changed.
-    fn row(
+    fn rebuild(
+        &mut self,
+        image: &ResourceSnapshot,
+        people: &AccountActivity,
+        last: &MemberGroups,
+    ) -> Option<MemberGroups> {
+        let groups = self.groups(image, people);
+        (!same(&groups, last)).then_some(groups)
+    }
+
+    fn project_row(
         &self,
         entry: &Entry,
-        presence: Option<PresenceMark>,
-        status_message: Option<&str>,
+        people: &AccountActivity,
+        known: bool,
     ) -> Arc<ListedMember> {
-        if let Some(old) = self.listed.get(&entry.member.id)
+        let id = entry.member.id;
+        let presence = if known {
+            people.presence_mark(id)
+        } else {
+            None
+        };
+        let status_message = match presence {
+            Some(mark) if mark != PresenceMark::Offline => people.status_phrase(id),
+            _ => entry.saved_status.as_deref(),
+        }
+        .filter(|status| !status.trim().is_empty());
+        if let Some((_, old)) = self.listed.get(&entry.member.id)
             && Arc::ptr_eq(&old.member, &entry.member)
             && old.presence == presence
             && old.status_message.as_deref() == status_message
@@ -360,7 +370,7 @@ fn same_presence(a: &AccountActivity, b: &AccountActivity) -> bool {
 /// Whether two listings show the same rows: rows are reused while unchanged, so identity says it.
 fn same(a: &MemberGroups, b: &MemberGroups) -> bool {
     fn rows(a: &Vector<Arc<ListedMember>>, b: &Vector<Arc<ListedMember>>) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b))
+        a.ptr_eq(b) || (a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b)))
     }
     if a.generation != b.generation {
         return false;
@@ -384,3 +394,5 @@ fn same(a: &MemberGroups, b: &MemberGroups) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+mod presence_updates;

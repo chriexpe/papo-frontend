@@ -160,6 +160,28 @@ async fn connection_loss_clears_live_state_and_old_generation_cannot_resurrect_i
     session.stop().await;
 }
 
+#[test]
+fn typing_shares_presence_and_an_update_cannot_modify_a_retained_snapshot() {
+    let mut current = ActivitySnapshot::empty(Generation(1));
+    let user = Uuid::from_u128(2);
+    let update = |status: &str| {
+        Event::Known(KnownEvent::PresenceUpdate(Box::new(PresenceUpdateEvent {
+            user_id: user.to_string(),
+            status: status.to_owned(),
+            ..PresenceUpdateEvent::default()
+        })))
+    };
+    let now = Instant::now();
+    current.apply(&update("online"), now);
+    let old = current.clone();
+    current.apply(&event(true), now);
+    assert!(old.presence.ptr_eq(&current.presence));
+    assert!(old.typing.is_empty());
+    current.apply(&update("away"), now);
+    assert_eq!(old.presence[&user].status, PresenceStatus::Online);
+    assert_eq!(current.presence[&user].status, PresenceStatus::Away);
+}
+
 mod workload {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),

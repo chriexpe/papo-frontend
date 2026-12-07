@@ -24,7 +24,7 @@ fn typing(rt: &mut Runtime<Shell>, channel: Uuid, typists: &[(Uuid, Option<&str>
         generation: Generation::for_test(1),
         live: true,
         presence_known: true,
-        presence: BTreeMap::new(),
+        presence: papo_sdk::PresenceMap::new(),
         typing: BTreeMap::from([(channel, items)]),
     };
     let account = rt.state.tabs.shown().unwrap().key.account;
