@@ -174,3 +174,47 @@ allows another account's hit, survives eviction/collection, and cannot deliver
 after its reference is retired. Queued stale denial callbacks cannot revoke a
 new-generation grant. Under-budget orphan cleanup and resumable 100-entry turns
 are separately checked, including explicit collection starting a full pass.
+
+## Resident unresolved read-mark maintenance (AUD-14, V1)
+
+Measured on 2026-12-07 with Linux 7.3.7-2-cachyos, AMD Ryzen 9 7900X and
+rustc 1.99.1, release profile (thin LTO, one codegen unit), CPU 8. The fixture
+in `bb62321e` drives the SDK's whole history-change reading refresh for one
+channel with an unresolved mark outside its held rows. It uses the normal
+canonical publication and the session reading store. Each size gets five warmup
+refreshes and 51 timed batches (1,000, 20 and 2 refreshes per batch).
+Three rounds rotated the order of three release binaries. Each cell shows
+median-of-rounds p50 / p95 of per-refresh batch means, in microseconds.
+
+| Held messages | Audit 31000cfc | Canonical lookup db7f3764 | Publication lookup b57c83c5 |
+| ---: | ---: | ---: | ---: |
+| 200 | 13.300 / 25.843 | 4.210 / 4.811 | 0.476 / 2.134 |
+| 10,000 | 2,440.489 / 5,647.815 | 224.870 / 269.054 | 0.469 / 0.536 |
+| 100,000 | 31,148.883 / 50,302.217 | 16,282.495 / 29,543.260 | 0.485 / 0.586 |
+
+Median of the three mean scheduled thread CPU times, from
+`/proc/thread-self/schedstat`, in microseconds per refresh:
+
+| Held messages | Audit | Canonical lookup | Publication lookup |
+| ---: | ---: | ---: | ---: |
+| 200 | 11.842 | 4.140 | 0.476 |
+| 10,000 | 1,883.202 | 231.163 | 0.516 |
+| 100,000 | 28,603.271 | 15,751.240 | 0.918 |
+
+For each revision use the same test-only fixture (`bb62321e` can be
+cherry-picked onto the audit control), build with
+`cargo test --locked --release -p papo-sdk --lib --features test-support --no-run`,
+then execute the reported test binary:
+
+```sh
+taskset -c 8 "$test_binary" repeated_unresolved_read_mark_maintenance --ignored --nocapture --test-threads=1
+```
+
+The indexed path reuses the publication's existing UUID-to-payload mapping.
+The unknown-mark result also makes the preliminary exact-count traversal
+redundant. A failed publication falls back to the last accepted snapshot.
+These timings cover local scheduled maintenance with one representative
+200-row window and two stress sizes. The missing-mark branch performs no
+network request or durable write. A separate 151-message loopback test pages
+in the missing mark with equal timestamps and verifies its durable SQLite
+point. UI delivery, allocation volume, and storage latency were not measured.
