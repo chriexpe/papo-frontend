@@ -1,14 +1,18 @@
 //! Synthetic SFU signaling and media-lease session driver for desktop playback budgets.
 
 use super::{
-    FIXTURE_CHANNEL, bench_audio::AudioProbe, bench_profile::ProfileSpec, login, rune_bench::State,
+    FIXTURE_CHANNEL,
+    bench_audio::{AudioProbe, AudioStats},
+    bench_profile::ProfileSpec,
+    login,
+    rune_bench::State,
 };
 use papo_api::gateway::{Command, Event, Gateway, KnownEvent, TrackKind};
 use papo_call::{CpuVideoDestination, GstreamerMediaFactory, ReceiveSlots};
 use papo_sdk::{
     AudioRoute, AudioSource, CallAttemptId, InitialMediaSettings, MediaCommand, MediaEngineFactory,
-    MediaReportKind, MediaReportSink, MediaTransportState, Uuid, VideoCodec, VideoDestinationId,
-    VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
+    MediaReport, MediaReportKind, MediaReportSink, MediaTransportState, Uuid, VideoCodec,
+    VideoDestinationId, VideoKind, VideoRouteFence, VideoSlotBinding, VideoTarget,
 };
 use rune::AppHandle;
 use std::sync::Arc;
@@ -22,12 +26,12 @@ pub(super) async fn receive(
     destinations_tx: watch::Sender<Vec<Arc<CpuVideoDestination>>>,
     start_rx: oneshot::Receiver<()>,
     mut stop_rx: oneshot::Receiver<()>,
-) -> Result<(), String> {
+) -> Result<AudioStats, String> {
     tokio::select! {
         res = start_rx => {
-            if res.is_err() { return Ok(()); }
+            if res.is_err() { return Err("window closed before starting the benchmark".into()); }
         }
-        _ = &mut stop_rx => return Ok(()),
+        _ = &mut stop_rx => return Err("benchmark stopped before starting media".into()),
     }
 
     let targets: Vec<(Uuid, VideoKind)> = spec
@@ -156,14 +160,14 @@ pub(super) async fn receive(
             }
         }
     }
+    // Query PulseAudio while this worker still owns the live native graph. Rune can receive
+    // both close and quit after its last poll; none of those callbacks should inspect a sink.
+    let stats = audio.snapshot();
     lease.stop();
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while let Some(report) = reports.recv().await {
-            if matches!(report.kind, MediaReportKind::Drained) {
-                break;
-            }
-        }
-    })
+    let drained = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        wait_for_drained(&mut reports),
+    )
     .await;
     let _ = gateway
         .send(&Command::VoiceLeave {
@@ -171,5 +175,29 @@ pub(super) async fn receive(
         })
         .await;
     let _ = gateway.close().await;
-    Ok(())
+    drained.map_err(|_| "media drain timed out")??;
+    Ok(stats)
+}
+
+async fn wait_for_drained(
+    reports: &mut tokio::sync::mpsc::Receiver<MediaReport>,
+) -> Result<(), String> {
+    while let Some(report) = reports.recv().await {
+        if matches!(report.kind, MediaReportKind::Drained) {
+            return Ok(());
+        }
+    }
+    Err("media report stream closed before Drained".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn channel_closure_does_not_prove_native_release() {
+        let (sink, mut reports) = MediaReportSink::channel(1);
+        drop(sink);
+        assert!(wait_for_drained(&mut reports).await.is_err());
+    }
 }
