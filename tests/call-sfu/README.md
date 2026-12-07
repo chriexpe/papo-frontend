@@ -49,7 +49,9 @@ python3 scripts/papo-backend-proof.py --backend .papo/backend-voice --media-code
 Add `--credential-continuity` to either codec command to run the negotiated
 SDK renewal proof on a fresh database. The SDK publisher keeps its original
 call while the observing peer decodes its microphone tone, camera and screen
-before, during and after public credential rotation. The test store delays
+before, during and after explicit rotation and a second, scheduled rotation.
+The test advances only the SDK renewal clock past the deadline chosen by the
+actual scheduler. The Go backend token remains unexpired. The test store delays
 the rotated secret write so the in-flight interval can be sampled. It checks
 that the original microphone and camera elements remain PLAYING through
 renewal and reach NULL on native shutdown.
