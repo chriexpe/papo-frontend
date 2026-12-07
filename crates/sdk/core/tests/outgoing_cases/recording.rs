@@ -74,15 +74,16 @@ pub(super) async fn eventually(condition: impl Fn() -> bool) {
 }
 
 /// The names in the account's staging directory, temporary copies included.
-fn staging_names(f: &Fixture, account: papo_sdk::AccountId) -> Vec<String> {
+fn staging_names(f: &Fixture, account: papo_sdk::AccountId) -> std::io::Result<Vec<String>> {
     let directory = papo_sdk::DataRoot::new(f.profile.path()).outgoing_files(account);
-    std::fs::read_dir(directory)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
-                .collect()
-        })
-        .unwrap_or_default()
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    entries
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
 }
 
 #[test]
@@ -170,7 +171,7 @@ fn cancelling_or_dropping_every_handle_keeps_nothing_and_frees_the_microphone() 
         assert!(fake.dropped());
         assert!(!fake.write(OGG), "the recorder hears it was abandoned");
         assert_eq!(
-            staging_names(&f, account),
+            staging_names(&f, account)?,
             Vec::<String>::new(),
             "no copy is left"
         );
@@ -190,7 +191,7 @@ fn cancelling_or_dropping_every_handle_keeps_nothing_and_frees_the_microphone() 
             fake.dropped(),
             "the microphone closed before the ending was published"
         );
-        assert_eq!(staging_names(&f, account), Vec::<String>::new());
+        assert_eq!(staging_names(&f, account)?, Vec::<String>::new());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -260,7 +261,7 @@ fn empty_refused_and_failed_recordings_keep_nothing() -> Result {
             RecordingState::Failed(RecordingFailure::DeviceFailed)
         ));
         assert!(fake.dropped());
-        assert_eq!(staging_names(&f, account), Vec::<String>::new());
+        assert_eq!(staging_names(&f, account)?, Vec::<String>::new());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
@@ -382,7 +383,7 @@ fn a_kept_recording_survives_a_relaunch_in_its_draft_and_sends_as_audio() -> Res
         let attachment = &draft.body.message.attachments[0];
         assert_eq!(attachment.filename, "audio_20261203_140502.ogg");
         let staged = attachment.staged().ok_or("staged")?;
-        let names = staging_names(&f, account);
+        let names = staging_names(&f, account)?;
         assert_eq!(
             names,
             [staged.digest_hex()],
