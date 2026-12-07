@@ -69,6 +69,28 @@ impl AuthService {
         request: LoginRequest,
         created_at: UnixMicros,
     ) -> Result<Session, ClientError> {
+        self.login_with_selection(request, created_at, true).await
+    }
+
+    /// Signs in while preserving the server's existing account selection. A first account
+    /// becomes active. Callers can select the returned session if the original UI request
+    /// still applies when verification completes.
+    /// # Errors
+    /// Returns the same authentication and storage failures as [`Self::login`].
+    pub async fn login_preserving_active_account(
+        &self,
+        request: LoginRequest,
+        created_at: UnixMicros,
+    ) -> Result<Session, ClientError> {
+        self.login_with_selection(request, created_at, false).await
+    }
+
+    async fn login_with_selection(
+        &self,
+        request: LoginRequest,
+        created_at: UnixMicros,
+        activate_new: bool,
+    ) -> Result<Session, ClientError> {
         let previous = self.state.send_replace(AuthState::SigningIn);
         let _attempt = SignInState {
             state: self.state.clone(),
@@ -123,7 +145,9 @@ impl AuthService {
         let this = self.clone();
         let client = self.client.clone();
         self.client
-            .dispatch(async move { install(&client, &this, verified, created_at).await })
+            .dispatch(
+                async move { install(&client, &this, verified, created_at, activate_new).await },
+            )
             .await
     }
     /// Consumes an explicitly supplied reset link through the typed API.
@@ -161,6 +185,7 @@ async fn install(
     auth: &AuthService,
     verified: VerifiedLogin,
     created_at: UnixMicros,
+    activate_new: bool,
 ) -> Result<Session, ClientError> {
     let guard = client.inner.mutation.lock().await;
     if let (Some(session), Some(generation)) = (&auth.session, verified.generation) {
@@ -184,7 +209,7 @@ async fn install(
     {
         return Err(ClientError::NotFound);
     }
-    let generation = save_account(client, &verified, created_at).await?;
+    let generation = save_account(client, &verified, created_at, activate_new).await?;
     client.inner.pool.stop(verified.account).await;
     client
         .inner
@@ -252,11 +277,12 @@ async fn save_account(
     client: &crate::ClientHandle,
     verified: &VerifiedLogin,
     created_at: UnixMicros,
+    activate_new: bool,
 ) -> Result<crate::secret::CredentialGeneration, ClientError> {
     let registry = &client.inner.registry;
-    let saved = registry
-        .accounts(verified.account.server())
-        .await?
+    let accounts = registry.accounts(verified.account.server()).await?;
+    let active = activate_new || accounts.is_empty();
+    let saved = accounts
         .into_iter()
         .find(|account| account.id == verified.account);
     // `login` rejected a whoami without a username before getting here.
@@ -283,7 +309,7 @@ async fn save_account(
             username,
             display_name,
             None,
-            true,
+            active,
             created_at,
         )
         .await?)

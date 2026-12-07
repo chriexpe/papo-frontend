@@ -348,6 +348,7 @@ impl Shell {
     /// and names the new day once one starts.
     /// Returns whether the view changed.
     pub(crate) fn poll(&mut self, clock_s: f64, tx: &mut Tx) -> bool {
+        let navigated = self.notification_after_editor(tx);
         self.poll_composer(clock_s, tx);
         let restored = self.restore_shown(tx);
         self.report_reading();
@@ -399,6 +400,7 @@ impl Shell {
             | self.poll_call_places(tx)
             | self.poll_camera_test();
         restored
+            || navigated
             || samples_moved
             || copied_ended
             || new_day

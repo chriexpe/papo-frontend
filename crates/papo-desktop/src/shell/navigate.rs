@@ -97,7 +97,7 @@ impl Shell {
     pub(crate) fn select_server(&mut self, server: ServerId, tx: &mut Tx) {
         self.worked_outside();
         // Going somewhere drops a click still waiting for its account, and a Go to.
-        self.waiting_notified = None;
+        self.cancel_notification_navigation();
         self.calls.go_waiting = None;
         // A card's Message no longer takes the person back to Direct.
         self.awaited_dm = None;
@@ -106,6 +106,7 @@ impl Shell {
     }
 
     pub(crate) fn select_channel(&mut self, channel: &str, tx: &mut Tx) {
+        self.cancel_notification_navigation();
         self.worked_outside();
         // Going somewhere drops a Go to still waiting for its account.
         self.calls.go_waiting = None;

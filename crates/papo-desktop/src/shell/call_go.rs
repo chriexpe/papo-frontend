@@ -21,26 +21,24 @@ impl Shell {
         self.close_call_card();
         self.worked_outside();
         self.awaited_dm = None;
+        self.cancel_notification_navigation();
+        let selection = self.select_account_intent(account.server());
+        self.calls.go_waiting = None;
         if self.call_reachable(account) {
             self.open_call_channel(account, channel, tx);
-            return;
+        } else {
+            self.calls.go_waiting = Some((account, channel));
         }
-        // Every way of going elsewhere drops it (`navigate`, `direct`, `notified`).
-        self.calls.go_waiting = Some((account, channel));
-        let Some(sdk) = &self.sdk else {
-            return;
-        };
-        let updates = sdk.updates();
-        sdk.run(move |client| async move {
-            if let Err(error) = client
-                .set_active_account(account.server(), Some(account))
-                .await
-            {
-                log::warn!("the call's account was not shown: {error}");
-                // Nothing will show it: Go to opens nothing.
-                updates.send(move |shell| shell.forget_call_go(account));
-            }
-        });
+        if let Some(sdk) = &self.sdk {
+            let updates = sdk.updates();
+            sdk.finish(move |client| async move {
+                if let Err(error) = selection.apply(&client, account, None).await {
+                    log::warn!("the call's account was not shown: {error}");
+                    updates
+                        .send(move |shell| selection.is_current() && shell.forget_call_go(account));
+                }
+            });
+        }
     }
 
     /// Whether `account`'s channels are the ones its server shows, so its call's channel is
