@@ -276,3 +276,6 @@ fn avatar_bytes_are_returned_to_the_caller_but_never_retained_in_shared_profiles
     })??;
     fixture.finish()
 }
+
+#[path = "profile_races.rs"]
+mod races;

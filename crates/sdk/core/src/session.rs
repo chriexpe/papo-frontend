@@ -44,6 +44,9 @@ pub(crate) struct SessionInner {
     pub resource_recovery: watch::Sender<Option<Generation>>,
     pub admission: crate::resource_admission::Diagnostics,
     pub operations_serial: tokio::sync::Mutex<()>,
+    /// Orders profile batches through their read, metadata commit and inline picture install.
+    /// An older overlapping answer cannot replace a later observation, even for equal metadata.
+    pub profile_batches: crate::profiles::ProfileBatches,
     /// Held by `change_profile` from its read-back to its save, so two changes of
     /// one account's profile never merge over the same read-back.
     pub profile_serial: tokio::sync::Mutex<()>,
@@ -131,6 +134,7 @@ impl SessionInner {
             resource_recovery: watch::channel(None).0,
             admission: crate::resource_admission::Diagnostics::default(),
             operations_serial: tokio::sync::Mutex::new(()),
+            profile_batches: crate::profiles::ProfileBatches::default(),
             profile_serial: tokio::sync::Mutex::new(()),
             settings_serial: tokio::sync::Mutex::new(()),
             history: crate::history::HistoryStore::default(),
@@ -194,6 +198,8 @@ impl SessionInner {
             .version
             .checked_add(1)
             .ok_or(ClientError::Closed)?;
+        self.profile_batches
+            .observe(&self.resources.borrow(), &snapshot);
         let published = Arc::new(snapshot);
         let runtime = tokio::runtime::Handle::try_current().ok();
         // A resource watcher may join a newly admitted voice channel immediately.
