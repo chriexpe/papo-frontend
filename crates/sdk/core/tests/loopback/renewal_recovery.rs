@@ -4,11 +4,15 @@
 
 use std::time::Duration;
 
+use papo_api::{
+    RestClient,
+    wire::{DropConnectionRequest, LoginRequest},
+};
 use papo_sdk::{AuthState, ConnectionState, Generation, Session};
-use papo_test_server::Config;
+use papo_test_server::{Config, Failure, RestStep};
 
 use super::{
-    fixture::{Result, online, wait_for},
+    fixture::{Fixture, Result, online, password, wait_for},
     renewal::{HOUR, add_server, advance, clocked, never_asked_to_sign_in, record_auth, signed_in},
 };
 
@@ -105,5 +109,144 @@ fn a_refusal_at_reconnect_renews_before_the_connection_is_given_up() -> Result {
         assert!(never_asked_to_sign_in(&seen));
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
+    fixture.finish()
+}
+
+/// Another device of `session`'s user, signed in with its own session; returns it and its
+/// connection id.
+pub(super) async fn other_device(
+    fixture: &Fixture,
+    session: &Session,
+    username: &str,
+) -> Result<(RestClient, String)> {
+    let ids = |connections: Option<Vec<papo_api::wire::Connection>>| {
+        connections
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|connection| connection.id)
+            .collect::<Vec<_>>()
+    };
+    let desktop = ids(session.auth().connected_devices().await?.value.connections);
+    let rest = RestClient::loopback(&fixture.server().base_url())?;
+    rest.login(&LoginRequest {
+        username: username.into(),
+        password: password(0),
+    })
+    .await?;
+    let own = ids(rest.connected_devices().await?.connections)
+        .into_iter()
+        .find(|id| !desktop.contains(id))
+        .ok_or("own connection")?;
+    Ok((rest, own))
+}
+
+/// Drops every connection of the other device's user but its own.
+pub(super) async fn revoke_others(device: &(RestClient, String)) -> Result {
+    let connections = device
+        .0
+        .connected_devices()
+        .await?
+        .connections
+        .unwrap_or_default();
+    for id in connections
+        .into_iter()
+        .filter_map(|connection| connection.id)
+    {
+        if id != device.1 {
+            device
+                .0
+                .drop_connection(&DropConnectionRequest { connection_id: id })
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_retry_that_does_not_rotate_cannot_undo_a_lost_rotation() -> Result {
+    let (mut fixture, clock) = clocked(Config {
+        // The first refresh runs (and is held below); the retry meets a 503.
+        rest: vec![
+            RestStep {
+                method: "POST".into(),
+                path: "/auth/refresh".into(),
+                delay_ms: 0,
+                failure: None,
+            },
+            RestStep {
+                method: "POST".into(),
+                path: "/auth/refresh".into(),
+                delay_ms: 0,
+                failure: Some(Failure {
+                    status: 503,
+                    slug: "internal".into(),
+                }),
+            },
+        ],
+        ..Config::default()
+    })?;
+    fixture.config.request_timeout = Duration::from_millis(300);
+    fixture.reopen()?;
+    fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "composed").await?;
+        let device = other_device(&fixture, &session, "composed").await?;
+        let lost = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/refresh")
+            .await?;
+        assert!(session.auth().refresh().await.is_err());
+        lost.release();
+        advance(fixture.server(), &clock, 5 * 60).await;
+        online(&session).await?;
+        session.auth().connected_devices().await?;
+        assert!(!fixture.server().connection_violation("composed").await);
+        assert_eq!(fixture.server().active_sessions("composed").await, 2);
+        device.0.connected_devices().await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn a_refusal_after_a_lost_rotation_stays_safe_across_restarts() -> Result {
+    let (mut fixture, clock) = clocked(Config::default())?;
+    let (account, held, device) = fixture.run(async {
+        let server = add_server(&fixture).await?;
+        let session = signed_in(&fixture, server, "revoked").await?;
+        let device = other_device(&fixture, &session, "revoked").await?;
+        let mut held = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/refresh")
+            .await?;
+        advance(fixture.server(), &clock, 19 * HOUR).await;
+        held.wait_started().await?;
+        Ok::<_, Box<dyn std::error::Error>>((session.account(), held, device))
+    })??;
+    fixture.close_client()?;
+    held.release();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    // The other device revokes the session the lost rotation created.
+    runtime.block_on(revoke_others(&device))?;
+    for _ in 0..2 {
+        fixture.reopen()?;
+        fixture.run(async {
+            let session = fixture.client().handle().session(account)?;
+            assert_eq!(session.auth().state(), AuthState::Expired);
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })??;
+        fixture.close_client()?;
+        // Past the grace minute: the stored cookie is a replaced token.
+        runtime.block_on(advance(fixture.server(), &clock, 5 * 60));
+    }
+    // The other device's session survived: nothing presented the replaced cookie.
+    runtime.block_on(async {
+        assert!(!fixture.server().connection_violation("revoked").await);
+        assert_eq!(fixture.server().active_sessions("revoked").await, 1);
+        device.0.connected_devices().await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })?;
     fixture.finish()
 }

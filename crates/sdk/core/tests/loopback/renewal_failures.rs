@@ -212,14 +212,14 @@ fn removing_an_account_during_a_renewal_cannot_bring_it_back() -> Result {
     fixture.finish()
 }
 
-fn message(content: &str) -> OperationKind {
+pub(super) fn message(content: &str) -> OperationKind {
     OperationKind::Message(OutgoingMessage {
         content: content.into(),
         ..Default::default()
     })
 }
 
-async fn sent(session: &papo_sdk::Session, id: Uuid) -> Result<OperationState> {
+pub(super) async fn sent(session: &papo_sdk::Session, id: Uuid) -> Result<OperationState> {
     let mut operations = session.outgoing().subscribe().await?;
     loop {
         let state = operations

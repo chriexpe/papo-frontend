@@ -11,7 +11,10 @@ use crate::{
 };
 use reqwest::{Method, RequestBuilder, Response, cookie::CookieStore};
 use serde::{Serialize, de::DeserializeOwned};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// Told that a request was refused (401) with the session cookie the jar still holds.
+type RefusalObserver = Box<dyn Fn() + Send + Sync>;
 
 /// An in-memory cookie transport scoped to exactly one validated backend address.
 /// It follows no redirects, persists no cookies and performs no policy retries.
@@ -23,6 +26,7 @@ pub struct RestClient {
     anonymous: reqwest::Client,
     cookies: Arc<CookieJar>,
     base: url::Url,
+    refusals: Arc<OnceLock<RefusalObserver>>,
 }
 
 impl RestClient {
@@ -104,6 +108,7 @@ impl RestClient {
             anonymous,
             cookies,
             base,
+            refusals: Arc::default(),
         })
     }
 
@@ -129,8 +134,26 @@ impl RestClient {
         Ok(self.anonymous.request(method, self.endpoint(path)?))
     }
 
+    /// Calls `observer` whenever a request on this transport or any clone is refused (401)
+    /// while the jar still holds the session cookie the request was sent with: a refusal
+    /// that renewing the cookie may cure, which a refusal of an older cookie is not. The
+    /// API never acts on it. One observer per jar; returns false if one was already set.
+    pub fn observe_refusals(&self, observer: impl Fn() + Send + Sync + 'static) -> bool {
+        self.refusals.set(Box::new(observer)).is_ok()
+    }
+
     pub(crate) async fn response(&self, request: RequestBuilder) -> Result<Response, Error> {
-        Self::response_inner(&self.client, request).await
+        let sent_with = self.cookies.session_changes();
+        let result = Self::response_inner(&self.client, request).await;
+        if matches!(
+            result,
+            Err(Error::Http { status: 401 } | Error::Problem { status: 401, .. })
+        ) && self.cookies.session_changes() == sent_with
+            && let Some(observer) = self.refusals.get()
+        {
+            observer();
+        }
+        result
     }
 
     pub(crate) async fn anonymous_response(

@@ -90,7 +90,7 @@ pub(super) async fn rotate(session: &Session, trigger: Trigger) -> Result<(), Cl
             retried = true;
             continue;
         }
-        return unchanged(session, &mut slot, shared.is_some(), error).await;
+        return unchanged(session, &mut slot, shared.is_some(), retried, error);
     };
     let now = clock.now();
     let expires_at = answer
@@ -230,23 +230,26 @@ fn recovered(session: &Session) {
     }
 }
 
-async fn unchanged(
+/// Settles a refresh that left the jar's token unchanged. `retried` means an earlier
+/// attempt's outcome was unknown: a retry that did not rotate cannot undo that.
+fn unchanged(
     session: &Session,
     slot: &mut Slot<'_>,
     shared: bool,
+    retried: bool,
     error: ClientError,
 ) -> Result<(), ClientError> {
     let inner = &session.inner;
-    match classify(&error) {
+    let verdict = match classify(&error) {
+        Unchanged::NotRotated if retried => Unchanged::Unknown,
+        verdict => verdict,
+    };
+    match verdict {
         Unchanged::Denied => {
-            // The refusal also cleared the cookie in the jar: nothing in it is usable.
+            // The refusal also cleared the cookie in the jar: nothing in it is usable. The
+            // rotation mark stays set: the stored cookie may be a replaced one, so the next
+            // start sends it only to refresh, until signing in again replaces it.
             **slot = None;
-            let _ = session
-                .client
-                .inner
-                .registry
-                .set_rotation_pending(inner.account, false)
-                .await;
             if let ClientError::Api(refusal) = &error {
                 deny(session, Refusal::Refresh(refusal.clone()));
             }

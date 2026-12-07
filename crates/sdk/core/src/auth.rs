@@ -243,6 +243,27 @@ impl AuthService {
             }
         }
     }
+    /// For operations that establish credentials (register, server password, login, reset):
+    /// they go to public routes, so they never need, and must never wait for, a cookie the
+    /// server accepts; a refused account signs in again through here. With a session, its
+    /// stored cookie rides along so a server-password grant is stored beside it.
+    pub(crate) async fn entry_transport(
+        &self,
+        epoch: Option<&Epoch>,
+    ) -> Result<papo_api::RestClient, ClientError> {
+        let Some(session) = &self.session else {
+            return self.transport(epoch).await;
+        };
+        let secret = session
+            .inner
+            .read_secret(&self.client.inner.secrets, &session.inner.root)
+            .await?
+            .ok_or(ClientError::SignedOut)?;
+        self.validate(epoch)?;
+        self.client
+            .inner
+            .transport(&self.address, Some(secret.expose()))
+    }
     pub(crate) fn generated<T>(
         &self,
         epoch: &Epoch,

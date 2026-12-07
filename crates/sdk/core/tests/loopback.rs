@@ -25,3 +25,5 @@ mod renewal;
 mod renewal_failures;
 #[path = "loopback/renewal_recovery.rs"]
 mod renewal_recovery;
+#[path = "loopback/renewal_refusals.rs"]
+mod renewal_refusals;

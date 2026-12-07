@@ -30,6 +30,11 @@ struct Claims {
     iat: Option<u64>,
 }
 
+/// Whether `cookie` is the session cookie, whatever its value.
+pub(super) fn is_session(cookie: &cookie_store::Cookie<'_>) -> bool {
+    cookie.name() == SESSION_COOKIE
+}
+
 /// The session token among `store`'s unexpired cookies.
 pub(super) fn token(store: &CookieStore) -> Option<&str> {
     store

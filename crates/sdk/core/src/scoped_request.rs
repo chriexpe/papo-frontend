@@ -60,6 +60,7 @@ pub(crate) async fn authenticated(
         };
         match checked {
             Ok(()) => {
+                renewal::report_refusals(session, &rest);
                 *verified = Some((epoch.generation, rest.clone()));
                 return Ok(rest);
             }

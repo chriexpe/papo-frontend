@@ -162,6 +162,11 @@ fn device_revocation_is_account_scoped_and_refresh_reports_expired_credentials()
         assert_eq!(first_auth.state(), AuthState::Expired);
         assert!(!second.is_closed());
         assert!(second.auth().connected_devices().await.is_ok());
+        // Signing in again through the refused account's own handle reaches the server.
+        let again = login(&first_auth, "device-one").await?;
+        online(&again).await?;
+        assert_eq!(again.auth().state(), AuthState::Ready);
+        again.auth().connected_devices().await?;
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()

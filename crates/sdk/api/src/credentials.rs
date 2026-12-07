@@ -8,7 +8,14 @@ use crate::Error;
 use cookie_store::{Cookie, CookieExpiration, CookieStore};
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, ops::Deref, sync::RwLock};
+use std::{
+    collections::HashSet,
+    ops::Deref,
+    sync::{
+        RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use url::Url;
 
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
@@ -100,6 +107,7 @@ impl CredentialSnapshot {
         Ok(CookieJar {
             store: RwLock::new(store),
             loopback,
+            session_changes: AtomicU64::new(0),
         })
     }
 }
@@ -182,6 +190,9 @@ fn normalized(cookie: &Cookie<'_>) -> String {
 pub(crate) struct CookieJar {
     store: RwLock<CookieStore>,
     loopback: bool,
+    /// Counts answers that set the session cookie, so a refusal can tell whether the cookie
+    /// it was sent with is still the one held.
+    session_changes: AtomicU64,
 }
 
 impl CookieJar {
@@ -189,7 +200,12 @@ impl CookieJar {
         Self {
             store: RwLock::new(CookieStore::default()),
             loopback,
+            session_changes: AtomicU64::new(0),
         }
+    }
+
+    pub(crate) fn session_changes(&self) -> u64 {
+        self.session_changes.load(Ordering::Acquire)
     }
 
     pub(crate) fn session_expiry(&self) -> Option<SessionExpiry> {
@@ -217,6 +233,9 @@ impl reqwest::cookie::CookieStore for CookieJar {
         };
         for header in headers {
             if let Some(cookie) = header.to_str().ok().and_then(|raw| parse_cookie(raw, url)) {
+                if session::is_session(&cookie) {
+                    self.session_changes.fetch_add(1, Ordering::AcqRel);
+                }
                 // Avoid cookie_store's convenience method, which logs cookie material.
                 let _ = store.insert(cookie, url);
             }

@@ -223,6 +223,35 @@ pub(crate) fn is_rejection(error: &ClientError) -> bool {
     }
 }
 
+/// Has every refusal of `rest`'s current cookie, by any consumer holding a clone, start a
+/// shared renewal in the background. The refused request is not sent again: its caller
+/// keeps its result, and later requests get the renewed cookie, or the account `Expired`.
+pub(crate) fn report_refusals(session: &Session, rest: &papo_api::RestClient) {
+    // Weak: the jar lives in the session it reports to.
+    let inner = std::sync::Arc::downgrade(&session.inner);
+    let client = std::sync::Arc::downgrade(&session.client.inner);
+    rest.observe_refusals(move || {
+        let (Some(inner), Some(client)) = (inner.upgrade(), client.upgrade()) else {
+            return;
+        };
+        if inner.driver_cancel.is_cancelled() {
+            return;
+        }
+        let seen = inner.renewal.rotations();
+        let task = inner.tasks.token();
+        let runtime = client.runtime.clone();
+        let session = Session {
+            inner,
+            client: crate::ClientHandle { inner: client },
+        };
+        runtime.spawn(async move {
+            let _task = task;
+            // Its verdict is published by the renewal itself.
+            let _ = renew(&session, Trigger::Rejected { seen }).await;
+        });
+    });
+}
+
 /// Renews `session`'s token if `trigger` still needs it, sharing the work with concurrent
 /// triggers. Runs as its own task: a caller that stops waiting (a superseded generation, a
 /// dropped future) never abandons a refresh between sending it and storing its cookie.
