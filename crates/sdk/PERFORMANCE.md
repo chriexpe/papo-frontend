@@ -230,3 +230,56 @@ These timings cover local scheduled maintenance with one representative
 network request or durable write. A separate 151-message loopback test pages
 in the missing mark with equal timestamps and verifies its durable SQLite
 point. UI delivery, allocation volume, and storage latency were not measured.
+
+## Unread badge replies on resident history (AUD-14 #3, V1)
+
+On 2026-12-07, `badges::recount::evaluate` ran against one real SDK session
+with a published complete channel and SQLite read evidence. Both revisions
+used the same test fixture and exact expected mention count. The control is
+`f3ca4efa`, which already includes the independent read-mark changes above.
+The corrected revision is `6f2e0452`.
+
+The mixed conversation has 100 unread messages, of which 13 reply to four
+recent parents. The recent stress case has 100 replies to the four oldest
+parents. The broad cases make half the channel unread, with each unread
+message replying either to one of four old parents or to a different parent.
+Each parent is an account-authored person and each reply is foreign. Separate
+regressions cover webhook and bridged identities, unavailable parents, a
+quarantined channel, and a newer publication replacing the observed one.
+
+Each cell shows p50 / p95 wall-clock milliseconds, or mean scheduled CPU
+milliseconds for the caller thread. Values are medians of four rounds. The
+release binaries alternated order on CPU 8 of a Ryzen 9 7900X, Linux
+7.3.7-2-cachyos, rustc 1.99.1 (thin LTO, one codegen unit). Each workload
+had three warmups and 31 individually timed recounts per round. Other builds
+ran on this host. Wall time includes the SQLite query. Caller CPU excludes
+work on separate SQLite threads.
+
+| Held | Unread workload | Control p50 / p95 | Corrected p50 / p95 | Control CPU | Corrected CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 200 | Mixed | 0.251 / 0.315 | 0.246 / 0.341 | 0.036 | 0.027 |
+| 200 | Recent, four parents | 0.260 / 0.382 | 0.243 / 0.333 | 0.043 | 0.028 |
+| 200 | Half unread, four parents | 0.259 / 0.357 | 0.248 / 0.304 | 0.044 | 0.032 |
+| 200 | Half unread, distinct parents | 0.260 / 0.358 | 0.259 / 0.346 | 0.048 | 0.043 |
+| 10,000 | Mixed | 1.259 / 2.420 | 0.258 / 0.297 | 1.100 | 0.028 |
+| 10,000 | Recent, four parents | 0.799 / 1.784 | 0.250 / 0.313 | 0.719 | 0.034 |
+| 10,000 | Half unread, four parents | 4.649 / 5.634 | 1.440 / 2.431 | 4.135 | 1.263 |
+| 10,000 | Half unread, distinct parents | 5.348 / 6.109 | 3.762 / 4.191 | 4.893 | 3.368 |
+| 100,000 | Mixed | 23.484 / 25.011 | 0.240 / 0.303 | 22.875 | 0.029 |
+| 100,000 | Recent, four parents | 19.494 / 21.655 | 0.257 / 0.423 | 18.939 | 0.036 |
+| 100,000 | Half unread, four parents | 55.431 / 61.707 | 31.415 / 34.187 | 53.658 | 30.743 |
+| 100,000 | Half unread, distinct parents | 63.238 / 73.112 | 46.511 / 50.824 | 63.136 | 44.680 |
+
+At 200 rows the wall times largely overlap and mixed p95 rose by 0.026 ms.
+Larger histories benefit from starting iteration at the read boundary, using
+existing published payload keys for sparse parent sets, and sharing the
+accepted key sequence for one dense scan outside the publication lock. No
+additional retained index is allocated. This fixture measures a changed
+channel's recount. It does not drive UI delivery or measure allocator traffic.
+
+Build and run the fixture at each revision:
+
+```sh
+cargo test --locked --release -p papo-sdk --lib --features test-support --no-run
+taskset -c 8 "$test_binary" unread_reply_parent_cost --ignored --nocapture --test-threads=1
+```
