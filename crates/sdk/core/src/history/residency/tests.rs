@@ -31,7 +31,7 @@ async fn count_and_byte_limits_evict_only_idle_models_and_keep_recent_channels()
             idle_bytes: 300,
         })
         .await;
-    let report = store.diagnostics().await;
+    let report = store.diagnostics(None).await;
     assert_eq!(
         (
             report.pinned_channels,
@@ -77,7 +77,7 @@ async fn raw_receiver_pins_the_model_after_its_last_handle_is_dropped() {
             idle_bytes: 0,
         })
         .await;
-    assert_eq!(store.diagnostics().await.pinned_channels, 1);
+    assert_eq!(store.diagnostics(None).await.pinned_channels, 1);
     drop(subscription);
     store
         .trim(HistoryBudget {
@@ -85,5 +85,42 @@ async fn raw_receiver_pins_the_model_after_its_last_handle_is_dropped() {
             idle_bytes: 0,
         })
         .await;
+    assert!(store.channels.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn trim_reports_its_evictions_and_protected_leases_at_the_same_admission_boundary() {
+    use futures_util::FutureExt;
+
+    let store = HistoryStore::default();
+    let zero = HistoryBudget {
+        idle_channels: 0,
+        idle_bytes: 0,
+    };
+    let busy = store.channel(Uuid::from_u128(1)).await;
+    let mut writer = busy.state.lock().await;
+    writer.encoded_bytes = 25;
+    let released = Uuid::from_u128(2);
+    drop(store.channel(released).await);
+
+    // A worker owns its state while the reporter takes the eviction census.
+    // Byte accounting can wait for that worker without blocking new admission.
+    let mut first = Box::pin(store.diagnostics(Some(zero)));
+    assert!(first.as_mut().now_or_never().is_none());
+    assert!(store.existing(released).await.is_none());
+    let next = Uuid::from_u128(3);
+    drop(store.channel(next).await);
+    drop(writer);
+    let first = first.await;
+    assert_eq!((first.idle_channels, first.idle_bytes), (0, 0));
+    assert_eq!((first.pinned_channels, first.pinned_bytes), (1, 25));
+    assert_eq!(first.work.evictions, 1);
+
+    // The later admission and the completed worker become idle in the next pass.
+    // Both actual models disappear. No disk history is involved.
+    drop(busy);
+    let second = store.diagnostics(Some(zero)).await;
+    assert_eq!((second.pinned_channels, second.idle_channels), (0, 0));
+    assert_eq!(second.work.evictions, 3);
     assert!(store.channels.lock().await.is_empty());
 }
