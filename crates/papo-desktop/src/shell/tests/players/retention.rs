@@ -110,3 +110,30 @@ fn exercise(shell: &mut Shell, tx: &mut Tx, visited: usize) {
         );
     }
 }
+
+#[test]
+fn pressing_the_same_live_card_after_an_attachment_insert_updates_its_controls() {
+    let mut rt = with_youtube();
+    let key = super::player_key(&rt);
+    super::play_once(&mut rt);
+    let page = rt.state.players.store.page(key).unwrap();
+    let at = rt.state.players.sources[&page].at;
+    rt.update(move |shell, tx| {
+        let open = shell.tabs.shown_mut().unwrap();
+        let (message, content) = open.message(key.message).unwrap();
+        let mut message = (**message).clone();
+        message.attachments = Some(vec![Default::default()]);
+        let replacement = TimelineItem::Message {
+            id: key.message,
+            message: Arc::new(message),
+            content: Arc::clone(content),
+            reply: None,
+            pending: None,
+        };
+        open.items.set(2, Arc::new(replacement));
+        shell.play_player(MediaAt { index: 1, ..at }, tx);
+    });
+    assert_eq!(rt.state.players.store.page(key), Some(page));
+    assert_eq!(rt.state.players.sources[&page].at.index, 1);
+    assert_eq!(super::opened().len(), 1);
+}

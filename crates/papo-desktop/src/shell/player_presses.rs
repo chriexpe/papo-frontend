@@ -134,6 +134,17 @@ impl Shell {
             self.open_player_page(at, tx);
             return;
         }
+        // The same admitted embed may also be pressed from another surface or a new
+        // attachment index. Keep its controls at the latest matching card without reopening it.
+        if let Some(source) = self
+            .players
+            .store
+            .page(key)
+            .and_then(|page| self.players.sources.get_mut(&page))
+            && player_of(at, &source.preview) == Some((key, descriptor))
+        {
+            source.at = at;
+        }
         match self.players.store.phase(key) {
             // Its page takes the keyboard once it draws.
             Some(Phase::Loading { .. }) => {}
