@@ -1,9 +1,12 @@
 //! Durable channel draft persistence; outgoing operations and attachment I/O live elsewhere.
 
 use super::persistence::{decode, encode, visible};
-use super::{AccountId, Arc, Draft, DraftBody, OutgoingError, Uuid, files};
-use crate::{Registry, Session};
+use super::{
+    AccountId, Arc, Draft, DraftBody, EnqueueSource, OutgoingError, OutgoingService, Uuid, files,
+};
+use crate::{Registry, Session, UnixMicros};
 use rusqlite::{OptionalExtension, Transaction, params};
+use std::sync::atomic::Ordering;
 
 const DRAFT_SELECT_SQL: &str = "
     SELECT revision, body, updated_at_us, files
@@ -37,6 +40,87 @@ const DRAFT_CLEAR_CAPTURED_SQL: &str = "
           FROM operations
           WHERE local_id = ?3
       )";
+
+impl OutgoingService {
+    /// Atomically captures this exact durable draft revision into a new message operation.
+    /// The draft remains until Sent; a subsequent edited revision is never cleared by this send.
+    /// # Errors
+    /// Returns stale draft, invalid payload/dependency, duplicate ID, budget or durable failures.
+    pub async fn enqueue_draft(
+        &self,
+        channel: Uuid,
+        local: Uuid,
+        revision: u64,
+        at: UnixMicros,
+    ) -> Result<(), OutgoingError> {
+        self.enqueue_source(channel, local, EnqueueSource::Draft { revision }, at, None)
+            .await
+    }
+    /// Restores this account/channel's durable draft, including immutable attachments.
+    /// # Errors
+    /// Returns account lifecycle or durable state failures.
+    pub async fn draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
+        self.run(move |this| async move { this.read_draft(channel).await })
+            .await
+    }
+    pub(super) async fn read_draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
+        self.ensure().await?;
+        let _guard = self.session.inner.outgoing.serial.lock().await;
+        self.session
+            .client
+            .inner
+            .registry
+            .draft_load(self.session.clone(), channel)
+            .await
+    }
+    /// FULL commits a draft and returns its new optimistic revision. Empty bodies clear its content.
+    /// `expected` rejects concurrent editors; None explicitly replaces the current revision.
+    /// # Errors
+    /// Returns stale revision, invalid content or durable/account failures.
+    pub async fn save_draft(
+        &self,
+        channel: Uuid,
+        body: DraftBody,
+        at: UnixMicros,
+        expected: Option<u64>,
+    ) -> Result<u64, OutgoingError> {
+        self.run(move |this| async move { this.write_draft(channel, body, at, expected).await })
+            .await
+    }
+    pub(super) async fn write_draft(
+        &self,
+        channel: Uuid,
+        body: DraftBody,
+        at: UnixMicros,
+        expected: Option<u64>,
+    ) -> Result<u64, OutgoingError> {
+        self.ensure().await?;
+        let _guard = self.session.inner.outgoing.serial.lock().await;
+        let revision = match self
+            .session
+            .client
+            .inner
+            .registry
+            .draft_save(self.session.clone(), channel, body, at.0, expected)
+            .await
+        {
+            Ok(revision) => revision,
+            Err(error) => {
+                let _ = self.collect().await;
+                return Err(error);
+            }
+        };
+        if self.collect().await.is_err() {
+            self.session
+                .inner
+                .outgoing
+                .initialized
+                .store(false, Ordering::Release);
+            self.session.inner.outgoing.wake.notify_one();
+        }
+        Ok(revision)
+    }
+}
 
 impl Registry {
     pub(super) async fn draft_load(
@@ -73,18 +157,7 @@ impl Registry {
             .write(move |tx| {
                 visible(tx, &session)?;
                 let account = session.account();
-                let current: i64 = tx
-                    .query_row(
-                        DRAFT_REVISION_SQL,
-                        params![
-                            account.server().as_bytes(),
-                            account.user().as_bytes(),
-                            channel.as_bytes()
-                        ],
-                        |row| row.get(0),
-                    )
-                    .optional()?
-                    .unwrap_or(0);
+                let current = current_revision(tx, account, channel)?;
                 if expected.is_some_and(|want| i64::try_from(want).ok() != Some(current)) {
                     return Err(OutgoingError::StaleDraft);
                 }
@@ -107,25 +180,23 @@ impl Registry {
     }
 }
 
-pub(super) fn verify_revision(
+fn current_revision(
     tx: &Transaction<'_>,
     account: AccountId,
     channel: Uuid,
-    expected: u64,
-) -> Result<(), OutgoingError> {
-    let current: i64 = tx.query_row(
-        DRAFT_REVISION_SQL,
-        params![
-            account.server().as_bytes(),
-            account.user().as_bytes(),
-            channel.as_bytes()
-        ],
-        |row| row.get(0),
-    )?;
-    if u64::try_from(current).ok() != Some(expected) {
-        return Err(OutgoingError::StaleDraft);
-    }
-    Ok(())
+) -> Result<i64, OutgoingError> {
+    let revision = tx
+        .query_row(
+            DRAFT_REVISION_SQL,
+            params![
+                account.server().as_bytes(),
+                account.user().as_bytes(),
+                channel.as_bytes()
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(revision.unwrap_or(0))
 }
 
 pub(super) fn clear_captured(
@@ -187,4 +258,51 @@ fn load_row(
         }),
         references,
     ))
+}
+
+/// The durable relationship between the new operation and the editor that produced it.
+#[derive(Clone, Copy)]
+pub(super) enum Capture {
+    Independent,
+    UntilSent(u64),
+    Transfer(u64),
+}
+
+impl Capture {
+    pub(super) const fn revision(self) -> Option<u64> {
+        match self {
+            Self::Independent => None,
+            Self::UntilSent(revision) | Self::Transfer(revision) => Some(revision),
+        }
+    }
+
+    pub(super) fn db_revision(self) -> Result<Option<i64>, OutgoingError> {
+        self.revision()
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| OutgoingError::StaleDraft)
+    }
+
+    /// Runs in the inserting transaction. A rejection rolls the operation back with the draft.
+    pub(super) fn admit(
+        self,
+        tx: &Transaction<'_>,
+        account: AccountId,
+        channel: Uuid,
+        local: Uuid,
+    ) -> Result<(), OutgoingError> {
+        if let Some(revision) = self.revision() {
+            let current = current_revision(tx, account, channel)?;
+            if u64::try_from(current).ok() != Some(revision) {
+                return Err(OutgoingError::StaleDraft);
+            }
+            if current == i64::MAX {
+                return Err(OutgoingError::InvalidData);
+            }
+        }
+        if matches!(self, Self::Transfer(_)) {
+            clear_captured(tx, account, local)?;
+        }
+        Ok(())
+    }
 }

@@ -1,8 +1,8 @@
 //! Public async outgoing/draft services and committed publications; network dispatch lives in dispatch.
 
 use super::{
-    Arc, ClientError, Draft, DraftBody, EnqueueSource, Operation, OperationKind, OperationState,
-    OutgoingError, OutgoingSnapshot, RetryDecision, StagedAttachment, UploadProgress, Uuid,
+    Arc, ClientError, EnqueueSource, Operation, OperationKind, OperationState, OutgoingError,
+    OutgoingSnapshot, RetryDecision, StagedAttachment, UploadProgress, Uuid,
 };
 use crate::{Session, UnixMicros};
 use std::{future::Future, sync::atomic::Ordering};
@@ -223,7 +223,7 @@ impl OutgoingService {
         )
         .await
     }
-    async fn enqueue_source(
+    pub(super) async fn enqueue_source(
         &self,
         channel: Uuid,
         local: Uuid,
@@ -232,99 +232,56 @@ impl OutgoingService {
         expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
         self.run(move |this| async move {
-            this.ensure().await?;
-            let _guard = this.session.inner.outgoing.serial.lock().await;
-            this.check()?;
-            if let Some(generation) = expected_generation {
-                this.session.inner.epochs.validate(generation)?;
-            }
-            let result = this
-                .session
-                .client
-                .inner
-                .registry
-                .outgoing_enqueue(
-                    this.session.clone(),
-                    channel,
-                    local,
-                    source,
-                    at.0,
-                    expected_generation,
-                )
-                .await;
-            if let Err(error) = result {
-                let _ = this.collect().await;
-                return Err(error);
-            }
-            this.publish().await?;
-            this.session.inner.outgoing.wake.notify_one();
-            Ok(())
+            this.admit_source(channel, local, source, at, expected_generation)
+                .await
         })
         .await
     }
-    /// Atomically captures this exact durable draft revision into a new message operation.
-    /// The draft remains until Sent; a subsequent edited revision is never cleared by this send.
-    /// # Errors
-    /// Returns stale draft, invalid payload/dependency, duplicate ID, budget or durable failures.
-    pub async fn enqueue_draft(
+    pub(super) async fn admit_source(
         &self,
         channel: Uuid,
         local: Uuid,
-        revision: u64,
+        source: EnqueueSource,
         at: UnixMicros,
+        expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
-        self.enqueue_source(channel, local, EnqueueSource::Draft { revision }, at, None)
-            .await
+        self.ensure().await?;
+        let _guard = self.session.inner.outgoing.serial.lock().await;
+        self.check()?;
+        if let Some(generation) = expected_generation {
+            self.session.inner.epochs.validate(generation)?;
+        }
+        let result = self
+            .session
+            .client
+            .inner
+            .registry
+            .outgoing_enqueue(
+                self.session.clone(),
+                channel,
+                local,
+                source,
+                at.0,
+                expected_generation,
+            )
+            .await;
+        if let Err(error) = result {
+            let _ = self.collect().await;
+            return Err(error);
+        }
+        self.publish_admission().await;
+        Ok(())
     }
-    /// Restores this account/channel's durable draft, including immutable attachments.
-    /// # Errors
-    /// Returns account lifecycle or durable state failures.
-    pub async fn draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
-        self.run(move |this| async move {
-            this.ensure().await?;
-            let _guard = this.session.inner.outgoing.serial.lock().await;
-            this.session
-                .client
-                .inner
-                .registry
-                .draft_load(this.session.clone(), channel)
-                .await
-        })
-        .await
+    /// Publishes an admitted or newly prepared row. The FULL commit already succeeded, so
+    /// a read-side failure asks the dispatcher to reload instead of restoring the composer.
+    pub(super) async fn publish_admission(&self) {
+        let queue = &self.session.inner.outgoing;
+        if self.publish().await.is_err() {
+            queue.initialized.store(false, Ordering::Release);
+        }
+        queue.wake.notify_one();
     }
-    /// FULL commits a draft and returns its new optimistic revision. Empty bodies clear its content.
-    /// `expected` rejects concurrent editors; None explicitly replaces the current revision.
-    /// # Errors
-    /// Returns stale revision, invalid content or durable/account failures.
-    pub async fn save_draft(
-        &self,
-        channel: Uuid,
-        body: DraftBody,
-        at: UnixMicros,
-        expected: Option<u64>,
-    ) -> Result<u64, OutgoingError> {
-        self.run(move |this| async move {
-            this.ensure().await?;
-            let _guard = this.session.inner.outgoing.serial.lock().await;
-            let revision = match this
-                .session
-                .client
-                .inner
-                .registry
-                .draft_save(this.session.clone(), channel, body, at.0, expected)
-                .await
-            {
-                Ok(revision) => revision,
-                Err(error) => {
-                    let _ = this.collect().await;
-                    return Err(error);
-                }
-            };
-            this.collect().await?;
-            Ok(revision)
-        })
-        .await
-    }
+
     /// Explicitly retries Failed work, or Unknown with `AcceptPossibleDuplicate`. Never runs automatically.
     /// A refused or unknown reaction is never retried; discard it.
     /// # Errors

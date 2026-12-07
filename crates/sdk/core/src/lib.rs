@@ -92,11 +92,11 @@ pub use images::{
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{
-    AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
-    OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
-    OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure,
-    UploadProgress,
+    AttachmentInspection, AttachmentProgress, ComposerDraft, Draft, DraftBody, MessageTarget,
+    Operation, OperationFailure, OperationKind, OperationState, OutgoingAttachment,
+    OutgoingAttachmentContent, OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot,
+    PendingAttachment, PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment,
+    StagingFailure, UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,

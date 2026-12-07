@@ -2,21 +2,19 @@
 //! SDK (reading and saving drafts, queueing a send, reporting typing), and
 //! the field's handlers.
 //!
-//! The bridge runs jobs side by side, so draft writes are ordered by the
-//! composer's `seq`, one lane per channel: a write waits for the channel's
-//! lane and is dropped when a newer one has landed (`draft_writes`). Saves and
+//! The SDK composer writer orders the bridge's jobs by editor sequence. Saves and
 //! sends go through `Sdk::finish`, so the exit fence lets them land; what
 //! fails comes back to the composer.
 
 use std::time::Duration;
 
-use papo_sdk::{MessageTarget, OutgoingError, OutgoingMessage, Session, Uuid};
+use papo_sdk::{DraftBody, MessageTarget, OutgoingError, OutgoingMessage, Session, Uuid};
 use papo_sdk_ui::display_name;
 use papo_sdk_ui::message_content::{DecodedComposerMentions, decode_composer_mentions};
 use rune::{Cx, Tx};
 
 use super::Shell;
-use super::draft_writes::{DraftWrites, Stored, queue_message, save_draft, save_effect};
+use super::draft_writes::{DraftWrites, now, save_effect};
 use super::staged_files::{restored_files, staged_reads};
 use crate::composer::recorder_view::RECORDER_BARS_KEY;
 use crate::composer::tray::Tile;
@@ -174,7 +172,7 @@ impl Shell {
 /// starts, for a reply that comes back.
 fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: bool) {
     match effect {
-        Effect::Load(key) => load_draft(sdk, key, mention),
+        Effect::Load(key) => load_draft(sdk, writes.clone(), key, mention),
         Effect::Save {
             key,
             text,
@@ -183,11 +181,14 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
             tiles,
             seq,
         } => {
-            let draft = Stored {
-                text,
+            let draft = DraftBody {
+                message: OutgoingMessage {
+                    content: text,
+                    reply_to: reply_to.map(MessageTarget::Remote),
+                    attachments: tiles.iter().filter_map(Tile::stored).collect(),
+                    ..OutgoingMessage::default()
+                },
                 mentions,
-                reply_to,
-                attachments: tiles.iter().filter_map(Tile::stored).collect(),
             };
             save_effect(sdk, writes, key, draft, seq);
         }
@@ -200,12 +201,9 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
             seq,
             emoji,
         } => {
-            let lane = writes.lane(key);
+            let writes = writes.clone();
             let updates = sdk.updates();
             sdk.finish(move |client| async move {
-                // Held from the queueing to the clear: a newer save waits,
-                // and lands after the clear.
-                let mut lane = lane.lock().await;
                 let session = match client.session(key.account) {
                     Ok(session) => session,
                     Err(error) => {
@@ -226,7 +224,10 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
                     emoji,
                     ..OutgoingMessage::default()
                 };
-                let queued = queue_message(&session, key.channel, local, message).await;
+                let queued = writes
+                    .writer(key, &session)
+                    .send(seq, local, message, now())
+                    .await;
                 if let Err(error) = queued {
                     let failed = Failed {
                         decoded: decode(Some(&session), &text),
@@ -234,16 +235,7 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
                         mention,
                         tiles,
                     };
-                    return send_failed(&updates, key, failed, &error);
-                }
-                // The queue holds the message; the stored draft may still
-                // hold its text, unless something newer was saved since.
-                if !lane.admits(seq) {
-                    return;
-                }
-                match save_draft(&session, key.channel, Stored::default()).await {
-                    Ok(()) => lane.landed(seq),
-                    Err(error) => log::warn!("a sent draft was not cleared: {error}"),
+                    send_failed(&updates, key, failed, &error);
                 }
             });
         }
@@ -268,11 +260,11 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
 
 /// Reads `key`'s stored draft and its reply, and puts them in the field.
 /// `mention`: where a restored reply's @ switch starts.
-fn load_draft(sdk: &Sdk<Shell>, key: TimelineKey, mention: bool) {
+fn load_draft(sdk: &Sdk<Shell>, writes: DraftWrites, key: TimelineKey, mention: bool) {
     let updates = sdk.updates();
     sdk.run(move |client| async move {
         let read = match client.session(key.account) {
-            Ok(session) => match session.outgoing().draft(key.channel).await {
+            Ok(session) => match writes.writer(key, &session).load().await {
                 Ok(draft) => {
                     let (wire, reply_to, attachments) =
                         draft.map_or((String::new(), None, Vec::new()), |draft| {

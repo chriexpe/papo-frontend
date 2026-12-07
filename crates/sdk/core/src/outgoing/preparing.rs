@@ -12,11 +12,11 @@
 //! sees a row with all of its files or none.
 
 mod overlay;
+mod settlement;
 
 use super::{
-    OperationFailure, OperationKind, OperationState, OutgoingAttachmentContent, OutgoingError,
-    OutgoingMessage, OutgoingService, PendingAttachment, StagedAttachment, StagingFailure, Uuid,
-    enqueue::{self, MAX_RETAINED_BYTES},
+    OperationFailure, OperationKind, OutgoingAttachmentContent, OutgoingError, OutgoingMessage,
+    OutgoingService, PendingAttachment, StagedAttachment, StagingFailure, Uuid, drafts, enqueue,
     files,
     persistence::{encode, visible},
 };
@@ -27,26 +27,9 @@ use tokio_util::sync::CancellationToken;
 const INSERT_PREPARING_SQL: &str = "
     INSERT INTO operations (
         local_id, server_id, user_id, channel_id, kind, payload, depends_on, state,
-        created_at_us, last_error, attachment_bytes
+        created_at_us, last_error, attachment_bytes, draft_revision
     )
-    VALUES (?1, ?2, ?3, ?4, 'sdk-v1', ?5, ?6, 'Failed', ?7, ?8, 0)";
-
-const PREPARING_ROW_SQL: &str = "
-    SELECT length(payload) FROM operations
-    WHERE local_id = ?1 AND server_id = ?2 AND user_id = ?3
-      AND state = 'Failed' AND last_error = ?4 AND discarded = 0";
-
-const RESOLVE_SQL: &str = "
-    UPDATE operations
-    SET payload = ?1, files = ?2, attachment_bytes = ?3, state = ?4, last_error = ?5
-    WHERE local_id = ?6 AND server_id = ?7 AND user_id = ?8
-      AND state = 'Failed' AND last_error = ?9 AND discarded = 0";
-
-const RETAINED_BYTES_SQL: &str = "
-    SELECT coalesce(sum(length(payload) + attachment_bytes), 0)
-    FROM operations
-    WHERE server_id = ?1 AND user_id = ?2 AND discarded = 0
-      AND (state != 'Sent' OR coalesce(json_extract(result, '$.projected'), 0) = 0)";
+    VALUES (?1, ?2, ?3, ?4, 'sdk-v1', ?5, ?6, 'Failed', ?7, ?8, 0, ?9)";
 
 /// One preparing message in this process.
 pub(super) struct Preparing {
@@ -94,6 +77,7 @@ impl Registry {
         local: Uuid,
         mut kind: OperationKind,
         created_at_us: i64,
+        capture: drafts::Capture,
     ) -> Result<(), OutgoingError> {
         let OperationKind::Message(message) = &mut kind else {
             return Err(OutgoingError::InvalidInput);
@@ -103,7 +87,8 @@ impl Registry {
         for attachment in &mut message.attachments {
             slots.push(match attachment.take_content() {
                 OutgoingAttachmentContent::Staged(staged) if staged.account() == account => {
-                    Slot::Ready(staged)
+                    let pin = session.inner.outgoing.pin_staged(staged.digest_hex());
+                    Slot::Ready(staged.pinned(pin))
                 }
                 OutgoingAttachmentContent::Pending(pending) => Slot::Copying(pending),
                 _ => return Err(OutgoingError::InvalidInput),
@@ -113,16 +98,8 @@ impl Registry {
         let dependency = kind.dependency();
         let failure = lost()?;
         let abort = CancellationToken::new();
-        // Shown as Preparing from its first publication.
-        session.inner.outgoing.preparing_map().insert(
-            local,
-            Preparing {
-                cancelled: false,
-                abort: abort.clone(),
-            },
-        );
-        let committed = self
-            .writer
+        let draft_revision = capture.db_revision()?;
+        self.writer
             .write({
                 let session = session.clone();
                 move |tx| {
@@ -143,16 +120,22 @@ impl Registry {
                             dependency.map(|id| id.as_bytes().to_vec()),
                             created_at_us,
                             failure,
+                            draft_revision,
                         ],
                     )?;
-                    Ok::<_, OutgoingError>(())
+                    capture.admit(tx, account, channel, local)
                 }
             })
-            .await;
-        if let Err(error) = committed {
-            session.inner.outgoing.preparing_map().remove(&local);
-            return Err(error);
-        }
+            .await?;
+        // Admission and publication are serialized. A duplicate ID that fails admission
+        // must never replace the live overlay of the first operation.
+        session.inner.outgoing.preparing_map().insert(
+            local,
+            Preparing {
+                cancelled: false,
+                abort: abort.clone(),
+            },
+        );
         let OperationKind::Message(committed_message) = kind else {
             return Err(OutgoingError::InvalidInput);
         };
@@ -162,7 +145,7 @@ impl Registry {
         runtime.spawn(async move {
             let _token = token;
             service
-                .resolve_preparing(local, committed_message, slots, abort)
+                .resolve_preparing(local, committed_message, slots, abort, draft_revision)
                 .await;
         });
         Ok(())
@@ -178,6 +161,7 @@ impl OutgoingService {
         message: OutgoingMessage,
         slots: Vec<Slot>,
         abort: CancellationToken,
+        draft_revision: Option<i64>,
     ) {
         let outcome = match self.gather(slots, &abort).await {
             Some(Ok(files)) => self.prepare(local, message, files, &abort).await,
@@ -185,7 +169,8 @@ impl OutgoingService {
             // Discarded, or the account closed: the row already says what it is.
             None => return,
         };
-        self.finish_preparing(local, outcome).await;
+        self.finish_preparing(local, outcome, &abort, draft_revision)
+            .await;
     }
 
     /// Waits for every copy; `None` when waiting itself was abandoned.
@@ -287,12 +272,21 @@ impl OutgoingService {
     /// A write that fails is tried again with the client's backoff while the account is open:
     /// the files are staged, so giving up would lose a message that only needs its row written.
     /// The entry stays (shown Preparing) until the write lands, or the message is discarded.
-    async fn finish_preparing(&self, local: Uuid, outcome: Result<Resolved, OperationFailure>) {
+    async fn finish_preparing(
+        &self,
+        local: Uuid,
+        outcome: Result<Resolved, OperationFailure>,
+        abort: &CancellationToken,
+        draft_revision: Option<i64>,
+    ) {
         let queue = &self.session.inner.outgoing;
         let config = &self.session.client.inner.config;
         let mut attempt = 0_u32;
         loop {
             let guard = queue.serial.lock().await;
+            if abort.is_cancelled() {
+                return;
+            }
             let Some(cancelled) = queue
                 .preparing_map()
                 .get(&local)
@@ -301,13 +295,12 @@ impl OutgoingService {
                 return; // Discarded meanwhile.
             };
             if self
-                .write_outcome(local, cancelled, outcome.clone())
+                .write_outcome(local, cancelled, outcome.clone(), draft_revision)
                 .await
                 .is_ok()
             {
                 queue.preparing_map().remove(&local);
-                let _ = self.publish().await;
-                queue.wake.notify_one();
+                self.publish_admission().await;
                 return;
             }
             drop(guard);
@@ -319,82 +312,6 @@ impl OutgoingService {
                 () = tokio::time::sleep(delay) => {}
             }
         }
-    }
-
-    async fn write_outcome(
-        &self,
-        local: Uuid,
-        cancelled: bool,
-        outcome: Result<Resolved, OperationFailure>,
-    ) -> Result<(), OutgoingError> {
-        let session = self.session.clone();
-        let lost = lost()?;
-        let account = session.account();
-        let registry = &self.session.client.inner.registry;
-        registry
-            .writer
-            .write(move |tx| {
-                visible(tx, &session)?;
-                let keys = (
-                    account.server().as_bytes().to_vec(),
-                    account.user().as_bytes().to_vec(),
-                );
-                let previous_payload_bytes: Option<i64> =
-                    rusqlite::OptionalExtension::optional(tx.query_row(
-                        PREPARING_ROW_SQL,
-                        params![local.as_bytes(), keys.0, keys.1, lost],
-                        |row| row.get(0),
-                    ))?;
-                let Some(previous_payload_bytes) = previous_payload_bytes else {
-                    return Ok(()); // Discarded or no longer preparing.
-                };
-                let failed = |failure: OperationFailure| -> Result<(), OutgoingError> {
-                    tx.execute(
-                        "UPDATE operations SET last_error = ?1 WHERE local_id = ?2",
-                        params![encode(&failure)?, local.as_bytes()],
-                    )?;
-                    Ok(())
-                };
-                let resolved = match outcome {
-                    Ok(resolved) => resolved,
-                    Err(failure) => return failed(failure),
-                };
-                let retained_bytes: i64 =
-                    tx.query_row(RETAINED_BYTES_SQL, params![keys.0, keys.1], |row| {
-                        row.get(0)
-                    })?;
-                let added_bytes = i64::try_from(resolved.payload.len())
-                    .map_err(|_| OutgoingError::Budget)?
-                    .saturating_sub(previous_payload_bytes)
-                    .saturating_add(resolved.attachment_bytes);
-                if retained_bytes.saturating_add(added_bytes) > MAX_RETAINED_BYTES {
-                    return failed(OperationFailure::AttachmentRefused);
-                }
-                let (state, failure) = if cancelled {
-                    (
-                        OperationState::Failed,
-                        Some(encode(&OperationFailure::Cancelled)?),
-                    )
-                } else {
-                    (OperationState::Queued, None)
-                };
-                tx.execute(
-                    RESOLVE_SQL,
-                    params![
-                        resolved.payload,
-                        encode(&resolved.references)?,
-                        resolved.attachment_bytes,
-                        state.as_str(),
-                        failure,
-                        local.as_bytes(),
-                        keys.0,
-                        keys.1,
-                        lost,
-                    ],
-                )?;
-                Ok(())
-            })
-            .await
     }
 }
 

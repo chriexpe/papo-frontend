@@ -3,6 +3,8 @@
 mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod attachment_edit;
+mod composer;
+pub use composer::ComposerDraft;
 mod content;
 pub(crate) mod dispatch;
 mod drafts;
@@ -100,7 +102,13 @@ impl OperationState {
 
 pub(super) enum EnqueueSource {
     Kind(Box<OperationKind>),
-    Draft { revision: u64 },
+    Draft {
+        revision: u64,
+    },
+    Composer {
+        message: Box<OutgoingMessage>,
+        revision: u64,
+    },
 }
 
 /// Sanitized durable failure category; no backend diagnostic text or payload is retained here.
