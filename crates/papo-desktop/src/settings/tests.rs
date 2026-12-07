@@ -217,6 +217,23 @@ fn the_media_cache_shows_its_measured_size() {
 }
 
 #[test]
+fn embedded_player_usage_separates_http_cache_from_protected_website_data() {
+    let facts = DiagnosticsFacts {
+        provider_storage: Some(crate::web_view::site_storage::Usage {
+            cache_bytes: 3 * 1024 * 1024,
+            persistent_bytes: 12 * 1024,
+        }),
+        ..DiagnosticsFacts::default()
+    };
+    assert_eq!(
+        sub_of(&diagnostics_rows(&facts), RowId::ProviderStorage).as_deref(),
+        Some(
+            "3 MB cache, 12 KB site data. Above 256 MB, idle sites release cached files. Cookies and site data stay until you clear them."
+        )
+    );
+}
+
+#[test]
 fn clear_media_cache_asks_in_its_row_first() {
     let facts = DiagnosticsFacts {
         asking: Some(RowId::ClearCache),

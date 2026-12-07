@@ -185,6 +185,7 @@ pub(crate) struct SettingsPanel {
     pub(crate) domain_refused: bool,
     /// The media cache's size in bytes, once measured.
     pub(crate) cache_bytes: Option<u64>,
+    pub(crate) provider_storage: Option<crate::web_view::site_storage::Usage>,
     /// The cache is being cleared.
     pub(crate) clearing: bool,
     /// The destructive row asking its question, if one is.
@@ -219,6 +220,7 @@ impl SettingsPanel {
             domain: TextEdit::new(""),
             domain_refused: false,
             cache_bytes: None,
+            provider_storage: None,
             clearing: false,
             asking: None,
             editing: None,

@@ -95,6 +95,14 @@ pub(crate) fn settings_cache_sub(size: &str) -> String {
     template!("settings.cache_sub", "size" => size)
 }
 
+pub(crate) fn settings_provider_storage() -> &'static str {
+    text!("settings.provider_storage")
+}
+
+pub(crate) fn settings_provider_storage_sub(cache: &str, data: &str, target: &str) -> String {
+    template!("settings.provider_storage_sub", "cache" => cache, "data" => data, "target" => target)
+}
+
 /// Under Clear media cache when the clear failed.
 pub(crate) fn settings_clear_cache_failed() -> &'static str {
     text!("settings.clear_cache_failed")
