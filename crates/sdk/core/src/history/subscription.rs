@@ -108,6 +108,34 @@ impl super::HistoryHandle {
         })?
     }
 
+    /// Subscribes to this existing channel incarnation once its access is known.
+    /// Temporary quarantine waits for fresh evidence, and a reconnect retries local
+    /// admission. A terminal channel or account close never follows a replacement.
+    ///
+    /// # Errors
+    /// Returns permanent closure or a failure to publish canonical history.
+    pub async fn subscribe_when_readable(&self) -> Result<HistorySubscription, HistoryError> {
+        let mut changes = self.channel.changes.subscribe();
+        loop {
+            changes.borrow_and_update();
+            match self.subscribe().await {
+                Err(HistoryError::Session(crate::ClientError::Superseded)) => {}
+                Err(HistoryError::AccessUnknown | HistoryError::Unverified) => {
+                    tokio::select! {
+                        biased;
+                        () = self.session.inner.root.cancelled() => {
+                            return Err(HistoryError::Closed(super::HistoryClosedReason::AccountClosed));
+                        }
+                        result = changes.changed() => {
+                            result.map_err(|_| HistoryError::Closed(super::HistoryClosedReason::AccountClosed))?;
+                        }
+                    }
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// Resolve only reported chronological IDs under the canonical lock and exact publication
     /// fence. Detached pins and placeholders never qualify as actually visible messages.
     pub(crate) async fn visible_snapshot(

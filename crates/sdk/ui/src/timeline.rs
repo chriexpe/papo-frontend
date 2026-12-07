@@ -1,6 +1,7 @@
 //! Independent observable channel windows over public SDK history/read APIs; transport and durable policy stay in core.
 
 mod echoes;
+mod message_source;
 mod opening;
 mod paging;
 mod state;

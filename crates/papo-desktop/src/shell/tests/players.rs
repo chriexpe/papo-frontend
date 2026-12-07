@@ -297,6 +297,34 @@ fn o_opens_the_viewer_with_the_same_page_and_escape_gives_it_back() {
 }
 
 #[test]
+fn viewer_survives_row_eviction_and_releases_a_lost_source_once() {
+    let mut rt = with_youtube();
+    let key = player_key(&rt);
+    play_once(&mut rt);
+    rt.update(move |shell, tx| {
+        shell.open_player_viewer(key, tx);
+        shell.tabs.shown_mut().unwrap().items.clear();
+    });
+    settle(&mut rt);
+    assert!(rt.find("provider-viewer").is_some());
+    let page = rt.state.players.store.page(key).unwrap();
+    rt.update(move |shell, _tx| {
+        assert!(!shell.player_source_lost(key, page + 1));
+        assert!(shell.player_source_lost(key, page));
+        assert!(!shell.player_source_lost(key, page));
+    });
+    settle(&mut rt);
+    assert!(rt.find("provider-viewer").is_none());
+    assert_eq!(
+        calls()
+            .iter()
+            .filter(|call| *call == &format!("close {page}"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn with_players_off_or_wpe_missing_nothing_loads() {
     let mut rt = with_youtube();
     let key = player_key(&rt);

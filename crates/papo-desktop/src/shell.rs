@@ -684,6 +684,7 @@ mod player_events;
 mod player_menu;
 mod player_poll;
 mod player_presses;
+mod player_source;
 mod player_viewer;
 mod players;
 mod prepared_tiles;
