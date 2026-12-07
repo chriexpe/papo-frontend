@@ -106,6 +106,9 @@ impl Publication {
         self.counters
             .publication_entries
             .fetch_add(ids.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        // A failed update may already have changed payloads. Keep the last accepted snapshot
+        // readable and force the next publication to rebuild the applied-message index.
+        self.incarnation = None;
         self.apply_changes(state, ids, same)?;
         let chunks: Vec<_> = state.model.chunks.iter().map(published_chunk).collect();
         let empty_complete =
@@ -423,5 +426,46 @@ impl Channel {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .subscribe()
+    }
+}
+
+impl super::HistoryStore {
+    /// Resolves a held message against the exact readable publication the caller observed.
+    /// A newer publication wakes reading again. Its payloads must not answer for this one.
+    pub(crate) async fn published_key(
+        &self,
+        channel: papo_api::Uuid,
+        observed: &Arc<HistorySnapshot>,
+        id: papo_api::Uuid,
+    ) -> Result<Option<crate::MessageKey>, super::InvalidMessageKey> {
+        let Some(channel) = self.existing(channel).await else {
+            return Ok(None);
+        };
+        {
+            let publication = channel
+                .publication
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if publication.check().is_err()
+                || !publication
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, observed))
+            {
+                return Ok(None);
+            }
+            if publication.incarnation.is_some() {
+                return Ok(publication
+                    .payloads
+                    .get(id.as_bytes())
+                    .map(|payload| payload.key));
+            }
+        }
+        // Construction of a newer snapshot failed partway through. Only the previously
+        // accepted immutable image can answer until the index has been rebuilt.
+        Ok(match observed.locate(id)? {
+            super::LocatedMessage::Held { key, .. } => Some(key),
+            super::LocatedMessage::Deleted | super::LocatedMessage::Unknown => None,
+        })
     }
 }

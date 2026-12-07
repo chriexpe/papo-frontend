@@ -315,3 +315,103 @@ async fn epoch_only_snapshot_shares_its_vector_and_old_snapshots_survive_one_edi
     assert!(Arc::ptr_eq(&before.messages[0], &edited.messages[0]));
     assert_eq!(before.messages.len(), edited.messages.len());
 }
+
+#[tokio::test]
+async fn published_read_keys_require_the_exact_readable_channel_snapshot() {
+    let store = super::channel::HistoryStore::default();
+    let id = Uuid::nil();
+    let held = Uuid::from_u128(1);
+    let channel = store.channel(id).await;
+    let old = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[message(1)]);
+        channel.publish(&state, Generation(1)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    let key = super::MessageKey::from_message(&message(1)).unwrap();
+    assert_eq!(
+        store.published_key(id, &old, held).await.unwrap(),
+        Some(key)
+    );
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(3))
+            .await
+            .unwrap(),
+        None
+    );
+    channel.quarantine();
+    assert_eq!(store.published_key(id, &old, held).await.unwrap(), None);
+    channel.release();
+    channel.generation_changed(Generation(2)).unwrap();
+    assert_eq!(store.published_key(id, &old, held).await.unwrap(), None);
+    let current = channel.subscribe().unwrap().snapshot;
+    assert_eq!(
+        store.published_key(id, &current, held).await.unwrap(),
+        Some(key)
+    );
+
+    // A delete by omission removes the applied payload as well as the row. The old
+    // snapshot can still be held by an observer; it cannot resolve a durable mark.
+    let deleted = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[message(2)]);
+        channel.publish(&state, Generation(2)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    assert_eq!(store.published_key(id, &current, held).await.unwrap(), None);
+    assert_eq!(store.published_key(id, &deleted, held).await.unwrap(), None);
+
+    channel.close(HistoryClosedReason::ChannelDeleted);
+    store.channels.lock().await.remove(&id);
+    let replacement = store.channel(id).await;
+    let state = replacement.state.lock().await;
+    replacement.publish(&state, Generation(2)).unwrap();
+    assert_eq!(
+        store
+            .published_key(id, &deleted, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_failed_publication_keeps_read_marks_on_the_last_accepted_payloads() {
+    let store = super::channel::HistoryStore::default();
+    let id = Uuid::nil();
+    let channel = store.channel(id).await;
+    let mut state = channel.state.lock().await;
+    merge(&mut state, &[message(1)]);
+    channel.publish(&state, Generation(1)).unwrap();
+    let old = channel.subscribe().unwrap().snapshot;
+    merge(&mut state, &[message(2)]);
+    // Payload replacement runs before coverage validation. Fail after applying its rows.
+    let first = &mut state.model.chunks[0].first.created_at;
+    let valid = std::mem::take(first);
+    assert!(channel.publish(&state, Generation(1)).is_err());
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(1))
+            .await
+            .unwrap(),
+        Some(super::MessageKey::from_message(&message(1)).unwrap())
+    );
+    state.model.chunks[0].first.created_at = valid;
+    channel.publish(&state, Generation(1)).unwrap();
+    let current = channel.subscribe().unwrap().snapshot;
+    assert_eq!(
+        store
+            .published_key(id, &current, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        Some(super::MessageKey::from_message(&message(2)).unwrap())
+    );
+}

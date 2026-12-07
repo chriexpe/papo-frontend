@@ -37,3 +37,70 @@ fn unchanged_mark_on_metadata_refresh_needs_no_history_request_or_durable_update
     })??;
     fixture.finish()
 }
+
+#[test]
+fn paging_in_a_previously_unresolved_mark_updates_the_durable_read_point() -> Result {
+    let mut scenario = config();
+    scenario.history[0].count = 151;
+    scenario.history[0].equal_timestamp_count = 151;
+    let fixture = Fixture::new(scenario)?;
+    fixture.run(async {
+        let session = signed_in(&fixture).await?;
+        fixture
+            .server()
+            .set_read_mark(
+                &session.account().user().to_string(),
+                CHANNEL,
+                FIRST,
+                "2026-02-01T00:00:00Z",
+            )
+            .await?;
+        let previous = session.generation();
+        let mut connection = session.subscribe_connection();
+        session.reconnect()?;
+        super::fixture::wait_for(&mut connection, |status| {
+            status.state == papo_sdk::ConnectionState::Online && status.generation > previous
+        })
+        .await?;
+        let handle = session.history(channel()).await?;
+        let newest = handle
+            .page(papo_api::HistoryQuery {
+                limit: Some(100),
+                ..Default::default()
+            })
+            .await?;
+        assert!(newest.has_more);
+        let current = session
+            .reading_state(channel())
+            .ok_or("missing reading state")?;
+        assert!(current.uploaded_point.is_none());
+        assert_eq!(current.unread_count, papo_sdk::UnreadCount::AtLeast(0));
+        let mut reading = session.subscribe_reading();
+        handle
+            .page(papo_api::HistoryQuery {
+                cursor: newest.next_cursor.as_ref(),
+                limit: Some(100),
+                ..Default::default()
+            })
+            .await?;
+        let first = FIRST.parse::<papo_sdk::Uuid>()?;
+        let state = super::reading(&mut reading, |state| {
+            state
+                .uploaded_point
+                .is_some_and(|key| key.message_id == first)
+        })
+        .await?;
+        assert_eq!(state.uploaded_point.unwrap().message_id, first);
+        let database = rusqlite::Connection::open(fixture.profile.path().join("state.sqlite"))?;
+        let stored: Vec<u8> = database.query_row(
+            "SELECT uploaded_point FROM read_points WHERE channel_id=?1",
+            [channel().as_bytes().as_slice()],
+            |row| row.get(0),
+        )?;
+        let mark: serde_json::Value = serde_json::from_slice(&stored)?;
+        assert_eq!(mark["message_id"].as_str(), Some(FIRST));
+        assert!(mark["created_at_us"].as_i64().is_some());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}

@@ -214,7 +214,8 @@ async fn save_resolved(
         known_point: state.uploaded_point.max(point),
     };
     if saved != Some(&uploaded) {
-        save_admitted_mark(handle, channel, generation, uploaded).await?;
+        let incarnation = handle.inner.reading.positions.revocation_epoch(channel);
+        save_admitted_mark(handle, channel, generation, uploaded, incarnation).await?;
     }
     Ok(())
 }
@@ -224,14 +225,14 @@ async fn save_admitted_mark(
     channel: Uuid,
     generation: crate::Generation,
     uploaded: UploadedPoint,
+    expected_epoch: u64,
 ) -> Result<bool, ClientError> {
-    let expected_epoch = {
+    {
         let admissions = session.inner.history.admission.read().await;
         if admissions.channel(channel) != Some(ChannelAdmission::Allowed) {
             return Ok(false);
         }
-        session.inner.reading.positions.revocation_epoch(channel)
-    };
+    }
     session
         .client
         .inner
@@ -336,27 +337,37 @@ pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
             continue;
         }
         if let Some(state) = image.channels.get_mut(channel) {
-            if let Some(server) = unresolved.get(channel)
-                && let crate::LocatedMessage::Held { key: point, .. } = snapshot
-                    .locate(server.message_id)
-                    .map_err(|_| ClientError::ResourceData)?
+            // The published key belongs to this channel incarnation. A denial followed
+            // by a same-generation grant while resolving it invalidates the FULL commit.
+            if let Some((server, incarnation)) = unresolved.get(channel).map(|server| {
+                (
+                    server,
+                    session.inner.reading.positions.revocation_epoch(*channel),
+                )
+            }) && let Some(point) = session
+                .inner
+                .history
+                .published_key(*channel, snapshot, server.message_id)
+                .await
+                .map_err(|_| ClientError::ResourceData)?
             {
                 let mark = UploadedPoint {
                     server: server.clone(),
                     created_at_us: Some(point.created_at_us),
                     known_point: state.uploaded_point.max(Some(point)),
                 };
-                if !save_admitted_mark(session, *channel, generation, mark).await? {
+                if !save_admitted_mark(session, *channel, generation, mark, incarnation).await? {
                     continue;
                 }
                 session.inner.epochs.validate(generation)?;
                 state.uploaded_point = state.uploaded_point.max(Some(point));
                 unresolved.remove(channel);
             }
-            counts::update(state, snapshot, heads.get(channel).copied())
-                .map_err(|_| ClientError::ResourceData)?;
             if unresolved.contains_key(channel) {
                 counts::unresolved(state);
+            } else {
+                counts::update(state, snapshot, heads.get(channel).copied())
+                    .map_err(|_| ClientError::ResourceData)?;
             }
         }
     }
