@@ -409,17 +409,25 @@ fn a_press_anywhere_on_the_poster_plays() {
 }
 
 #[test]
-fn a_video_player_stops_the_moment_the_window_hides_by_default() {
-    let mut rt = with_youtube();
-    let key = player_key(&rt);
-    play_once(&mut rt);
-    assert!(rt.state.players.store.page(key).is_some());
-    rt.update(|shell, tx| shell.window_visibility(false, tx));
-    assert_eq!(
-        rt.state.players.store.page(key),
-        None,
-        "Keep playing: Audio"
-    );
+fn a_video_player_stops_on_both_visibility_loss_and_tray_close() {
+    for close in [false, true] {
+        let mut rt = with_youtube();
+        let key = player_key(&rt);
+        play_once(&mut rt);
+        assert!(rt.state.players.store.page(key).is_some());
+        rt.update(|shell, tx| {
+            if close {
+                shell.window_closing(tx);
+            } else {
+                shell.window_visibility(false, tx);
+            }
+        });
+        assert_eq!(
+            rt.state.players.store.page(key),
+            None,
+            "Keep playing: Audio"
+        );
+    }
 }
 
 #[test]

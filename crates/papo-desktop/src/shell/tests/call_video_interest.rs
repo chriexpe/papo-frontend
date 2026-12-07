@@ -549,7 +549,7 @@ fn returning_from_tray_after_recency_expiry_never_subscribes_to_expired_talker()
         call_view(7, false, &[2, 3], &[2, 3], &[2], &[2], &[]),
     );
     sent(&mut inbox);
-    rt.update(|shell, _| shell.window_left());
+    rt.update(Shell::window_left);
     expect_interest(&video_commands(&mut inbox), &[]);
 
     // Return from tray after RECENT_TALKER_WINDOW has elapsed: a single Interest command asks

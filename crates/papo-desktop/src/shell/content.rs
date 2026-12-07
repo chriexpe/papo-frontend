@@ -248,6 +248,11 @@ impl Shell {
             || self.leaving_call.is_some()
             || self.editor.is_some()
             || self.viewer.is_some()
+            || self.settings.is_some()
+            || self.players.store.viewer().is_some()
+            || self.members().sheet_shown()
+            || self.call_card_open()
+            || self.picker.is_some()
     }
 }
 

@@ -416,8 +416,7 @@ impl Shell {
             return;
         }
         self.save_shown_position();
-        self.flush_composer();
-        self.window_left();
+        self.window_left(tx);
     }
 
     /// The reader's place moved: it is saved once it has rested for

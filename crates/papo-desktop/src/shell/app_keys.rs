@@ -106,7 +106,10 @@ impl Shell {
             return true;
         }
         // The viewer keeps the keyboard: the app's keys wait until it closes.
-        if self.viewer.is_some() || self.calls.presentation.viewer().is_some() {
+        if self.viewer.is_some()
+            || self.calls.presentation.viewer().is_some()
+            || self.players.store.viewer().is_some()
+        {
             return false;
         }
         // The picker holds the keyboard: its tabs' keys switch it or close it, the app's wait.
@@ -152,18 +155,18 @@ impl Shell {
         }
         // Ctrl+O: attach files, the system's key (§12); not from behind the
         // settings panel.
-        if key.is_command('o') && primary_only(key.mods) && self.settings.is_none() {
+        if key.is_command('o') && primary_only(key.mods) {
             self.attach_pressed(tx);
             return true;
         }
         // Ctrl+E: the Emoji tab, for the shown field (§16.5); not from behind the settings
         // panel.
-        if key.is_command('e') && primary_only(key.mods) && self.settings.is_none() {
+        if key.is_command('e') && primary_only(key.mods) {
             self.emoji_button_pressed(tx);
             return true;
         }
         // Ctrl+G: the GIF tab, likewise.
-        if key.is_command('g') && primary_only(key.mods) && self.settings.is_none() {
+        if key.is_command('g') && primary_only(key.mods) {
             self.gif_button_pressed(tx);
             return true;
         }
