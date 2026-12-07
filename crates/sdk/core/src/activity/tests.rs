@@ -159,3 +159,60 @@ async fn connection_loss_clears_live_state_and_old_generation_cannot_resurrect_i
     assert!(session.activity.borrow().typing.is_empty());
     session.stop().await;
 }
+
+mod workload {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/roster/workload.rs"
+    ));
+}
+
+fn measure_activity(typing: bool) {
+    let mut base = ActivitySnapshot::empty(Generation(1));
+    base.presence_synced = true;
+    base.presence = (1..=workload::size())
+        .map(|n| {
+            let user = Uuid::from_u128(n as u128);
+            (
+                user,
+                Presence {
+                    user,
+                    status: PresenceStatus::Online,
+                    status_message: Some(format!("status {n}")),
+                    typing_phrase: None,
+                },
+            )
+        })
+        .collect();
+    let state = StateCell::new(base);
+    let mut view = state.subscribe();
+    // Keep the previous version as a real UI projection does across a source change.
+    let mut last = view.borrow_and_update().clone();
+    workload::measure(|tick| {
+        let event = if typing {
+            event(tick % 2 == 0)
+        } else {
+            Event::Known(KnownEvent::PresenceUpdate(Box::new(PresenceUpdateEvent {
+                user_id: Uuid::from_u128(2).to_string(),
+                status: if tick % 2 == 0 { "busy" } else { "online" }.into(),
+                ..PresenceUpdateEvent::default()
+            })))
+        };
+        state.send_if_modified(|snapshot| snapshot.apply(&event, Instant::now()));
+        let next = view.borrow_and_update().clone();
+        std::hint::black_box(&last);
+        last = next;
+    });
+}
+
+#[test]
+#[ignore = "large-roster workload"]
+fn scaling_presence_snapshot() {
+    measure_activity(false);
+}
+
+#[test]
+#[ignore = "large-roster workload"]
+fn scaling_typing_snapshot() {
+    measure_activity(true);
+}
