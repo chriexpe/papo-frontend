@@ -11,7 +11,10 @@ use crate::{
     diagnostics, jitter_budget,
     mic::{gain, pcm_caps},
     opus_latency,
-    pipeline::{Branch, MediaResult, RequestedPad, element, filter, live_silence, pad, queue},
+    pipeline::{
+        Branch, MediaResult, RequestedPad, call_audio_mixer, element, filter, live_silence, pad,
+        queue,
+    },
     speaker::{Speaker, SpeakerUpdate},
 };
 use gst::prelude::*;
@@ -68,8 +71,7 @@ impl ReceiveAudio {
         output_volume_percent: u16,
         echo_reference: Option<gst::Element>,
     ) -> MediaResult<Self> {
-        let mixer = element("audiomixer")?;
-        mixer.set_property("ignore-inactive-pads", true);
+        let mixer = call_audio_mixer()?;
         let feed = queue(0, SPEAKER_FEED_NS)?;
         let mut chain = vec![mixer.clone()];
         if let Some(probe) = echo_reference {

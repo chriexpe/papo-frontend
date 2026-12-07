@@ -27,6 +27,16 @@ pub(crate) fn queue(max_buffers: u32, max_time_ns: u64) -> MediaResult<gst::Elem
     Ok(queue)
 }
 
+/// A call mixer accepts tracks at any time. Start its clock at the first input buffer:
+/// on GStreamer 1.24, ignoring every still-inactive pad at the initial deadline emits EOS
+/// and stops the line permanently, even though its live silence source is already connected.
+pub(crate) fn call_audio_mixer() -> MediaResult<gst::Element> {
+    let mixer = element("audiomixer")?;
+    mixer.set_property_from_str("start-time-selection", "first");
+    mixer.set_property("ignore-inactive-pads", true);
+    Ok(mixer)
+}
+
 /// Live silence in 10 ms buffers: a mixer's period. A live source declares one buffer of
 /// latency, and a mixer waits on its slowest input, so `audiotestsrc`'s default 1024 samples
 /// (21.3 ms) made the microphone's line wait 11 ms longer than it needs to before sending.
