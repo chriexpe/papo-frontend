@@ -1,6 +1,7 @@
 //! What assistive technology receives from message content: a hidden
 //! spoiler's words reach no node of the tree (text runs, values, labels),
-//! only its reveal button does, until it is revealed.
+//! only its reveal button does, until it is revealed; reading boundaries
+//! and days are named separators.
 
 use std::sync::Arc;
 
@@ -165,3 +166,51 @@ fn revealing_a_spoiler_gives_its_words_to_assistive_technology() {
     assert!(!tree.contains(strings::spoiler_hidden()));
 }
 
+/// The node keyed `key` in the dumped tree.
+fn node(tree: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    if tree["key"] == key {
+        return Some(tree.clone());
+    }
+    tree["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| node(child, key))
+}
+
+#[test]
+fn reading_boundaries_and_days_are_named_separators_no_key_stops_at() {
+    // The test clock's today (2026-11-20).
+    let today = 20_777;
+    let items = Vector::from(vec![
+        message(1, "ana", 0, "first"),
+        Arc::new(TimelineItem::DateSeparator {
+            day: today,
+            before: Uuid::from_u128(2),
+        }),
+        Arc::new(TimelineItem::UnreadMarker {
+            before: Uuid::from_u128(2),
+        }),
+        message(2, "bia", 60, "second"),
+    ]);
+    let rt = runtime(items, MessageLayout::default());
+    let tree = rt.accessibility_json();
+    let boundary = node(&tree, "boundary").expect("the divider is in the tree");
+    // AccessKit's splitter is AT-SPI's and UIA's separator.
+    assert_eq!(boundary["role"], "splitter", "{boundary}");
+    assert_eq!(boundary["name"], strings::new_messages_spoken());
+    let day_key = format!("d{}", Uuid::from_u128(2));
+    let day = node(&tree, &day_key).expect("the day is in the tree");
+    assert_eq!(day["role"], "splitter", "{day}");
+    assert_eq!(day["name"], strings::today(), "{day}");
+    for separator in [&boundary, &day] {
+        assert!(
+            separator.get("children").is_none(),
+            "heard once: {separator}"
+        );
+        let actions = separator["actions"].to_string();
+        assert!(
+            !actions.contains("focus") && !actions.contains("click"),
+            "no key stops at it and nothing presses it: {separator}"
+        );
+    }
+}
