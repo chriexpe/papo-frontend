@@ -62,7 +62,10 @@ class ServiceBoundaryProofTest {
             assertEquals(channel, returned.id)
             assertEquals("acknowledged-name", returned.name)
             assertTrue(result.refresh is FfiRefreshStatus.Warning)
-            assertEquals(FfiRefreshFault.REQUEST, (result.refresh as FfiRefreshStatus.Warning).reason)
+            assertEquals(
+                FfiRefreshFault.REQUEST,
+                (result.refresh as FfiRefreshStatus.Warning).reason,
+            )
             assertEquals(session.account(), result.context.account())
             result.context.validate()
             assertEquals(1uL, proof.takeServiceRequestCounts(server).channelMutations)
@@ -101,7 +104,9 @@ class ServiceBoundaryProofTest {
                         FfiTimelineOpen.Live,
                         FfiTimelineConfig(100u.toUByte(), 8u, FfiTimeZone.Fixed(0)),
                     )
-                ) { it.release() }
+                ) {
+                    it.release()
+                }
             val observer = own(timeline.subscribe()) { it.cancel() }
             val image = observer.snapshot()
             own(image.stamp)
@@ -131,23 +136,25 @@ class ServiceBoundaryProofTest {
             panel.push(first)
             assertTrue(panel.snapshot(null).wantsMore)
             assertTrue(panel.snapshot(null).rows.first().you)
-            assertTrue(runCatching { panel.push(first) }.exceptionOrNull() is FfiException.InvalidInput)
+            assertTrue(
+                runCatching { panel.push(first) }.exceptionOrNull() is FfiException.InvalidInput
+            )
 
             val wrongMessage = proof.messageIds(server, 0u)[1]
-            val foreignCursor =
-                runCatching {
-                    operations.reactionUsers(
-                        channel,
-                        wrongMessage,
-                        FfiHistoryOrder.ASCENDING,
-                        cursor,
-                    )
-                }.exceptionOrNull()
+            val foreignCursor = runCatching {
+                operations.reactionUsers(
+                    channel,
+                    wrongMessage,
+                    FfiHistoryOrder.ASCENDING,
+                    cursor,
+                )
+            }
+                .exceptionOrNull()
             assertTrue(foreignCursor is FfiOperationException.InvalidInput)
-            val wrongOrder =
-                runCatching {
-                    operations.reactionUsers(channel, messageId, FfiHistoryOrder.DESCENDING, cursor)
-                }.exceptionOrNull()
+            val wrongOrder = runCatching {
+                operations.reactionUsers(channel, messageId, FfiHistoryOrder.DESCENDING, cursor)
+            }
+                .exceptionOrNull()
             assertTrue(wrongOrder is FfiOperationException.InvalidInput)
 
             val second =
@@ -157,7 +164,8 @@ class ServiceBoundaryProofTest {
             val anotherPanel =
                 own(session.openReactors(message, presentation.reactions)) { it.release() }
             assertTrue(
-                runCatching { anotherPanel.push(second) }.exceptionOrNull() is FfiException.InvalidInput
+                runCatching { anotherPanel.push(second) }.exceptionOrNull()
+                    is FfiException.InvalidInput
             )
             panel.push(second)
             val complete = panel.snapshot(null)
@@ -175,7 +183,9 @@ class ServiceBoundaryProofTest {
             val replacement = own(proof.replaceAccount(server))
             proof.waitOnline(replacement)
             assertTrue(runCatching { first.validate() }.exceptionOrNull() is FfiException.Closed)
-            assertTrue(runCatching { panel.snapshot(null) }.exceptionOrNull() is FfiException.Closed)
+            assertTrue(
+                runCatching { panel.snapshot(null) }.exceptionOrNull() is FfiException.Closed
+            )
         }
     }
 
@@ -201,14 +211,15 @@ class ServiceBoundaryProofTest {
             assertEquals(settings, second.settings())
             val invalid =
                 settings.copy(
-                    channels = listOf(
-                        FfiChannelNotificationSetting(channel, FfiChannelNotificationMode.OFF),
-                        FfiChannelNotificationSetting(channel, FfiChannelNotificationMode.ALL),
-                    )
+                    channels =
+                        listOf(
+                            FfiChannelNotificationSetting(channel, FfiChannelNotificationMode.OFF),
+                            FfiChannelNotificationSetting(channel, FfiChannelNotificationMode.ALL),
+                        )
                 )
             assertTrue(
-                runCatching { first.setSettings(invalid) }.exceptionOrNull() is
-                    FfiNotificationException.InvalidData
+                runCatching { first.setSettings(invalid) }.exceptionOrNull()
+                    is FfiNotificationException.InvalidData
             )
             assertEquals(settings, second.settings())
 
@@ -230,7 +241,10 @@ class ServiceBoundaryProofTest {
             first.release()
             assertNull(withTimeout(10000) { status.next() })
             assertNull(withTimeout(10000) { policy.next() })
-            assertTrue(runCatching { first.settings() }.exceptionOrNull() is FfiNotificationException.Released)
+            assertTrue(
+                runCatching { first.settings() }.exceptionOrNull()
+                    is FfiNotificationException.Released
+            )
             val surviving = own(second.observeStatus()) { it.cancel() }
             assertNotNull(withTimeout(10000) { surviving.next() })
             assertEquals(settings, second.settings())
@@ -253,7 +267,9 @@ class ServiceBoundaryProofTest {
         return own((result.value as FfiOperationValue.Reactors).value)
     }
 
-    /** Waits for actual projected channel evidence before scheduling the controlled service request. */
+    /**
+     * Waits for actual projected channel evidence before scheduling the controlled service request.
+     */
     private suspend fun awaitChannel(
         session: FfiSession,
         channel: String,
@@ -269,8 +285,11 @@ class ServiceBoundaryProofTest {
                 var admitted: FfiChannelItem? = null
                 while (admitted == null) {
                     val row = rows.items.firstOrNull { it.id == channel }
-                    if (generation == session.generation() && row != null &&
-                        (name == null || row.name == name)) {
+                    if (
+                        generation == session.generation() &&
+                            row != null &&
+                            (name == null || row.name == name)
+                    ) {
                         admitted = row
                     } else {
                         val update = checkNotNull(observer.next())

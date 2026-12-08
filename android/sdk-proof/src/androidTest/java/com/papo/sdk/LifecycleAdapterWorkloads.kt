@@ -152,18 +152,19 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
                 unblock.await() // Application listener code does not cooperate with cancellation.
             }
         }
-    val request =
-        async {
-            runCatching {
-                own(
-                    session.openTimeline(
-                        channel,
-                        FfiTimelineOpen.Live,
-                        FfiTimelineConfig(32u.toUByte(), 4u, FfiTimeZone.Fixed(0)),
-                    )
-                ) { it.release() }
+    val request = async {
+        runCatching {
+            own(
+                session.openTimeline(
+                    channel,
+                    FfiTimelineOpen.Live,
+                    FfiTimelineConfig(32u.toUByte(), 4u, FfiTimeZone.Fixed(0)),
+                )
+            ) {
+                it.release()
             }
         }
+    }
     try {
         withTimeout(10000) {
             entered.await()
@@ -181,7 +182,10 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
         assertEquals(1L, unblock.count)
         assertEquals(1, callbacks.get())
         val rejected = withTimeout(10000) { request.await() }.exceptionOrNull()
-        assertTrue("held history did not terminate with account closure", isAccountClosure(rejected))
+        assertTrue(
+            "held history did not terminate with account closure",
+            isAccountClosure(rejected),
+        )
         assertTrue(report.readsDrained)
         assertTrue(report.state.finished)
         assertTrue(report.shared.finished)
@@ -227,7 +231,8 @@ private fun isAccountClosure(failure: Throwable?): Boolean =
         is FfiTimelineException.Closed -> failure.reason == FfiHistoryClosedReason.ACCOUNT_CLOSED
         is FfiTimelineException.History ->
             when (val reason = failure.reason) {
-                is FfiHistoryFailure.Closed -> reason.reason == FfiHistoryClosedReason.ACCOUNT_CLOSED
+                is FfiHistoryFailure.Closed ->
+                    reason.reason == FfiHistoryClosedReason.ACCOUNT_CLOSED
                 is FfiHistoryFailure.Session -> reason.error is FfiException.Closed
                 else -> false
             }

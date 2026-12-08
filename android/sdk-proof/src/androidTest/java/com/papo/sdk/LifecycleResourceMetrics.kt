@@ -115,10 +115,9 @@ internal class LifecycleResourceMetrics {
         val summary = JSONObject().put("sample_count", source.size)
         val values = JSONObject()
         for (key in samples.firstOrNull()?.resources?.keys.orEmpty()) {
-            val series =
-                source.mapIndexedNotNull { index, sample ->
-                    sample.resources[key]?.let { index.toDouble() to it }
-                }
+            val series = source.mapIndexedNotNull { index, sample ->
+                sample.resources[key]?.let { index.toDouble() to it }
+            }
             if (series.isEmpty()) {
                 values.put(key, JSONObject.NULL)
                 continue

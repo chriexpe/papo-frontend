@@ -41,7 +41,10 @@ class ProjectionBoundaryProofTest {
             withContext(Dispatchers.Main) {
                 state.apply(ServerListDelivery.Initial(observer.snapshot()))
             }
-            assertEquals(setOf(firstAccount, secondAccount), state.accounts.items.map { it.id }.toSet())
+            assertEquals(
+                setOf(firstAccount, secondAccount),
+                state.accounts.items.map { it.id }.toSet(),
+            )
             val accounts = own(client.observeAccounts(firstAccount.serverId)) { it.cancel() }
             assertEquals(listOf(firstAccount), accounts.snapshot().accounts.map { it.id })
 
@@ -60,7 +63,10 @@ class ProjectionBoundaryProofTest {
                     withContext(Dispatchers.Main) { state.apply(ServerListDelivery.Change(update)) }
                 }
             }
-            assertEquals(firstAccount, shownAccount(state.accounts.items, firstAccount.serverId)?.id)
+            assertEquals(
+                firstAccount,
+                shownAccount(state.accounts.items, firstAccount.serverId)?.id,
+            )
 
             client.removeAccount(firstAccount)
             withTimeout(10000) {
@@ -100,7 +106,9 @@ class ProjectionBoundaryProofTest {
             assertEquals(account, server.account)
             assertEquals(first.generation(), server.generation)
             assertNotNull(server.server?.id)
-            assertTrue(proofChannels(first, channel).any { it.id == channel && it.parentId == null })
+            assertTrue(
+                proofChannels(first, channel).any { it.id == channel && it.parentId == null }
+            )
             proofChannels(second, proof.channelIds(FfiProofServer.SECONDARY).first())
 
             val capabilities = own(first.observeCapabilities(channel)) { it.cancel() }
@@ -124,10 +132,16 @@ class ProjectionBoundaryProofTest {
             val roster = proofMembers(first)
             proofMembers(second)
             val fixtureMember = roster.first { it.username == "member-00000" }
-            assertEquals("member-00000", displayName(fixtureMember.nickname, fixtureMember.username))
+            assertEquals(
+                "member-00000",
+                displayName(fixtureMember.nickname, fixtureMember.username),
+            )
             val roles = own(first.observeRoles()) { it.cancel() }
             assertEquals(roster.size, roster.map { it.id }.toSet().size)
-            assertEquals(roles.snapshot().items.size, roles.snapshot().items.map { it.id }.toSet().size)
+            assertEquals(
+                roles.snapshot().items.size,
+                roles.snapshot().items.map { it.id }.toSet().size,
+            )
             val blocks = own(first.observeBlocks()) { it.cancel() }
             assertTrue(blocks.snapshot().items.isEmpty())
             val profiles = own(first.observeProfiles()) { it.cancel() }
@@ -138,21 +152,31 @@ class ProjectionBoundaryProofTest {
                 while (profileRows.items.none { it.member.id == fixtureMember.id }) {
                     val update = checkNotNull(profiles.next())
                     assertEquals(requestedGeneration, update.generation)
-                    withContext(Dispatchers.Main) { profileRows.apply(update.diffs) { it.asListEdit() } }
+                    withContext(Dispatchers.Main) {
+                        profileRows.apply(update.diffs) { it.asListEdit() }
+                    }
                 }
             }
-            assertEquals(fixtureMember.username, profileRows.items.first { it.member.id == fixtureMember.id }.member.username)
+            assertEquals(
+                fixtureMember.username,
+                profileRows.items.first { it.member.id == fixtureMember.id }.member.username,
+            )
 
             val groups = own(first.observeMemberGroups()) { it.cancel() }
             val groupState = own(MemberGroupState())
-            withContext(Dispatchers.Main) { groupState.apply(MemberGroupDelivery.Initial(groups.snapshot())) }
+            withContext(Dispatchers.Main) {
+                groupState.apply(MemberGroupDelivery.Initial(groups.snapshot()))
+            }
             withTimeout(10000) {
                 while (groupState.kind == FfiMemberGroupKind.LOADING) {
                     val update = checkNotNull(groups.next())
-                    withContext(Dispatchers.Main) { groupState.apply(MemberGroupDelivery.Change(update)) }
+                    withContext(Dispatchers.Main) {
+                        groupState.apply(MemberGroupDelivery.Change(update))
+                    }
                 }
             }
-            val grouped = groupState.unsorted.items + groupState.online.items + groupState.offline.items
+            val grouped =
+                groupState.unsorted.items + groupState.online.items + groupState.offline.items
             assertEquals(roster.map { it.id }.toSet(), grouped.map { it.member.id }.toSet())
             assertEquals(roster.size, grouped.size)
             val activity = own(first.observeActivity()) { it.cancel() }
@@ -171,8 +195,14 @@ class ProjectionBoundaryProofTest {
             assertTrue(direct.snapshot().items.isEmpty())
             val badges = own(client.observeServerBadges()) { it.cancel() }
             val badgeImage = own(badges.snapshot())
-            assertEquals(setOf(account, second.account()), badgeImage.snapshot().accounts.map { it.account }.toSet())
-            assertEquals(badgeImage.directMessages(listOf(account)), badgeImage.directMessages(listOf(account, account)))
+            assertEquals(
+                setOf(account, second.account()),
+                badgeImage.snapshot().accounts.map { it.account }.toSet(),
+            )
+            assertEquals(
+                badgeImage.directMessages(listOf(account)),
+                badgeImage.directMessages(listOf(account, account)),
+            )
 
             direct.cancel()
             activity.cancel()
