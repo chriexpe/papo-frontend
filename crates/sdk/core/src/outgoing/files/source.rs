@@ -25,10 +25,10 @@ pub(in crate::outgoing) const MAX_SOURCE_BYTES: u64 =
 const RESERVATION_SLICE: u64 = 8 * 1024 * 1024;
 
 /// The scratch space one export may take: its output up to a quarter past the attachment limit
-/// (an encode's overshoot is measured, not cut), and its work files. An oversized source leaves this much room at admission.
-/// An export claims its own workspace when it starts.
+/// (an encode's overshoot is measured, not cut), plus the auxiliary files allowed by the
+/// exporter port. Oversized sources leave this room at admission. An export claims it at start.
 pub(in crate::outgoing) const EXPORT_ROOM_BYTES: u64 =
-    MAX_FILE_BYTES + MAX_FILE_BYTES / 4 + 32 * 1024 * 1024;
+    MAX_FILE_BYTES + MAX_FILE_BYTES / 4 + crate::MAX_EXPORT_WORK_BYTES;
 
 /// How many leading bytes [`is_video_head`] needs: an ISO media brand after a 64-bit box size.
 pub(super) const HEAD_BYTES: usize = 24;
