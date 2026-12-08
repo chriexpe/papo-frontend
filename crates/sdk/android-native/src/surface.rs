@@ -136,7 +136,7 @@ mod android {
         };
         let Some(size_bytes) = stride_bytes
             .checked_mul(height)
-            .filter(|size| *size <= isize::MAX as usize)
+            .filter(|size| isize::try_from(*size).is_ok())
         else {
             return WriteOutcome::LayoutError;
         };
@@ -145,8 +145,8 @@ mod android {
             std::slice::from_raw_parts_mut(buffer.bits.cast::<MaybeUninit<u8>>(), size_bytes)
         };
         let row_bytes = width * 4;
-        let matching = buffer.width as u32 == bgra.size_px[0]
-            && buffer.height as u32 == bgra.size_px[1]
+        let matching = u32::try_from(buffer.width) == Ok(bgra.size_px[0])
+            && u32::try_from(buffer.height) == Ok(bgra.size_px[1])
             && bgra.bytes.len() == row_bytes * height;
         if !still_current() {
             // A lost lease must not publish old pixels; zero-fill locked storage before unlockAndPost.
