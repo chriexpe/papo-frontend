@@ -1,4 +1,3 @@
-name: Session 15 native Android validation
 # This is validation preparation, not a proposed change to the production CI contract.
 # Jobs run independently. Formatter/lock patches name their exact checked-out candidate head.
 # GStreamer Android 1.28.7 archive SHA256 was checked against the official release checksum:
