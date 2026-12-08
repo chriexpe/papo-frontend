@@ -1,10 +1,18 @@
 //! Scoped webhook authoring; credentials are redacted and native source handles stay in SDK staging.
 
 use crate::{
-    attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, identity::parse_uuid,
-    message::FfiMessage, message_fields::FfiExternalAuthor, operation_administration::secret_text,
-    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::{FfiCreateWebhookRequest, FfiUpdateWebhookIdentityRequest, FfiWebhook}, operations::FfiOperations,
-    outgoing_embed::FfiEmbedInput, outgoing_payload::FfiOutgoingAttachment, secret::SecretBytes,
+    attachment_edit::FfiCropRect,
+    attachments::FfiStagedAttachment,
+    identity::parse_uuid,
+    message::FfiMessage,
+    message_fields::FfiExternalAuthor,
+    operation_administration::secret_text,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operation_wire::{FfiCreateWebhookRequest, FfiUpdateWebhookIdentityRequest, FfiWebhook},
+    operations::FfiOperations,
+    outgoing_embed::FfiEmbedInput,
+    outgoing_payload::FfiOutgoingAttachment,
+    secret::SecretBytes,
 };
 use papo_sdk_ui::sdk;
 use std::sync::Arc;

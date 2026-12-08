@@ -94,7 +94,10 @@ impl FfiReactors {
         }
         state.reducer.push(&page.inner);
         state.started = true;
-        state.next = page.next.as_ref().map(|cursor| Arc::clone(&cursor.identity));
+        state.next = page
+            .next
+            .as_ref()
+            .map(|cursor| Arc::clone(&cursor.identity));
         Ok(())
     }
 
@@ -104,20 +107,22 @@ impl FfiReactors {
     /// `Reactors` contract. Native code only supplies the selected filter and renders these rows.
     /// # Errors
     /// Returns release, original-account revocation, stale generation or malformed emoji identity.
-    pub fn snapshot(
-        &self,
-        filter: Option<FfiReactionEmoji>,
-    ) -> Result<FfiReactorsView, FfiError> {
+    pub fn snapshot(&self, filter: Option<FfiReactionEmoji>) -> Result<FfiReactorsView, FfiError> {
         self.source.validate()?;
         let filter = filter.map(TryInto::try_into).transpose()?;
         let owner = self.lock();
         let state = owner.as_ref().ok_or(FfiError::Closed)?;
         Ok(FfiReactorsView {
-            rows: state.reducer.rows(filter.as_ref()).into_iter().map(|row| FfiReactor {
-                user_id: row.user.to_string(),
-                emoji: row.emoji.into_iter().map(Into::into).collect(),
-                you: row.you,
-            }).collect(),
+            rows: state
+                .reducer
+                .rows(filter.as_ref())
+                .into_iter()
+                .map(|row| FfiReactor {
+                    user_id: row.user.to_string(),
+                    emoji: row.emoji.into_iter().map(Into::into).collect(),
+                    you: row.you,
+                })
+                .collect(),
             wants_more: state.reducer.wants_more(filter.as_ref(), &state.chips),
             exhausted: state.reducer.exhausted(),
         })
@@ -152,16 +157,25 @@ impl FfiSession {
         chips: Vec<FfiReactionChip>,
     ) -> Result<Arc<FfiReactors>, FfiError> {
         self.ensure_open()?;
-        let channel = parse_uuid(message.inner.channel_id.as_deref().ok_or(FfiError::InvalidInput)?)?;
+        let channel = parse_uuid(
+            message
+                .inner
+                .channel_id
+                .as_deref()
+                .ok_or(FfiError::InvalidInput)?,
+        )?;
         let message = parse_uuid(message.inner.id.as_deref().ok_or(FfiError::InvalidInput)?)?;
-        let chips = chips.into_iter().map(|chip| {
-            Ok(ui::ReactionChip {
-                emoji: chip.emoji.try_into()?,
-                count: chip.count,
-                mine: chip.mine,
-                waiting: chip.waiting,
+        let chips = chips
+            .into_iter()
+            .map(|chip| {
+                Ok(ui::ReactionChip {
+                    emoji: chip.emoji.try_into()?,
+                    count: chip.count,
+                    mine: chip.mine,
+                    waiting: chip.waiting,
+                })
             })
-        }).collect::<Result<Vec<_>, FfiError>>()?;
+            .collect::<Result<Vec<_>, FfiError>>()?;
         Ok(Arc::new(FfiReactors {
             source: ReactorSource {
                 session: self.inner.clone(),

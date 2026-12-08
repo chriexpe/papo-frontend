@@ -74,7 +74,9 @@ impl FfiWaveformBuilder {
     /// Returns `InvalidInput` for a batch over the boundary limit or an incomplete
     /// interleaved frame, and `Closed` after this builder was finished or released.
     pub fn push(&self, samples: &[f32]) -> Result<(), FfiError> {
-        if samples.len() > MAX_BATCH_SAMPLES || !samples.len().is_multiple_of(usize::from(self.channels)) {
+        if samples.len() > MAX_BATCH_SAMPLES
+            || !samples.len().is_multiple_of(usize::from(self.channels))
+        {
             return Err(FfiError::InvalidInput);
         }
         let mut inner = self

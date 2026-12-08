@@ -1,8 +1,12 @@
 //! Sticker management reuses shared image preparation and catalog publication.
 
 use crate::{
-    attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, identity::parse_uuid,
-    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::FfiCreateEmojiRequest, operations::FfiOperations,
+    attachment_edit::FfiCropRect,
+    attachments::FfiStagedAttachment,
+    identity::parse_uuid,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operation_wire::FfiCreateEmojiRequest,
+    operations::FfiOperations,
 };
 use std::sync::Arc;
 #[uniffi::export]

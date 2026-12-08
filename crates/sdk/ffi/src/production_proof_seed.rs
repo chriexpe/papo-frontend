@@ -129,7 +129,9 @@ impl Seed {
 
     fn reserve_sequence(&self, count: u64) -> Result<u64, FfiError> {
         self.sequence
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(count))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(count)
+            })
             .map_err(|_| FfiError::InvalidInput)
     }
 }
@@ -140,7 +142,8 @@ fn timestamp(base_us: i64, sequence: u64) -> Result<String, FfiError> {
         .and_then(|sequence| sequence.checked_mul(1_000))
         .and_then(|offset| base_us.checked_add(offset))
         .ok_or(FfiError::InvalidInput)?;
-    let instant = chrono::DateTime::from_timestamp_micros(instant_us).ok_or(FfiError::InvalidInput)?;
+    let instant =
+        chrono::DateTime::from_timestamp_micros(instant_us).ok_or(FfiError::InvalidInput)?;
     Ok(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
 }
 

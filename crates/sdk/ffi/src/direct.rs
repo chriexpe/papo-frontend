@@ -92,9 +92,7 @@ impl FfiDirectMessageSubscription {
 /// Explicit account set and native ordering; recreate this observation when that set changes.
 #[uniffi::export]
 #[must_use]
-pub fn observe_direct_messages(
-    sessions: &[Arc<FfiSession>],
-) -> Arc<FfiDirectMessageSubscription> {
+pub fn observe_direct_messages(sessions: &[Arc<FfiSession>]) -> Arc<FfiDirectMessageSubscription> {
     let value = ui::DirectMessageService::new(
         sessions
             .iter()

@@ -137,11 +137,11 @@ mod registry_projection;
 mod server_badges;
 mod server_list;
 mod server_metadata;
-pub use server_metadata::{ServerMetadataService, ServerMetadataSubscription, ServerMetadataView};
 pub use server_badges::{
     AccountBadges, BadgeAggregate, ServerBadgesSnapshot, ServerBadgesStream,
     ServerBadgesSubscription, ServerBadgesUpdate,
 };
+pub use server_metadata::{ServerMetadataService, ServerMetadataSubscription, ServerMetadataView};
 mod timeline;
 mod timeline_arrivals;
 mod timeline_item;

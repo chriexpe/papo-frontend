@@ -105,9 +105,7 @@ impl FfiSession {
     /// Observes current admitted server facts without discovery requests or a parallel cache.
     /// # Errors
     /// Returns closure of this original account capability.
-    pub fn observe_server_metadata(
-        &self,
-    ) -> Result<Arc<FfiServerMetadataSubscription>, FfiError> {
+    pub fn observe_server_metadata(&self) -> Result<Arc<FfiServerMetadataSubscription>, FfiError> {
         self.ensure_open()?;
         let value = ui::ServerMetadataService::new(self.inner.clone()).subscribe();
         Ok(Arc::new(FfiServerMetadataSubscription {

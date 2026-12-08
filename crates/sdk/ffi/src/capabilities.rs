@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These are independent shared capability facts, not exclusive states."
+)]
 pub struct FfiGlobalPermissions {
     /// Whether this account is the server owner.
     pub owner: bool,
@@ -70,7 +73,10 @@ impl From<Result<sdk::permissions::GlobalPermissions, sdk::permissions::Permissi
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These are independent shared capability facts, not exclusive states."
+)]
 pub struct FfiChannelCapabilities {
     /// May read this channel under current shared evidence.
     pub read: bool,
@@ -155,7 +161,10 @@ impl From<Result<ui::ChannelCapabilities, sdk::permissions::PermissionDataError>
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These are independent shared capability facts, not exclusive states."
+)]
 pub struct FfiServerCapabilities {
     /// May offer server management.
     pub manage_server: bool,

@@ -145,11 +145,7 @@ pub struct FfiBlockListResponse {
 impl From<wire::BlockListResponse> for FfiBlockListResponse {
     fn from(value: wire::BlockListResponse) -> Self {
         Self {
-            r#users: value
-                .r#users
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            r#users: value.r#users.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -157,11 +153,7 @@ impl From<wire::BlockListResponse> for FfiBlockListResponse {
 impl From<FfiBlockListResponse> for wire::BlockListResponse {
     fn from(value: FfiBlockListResponse) -> Self {
         Self {
-            r#users: value
-                .r#users
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            r#users: value.r#users.into_iter().map(Into::into).collect(),
         }
     }
 }

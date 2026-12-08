@@ -1,7 +1,13 @@
 //! Typed account operations; the shared SDK owns dispatch, authorization and refresh semantics.
 
 use crate::{
-    identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::{FfiChangeChannelPositionRequest, FfiCreateChannelRequest, FfiUpdateChannelPermissionsRequest, FfiUpdateChannelRequest}, operations::FfiOperations,
+    identity::parse_uuid,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operation_wire::{
+        FfiChangeChannelPositionRequest, FfiCreateChannelRequest,
+        FfiUpdateChannelPermissionsRequest, FfiUpdateChannelRequest,
+    },
+    operations::FfiOperations,
 };
 
 #[uniffi::export]

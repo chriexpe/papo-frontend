@@ -3,7 +3,9 @@
 use crate::{
     error::FfiError,
     identity::FfiAccountId,
-    identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::FfiMessageReactionGroup,
+    identity::parse_uuid,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operation_wire::FfiMessageReactionGroup,
     operations::FfiOperations,
 };
 use papo_sdk_ui::sdk;
@@ -179,8 +181,14 @@ impl FfiOperations {
         let message = parse_uuid(&message_id)?;
         let order = order.into();
         let previous = cursor.as_ref().map(|cursor| Arc::clone(&cursor.identity));
-        let result = self.inner
-            .reaction_users(channel, message, order, cursor.map(|cursor| cursor.inner.clone()))
+        let result = self
+            .inner
+            .reaction_users(
+                channel,
+                message,
+                order,
+                cursor.map(|cursor| cursor.inner.clone()),
+            )
             .await?;
         let source = ReactorSource {
             session: self.session.clone(),
@@ -189,11 +197,8 @@ impl FfiOperations {
             message,
             order,
         };
-        Ok(self.read(
-            result,
-            |value| FfiOperationValue::Reactors {
-                value: Arc::new(FfiReactorPage::new(value, source, previous)),
-            },
-        ))
+        Ok(self.read(result, |value| FfiOperationValue::Reactors {
+            value: Arc::new(FfiReactorPage::new(value, source, previous)),
+        }))
     }
 }

@@ -18,7 +18,6 @@ fn a_revoked_operations_handle_cannot_answer_from_cached_block_evidence() -> Res
             .await?
             .value
             .id
-            .ok_or("missing direct conversation identity")?
             .parse()?;
         operations.block_user(peer).await?;
         assert_eq!(

@@ -43,7 +43,7 @@ impl FfiComposer {
         Ok(self.inner.load().await?.map(Into::into))
     }
     /// Saves this editor sequence with a timestamp in Unix microseconds.
-    /// The SDK ignores superseded sequences and acknowledges only a durable FULL commit.
+    /// Superseded sequences are successful no-ops. Applied saves acknowledge after a FULL commit.
     /// # Errors
     /// Rejects invalid or released payload sources and preserves SDK storage/session failures.
     pub async fn save(

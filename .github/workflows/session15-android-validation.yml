@@ -132,7 +132,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
-      GSTREAMER_ROOT_ANDROID: ${{ runner.temp }}/papo-gstreamer-android-1.28.7
+      GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
       CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@v5
