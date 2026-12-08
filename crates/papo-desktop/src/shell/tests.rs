@@ -61,6 +61,7 @@ mod quit_ask;
 mod recording;
 mod replying;
 mod search;
+mod send_admission;
 mod server_audit;
 mod server_card;
 mod server_emoji;
