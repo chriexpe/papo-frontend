@@ -155,11 +155,13 @@ impl FfiSession {
             stream: PullStream::new(value.stream),
         })
     }
-    /// Reports typing through the shared channel capability and throttling rules.
+    /// Reports a best-effort typing start on this session's current online connection.
+    /// The SDK coalesces pending starts on that connection without durable work or replay
+    /// across reconnects. The backend checks the channel's read permission.
     ///
     /// # Errors
-    /// Returns invalid-input errors for malformed channel identifiers and the shared
-    /// session error if current channel capabilities do not admit typing.
+    /// Returns invalid-input errors for malformed channel identifiers, `Closed` for a retired
+    /// session, or `Superseded` if no current online connection exists or its epoch changes.
     pub fn report_typing(&self, channel_id: &str) -> Result<(), FfiError> {
         ui::ActivityService::new(self.inner.clone())
             .report_typing(parse_uuid(channel_id)?)
