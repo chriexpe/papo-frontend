@@ -11,6 +11,8 @@
 
 use crate::{
     GstreamerMediaFactory,
+    attempt_devices::AttemptDevices,
+    attempt_workers::AttemptWorkers,
     audio_processing::{EchoReference, Processing},
     bandwidth_estimate::BandwidthEstimate,
     call_input::CallInputs,
@@ -114,7 +116,7 @@ impl Engine {
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
         gate: &TransmissionGate,
-        capture_workers: tokio_util::task::TaskTracker,
+        capture_workers: AttemptWorkers,
     ) -> Result<Self, MediaStartError> {
         let GstreamerMediaFactory {
             devices,
@@ -179,7 +181,7 @@ impl Engine {
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
-            devices,
+            devices: Arc::new(AttemptDevices::new(devices, capture_workers.clone())),
             mic,
             audio,
             events,
@@ -299,7 +301,20 @@ impl Engine {
         }
     }
 
-    pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
+    /// A host destination or source release can unwind during teardown. Still stop the owned
+    /// native graph; the attempt supervisor must retain the unconfirmed-release fence.
+    pub fn drain_owned(&mut self, runtime: Option<&Handle>, workers: &AttemptWorkers) -> bool {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.drain(runtime))) {
+            Ok(drained) => drained,
+            Err(_) => {
+                workers.release_unconfirmed();
+                let _ = self.graph.set_state(gst::State::Null);
+                false
+            }
+        }
+    }
+
+    fn drain(&mut self, runtime: Option<&Handle>) -> bool {
         self.playback_offer.close();
         self.audio.silence();
         self.playback_offer.withdraw();

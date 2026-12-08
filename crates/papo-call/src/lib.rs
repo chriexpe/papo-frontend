@@ -3,6 +3,8 @@
 //! their colour and packing, and the sink that takes its sound into a call). The SDK owns
 //! signalling and participant state; a client owns its playback pipelines and drawing.
 
+mod attempt_devices;
+mod attempt_workers;
 mod audio;
 mod audio_processing;
 mod bandwidth_estimate;
@@ -82,11 +84,11 @@ pub use test_sound::{TestSound, TestSoundUnavailable};
 pub use video_colour::{ColourMatrix, ColourRange, ColourTransfer, VideoColour};
 pub use video_pixels::{Nv12Planes, PackedBgra, PackedNv12, VideoPixelsError, VideoRotation};
 
+use attempt_workers::AttemptWorkers;
 use engine::{Engine, QUEUE_CAPACITY};
 use papo_sdk::{
     CallAttemptId, IceServerConfig, InitialMediaSettings, MediaCommand, MediaEngineFactory,
-    MediaLease, MediaLeaseError, MediaReport, MediaReportKind, MediaReportSink, MediaStartError,
-    MediaStartFuture, Sends,
+    MediaLease, MediaLeaseError, MediaReportSink, MediaStartError, MediaStartFuture, Sends,
 };
 use platform::DefaultDevices;
 use std::sync::{
@@ -225,8 +227,8 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                 devices_queued: Arc::clone(&devices_queued),
             };
             let worker_reports = reports.clone();
-            let capture_workers = tokio_util::task::TaskTracker::new();
-            let engine_captures = capture_workers.clone();
+            let workers = AttemptWorkers::new(stop.clone());
+            let engine_workers = workers.clone();
             let worker = runtime.clone().spawn_blocking(move || {
                 if ready.is_closed() {
                     return false;
@@ -238,26 +240,31 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                     &stop,
                     devices_queued,
                     &gate,
-                    engine_captures,
+                    engine_workers.clone(),
                 );
                 match engine {
                     Ok(mut engine) => {
                         if ready.send(Ok(())).is_ok() {
                             let _entered = runtime.enter();
-                            let result =
-                                runtime.block_on(engine.run(rx, &stop, attempt, &worker_reports));
+                            let run =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    runtime.block_on(engine.run(
+                                        rx,
+                                        &stop,
+                                        attempt,
+                                        &worker_reports,
+                                    ))
+                                }));
+                            match run {
+                                Ok(Ok(())) => {}
+                                Ok(Err(error)) => engine_workers.fail(error),
+                                Err(_) => engine_workers.release_unconfirmed(),
+                            }
                             stop.cancel();
-                            let drained = engine.drain(Some(&runtime));
-                            drop(engine);
-                            return finish_worker(
-                                result,
-                                &runtime,
-                                attempt,
-                                &worker_reports,
-                                drained,
-                            );
+                            engine.drain_owned(Some(&runtime), &engine_workers)
+                        } else {
+                            engine.drain_owned(None, &engine_workers)
                         }
-                        engine.drain(None)
                     }
                     Err(error) => {
                         let _ = ready.send(Err(error));
@@ -265,42 +272,11 @@ impl MediaEngineFactory for GstreamerMediaFactory {
                     }
                 }
             });
-            tokio::spawn(async move {
-                let drained = worker.await;
-                // Only the engine submits capture opens and stale-result disposals. Its exit
-                // seals that set, even when a native state transition is still blocked.
-                capture_workers.close();
-                capture_workers.wait().await;
-                if let Ok(true) = drained {
-                    let _ = reports
-                        .send(MediaReport {
-                            attempt,
-                            kind: MediaReportKind::Drained,
-                        })
-                        .await;
-                }
-            });
+            tokio::spawn(workers.supervise(worker, attempt, reports));
             started.await.map_err(|_| MediaStartError::Internal)??;
             Ok(Box::new(lease) as Box<dyn MediaLease>)
         })
     }
-}
-
-fn finish_worker(
-    outcome: pipeline::MediaResult<()>,
-    runtime: &Handle,
-    attempt: CallAttemptId,
-    reports: &MediaReportSink,
-    drained: bool,
-) -> bool {
-    if let Err(error) = outcome {
-        diagnostics::fatal(error);
-        let _ = runtime.block_on(reports.send(MediaReport {
-            attempt,
-            kind: MediaReportKind::Fatal(error),
-        }));
-    }
-    drained
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@
 
 mod wanted;
 
+use crate::attempt_workers::AttemptWorkers;
 use crate::{
     camera_capture::{CameraCapture, CameraMonitor, failure_of},
     cpu_video::CpuVideoDestination,
@@ -40,10 +41,9 @@ use std::{
     },
     time::Instant,
 };
-use tokio_util::task::TaskTracker;
 
 pub(crate) struct Camera {
-    capture_workers: TaskTracker,
+    capture_workers: AttemptWorkers,
     publish: bool,
     facing: CameraFacing,
     preview: Option<Arc<dyn VideoDestination>>,
@@ -117,7 +117,7 @@ impl Camera {
     pub fn new(
         settings: &InitialMediaSettings,
         events: EventQueue,
-        capture_workers: TaskTracker,
+        capture_workers: AttemptWorkers,
     ) -> Self {
         Self {
             capture_workers,

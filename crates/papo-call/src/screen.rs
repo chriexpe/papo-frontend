@@ -14,6 +14,7 @@
 //!   no announcement in time). It never opens again until a new request. Audio and the camera
 //!   are never touched.
 
+use crate::attempt_workers::AttemptWorkers;
 use crate::{
     diagnostics,
     graph_events::{Event, EventQueue, OpenedScreen},
@@ -34,7 +35,6 @@ use std::{
     },
     time::Instant,
 };
-use tokio_util::task::TaskTracker;
 
 /// A screen's bitrate until the send-rate owner fits it, in bits per second: the owner takes the
 /// share over once an offer publishes it, before its packets leave.
@@ -43,7 +43,7 @@ const START_BPS: u32 = 600_000;
 const MAX_FRAMES_PER_SECOND: u32 = 30;
 
 pub(crate) struct Screen {
-    capture_workers: TaskTracker,
+    capture_workers: AttemptWorkers,
     /// The source of the share asked for, while it is asked for and hasn't ended.
     source: Option<Arc<dyn ScreenSource>>,
     /// The latest `SetScreenShare` request, named by the share's end.
@@ -96,7 +96,7 @@ struct OpenCapture {
 }
 
 impl Screen {
-    pub fn new(events: EventQueue, capture_workers: TaskTracker) -> Self {
+    pub fn new(events: EventQueue, capture_workers: AttemptWorkers) -> Self {
         Self {
             capture_workers,
             source: None,

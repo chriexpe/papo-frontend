@@ -683,3 +683,6 @@ async fn screen_startup_error_before_opened_completion_is_preserved_end_to_end()
 
     engine.drain().await;
 }
+
+#[path = "capture_unwind_tests.rs"]
+mod unwind;

@@ -15,7 +15,7 @@ use papo_test_server::{Config, TestServer, VoiceFault};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -78,11 +78,46 @@ async fn joined(handle: &CallHandle) -> Result {
 
 #[test]
 fn native_camera_release_gates_the_next_sdk_call() -> Result {
+    held_camera_releases(false)
+}
+
+#[test]
+fn host_callback_failure_gates_the_next_sdk_call_until_held_native_capture_exits() -> Result {
+    held_camera_releases(true)
+}
+
+struct Inputs {
+    devices: TestDevices,
+    fail_first_microphone: AtomicBool,
+}
+
+impl MediaDevices for Inputs {
+    fn speaker(&self) -> Option<gst::Element> {
+        self.devices.speaker()
+    }
+
+    fn camera(&self, facing: papo_sdk::CameraFacing) -> Option<gst::Element> {
+        self.devices.camera(facing)
+    }
+
+    fn microphone(&self) -> Option<gst::Element> {
+        assert!(
+            !self.fail_first_microphone.swap(false, Ordering::AcqRel),
+            "injected host microphone callback unwind"
+        );
+        self.devices.microphone()
+    }
+}
+
+fn held_camera_releases(fail_callback: bool) -> Result {
     let (mut blocker, camera) = BlockingSource::new();
     let released = camera.downgrade();
     let starts = Arc::new(Starts {
         factory: GstreamerMediaFactory::new(
-            Arc::new(TestDevices::new(vec![camera])),
+            Arc::new(Inputs {
+                devices: TestDevices::new(vec![camera]),
+                fail_first_microphone: AtomicBool::new(fail_callback),
+            }),
             ReceiveSlots {
                 video: 1,
                 audio: 1,
@@ -142,14 +177,32 @@ fn native_camera_release_gates_the_next_sdk_call() -> Result {
             )?;
             joined(&call).await?;
             blocker.wait_blocked_in_ready_to_paused().await;
+            let reason = if fail_callback {
+                call.set_muted(false)?;
+                call.subscribe()
+                    .wait_for(|state| matches!(state.phase, CallPhase::Ended(_)))
+                    .await?;
+                CallEndReason::NegotiationFailed
+            } else {
+                CallEndReason::Switched
+            };
             let transfer = handle
                 .switch_call(next.account(), channel, CallSettings::default())
                 .await;
-            assert!(matches!(transfer, Err(CallError::ReleasePending)));
-            assert_eq!(
-                call.snapshot().phase,
-                CallPhase::Ended(CallEndReason::Switched)
-            );
+            match transfer {
+                // A switch after the fatal ending can queue a replacement during the drain
+                // grace period, but that replacement cannot start native media.
+                Ok(waiting) if fail_callback => {
+                    waiting
+                        .subscribe()
+                        .wait_for(|snapshot| {
+                            snapshot.phase == CallPhase::Ended(CallEndReason::ReleasePending)
+                        })
+                        .await?;
+                }
+                refused => assert!(matches!(refused, Err(CallError::ReleasePending))),
+            }
+            assert_eq!(call.snapshot().phase, CallPhase::Ended(reason));
             assert!(matches!(
                 next.calls().join(channel, CallSettings::default()),
                 Err(CallError::ReleasePending)
