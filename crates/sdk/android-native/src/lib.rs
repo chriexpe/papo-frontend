@@ -62,8 +62,9 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(
     });
     match result {
         Ok(Ok(services)) => {
-            <FfiNativeServices as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(services).as_raw()
-                as jlong
+            <FfiNativeServices as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(services)
+                .as_raw()
+                .cast_signed()
         }
         Ok(Err(reason)) => {
             let _ = env.throw_new("java/lang/IllegalStateException", reason);
@@ -90,7 +91,8 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeCreateDestination(
     user: JString<'_>,
     screen: jboolean,
 ) -> jlong {
-    if call == 0 || (call as u64 & 1) != 0 {
+    // JNI's signed long carries the generated handle's complete unsigned bit pattern.
+    if call == 0 || (call.cast_unsigned() & 1) != 0 {
         let _ = env.throw_new(
             "java/lang/IllegalArgumentException",
             "invalid native call capability",
@@ -100,7 +102,7 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeCreateDestination(
     let result = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY contract is established by NativeVideo's private Kotlin method and the pinned
         // generated converter. No caller-generated numeric identity reaches this entrypoint.
-        let handle = Handle::from_raw_unchecked(call as u64);
+        let handle = Handle::from_raw_unchecked(call.cast_unsigned());
         let call = <FfiCall as FfiConverterArc<papo_ffi::UniFfiTag>>::try_lift(handle)
             .map_err(|_| "invalid native call capability")?;
         let user: String = env
@@ -136,6 +138,7 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeCreateDestination(
     }
 }
 fn lower_destination(destination: Arc<FfiVideoDestination>) -> jlong {
-    <FfiVideoDestination as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(destination).as_raw()
-        as jlong
+    <FfiVideoDestination as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(destination)
+        .as_raw()
+        .cast_signed()
 }

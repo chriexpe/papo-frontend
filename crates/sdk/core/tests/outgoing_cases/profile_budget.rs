@@ -105,7 +105,14 @@ fn an_oversized_source_leaves_room_to_clean_and_promote_a_large_export() -> Resu
             ..Default::default()
         };
         let prepared = queue.prepare_attachment(original.clone(), edit)?;
-        let result = prepared.ready().await.map_err(|why| format!("{why:?}"))?;
+        let result = match prepared.ready().await {
+            Ok(result) => result,
+            Err(why) => {
+                let context =
+                    export_allocation_context(&f, &session, &original, exporter.jobs().len()).await;
+                return Err(format!("{why:?}; {context}").into());
+            }
+        };
         assert_eq!(result.size_bytes(), output);
         assert_eq!(exporter.jobs().len(), 1);
         let mut original_prefix = vec![0; header.len()];
@@ -129,6 +136,32 @@ fn an_oversized_source_leaves_room_to_clean_and_promote_a_large_export() -> Resu
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
+}
+
+/// Measures only after a failure; an unavailable measurement never hides the original cause.
+async fn export_allocation_context(
+    fixture: &Fixture,
+    session: &Session,
+    source: &papo_sdk::StagedAttachment,
+    jobs: usize,
+) -> String {
+    let physical = match session.outgoing().open_staged(source).await {
+        Ok(file) => fs2::FileExt::allocated_size(&file).ok(),
+        Err(_) => None,
+    };
+    let outgoing = fixture
+        .client()
+        .handle()
+        .disk_usage()
+        .await
+        .ok()
+        .map(|report| report.outgoing_bytes);
+    format!(
+        "export_jobs={jobs}, source_logical_bytes={}, source_physical_bytes={physical:?}, \
+         configured_cap_bytes={}, measured_outgoing_bytes={outgoing:?}",
+        source.size_bytes(),
+        fixture.config.disk.staging_bytes,
+    )
 }
 
 #[test]

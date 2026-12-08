@@ -54,8 +54,7 @@ class BoundaryPerformanceTest {
                         val count = snapshot.items.count { it is FfiTimelineItem.Message }
                         assertTrue(count >= 900)
                         metrics.record("large_timeline_snapshot_marshalling", before, rows = count)
-                        val applyStart =
-                            metrics.start("large_timeline_main_thread_application", it)
+                        val applyStart = metrics.start("large_timeline_main_thread_application", it)
                         withContext(Dispatchers.Main) {
                             val state = TimelineState()
                             state.apply(TimelineDelivery.Initial(snapshot))
