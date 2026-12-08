@@ -4,7 +4,7 @@
 //! screens send are dropped, and the tests post the SDK's answers themselves.
 
 use papo_sdk::{AccountId, ServerAddress, ServerId, Uuid};
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{AppSpec, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::{Shell, view};
 use crate::account_watch::{Accounts, Credentials, SignedOut};
@@ -18,6 +18,7 @@ mod avatars;
 mod call_camera;
 mod call_floating_wakes;
 mod call_growth;
+mod call_key_delivery;
 mod call_keys;
 mod call_people;
 mod call_pill;
@@ -97,19 +98,53 @@ fn runtime_with(accounts: Accounts) -> Runtime<Shell> {
 
 /// `runtime_with` in a window `size_pt` big.
 fn runtime_sized(accounts: Accounts, size_pt: (f32, f32)) -> Runtime<Shell> {
+    let mut rt = Runtime::with_text(
+        test_shell(accounts),
+        view,
+        size_pt,
+        test_env(),
+        crate::fonts::text_system(),
+    );
+    // The window's keys, as `window::spec` hands them to Rune.
+    rt.on_key = Some(Shell::on_key);
+    rt.frame(0.0);
+    rt
+}
+
+/// A shell with `accounts` saved and the same identity for every send.
+fn test_shell(accounts: Accounts) -> Shell {
     let mut shell = Shell {
         // No randomness in tests: every send takes the same identity.
         local_ids: || Uuid::from_u128(1),
         ..Shell::default()
     };
     shell.accounts_changed(accounts);
-    let env = Env {
+    shell
+}
+
+fn test_env() -> Env {
+    Env {
         system_dark: true,
         scale: 1.0,
+    }
+}
+
+/// [`app`] built as the window's `App` builds it, so the call's keys reach the shell through
+/// Rune's window-wide capture (`hear_call_keys`), which only an `App` can install. Like the
+/// window, it lets motion play only in commits input caused; it has no `setup` or `poll`.
+pub(super) fn app_with_window_keys() -> Runtime<Shell> {
+    let shell = test_shell(Accounts {
+        saved: 1,
+        signed_out: Vec::new(),
+    });
+    let spec = AppSpec {
+        on_key: Some(Shell::on_key),
+        fonts: crate::fonts::FONTS,
+        families: crate::fonts::FAMILIES,
+        ..AppSpec::new("Papo", SIZE_PT, Shell::default, view)
     };
-    let mut rt = Runtime::with_text(shell, view, size_pt, env, crate::fonts::text_system());
-    // The window's keys, as `window::spec` hands them to Rune.
-    rt.on_key = Some(Shell::on_key);
+    let app = super::call_keys::hear_call_keys(rune::App::new(spec).init(move || shell));
+    let mut rt = app.headless_runtime(SIZE_PT, test_env());
     rt.frame(0.0);
     rt
 }

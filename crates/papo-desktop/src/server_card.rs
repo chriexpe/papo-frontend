@@ -21,7 +21,6 @@ use crate::design::{
 use crate::icons::{CHECK, CHEVRON_RIGHT, COPY, SPINNER, TRASH};
 use crate::server_list::{ChannelEntry, NotifyMode, ServerEntry};
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 use call::{CardRow, ModeTarget};
 
@@ -89,7 +88,6 @@ pub(crate) fn grown(server: &ServerEntry, pill_row: El, facts: &CardFacts, look:
         .role("dialog")
         .label(server.name.as_str())
         .modal(true, Shell::close_card)
-        .hearing_call_keys()
 }
 
 /// The card as Server settings › Overview previews it (§8: read-only, what others see): the

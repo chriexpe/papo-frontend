@@ -22,7 +22,6 @@ mod rows;
 use rows::{Combo, Group, Shortcut, groups};
 
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the open sheet.
@@ -56,7 +55,6 @@ pub(crate) fn view(look: &Look) -> El {
         .role("dialog")
         .label(strings::shortcuts_title())
         .modal(false, Shell::close_shortcuts)
-        .hearing_call_keys()
         .child(
             text(strings::shortcuts_title())
                 .font(look.font(TYPE_DISPLAY))

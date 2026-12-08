@@ -17,7 +17,6 @@ use crate::design::{
 };
 use crate::icons::EDIT;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The field's element key.
@@ -117,9 +116,7 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
     let refused = row_of.refused;
-    let field = text_input(edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
-        .key(field_key(id));
+    let field = text_input(edit, look.font(TYPE_BODY)).key(field_key(id));
     // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
     // either way.
     let field = if row_of.most > LONG_FIELD_MOST {

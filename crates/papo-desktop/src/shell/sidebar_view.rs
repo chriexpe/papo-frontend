@@ -14,7 +14,6 @@
 use rune::{El, HasPopup, Transition, el, icon, row, text};
 
 use super::Shell;
-use super::call_keys::HearsCallKeys;
 use crate::channel_pane::avatar;
 use crate::design::{
     FOCUS_RING_PT, HEADER_PILL_HEIGHT, Look, PANE_EDGE_PT, PILL_AVATAR_PT, RADIUS_CONTROL,
@@ -62,8 +61,7 @@ pub(super) fn open(shell: &Shell, look: &Look) -> Option<El> {
         // What is behind takes no hover or press; Escape or a press on the dimmed part closes
         // it, and the keyboard goes back to where it opened from (the pill, or wherever Ctrl+\
         // was pressed), unless the change that closed it asks for it elsewhere.
-        .modal_tx(true, Shell::close_sidebar)
-        .hearing_call_keys();
+        .modal_tx(true, Shell::close_sidebar);
     // The holder stays out of the default opacity transition, as the members sheet's does; the
     // sidebar comes in an instant commit (`shell::sidebar`), as its panes' fades would put the
     // glass pills in an offscreen layer with no backdrop.

@@ -21,7 +21,6 @@ use crate::design::{
 use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::member_folds::MemberGroup;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the docked pane.
@@ -92,7 +91,6 @@ pub(crate) fn sheet(shell: &Shell, height_pt: f32, look: &Look) -> Option<El> {
         // As the settings panel: what is behind takes no hover or press while it shows, and
         // Escape or a press outside closes it. A card opened from a row is a menu over it.
         .modal_tx(true, Shell::close_members_sheet)
-        .hearing_call_keys()
         .child(list(shell, look.palette.surface_pill, look));
     // The holder stays out of the default opacity transition, so it never isolates the glass
     // sheet into an offscreen layer (as the settings panel's does).

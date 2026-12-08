@@ -13,7 +13,6 @@ use crate::design::settings::{ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING};
 use crate::design::{Look, SPACE_LG, TYPE_BODY};
 use crate::settings::RowId;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The field's element key.
@@ -39,7 +38,6 @@ pub(super) fn view(domain: &TextEdit, look: &Look) -> El {
         .center_y()
         .child(
             text_input(domain, look.font(TYPE_BODY))
-                .hearing_call_physical_releases()
                 .key(DOMAIN_FIELD_KEY)
                 .grow(1.0)
                 .min_w(0.0)

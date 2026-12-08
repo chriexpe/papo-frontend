@@ -19,7 +19,6 @@ use crate::link_cards::player::page;
 use crate::message_media::received::MediaAt;
 use crate::provider_players::PlayerKey;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The provider viewer's element key.
@@ -62,7 +61,6 @@ pub(crate) fn view(shown: &ProviderShown<'_>, look: &Look) -> El {
         .role("dialog")
         .label(label)
         .modal_trap()
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key, tx| shell.player_viewer_key(key, tx))
         .child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

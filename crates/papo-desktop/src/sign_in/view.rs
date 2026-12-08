@@ -23,7 +23,6 @@ use super::{
     AccountForm, Event, Fields, Form, Line, Phase, Screen, Server, SignIn, can_submit,
     password_rules_met,
 };
-use crate::shell::call_keys::HearsCallKeys;
 
 /// The element key of the screen's column.
 pub(crate) const SCREEN_KEY: &str = "sign-in";
@@ -82,7 +81,6 @@ pub(crate) fn popup(flow: &SignIn, fields: &Fields, look: &Look) -> El {
         .shadow(drop, blur, look.palette.popup_shadow)
         .role("dialog")
         .modal(false, Shell::close_sign_in)
-        .hearing_call_keys()
         .child(close)
         .child(screen(flow, fields, look));
     el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

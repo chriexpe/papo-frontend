@@ -26,7 +26,6 @@ use crate::design::{
 use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 mod note;
@@ -94,7 +93,6 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .role("dialog")
         .label(title)
         .modal(false, Shell::editor_cancel)
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)
@@ -150,7 +148,6 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
             .min_w(0.0)
     } else {
         text_input(&editor.name, look.font(TYPE_BODY))
-            .hearing_call_physical_releases()
             .key(EDITOR_NAME_KEY)
             .label(strings::editor_file_name())
             .grow(1.0)

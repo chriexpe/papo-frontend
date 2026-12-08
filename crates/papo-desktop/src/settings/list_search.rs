@@ -11,7 +11,6 @@ use crate::design::settings::{ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING};
 use crate::design::{Look, ROW_ICON_PT, SPACE_MD, TYPE_BODY};
 use crate::icons::SEARCH;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 
 pub(super) fn view(id: RowId, edit: &TextEdit, placeholder: &str, look: &Look) -> El {
     row()
@@ -26,7 +25,6 @@ pub(super) fn view(id: RowId, edit: &TextEdit, placeholder: &str, look: &Look) -
         .child(icon(&SEARCH, ROW_ICON_PT).color(look.palette.text_muted))
         .child(
             text_input(edit, look.font(TYPE_BODY))
-                .hearing_call_physical_releases()
                 .key(format!("{}-field", id.key()))
                 .single_line()
                 .grow(1.0)

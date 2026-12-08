@@ -11,7 +11,6 @@ use papo_sdk_ui::{SearchCount, SearchResults};
 use rune::{Cx, El, KeyEvent, col, el, icon, row, text, text_input};
 
 use super::Shell;
-use super::call_keys::HearsCallKeys;
 use super::search::{
     Found, Place, SEARCH_BUTTON_KEY, SEARCH_FIELD_KEY, SEARCH_PANEL_KEY, Scope, Search, Showing,
 };
@@ -170,7 +169,6 @@ fn head(
         .map(|draft| field_spans(&draft, look))
         .unwrap_or_default();
     let mut field = text_input(&search.edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
         .key(SEARCH_FIELD_KEY)
         .label(strings::search_title())
         .grow(1.0)

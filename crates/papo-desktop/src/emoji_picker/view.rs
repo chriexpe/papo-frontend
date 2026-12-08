@@ -17,7 +17,6 @@ use crate::emoji_images::{EmojiKey, EmojiLooks, emoji_square};
 use crate::icons::{BALL, BULB, CAR, CLOCK, CUP, FLAG, HEART, LEAF, SEARCH, SMILE, X};
 use crate::picker::Frame;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 mod grid;
@@ -87,7 +86,6 @@ fn cell_side(width: f32, padding: f32) -> f32 {
 fn search(picker: &EmojiPicker, look: &Look, padding: f32) -> El {
     let radius = Look::nested_radius(look.radius(RADIUS_PILL), padding);
     let mut field = text_input(&picker.search, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
         .key(EMOJI_SEARCH_KEY)
         .label(strings::picker_search_emoji())
         .grow(1.0)

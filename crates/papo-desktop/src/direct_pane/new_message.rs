@@ -18,7 +18,6 @@ use crate::design::{
 };
 use crate::icons::NEW_MESSAGE;
 use crate::person_avatar::person_avatar;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::shell::{FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, Shell, candidate_key};
 use crate::strings;
 
@@ -54,7 +53,6 @@ pub(crate) fn body(shell: &Shell, look: &Look) -> Option<El> {
     let picker = shell.shown_dm_picker()?;
     let found = &picker.found;
     let mut field = text_input(&picker.edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
         .key(FIND_FIELD_KEY)
         .label(strings::direct_find())
         .w_full()

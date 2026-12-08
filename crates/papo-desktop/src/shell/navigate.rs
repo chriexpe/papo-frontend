@@ -131,7 +131,9 @@ impl Shell {
         if matches!(key.key, Key::Modifier { .. }) {
             return self.call_modifier_key(key, tx);
         }
-        // With nothing focused no element previews a key: the call's keys hear it here.
+        // Rune skips the window's capture while an input method composes; a key pressed then
+        // that no field or control took comes here (`shell/call_keys.rs`). Any other key the
+        // capture already passed, and passes again.
         if self.call_key_down(key, tx) {
             return true;
         }

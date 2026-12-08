@@ -26,7 +26,6 @@ use crate::icons::{CHEVRON_LEFT, CHEVRON_RIGHT, COPY, DOWNLOAD, JUMP, X, ZOOM_IN
 use crate::message_media::{failed, grows_with_viewer, hidden_mark};
 use crate::progress_ring::ring;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The viewer's element key.
@@ -92,7 +91,6 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         .label(label)
         .focusable(true)
         .modal_trap()
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key, tx| shell.viewer_key(key, tx))
         .child(stage(shown, look))
         .child(top(shown, look));

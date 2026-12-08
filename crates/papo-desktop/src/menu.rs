@@ -20,7 +20,6 @@ use crate::design::{
     SPACE_LG, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_CAPTION, TYPE_HINT,
 };
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::timeline::TimelineKey;
 
 pub(crate) mod strip;
@@ -457,7 +456,6 @@ pub(crate) fn view(
             shell.close_menu();
             tx.instant();
         })
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, event: &rune::KeyEvent, tx| shell.menu_escape(event, tx))
         .anchored_fit(anchor, side, align, look.space(SPACE_SM))
         .children(content)

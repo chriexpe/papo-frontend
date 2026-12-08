@@ -20,7 +20,6 @@ use crate::design::{
 use crate::icons::{PLUS, X};
 use crate::image_editor::cut::cut_picture;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// Add emoji's picture slot, in points.
@@ -55,7 +54,6 @@ pub(super) fn form(
         .child(colon(look))
         .child(
             text_input(name, look.font(TYPE_BODY))
-                .hearing_call_physical_releases()
                 .key(format!("{}-field", id.key()))
                 .single_line()
                 .grow(1.0)

@@ -29,7 +29,11 @@ pub(super) fn channel_id(n: u128) -> String {
 /// The app showing Lumen's #general (#media and the call channel hangout
 /// beside it), its draft still being read.
 pub(super) fn in_general() -> Runtime<Shell> {
-    let mut rt = app();
+    in_general_from(app())
+}
+
+/// [`in_general`], from the app `rt`.
+pub(super) fn in_general_from(mut rt: Runtime<Shell>) -> Runtime<Shell> {
     let mut lumen = entry("Lumen", &[]);
     // A call channel last, as `entry` has one.
     lumen.channels = [("general", false), ("media", false), ("hangout", true)]

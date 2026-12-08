@@ -33,7 +33,6 @@ use crate::icons::{
 };
 use crate::person_avatar::person_avatar;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// The element key of the card.
@@ -93,8 +92,7 @@ pub(crate) fn view(shown: ShownCard<'_>, look: &Look) -> Option<El> {
         .pill_surface(look)
         .role("dialog")
         .label(strings::call_details())
-        .modal(true, Shell::close_call_card)
-        .hearing_call_keys();
+        .modal(true, Shell::close_call_card);
     let body = [people(&shown, look), divider(look), actions(&shown, look)];
     match shown.place {
         CardPlace::Header { shed, ref room } => {
