@@ -447,14 +447,15 @@ pub(crate) fn view(
         .padding(look.space(SPACE_SM))
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
+        // The surface fades in and out; what is in it changes at once (a list reordering, a
+        // row coming or going, the menu turning into another), as a menu does.
+        .instant_changes()
         .role(role)
         .focus_group()
         .modal(true, Shell::close_menu)
         .on_key(|shell: &mut Shell, event: &rune::KeyEvent, tx| shell.menu_escape(event, tx))
         .anchored_fit(anchor, side, align, look.space(SPACE_SM))
-        // The surface fades in and out; what is in it changes at once (a list reordering, a
-        // row coming or going), as a menu does.
-        .children(content.into_iter().map(El::instant_changes))
+        .children(content)
 }
 
 /// What a menu beside the pointer, or beside a box, hangs from while one is

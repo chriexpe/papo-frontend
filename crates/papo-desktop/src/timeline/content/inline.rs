@@ -48,6 +48,7 @@ pub(super) fn text<S: TimelineHost>(
     let mut spans = marks.spans;
     let mut links = marks.links;
     let mut uncopied = marks.uncopied;
+    let mut spoken_trailer = None;
     if let Some(trailer) = trailer {
         let start = content.len();
         content.push(' ');
@@ -65,6 +66,10 @@ pub(super) fn text<S: TimelineHost>(
                     .label(help.clone())
                     .help(help.clone()),
             );
+        } else {
+            // Uncopied, the marker's words are not read with the text; with no note to say
+            // when, the text says them.
+            spoken_trailer = Some((range.start + 1..range.end, trailer.words.clone()));
         }
         uncopied.push(range);
     }
@@ -88,6 +93,9 @@ pub(super) fn text<S: TimelineHost>(
     // leaves chips' padding (uncopied) out of what is read.
     for range in run.hidden() {
         el = el.a11y_exclude(range);
+    }
+    if let Some((range, words)) = spoken_trailer {
+        el = el.a11y_replace(range, words);
     }
     for (range, image) in emoji_images(run, font, draw) {
         el = el.inline_image(range, image);

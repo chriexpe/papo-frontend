@@ -214,3 +214,46 @@ fn reading_boundaries_and_days_are_named_separators_no_key_stops_at() {
         );
     }
 }
+
+/// Message 1, "run `cargo test` now" (its run padded for the chip), edited at `edited_at`.
+fn edited_with_a_chip(edited_at: &str) -> Arc<TimelineItem> {
+    let item = message(1, "ana", 0, "run `cargo test` now");
+    let TimelineItem::Message {
+        id,
+        message,
+        content,
+        ..
+    } = item.as_ref()
+    else {
+        unreachable!("`message` builds a message");
+    };
+    let mut changed = (**message).clone();
+    changed.edited_at = Some(edited_at.to_owned());
+    Arc::new(TimelineItem::Message {
+        reply: None,
+        pending: None,
+        id: *id,
+        message: Arc::new(changed),
+        content: content.clone(),
+    })
+}
+
+#[test]
+fn an_edited_message_with_a_chip_is_still_heard_as_edited() {
+    let rt = runtime(
+        Vector::from(vec![edited_with_a_chip("2026-11-20T14:05:00Z")]),
+        MessageLayout::default(),
+    );
+    let tree = whole_tree(&rt);
+    assert!(tree.contains("run cargo test now"), "the words are read");
+    assert!(
+        tree.contains("Edited"),
+        "the edit is announced through its note"
+    );
+    // An edit time that does not read gives no note: the marker's words are read instead.
+    let rt = runtime(
+        Vector::from(vec![edited_with_a_chip("not a time")]),
+        MessageLayout::default(),
+    );
+    assert!(whole_tree(&rt).contains(strings::edited()));
+}

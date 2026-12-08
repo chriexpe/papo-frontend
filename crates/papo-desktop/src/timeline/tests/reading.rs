@@ -280,7 +280,7 @@ fn native_anchor(rt: &mut Runtime<Host>) -> Option<(String, f32)> {
     read.take()
 }
 
-/// Why the reading position is not Rune's anchor (`docs/rune-patches.md` R-016): Rune names
+/// Why the reading position is not Rune's anchor (`Tx::read_anchor`, upstream #4361): Rune names
 /// the first row crossing the viewport's top, by its outer row's top (spacing above included);
 /// Papo saves the first message showing below the header pills, by its message's own top.
 #[test]

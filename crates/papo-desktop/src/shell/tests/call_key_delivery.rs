@@ -166,7 +166,7 @@ fn composing(rt: &Runtime<Shell>) -> bool {
 }
 
 #[test]
-fn a_key_held_as_a_dialog_field_takes_a_composition_comes_up_once() {
+fn a_held_key_s_release_survives_a_dialog_field_s_input_method_events() {
     let (mut rt, mut inbox) = in_call(InputMode::PushToTalk, Some(f9()));
     open_jump(&mut rt);
     f9_key(&mut rt, true, false);

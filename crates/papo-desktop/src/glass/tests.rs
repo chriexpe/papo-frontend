@@ -141,7 +141,7 @@ pub(crate) fn assert_fades(frames: &[Painted], rising: bool, what: &str) {
 }
 
 #[test]
-fn settings_a_menu_and_the_jump_card_fade_as_glass_over_the_window() {
+fn settings_a_menu_and_the_jump_card_fade_with_their_own_lens_out_of_layers() {
     let mut rt = running_runtime();
     let before = glass_isolation(&rt).0;
 
