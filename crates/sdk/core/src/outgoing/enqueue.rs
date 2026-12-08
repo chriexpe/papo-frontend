@@ -28,6 +28,11 @@ const INSERT_OPERATION_SQL: &str = "
     )
     VALUES (?1, ?2, ?3, ?4, 'sdk-v1', ?5, ?6, 'Queued', ?7, ?8, ?9, ?10)";
 
+const ADMITTED_SQL: &str = "
+    SELECT EXISTS(
+        SELECT 1 FROM operations WHERE local_id = ?1 AND server_id = ?2 AND user_id = ?3
+    )";
+
 pub(super) fn ensure_unique_local_id(
     tx: &Transaction<'_>,
     local: Uuid,
@@ -198,5 +203,27 @@ impl Registry {
             .await;
         drop(held_edits);
         committed
+    }
+
+    /// Whether `local` entered `account`'s outbox. Read through the writer, so it follows any
+    /// admission the writer had already accepted, even one whose caller stopped waiting.
+    pub(super) async fn outgoing_admitted(
+        &self,
+        account: AccountId,
+        local: Uuid,
+    ) -> Result<bool, OutgoingError> {
+        self.writer
+            .write(move |tx| {
+                Ok(tx.query_row(
+                    ADMITTED_SQL,
+                    params![
+                        local.as_bytes(),
+                        account.server().as_bytes(),
+                        account.user().as_bytes()
+                    ],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
     }
 }

@@ -181,3 +181,65 @@ fn loaded_draft_source_survives_a_newer_autosave_and_orphan_collection() -> Test
     })??;
     Ok(())
 }
+
+#[test]
+fn a_ticket_settles_an_uncertain_or_abandoned_admission_by_its_local_id() -> TestResult {
+    use crate::{
+        composer::{FfiAdmissionFailure, FfiAdmissionOutcome, FfiComposerError},
+        outgoing_payload::{FfiMessageTarget, FfiOutgoingMessage},
+    };
+    use std::{future::Future, task::Poll};
+    let text = |content: &str, reply_to| FfiOutgoingMessage {
+        content: content.into(),
+        reply_to,
+        embeds: Vec::new(),
+        gif: None,
+        emoji: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let h = Harness::open(sdk::ClientConfig::default())?;
+    let session = h.login("ffi-reconcile")?;
+    h.run(async {
+        let (channel, _) = text_channel(&h, &session, "ffi-reconcile").await?;
+        let composer = session.composer(&channel)?;
+        // Refused inside the transaction: the error alone cannot say whether it was admitted.
+        let orphan = FfiMessageTarget::Local {
+            id: sdk::Uuid::from_u128(399).to_string(),
+        };
+        let refused = composer.capture(
+            1,
+            &sdk::Uuid::from_u128(301).to_string(),
+            text("reply to nothing", Some(orphan)),
+            0,
+        )?;
+        assert!(matches!(
+            refused.admit().await,
+            Err(FfiComposerError::Rejected {
+                disposition: FfiAdmissionFailure::Reconcile,
+                ..
+            })
+        ));
+        assert_eq!(refused.reconcile().await?, FfiAdmissionOutcome::NotAdmitted);
+        refused.release();
+        assert!(
+            refused.reconcile().await.is_err(),
+            "released tickets prove nothing"
+        );
+
+        // The native caller stops waiting after the SDK took the admission.
+        let local = sdk::Uuid::from_u128(302);
+        let abandoned = composer.capture(2, &local.to_string(), text("abandoned", None), 0)?;
+        let mut admit = Box::pin(abandoned.admit());
+        std::future::poll_fn(|cx| {
+            let _ = admit.as_mut().poll(cx);
+            Poll::Ready(())
+        })
+        .await;
+        drop(admit);
+        assert_eq!(abandoned.reconcile().await?, FfiAdmissionOutcome::Admitted);
+        operation_state(&session.inner.outgoing(), local, sdk::OperationState::Sent).await?;
+        abandoned.release();
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    Ok(())
+}

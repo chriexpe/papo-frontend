@@ -231,7 +231,9 @@ impl OutgoingService {
         at: UnixMicros,
         expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
+        let attempt = super::admission_failure::AdmissionAttempt::begin(&self.session, local);
         self.run(move |this| async move {
+            let _attempt = attempt;
             this.admit_source(channel, local, source, at, expected_generation)
                 .await
         })

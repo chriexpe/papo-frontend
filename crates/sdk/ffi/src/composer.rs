@@ -14,6 +14,8 @@ use std::sync::Arc;
 #[derive(uniffi::Object)]
 pub struct FfiComposer {
     pub(crate) inner: sdk::ComposerDraft,
+    /// The same session's outbox, which settles uncertain admissions by local identity.
+    pub(crate) outgoing: sdk::OutgoingService,
 }
 
 #[uniffi::export]
@@ -23,8 +25,10 @@ impl FfiSession {
     /// Returns `Closed` for a revoked session or `InvalidInput` for a malformed channel UUID.
     pub fn composer(&self, channel_id: &str) -> Result<Arc<FfiComposer>, FfiError> {
         self.ensure_open()?;
+        let outgoing = self.inner.outgoing();
         Ok(Arc::new(FfiComposer {
-            inner: self.inner.outgoing().composer(parse_uuid(channel_id)?),
+            inner: outgoing.composer(parse_uuid(channel_id)?),
+            outgoing,
         }))
     }
 }
@@ -76,6 +80,24 @@ impl FfiComposer {
             .send(sequence, local, message, sdk::UnixMicros(at_us))
             .await
             .map_err(Into::into)
+    }
+}
+
+/// What the outbox holds for a local identity once every attempt to admit it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAdmissionOutcome {
+    /// The operation is in the outbox; its recovery belongs there. Never restore or resubmit.
+    Admitted,
+    /// No attempt entered the outbox and none is running; the editor may restore its payload.
+    NotAdmitted,
+}
+impl From<sdk::AdmissionOutcome> for FfiAdmissionOutcome {
+    fn from(value: sdk::AdmissionOutcome) -> Self {
+        match value {
+            sdk::AdmissionOutcome::NotAdmitted => Self::NotAdmitted,
+            // A future outcome is treated as admitted: it never licenses a restore.
+            _ => Self::Admitted,
+        }
     }
 }
 
