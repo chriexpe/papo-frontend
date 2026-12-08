@@ -131,6 +131,28 @@ impl Harness {
             Ok(session)
         })?
     }
+    /// Creates a real voice channel and waits for this exact session's resource publication.
+    ///
+    /// # Errors
+    /// Preserves the watchdog, backend creation/identity failure or resource-watch closure.
+    pub fn channel(&self, session: &FfiSession) -> TestResult<String> {
+        self.run(async {
+            let channel = self
+                .server()
+                .create_voice_channel("ffi-call")
+                .await?
+                .id
+                .ok_or("channel id")?;
+            let id = channel.parse()?;
+            let mut resources = session.inner.subscribe_resources();
+            loop {
+                if resources.borrow_and_update().channels.get(id).is_some() {
+                    return Ok(channel);
+                }
+                resources.changed().await?;
+            }
+        })?
+    }
 }
 impl Drop for Harness {
     fn drop(&mut self) {
