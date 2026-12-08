@@ -167,22 +167,6 @@ pub(super) fn run_text(run: &Run, range: Range<usize>) -> String {
     join(run, start..end, |words| format!("||{words}||"))
 }
 
-/// What assistive technology reads for `run`, when that differs from its
-/// words: without chips' padding, and each hidden spoiler as "Hidden
-/// spoiler. Press to reveal." rather than its words. None reads the words
-/// as they are.
-pub(super) fn spoken(run: &Run) -> Option<String> {
-    let padded = run
-        .marks
-        .iter()
-        .any(|mark| matches!(mark, Mark::Pad { .. }));
-    padded.then(|| {
-        join(run, 0..run.text.len(), |_| {
-            strings::spoiler_hidden().to_owned()
-        })
-    })
-}
-
 /// Bytes `range` of `run` without chips' padding, each hidden spoiler it
 /// touches taken whole and written by `hidden` from its words.
 fn join(run: &Run, range: Range<usize>, hidden: impl Fn(&str) -> String) -> String {
