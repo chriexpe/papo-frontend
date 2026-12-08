@@ -27,6 +27,59 @@ fn payload_bytes_and_stable_local_dependencies_round_trip_without_borrowed_files
 }
 
 #[test]
+fn a_spoiler_survives_the_durable_payload_and_is_sent_by_its_multipart_index() {
+    let message = OutgoingMessage {
+        attachments: vec![
+            OutgoingAttachment::from_bytes("plain.png", vec![1]),
+            OutgoingAttachment::from_bytes("hidden.png", vec![2]).with_spoiler(true),
+            OutgoingAttachment::from_bytes("also-hidden.png", vec![3]).with_spoiler(true),
+        ],
+        ..Default::default()
+    };
+    let json = serde_json::to_vec(&OperationKind::Message(message)).unwrap();
+    let OperationKind::Message(restored) = serde_json::from_slice(&json).unwrap() else {
+        panic!("creation payload changed");
+    };
+    let spoilers: Vec<bool> = restored
+        .attachments
+        .iter()
+        .map(OutgoingAttachment::spoiler)
+        .collect();
+    assert_eq!(spoilers, [false, true, true]);
+    assert_eq!(restored.spoiler_indices(), [1, 2]);
+    assert!(
+        OutgoingMessage::default().spoiler_indices().is_empty(),
+        "no list without a spoiler"
+    );
+    // A file that is not a spoiler stores nothing for it.
+    let plain = serde_json::to_string(&OutgoingAttachment::from_bytes("a.png", vec![])).unwrap();
+    assert!(!plain.contains("spoiler"), "{plain}");
+}
+
+#[test]
+fn a_file_an_embed_shows_cannot_be_a_spoiler() {
+    let embed: papo_api::wire::EmbedInput = serde_json::from_value(serde_json::json!({
+        "image": { "attachment_name": "shown.png" }
+    }))
+    .unwrap();
+    let message = |spoiler: bool| {
+        OperationKind::Message(OutgoingMessage {
+            embeds: vec![embed.clone()],
+            attachments: vec![
+                OutgoingAttachment::from_bytes("shown.png", vec![1]).with_spoiler(spoiler),
+                OutgoingAttachment::from_bytes("other.png", vec![2]).with_spoiler(true),
+            ],
+            ..Default::default()
+        })
+    };
+    assert!(message(false).validate().is_ok());
+    assert!(matches!(
+        message(true).validate(),
+        Err(OutgoingError::InvalidInput)
+    ));
+}
+
+#[test]
 fn invalid_filenames_text_bounds_and_ambiguous_reaction_ids_are_rejected() {
     for filename in ["", "../x", "a\\b", "a\r\nb", "a\0b"] {
         let kind = OperationKind::Message(OutgoingMessage {

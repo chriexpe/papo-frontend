@@ -29,6 +29,8 @@ pub struct StreamedMessageUpload<'a> {
     pub reply_to: Option<&'a str>,
     /// Optional JSON-encoded embed array.
     pub embeds: Option<&'a str>,
+    /// Optional JSON array of the 0-based `attachments` indices sent as spoilers.
+    pub spoiler_attachments: Option<&'a str>,
     /// Streamed attachments in their intended order.
     pub attachments: Vec<StreamedMessageAttachment>,
 }
@@ -43,6 +45,8 @@ pub struct MessageUpload<'a> {
     pub reply_to: Option<&'a str>,
     /// Optional JSON-encoded embed array.
     pub embeds: Option<&'a str>,
+    /// Optional JSON array of the 0-based `attachments` indices sent as spoilers.
+    pub spoiler_attachments: Option<&'a str>,
     /// Attachments in their intended order.
     pub attachments: &'a [MessageAttachment<'a>],
 }
@@ -81,6 +85,7 @@ impl RestClient {
             content: request.content,
             reply_to: request.reply_to,
             embeds: request.embeds,
+            spoiler_attachments: request.spoiler_attachments,
             attachments,
         })
         .await
@@ -100,6 +105,7 @@ impl RestClient {
             ("content", request.content),
             ("reply_to", request.reply_to),
             ("embeds", request.embeds),
+            ("spoiler_attachments", request.spoiler_attachments),
         ] {
             if let Some(value) = value {
                 form = form.text(key, value.to_owned());

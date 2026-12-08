@@ -50,6 +50,11 @@ impl WebhookMessage {
                     .map_err(|_| OperationError::InvalidInput)?,
             )
         };
+        let spoilers = self.message.spoiler_indices();
+        let spoiler_attachments = (!spoilers.is_empty())
+            .then(|| serde_json::to_string(&spoilers))
+            .transpose()
+            .map_err(|_| OperationError::InvalidInput)?;
         let attachments = self
             .message
             .attachments
@@ -71,6 +76,7 @@ impl WebhookMessage {
             external_author,
             reply_to,
             embeds,
+            spoiler_attachments,
             attachments,
         })
     }
@@ -269,6 +275,25 @@ mod tests {
             ..WebhookMessage::default()
         };
         assert!(matches!(request.wire(), Err(OperationError::InvalidInput)));
+    }
+
+    #[test]
+    fn a_webhook_message_sends_its_spoilers_by_index() {
+        let message = |spoiler: bool| WebhookMessage {
+            message: OutgoingMessage {
+                content: "files".into(),
+                attachments: vec![
+                    crate::OutgoingAttachment::from_bytes("a.png", vec![1]),
+                    crate::OutgoingAttachment::from_bytes("b.png", vec![2]).with_spoiler(spoiler),
+                ],
+                ..OutgoingMessage::default()
+            },
+            ..WebhookMessage::default()
+        };
+        let request = message(true).wire().unwrap();
+        assert_eq!(request.spoiler_attachments.as_deref(), Some("[1]"));
+        assert_eq!(request.attachments[1].filename, "b.png", "names kept");
+        assert_eq!(message(false).wire().unwrap().spoiler_attachments, None);
     }
 
     #[test]

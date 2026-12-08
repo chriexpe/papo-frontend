@@ -112,6 +112,7 @@ async fn prove_delivery_and_search(
             content: Some(&content),
             reply_to: None,
             embeds: None,
+            spoiler_attachments: None,
             attachments: &[],
         })
         .await?;

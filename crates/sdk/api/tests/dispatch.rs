@@ -17,6 +17,7 @@ fn request() -> MessageUpload<'static> {
         content: None,
         reply_to: None,
         embeds: None,
+        spoiler_attachments: None,
         attachments: &[],
     }
 }
@@ -96,6 +97,7 @@ async fn streamed_upload_failed_connection_is_not_dispatched_and_mid_stream_erro
             content: Some("stream"),
             reply_to: None,
             embeds: None,
+            spoiler_attachments: None,
             attachments: vec![StreamedMessageAttachment {
                 filename: "a.bin".into(),
                 size_bytes: 4,
@@ -133,6 +135,7 @@ async fn streamed_upload_failed_connection_is_not_dispatched_and_mid_stream_erro
             content: Some("stream"),
             reply_to: None,
             embeds: None,
+            spoiler_attachments: None,
             attachments: vec![StreamedMessageAttachment {
                 filename: "broken.bin".into(),
                 size_bytes: 64,

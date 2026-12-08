@@ -39,6 +39,8 @@ pub struct WebhookMessageRequest {
     pub reply_to: Option<String>,
     /// Serialized array of embed inputs.
     pub embeds: Option<String>,
+    /// JSON array of the 0-based `attachments` indices sent as spoilers.
+    pub spoiler_attachments: Option<String>,
     /// Files with their original names.
     pub attachments: Vec<WebhookAttachment>,
 }
@@ -104,6 +106,7 @@ impl RestClient {
             ("external_author", &request.external_author),
             ("reply_to", &request.reply_to),
             ("embeds", &request.embeds),
+            ("spoiler_attachments", &request.spoiler_attachments),
         ] {
             if let Some(value) = value {
                 form = form.text(name, value.clone());

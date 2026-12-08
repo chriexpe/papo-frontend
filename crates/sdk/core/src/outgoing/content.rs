@@ -61,6 +61,11 @@ pub struct OutgoingAttachment {
     /// What the sender chose to do to the file at send time; the staged bytes stay the original.
     #[serde(default, skip_serializing_if = "AttachmentEdit::is_identity")]
     edit: AttachmentEdit,
+    /// Sent as a spoiler: readers see it hidden until they reveal it. Kept with the durable
+    /// operation (unlike `edit`, which an enqueue applies), so a dispatch after a restart still
+    /// marks it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    spoiler: bool,
     /// The edit whose bytes the content already holds ([`Self::from_prepared`]): an enqueue
     /// only renames it, and refuses an edit since changed to write other bytes (the original is
     /// not at hand to write them from). Never stored: a preparation does not outlive the
@@ -84,6 +89,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Bytes(bytes),
             edit: AttachmentEdit::default(),
+            spoiler: false,
             prepared: None,
             prepared_report: None,
         }
@@ -96,6 +102,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Staged(staged),
             edit: AttachmentEdit::default(),
+            spoiler: false,
             prepared: None,
             prepared_report: None,
         }
@@ -109,6 +116,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Pending(pending),
             edit: AttachmentEdit::default(),
+            spoiler: false,
             prepared: None,
             prepared_report: None,
         }
@@ -128,6 +136,7 @@ impl OutgoingAttachment {
             filename: filename.into(),
             content: OutgoingAttachmentContent::Pending(prepared.output().clone()),
             edit,
+            spoiler: false,
             prepared: Some(edit),
             prepared_report: Some(prepared.report_cell()),
         })
@@ -146,6 +155,20 @@ impl OutgoingAttachment {
     #[must_use]
     pub const fn edit(&self) -> &AttachmentEdit {
         &self.edit
+    }
+
+    /// Whether it is sent as a spoiler.
+    #[must_use]
+    pub const fn spoiler(&self) -> bool {
+        self.spoiler
+    }
+
+    /// Sends it as a spoiler (`true`) or not. A file an embed shows cannot be one: the message
+    /// is refused at enqueue ([`super::OutgoingError::InvalidInput`]), as the server refuses it.
+    #[must_use]
+    pub const fn with_spoiler(mut self, spoiler: bool) -> Self {
+        self.spoiler = spoiler;
+        self
     }
 
     /// Records the edit for this attachment. It travels with the draft and takes effect at
@@ -333,7 +356,19 @@ impl OutgoingMessage {
         }
         validate_text(&self.content)?;
         validate_emoji(&self.emoji)?;
-        validate_attachments(&self.attachments, holding)
+        validate_attachments(&self.attachments, holding)?;
+        validate_spoilers(&self.attachments, &self.embeds)
+    }
+
+    /// The 0-based indices of the files sent as spoilers, in multipart order, as the server
+    /// takes them (`spoiler_attachments`); none when no file is one.
+    pub(crate) fn spoiler_indices(&self) -> Vec<usize> {
+        self.attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| file.spoiler)
+            .map(|(index, _)| index)
+            .collect()
     }
 }
 
@@ -350,6 +385,29 @@ enum Holding {
 fn validate_emoji(emoji: &[String]) -> Result<(), super::OutgoingError> {
     let bad = |key: &String| key.is_empty() || key.chars().count() > 64;
     if emoji.len() > MAX_EMOJI_PER_MESSAGE || emoji.iter().any(bad) {
+        return Err(super::OutgoingError::InvalidInput);
+    }
+    Ok(())
+}
+
+/// A file an embed shows as its thumbnail or image (`attachment_name`) cannot also be a
+/// spoiler: the server refuses the message, which would leave it stranded in the queue.
+fn validate_spoilers(
+    attachments: &[OutgoingAttachment],
+    embeds: &[EmbedInput],
+) -> Result<(), super::OutgoingError> {
+    let shown_by_embed = |name: &str| {
+        embeds.iter().any(|embed| {
+            [&embed.thumbnail, &embed.image]
+                .into_iter()
+                .flatten()
+                .any(|media| media.attachment_name.as_deref() == Some(name))
+        })
+    };
+    if attachments
+        .iter()
+        .any(|file| file.spoiler && shown_by_embed(&file.filename))
+    {
         return Err(super::OutgoingError::InvalidInput);
     }
     Ok(())
