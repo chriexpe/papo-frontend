@@ -75,6 +75,7 @@ pub struct FfiServerBadges {
 #[uniffi::export]
 impl FfiServerBadges {
     /// Returns one coherent image of this shared projection.
+    #[must_use]
     pub fn snapshot(&self) -> FfiServerBadgeView {
         FfiServerBadgeView {
             version: self.version,
@@ -99,6 +100,9 @@ impl FfiServerBadges {
         }
     }
     /// Aggregates badges for the deduplicated accounts actually shown by the native Direct entry.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if a supplied account identity is malformed.
     pub fn direct_messages(
         &self,
         accounts: Vec<FfiAccountId>,
@@ -125,6 +129,9 @@ impl FfiServerBadgeSubscription {
         Arc::clone(&self.initial)
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<Arc<FfiServerBadges>>, FfiError> {
         Ok(self.stream.next().await?.map(|value| {
             Arc::new(FfiServerBadges {

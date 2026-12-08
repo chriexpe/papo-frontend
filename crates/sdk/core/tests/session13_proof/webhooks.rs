@@ -21,48 +21,85 @@ pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
         .await?
         .value;
     let webhook = id(created.webhook.id.as_deref())?;
+    let message = prove_streamed_message(owner, webhook, created.token.clone()).await?;
+    operations
+        .update_webhook(
+            webhook,
+            UpdateWebhookIdentityRequest {
+                display_name: Some("synthetic identity".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let edited = operations
+        .edit_webhook_message(
+            webhook,
+            message,
+            created.token.clone(),
+            "synthetic edited foreign".into(),
+            None,
+        )
+        .await?
+        .value;
+    assert_eq!(
+        edited
+            .external_author
+            .as_ref()
+            .and_then(|author| author.id.as_deref()),
+        Some("synthetic-foreign-id")
+    );
+    super::interactions::prove(owner, member, channel, message).await?;
+    prove_revoke_and_denial(owner, member, channel, webhook, message, created.token).await?;
+    prove_emoji(owner, member).await
+}
+
+// Preparation remains in the existing account staging owner; the proof sends no inline bytes.
+async fn webhook_input(owner: &Session) -> Result<WebhookMessage> {
     let outgoing = owner.outgoing();
-    let before = outgoing.subscribe().await?.borrow().operations.len();
     let staged = outgoing
         .stage_attachment(std::io::Cursor::new(BASE64.decode(PNG)?))
         .await?;
     let pending =
         outgoing.begin_staging(std::io::Cursor::new(b"synthetic spoiler file".to_vec()))?;
-    let foreign = operations
-        .execute_webhook(
-            webhook,
-            created.token.clone(),
-            WebhookMessage {
-                message: OutgoingMessage {
-                    content: "synthetic foreign message".into(),
-                    embeds: vec![EmbedInput {
-                        title: Some("synthetic confirmed embed".into()),
-                        image: Some(EmbedMediaInput {
-                            attachment_name: Some("original.png".into()),
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    }],
-                    attachments: vec![
-                        OutgoingAttachment::from_staged("original.png", staged).with_edit(
-                            AttachmentEdit {
-                                random_name: true,
-                                ..Default::default()
-                            },
-                        ),
-                        OutgoingAttachment::from_pending("spoiler.txt", pending).with_spoiler(true),
-                    ],
-                    ..Default::default()
-                },
-                external_author: Some(ExternalAuthor {
-                    source: Some("synthetic-provider".into()),
-                    id: Some("synthetic-foreign-id".into()),
-                    name: Some("synthetic foreign author".into()),
+    Ok(WebhookMessage {
+        message: OutgoingMessage {
+            content: "synthetic foreign message".into(),
+            embeds: vec![EmbedInput {
+                title: Some("synthetic confirmed embed".into()),
+                image: Some(EmbedMediaInput {
+                    attachment_name: Some("original.png".into()),
                     ..Default::default()
                 }),
-                external_message_id: Some("sdk-proof-external-id".into()),
-            },
-        )
+                ..Default::default()
+            }],
+            attachments: vec![
+                OutgoingAttachment::from_staged("original.png", staged).with_edit(
+                    AttachmentEdit {
+                        random_name: true,
+                        ..Default::default()
+                    },
+                ),
+                OutgoingAttachment::from_pending("spoiler.txt", pending).with_spoiler(true),
+            ],
+            ..Default::default()
+        },
+        external_author: Some(ExternalAuthor {
+            source: Some("synthetic-provider".into()),
+            id: Some("synthetic-foreign-id".into()),
+            name: Some("synthetic foreign author".into()),
+            ..Default::default()
+        }),
+        external_message_id: Some("sdk-proof-external-id".into()),
+    })
+}
+
+// Scoped upload dispatch and its returned identity/metadata are one independently checked contract.
+async fn prove_streamed_message(owner: &Session, webhook: Uuid, token: String) -> Result<Uuid> {
+    let outgoing = owner.outgoing();
+    let before = outgoing.subscribe().await?.borrow().operations.len();
+    let foreign = owner
+        .operations()
+        .execute_webhook(webhook, token, webhook_input(owner).await?)
         .await?
         .value;
     assert_eq!(
@@ -106,36 +143,7 @@ pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
         before,
         "scoped uploads do not create ordinary outgoing operations"
     );
-    let message = id(foreign.id.as_deref())?;
-    operations
-        .update_webhook(
-            webhook,
-            UpdateWebhookIdentityRequest {
-                display_name: Some("synthetic identity".into()),
-                ..Default::default()
-            },
-        )
-        .await?;
-    let edited = operations
-        .edit_webhook_message(
-            webhook,
-            message,
-            created.token.clone(),
-            "synthetic edited foreign".into(),
-            None,
-        )
-        .await?
-        .value;
-    assert_eq!(
-        edited
-            .external_author
-            .as_ref()
-            .and_then(|author| author.id.as_deref()),
-        Some("synthetic-foreign-id")
-    );
-    super::interactions::prove(owner, member, channel, message).await?;
-    prove_revoke_and_denial(owner, member, channel, webhook, message, created.token).await?;
-    prove_emoji(owner, member).await
+    id(foreign.id.as_deref())
 }
 
 async fn prove_revoke_and_denial(

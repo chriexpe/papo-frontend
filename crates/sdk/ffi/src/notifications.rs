@@ -60,6 +60,9 @@ impl FfiNotifications {
 #[uniffi::export]
 impl FfiSession {
     /// Acquires this session's existing policy/inbox/claim capability.
+    ///
+    /// # Errors
+    /// Returns `Closed` after this exact session incarnation has been revoked.
     pub fn notifications(&self) -> Result<Arc<FfiNotifications>, FfiError> {
         self.ensure_open()?;
         let service = self.inner.notifications();
@@ -84,6 +87,9 @@ impl FfiSession {
 #[uniffi::export]
 impl FfiNotifications {
     /// Reads the authoritative inbox without claiming alerts or acknowledging messages.
+    ///
+    /// # Errors
+    /// Returns released/revoked ownership, malformed backend pages, authentication or request errors.
     pub async fn inbox(
         &self,
         cursor: Option<FfiInboxCursor>,
@@ -92,6 +98,10 @@ impl FfiNotifications {
     }
 
     /// Explicit read acknowledgement for original account/generation-qualified rows only.
+    ///
+    /// # Errors
+    /// Rejects foreign/stale rows, malformed IDs and batches beyond the SDK limit, and preserves
+    /// released ownership or backend failure. The SDK does not automatically retry the mutation.
     pub async fn mark_read(
         &self,
         records: Vec<Arc<FfiNotificationRecord>>,
@@ -104,9 +114,12 @@ impl FfiNotifications {
     }
 
     /// Resolves an inbox row without implying that its message has been seen.
+    ///
+    /// # Errors
+    /// Returns released ownership, foreign/stale row provenance or missing/inaccessible channel data.
     pub fn target(
         &self,
-        record: Arc<FfiNotificationRecord>,
+        record: &Arc<FfiNotificationRecord>,
     ) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
         Ok(Arc::new(FfiNotificationTarget {
             inner: self.service()?.target(&record.inner)?,
@@ -114,17 +127,24 @@ impl FfiNotifications {
     }
 
     /// Checks the original admitted account and epoch immediately before OS presentation.
+    ///
+    /// # Errors
+    /// Returns released ownership, a foreign account, stale generation or missing/inaccessible channel.
     pub fn validate_target(
         &self,
-        target: Arc<FfiNotificationTarget>,
+        target: &Arc<FfiNotificationTarget>,
     ) -> Result<(), FfiNotificationError> {
         Ok(self.service()?.validate_target(&target.inner)?)
     }
 
     /// Revalidates a tap after reconnect within this exact session; never retargets a replacement account.
+    ///
+    /// # Errors
+    /// Returns released/revoked ownership, a foreign account or a channel that current evidence
+    /// does not allow this session to read.
     pub fn current_target(
         &self,
-        target: Arc<FfiNotificationTarget>,
+        target: &Arc<FfiNotificationTarget>,
     ) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
         Ok(Arc::new(FfiNotificationTarget {
             inner: self.service()?.current_target(&target.inner)?,
@@ -132,19 +152,26 @@ impl FfiNotifications {
     }
 
     /// Reports only foreground-visible channels. The SDK owns suppression and all read policy.
+    ///
+    /// # Errors
+    /// Returns invalid channel identities, released ownership or a revoked session.
     pub fn set_visible_channels(
         &self,
         channel_ids: Vec<String>,
     ) -> Result<(), FfiNotificationError> {
         let channels = channel_ids
-            .iter()
-            .map(|id| parse_uuid(id))
+            .into_iter()
+            .map(|id| parse_uuid(&id))
             .collect::<Result<BTreeSet<_>, _>>()
             .map_err(|_| FfiNotificationError::InvalidData)?;
         Ok(self.service()?.set_visible_channels(channels)?)
     }
 
     /// Consumes one already FULL-claimed handoff. Multiple service objects compete for one SDK queue.
+    ///
+    /// # Errors
+    /// Returns `Busy` for an overlapping pull, `Released` after consumer closure or the original
+    /// session failure. A failed delivery await never manufactures a new durable claim.
     pub async fn next_delivery(
         &self,
     ) -> Result<Arc<FfiNotificationDelivery>, FfiNotificationError> {
@@ -161,9 +188,13 @@ impl FfiNotifications {
     }
 
     /// Builds shared sender/place/snippet facts only after validating the handoff's provenance.
+    ///
+    /// # Errors
+    /// Returns released ownership, foreign/stale target evidence or a resource generation that no
+    /// longer matches the original delivery. No text is built from a replacement account's state.
     pub fn delivery_text(
         &self,
-        delivery: Arc<FfiNotificationDelivery>,
+        delivery: &Arc<FfiNotificationDelivery>,
     ) -> Result<FfiNotificationText, FfiNotificationError> {
         let (service, resources) = self.with_owner(|owner| {
             (
@@ -181,16 +212,26 @@ impl FfiNotifications {
     }
 
     /// Reads the SDK's actual bounded-queue diagnostics without opening a second delivery path.
+    ///
+    /// # Errors
+    /// Returns released consumer ownership or a closed original session.
     pub fn diagnostics(&self) -> Result<FfiNotificationDiagnostics, FfiNotificationError> {
         Ok(self.service()?.diagnostics().into())
     }
 
     /// Loads this device/account policy; backend policy is applied independently by the SDK.
+    ///
+    /// # Errors
+    /// Returns released/revoked ownership, corrupt policy state or durable/read-worker failure.
     pub async fn settings(&self) -> Result<FfiNotificationSettings, FfiNotificationError> {
         Ok(self.service()?.settings().await?.into())
     }
 
     /// Commits device policy with the SDK's durable acknowledgement semantics.
+    ///
+    /// # Errors
+    /// Returns invalid/duplicate channel policy identities, released/revoked ownership or durable
+    /// storage failure. Returning successfully acknowledges the SDK's FULL state commit.
     pub async fn set_settings(
         &self,
         settings: FfiNotificationSettings,
@@ -199,6 +240,9 @@ impl FfiNotifications {
     }
 
     /// Follows the existing coalesced producer-status watch.
+    ///
+    /// # Errors
+    /// Returns released consumer ownership or a closed original session.
     pub fn observe_status(
         &self,
     ) -> Result<Arc<FfiNotificationStatusSubscription>, FfiNotificationError> {
@@ -212,6 +256,9 @@ impl FfiNotifications {
     }
 
     /// Follows unknown/confirmed account switches without duplicating renewal or backend settings.
+    ///
+    /// # Errors
+    /// Returns released consumer ownership or a closed original session.
     pub fn observe_account_settings(
         &self,
     ) -> Result<Arc<FfiAccountNotificationSubscription>, FfiNotificationError> {
@@ -255,6 +302,9 @@ impl CancelObservation for FfiNotificationStatusSubscription {
 #[uniffi::export]
 impl FfiNotificationStatusSubscription {
     /// Initial status, followed by coalesced updates; None means observation closure.
+    ///
+    /// # Errors
+    /// Returns `Busy` when another pull on this subscription remains pending.
     pub async fn next(&self) -> Result<Option<FfiNotificationStatus>, FfiError> {
         Ok(self.inner.next().await?.map(Into::into))
     }
@@ -279,6 +329,9 @@ impl CancelObservation for FfiAccountNotificationSubscription {
 #[uniffi::export]
 impl FfiAccountNotificationSubscription {
     /// Initial unknown/confirmed policy, followed by coalesced updates; None means closure.
+    ///
+    /// # Errors
+    /// Returns `Busy` when another pull on this subscription remains pending.
     pub async fn next(&self) -> Result<Option<FfiAccountNotificationEvent>, FfiError> {
         Ok(self.inner.next().await?.map(Into::into))
     }

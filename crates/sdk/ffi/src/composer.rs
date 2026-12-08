@@ -10,6 +10,7 @@ use crate::{
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
+/// One original-session SDK draft sequencer, retained independently of native editor state.
 #[derive(uniffi::Object)]
 pub struct FfiComposer {
     pub(crate) inner: sdk::ComposerDraft,
@@ -17,22 +18,34 @@ pub struct FfiComposer {
 
 #[uniffi::export]
 impl FfiSession {
-    pub fn composer(&self, channel_id: String) -> Result<Arc<FfiComposer>, FfiError> {
+    /// Opens an editor capability for this session and channel; no draft is read or written yet.
+    /// # Errors
+    /// Returns `Closed` for a revoked session or `InvalidInput` for a malformed channel UUID.
+    pub fn composer(&self, channel_id: &str) -> Result<Arc<FfiComposer>, FfiError> {
         self.ensure_open()?;
         Ok(Arc::new(FfiComposer {
-            inner: self.inner.outgoing().composer(parse_uuid(&channel_id)?),
+            inner: self.inner.outgoing().composer(parse_uuid(channel_id)?),
         }))
     }
 }
 
 #[uniffi::export]
 impl FfiComposer {
+    /// Whether the original SDK composer can no longer admit draft work.
+    #[must_use]
     pub fn is_closed(&self) -> bool {
         self.inner.is_closed()
     }
+    /// Reads the current durable draft with independent SDK ownership of its local sources.
+    /// # Errors
+    /// Preserves SDK session, storage, and draft decoding failures.
     pub async fn load(&self) -> Result<Option<FfiDraft>, FfiOutgoingError> {
         Ok(self.inner.load().await?.map(Into::into))
     }
+    /// Saves this editor sequence with a timestamp in Unix microseconds.
+    /// The SDK ignores superseded sequences and acknowledges only a durable FULL commit.
+    /// # Errors
+    /// Rejects invalid or released payload sources and preserves SDK storage/session failures.
     pub async fn save(
         &self,
         sequence: u64,
@@ -45,7 +58,9 @@ impl FfiComposer {
             .await?)
     }
     /// One FULL composer-to-outbox transfer. Cancellation stops waiting; it cannot prove
-    /// admission failed. Reconcile local_id before restoring or submitting the same payload.
+    /// admission failed. Reconcile `local_id` before restoring or submitting the same payload.
+    /// # Errors
+    /// Returns the exact typed cause plus definite rejection or uncertain admission evidence.
     pub async fn send(
         &self,
         sequence: u64,
@@ -67,14 +82,20 @@ impl FfiComposer {
 /// The SDK's evidence after a failed durable admission; never a retry instruction.
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum FfiAdmissionFailure {
+    /// The SDK proved that this attempt did not durably enter the outbox.
     NotAdmitted,
+    /// The attempt may have been admitted; inspect its original local ID before any retry.
     Reconcile,
 }
+/// Failed composer transfer with explicit admission evidence separate from its typed cause.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiComposerError {
+    /// The transfer returned a failure; its disposition determines whether reconciliation is needed.
     #[error("composer admission failed")]
     Rejected {
+        /// SDK evidence about durable admission, never an automatic retry instruction.
         disposition: FfiAdmissionFailure,
+        /// Original validation, lifecycle, source or storage failure.
         reason: FfiOutgoingError,
     },
 }

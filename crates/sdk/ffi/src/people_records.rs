@@ -2,6 +2,14 @@
 
 use papo_sdk_ui as ui;
 
+/// Selects the shared nickname/username display label without inventing localized fallback text.
+/// Blank nicknames retain the SDK's admission semantics; missing names remain absent.
+#[uniffi::export]
+#[must_use]
+pub fn display_name(nickname: &Option<String>, username: &Option<String>) -> Option<String> {
+    ui::display_name(nickname.as_deref(), username.as_deref()).map(str::to_owned)
+}
+
 /// Native colour components, interpreted as sRGB.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiRgb {

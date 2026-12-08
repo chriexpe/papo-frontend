@@ -74,6 +74,7 @@ pub struct FfiNotificationLocation {
 #[uniffi::export]
 impl FfiNotificationTarget {
     /// Returns location hints without advancing reading or changing the current account.
+    #[must_use]
     pub fn location(&self) -> FfiNotificationLocation {
         FfiNotificationLocation {
             account: self.inner.account.into(),

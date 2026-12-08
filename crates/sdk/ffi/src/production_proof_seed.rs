@@ -82,6 +82,10 @@ pub(super) async fn seed(server: &TestServer, config: &FfiProofConfig) -> Result
 }
 
 impl Seed {
+    /// Resolves a text channel by stable fixture creation order.
+    ///
+    /// # Errors
+    /// Returns `InvalidInput` when the index does not name a seeded text channel.
     pub fn channel(&self, index: u32) -> Result<String, FfiError> {
         self.channels
             .get(index as usize)
@@ -89,39 +93,55 @@ impl Seed {
             .ok_or(FfiError::InvalidInput)
     }
 
+    /// Reserves a unique backend edit timestamp after the original seeded rows.
+    ///
+    /// # Errors
+    /// Returns `InvalidInput` when the fixture counter or representable timestamp is exhausted.
     pub fn edit_time(&self) -> Result<String, FfiError> {
-        let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let instant = chrono::DateTime::from_timestamp_micros(
-            1_769_904_000_000_000 + sequence as i64 * 1_000,
-        )
-        .ok_or(FfiError::InvalidInput)?;
-        Ok(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+        let sequence = self.reserve_sequence(1)?;
+        timestamp(1_769_904_000_000_000, sequence)
     }
 
+    /// Creates a bounded batch of ordinary wire messages without publishing them yet.
+    ///
+    /// # Errors
+    /// Rejects an unknown channel, count outside 1..=10,000, or exhausted identity/timestamp space.
     pub fn publish(&self, channel: u32, count: u32) -> Result<Vec<sdk::Message>, FfiError> {
         if count == 0 || count > 10_000 {
             return Err(FfiError::InvalidInput);
         }
         let channel = self.channel(channel)?;
-        let first = self.sequence.fetch_add(u64::from(count), Ordering::Relaxed);
+        let first = self.reserve_sequence(u64::from(count))?;
         (0..count)
             .map(|index| {
                 let sequence = first + u64::from(index);
-                let instant = chrono::DateTime::from_timestamp_micros(
-                    1_767_225_600_000_000 + sequence as i64 * 1_000,
-                )
-                .ok_or(FfiError::InvalidInput)?;
                 Ok(sdk::Message {
                     id: Some(message_id(sequence)),
                     channel_id: Some(channel.clone()),
                     author_id: Some(self.author.clone()),
                     content: Some(content(sequence)),
-                    created_at: Some(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)),
+                    created_at: Some(timestamp(1_767_225_600_000_000, sequence)?),
                     ..sdk::Message::default()
                 })
             })
             .collect()
     }
+
+    fn reserve_sequence(&self, count: u64) -> Result<u64, FfiError> {
+        self.sequence
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(count))
+            .map_err(|_| FfiError::InvalidInput)
+    }
+}
+
+fn timestamp(base_us: i64, sequence: u64) -> Result<String, FfiError> {
+    let instant_us = i64::try_from(sequence)
+        .ok()
+        .and_then(|sequence| sequence.checked_mul(1_000))
+        .and_then(|offset| base_us.checked_add(offset))
+        .ok_or(FfiError::InvalidInput)?;
+    let instant = chrono::DateTime::from_timestamp_micros(instant_us).ok_or(FfiError::InvalidInput)?;
+    Ok(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
 }
 
 fn content(sequence: u64) -> String {
@@ -131,10 +151,10 @@ fn content(sequence: u64) -> String {
 }
 
 fn member_id(index: u32) -> String {
-    sdk::Uuid::from_u128(0x40000000000040008000000000000000 + u128::from(index)).to_string()
+    sdk::Uuid::from_u128(0x4000_0000_0000_4000_8000_0000_0000_0000 + u128::from(index)).to_string()
 }
 fn message_id(index: u64) -> String {
-    sdk::Uuid::from_u128(0x20000000000040008000000000000000 + u128::from(index)).to_string()
+    sdk::Uuid::from_u128(0x2000_0000_0000_4000_8000_0000_0000_0000 + u128::from(index)).to_string()
 }
 pub(super) fn failure(_: papo_test_server::Error) -> FfiError {
     FfiError::Unavailable

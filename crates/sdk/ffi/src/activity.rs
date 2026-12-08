@@ -76,6 +76,9 @@ pub struct FfiActivitySnapshot {
 #[uniffi::export]
 impl FfiActivitySnapshot {
     /// Reads one coherent view, using SDK rules for absent people and known offline status.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if any requested person identifier is not a UUID.
     pub fn view(&self, user_ids: Vec<String>) -> Result<FfiActivityView, FfiError> {
         let people = user_ids
             .into_iter()
@@ -124,6 +127,9 @@ impl FfiActivitySubscription {
         Arc::clone(&self.initial)
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<Arc<FfiActivitySnapshot>>, FfiError> {
         Ok(self
             .stream
@@ -139,6 +145,7 @@ impl FfiActivitySubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes this account's shared live presence and typing evidence.
+    #[must_use]
     pub fn observe_activity(&self) -> Arc<FfiActivitySubscription> {
         let value = ui::ActivityService::new(self.inner.clone()).subscribe();
         Arc::new(FfiActivitySubscription {
@@ -149,9 +156,13 @@ impl FfiSession {
         })
     }
     /// Reports typing through the shared channel capability and throttling rules.
-    pub fn report_typing(&self, channel_id: String) -> Result<(), FfiError> {
+    ///
+    /// # Errors
+    /// Returns invalid-input errors for malformed channel identifiers and the shared
+    /// session error if current channel capabilities do not admit typing.
+    pub fn report_typing(&self, channel_id: &str) -> Result<(), FfiError> {
         ui::ActivityService::new(self.inner.clone())
-            .report_typing(parse_uuid(&channel_id)?)
+            .report_typing(parse_uuid(channel_id)?)
             .map_err(Into::into)
     }
 }

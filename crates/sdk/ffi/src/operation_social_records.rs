@@ -27,7 +27,7 @@ impl From<wire::DirectConversation> for FfiDirectConversation {
             r#id: value.r#id,
             r#user: value.r#user.into(),
             r#created_at: value.r#created_at,
-            r#last_message: value.r#last_message.map(|value| value.into()),
+            r#last_message: value.r#last_message.map(Into::into),
             r#last_read_message: value.r#last_read_message,
             r#last_read_at: value.r#last_read_at,
             r#unread_count: value.r#unread_count,
@@ -41,7 +41,7 @@ impl From<FfiDirectConversation> for wire::DirectConversation {
             r#id: value.r#id,
             r#user: value.r#user.into(),
             r#created_at: value.r#created_at,
-            r#last_message: value.r#last_message.map(|value| value.into()),
+            r#last_message: value.r#last_message.map(Into::into),
             r#last_read_message: value.r#last_read_message,
             r#last_read_at: value.r#last_read_at,
             r#unread_count: value.r#unread_count,
@@ -59,7 +59,7 @@ pub struct FfiDirectConversationList {
 impl From<wire::DirectConversationList> for FfiDirectConversationList {
     fn from(value: wire::DirectConversationList) -> Self {
         Self {
-            r#dms: value.r#dms.into_iter().map(|value| value.into()).collect(),
+            r#dms: value.r#dms.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -67,7 +67,7 @@ impl From<wire::DirectConversationList> for FfiDirectConversationList {
 impl From<FfiDirectConversationList> for wire::DirectConversationList {
     fn from(value: FfiDirectConversationList) -> Self {
         Self {
-            r#dms: value.r#dms.into_iter().map(|value| value.into()).collect(),
+            r#dms: value.r#dms.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -111,7 +111,7 @@ impl From<wire::UserSummary> for FfiUserSummary {
             r#created_at: value.r#created_at,
             r#roles: value
                 .r#roles
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -130,7 +130,7 @@ impl From<FfiUserSummary> for wire::UserSummary {
             r#created_at: value.r#created_at,
             r#roles: value
                 .r#roles
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -148,7 +148,7 @@ impl From<wire::BlockListResponse> for FfiBlockListResponse {
             r#users: value
                 .r#users
                 .into_iter()
-                .map(|value| value.into())
+                .map(Into::into)
                 .collect(),
         }
     }
@@ -160,7 +160,7 @@ impl From<FfiBlockListResponse> for wire::BlockListResponse {
             r#users: value
                 .r#users
                 .into_iter()
-                .map(|value| value.into())
+                .map(Into::into)
                 .collect(),
         }
     }

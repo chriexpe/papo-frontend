@@ -12,13 +12,17 @@ use std::sync::Arc;
 /// Native date-entry order used by the shared grammar.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiDateOrder {
+    /// Interpret ambiguous numeric dates with the day before the month.
     DayFirst,
+    /// Interpret ambiguous numeric dates with the month before the day.
     MonthFirst,
 }
 /// Relative date vocabulary understood by the shared grammar.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiDateWords {
+    /// Shared English relative-date vocabulary.
     English,
+    /// Shared Portuguese relative-date vocabulary.
     Portuguese,
 }
 /// Native calendar inputs for the shared search date grammar.
@@ -55,9 +59,18 @@ impl TryFrom<FfiSearchCalendar> for sdk::SearchCalendar {
 /// Explicit search context; direct scopes bind the current account user.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchScope {
+    /// Search the current account's admitted server context.
     Server,
-    Channel { channel_id: String },
-    Direct { channel_id: String },
+    /// Search one server channel.
+    Channel {
+        /// Exact backend channel UUID.
+        channel_id: String,
+    },
+    /// Search one direct conversation using the current account's participant identity.
+    Direct {
+        /// Exact backend direct-conversation UUID.
+        channel_id: String,
+    },
 }
 impl FfiSearchScope {
     pub(crate) fn scope(self, account_user: sdk::Uuid) -> Result<sdk::SearchScope, FfiError> {
@@ -74,12 +87,19 @@ impl FfiSearchScope {
 /// Canonical shared search filter keyword.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchKeyword {
+    /// Filter by message author.
     From,
+    /// Filter by conversation.
     In,
+    /// Filter by supported message contents, such as links or files.
     Has,
+    /// Filter by a mentioned person.
     Mentions,
+    /// Filter to the shared interval before a calendar date.
     Before,
+    /// Filter to the shared interval after a calendar date.
     After,
+    /// Filter to a calendar day, month or year.
     During,
 }
 impl From<sdk::SearchKeyword> for FfiSearchKeyword {
@@ -98,9 +118,23 @@ impl From<sdk::SearchKeyword> for FfiSearchKeyword {
 /// Resolved shared calendar day, month or year.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchDate {
-    Day { day: String },
-    Month { year: i32, month: u32 },
-    Year { year: i32 },
+    /// One resolved local calendar day.
+    Day {
+        /// Canonical date in YYYY-MM-DD form.
+        day: String,
+    },
+    /// One resolved local calendar month.
+    Month {
+        /// Calendar year.
+        year: i32,
+        /// Calendar month from 1 through 12.
+        month: u32,
+    },
+    /// One resolved local calendar year.
+    Year {
+        /// Calendar year.
+        year: i32,
+    },
 }
 impl From<sdk::SearchDate> for FfiSearchDate {
     fn from(value: sdk::SearchDate) -> Self {
@@ -116,14 +150,35 @@ impl From<sdk::SearchDate> for FfiSearchDate {
 /// Typed filter resolution, retaining incomplete and ambiguous evidence.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchValue {
+    /// The filter keyword has no supplied value yet.
     Empty,
-    Person { user_id: String },
-    Channel { channel_id: String },
+    /// An unambiguous admitted person identity.
+    Person {
+        /// Exact backend person UUID.
+        user_id: String,
+    },
+    /// An unambiguous admitted channel identity.
+    Channel {
+        /// Exact backend channel UUID.
+        channel_id: String,
+    },
+    /// The shared has-link filter value.
     Link,
+    /// The shared has-file filter value.
     File,
-    Date { date: FfiSearchDate },
-    Ambiguous { ids: Vec<String> },
+    /// A date expression resolved using the supplied calendar and vocabulary.
+    Date {
+        /// Resolved local calendar interval.
+        date: FfiSearchDate,
+    },
+    /// Multiple admitted identities match the supplied display text.
+    Ambiguous {
+        /// Candidate UUIDs, preserving the shared resolver's order.
+        ids: Vec<String>,
+    },
+    /// The supplied value cannot be resolved by the shared grammar.
     Unknown,
+    /// Required resource evidence is unavailable; absence is not a resolved empty value.
     Unavailable,
 }
 impl From<&sdk::FilterValue> for FfiSearchValue {
@@ -152,11 +207,23 @@ impl From<&sdk::FilterValue> for FfiSearchValue {
 /// Shared draft problem that prevents request admission.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchProblem {
+    /// No effective search words or filters were provided.
     Empty,
+    /// A quoted search term has no closing quote.
     UnclosedQuote,
-    Unresolved { index: u64 },
-    Repeated { index: u64 },
+    /// A filter still has an unresolved value.
+    Unresolved {
+        /// Zero-based position in the draft's ordered filter list.
+        index: u64,
+    },
+    /// A filter repeats a keyword whose repetition is not admitted.
+    Repeated {
+        /// Zero-based position of the rejected repeated filter.
+        index: u64,
+    },
+    /// The draft exceeds the shared search-length limit.
     TooLong,
+    /// Combined date filters contain no calendar days.
     NoDays,
 }
 impl From<&sdk::SearchProblem> for FfiSearchProblem {
@@ -276,6 +343,9 @@ impl FfiSearchDraft {
         }
     }
     /// Returns shared candidates for the filter at this native UTF-16 caret.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the caret does not fit this exact draft's text.
     pub fn suggestions(&self, caret_utf16: u64) -> Result<Vec<FfiSearchSuggestion>, FfiError> {
         let Some(filter) = self.inner.filter_at(byte_caret(&self.raw, caret_utf16)?) else {
             return Ok(Vec::new());
@@ -288,6 +358,9 @@ impl FfiSearchDraft {
         Ok(values.into_iter().map(Into::into).collect())
     }
     /// Returns shared calendar suggestions for the date filter at this caret.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the caret does not fit this exact draft's text.
     pub fn date_suggestions(
         &self,
         caret_utf16: u64,

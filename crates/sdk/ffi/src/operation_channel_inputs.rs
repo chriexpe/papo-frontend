@@ -114,7 +114,7 @@ impl From<wire::ChannelPermissionsResponse> for FfiChannelPermissionsResponse {
             r#channel_id: value.r#channel_id,
             r#permissions: value
                 .r#permissions
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -125,7 +125,7 @@ impl From<FfiChannelPermissionsResponse> for wire::ChannelPermissionsResponse {
             r#channel_id: value.r#channel_id,
             r#permissions: value
                 .r#permissions
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -169,7 +169,7 @@ impl From<wire::UpdateChannelPermissionsResponse> for FfiUpdateChannelPermission
         Self {
             r#channel_id: value.r#channel_id,
             r#role_id: value.r#role_id,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
         }
     }
 }
@@ -179,7 +179,7 @@ impl From<FfiUpdateChannelPermissionsResponse> for wire::UpdateChannelPermission
         Self {
             r#channel_id: value.r#channel_id,
             r#role_id: value.r#role_id,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
         }
     }
 }

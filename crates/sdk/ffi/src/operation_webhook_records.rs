@@ -61,7 +61,7 @@ impl From<wire::WebhookListResponse> for FfiWebhookListResponse {
         Self {
             r#webhooks: value
                 .r#webhooks
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -71,7 +71,7 @@ impl From<FfiWebhookListResponse> for wire::WebhookListResponse {
         Self {
             r#webhooks: value
                 .r#webhooks
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }

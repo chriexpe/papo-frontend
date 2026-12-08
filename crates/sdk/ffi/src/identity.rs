@@ -6,7 +6,9 @@ use papo_sdk_ui::sdk;
 /// Account identity includes the canonical server digest and the backend user UUID.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct FfiAccountId {
+    /// Frozen v1 canonical server digest, encoded as 32 lowercase hexadecimal characters.
     pub server_id: String,
+    /// Backend user UUID within that exact server identity.
     pub user_id: String,
 }
 
@@ -47,14 +49,18 @@ pub(crate) fn parse_server(value: &str) -> Result<sdk::ServerId, FfiError> {
 /// The canonical address and its frozen v1 identity, produced by the SDK parser.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiServerAddress {
+    /// SDK-normalized server base address; this is sensitive connection metadata.
     pub canonical: String,
+    /// Frozen v1 identity digest corresponding to this canonical address.
     pub id: String,
 }
 
 /// Validates a server address without making a request.
+/// # Errors
+/// Returns `InvalidInput` when the SDK's frozen canonicalization rules reject the address.
 #[uniffi::export]
-pub fn canonical_server_address(address: String) -> Result<FfiServerAddress, FfiError> {
-    let parsed = sdk::ServerAddress::parse(&address).map_err(|_| FfiError::InvalidInput)?;
+pub fn canonical_server_address(address: &str) -> Result<FfiServerAddress, FfiError> {
+    let parsed = sdk::ServerAddress::parse(address).map_err(|_| FfiError::InvalidInput)?;
     Ok(FfiServerAddress {
         canonical: parsed.as_str().to_owned(),
         id: parsed.id().to_string(),

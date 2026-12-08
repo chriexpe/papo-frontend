@@ -134,9 +134,15 @@ impl From<&ui::UnicodeEmoji> for FfiUnicodeEmoji {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiEmojiSuggestion {
     /// A server emoji; resolve its source through the same account's media service.
-    Custom { emoji: FfiCustomEmoji },
+    Custom {
+        /// Exact catalog metadata and account-scoped media source.
+        emoji: FfiCustomEmoji,
+    },
     /// A Unicode glyph from the SDK table.
-    Unicode { emoji: FfiUnicodeEmoji },
+    Unicode {
+        /// Complete shared Unicode table entry.
+        emoji: FfiUnicodeEmoji,
+    },
 }
 
 impl From<ui::EmojiSuggestion> for FfiEmojiSuggestion {
@@ -164,13 +170,14 @@ impl FfiEmojiCatalog {
     }
 
     /// Resolves message shortcodes against this revision's already-built shared index.
-    pub fn parse(&self, source: String) -> Arc<FfiContent> {
-        FfiContent::from_arc(Arc::new(self.resolved.parse(&source)))
+    #[must_use]
+    pub fn parse(&self, source: &str) -> Arc<FfiContent> {
+        FfiContent::from_arc(Arc::new(self.resolved.parse(source)))
     }
 
     /// Applies shared custom/Unicode ranking, preserving its ordering and result limit.
-    pub fn search(&self, query: String, limit: u32) -> Vec<FfiEmojiSuggestion> {
-        ui::emoji_search(&query, &self.inner.emojis, limit as usize)
+    pub fn search(&self, query: &str, limit: u32) -> Vec<FfiEmojiSuggestion> {
+        ui::emoji_search(query, &self.inner.emojis, limit as usize)
             .into_iter()
             .map(Into::into)
             .collect()
@@ -215,14 +222,14 @@ pub fn unicode_emojis() -> Vec<FfiUnicodeEmoji> {
 
 /// Resolves one complete glyph sequence through the shared table.
 #[uniffi::export]
-pub fn unicode_emoji(glyph: String) -> Option<FfiUnicodeEmoji> {
-    ui::unicode_emoji_of(&glyph).map(Into::into)
+pub fn unicode_emoji(glyph: &str) -> Option<FfiUnicodeEmoji> {
+    ui::unicode_emoji_of(glyph).map(Into::into)
 }
 
 /// Searches the shared Unicode table without requiring an account catalog.
 #[uniffi::export]
-pub fn search_unicode_emoji(query: String, limit: u32) -> Vec<FfiEmojiSuggestion> {
-    ui::emoji_search(&query, &[], limit as usize)
+pub fn search_unicode_emoji(query: &str, limit: u32) -> Vec<FfiEmojiSuggestion> {
+    ui::emoji_search(query, &[], limit as usize)
         .into_iter()
         .map(Into::into)
         .collect()
@@ -232,7 +239,10 @@ pub fn search_unicode_emoji(query: String, limit: u32) -> Vec<FfiEmojiSuggestion
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiEmojiCatalogUpdate {
     /// An accepted immutable catalog and parser revision.
-    Ready { catalog: Arc<FfiEmojiCatalog> },
+    Ready {
+        /// Original immutable catalog and its already-built shortcode index.
+        catalog: Arc<FfiEmojiCatalog>,
+    },
     /// The rebuildable catalog could not be read or refreshed.
     Fault,
     /// The original account capability ended.
@@ -249,6 +259,9 @@ pub struct FfiEmojiCatalogSubscription {
 #[uniffi::export]
 impl FfiEmojiCatalogSubscription {
     /// Returns the initial state once, then accepted changes. Closed is followed by end of stream.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiEmojiCatalogUpdate>, FfiError> {
         Ok(self.updates.next().await?.map(|value| match value {
             sdk::EmojiCatalogUpdate::Ready(inner) => FfiEmojiCatalogUpdate::Ready {
@@ -274,6 +287,7 @@ pub enum FfiEmojiCatalogError {
     /// The shared catalog media could not be retrieved.
     #[error("emoji media unavailable")]
     Media {
+        /// Typed failure from the account's shared media capability.
         reason: crate::media_error::FfiMediaError,
     },
     /// The backend exceeded the SDK catalog limit.
@@ -281,7 +295,10 @@ pub enum FfiEmojiCatalogError {
     TooMany,
     /// Lifecycle or storage failure.
     #[error("emoji catalog failed")]
-    Failure { reason: FfiError },
+    Failure {
+        /// Sanitized lifecycle, storage or unsupported-failure category.
+        reason: FfiError,
+    },
 }
 
 impl From<sdk::EmojiCatalogError> for FfiEmojiCatalogError {
@@ -307,6 +324,9 @@ impl From<sdk::EmojiCatalogError> for FfiEmojiCatalogError {
 #[uniffi::export]
 impl FfiSession {
     /// Observes this exact account's custom emoji catalog and retained initialization state.
+    ///
+    /// # Errors
+    /// Returns the SDK lifecycle or storage failure if this account cannot open its catalog.
     pub async fn observe_emoji_catalog(
         &self,
     ) -> Result<Arc<FfiEmojiCatalogSubscription>, FfiError> {
@@ -317,6 +337,9 @@ impl FfiSession {
     }
 
     /// Requests one shared refresh without creating another cache or media request policy.
+    ///
+    /// # Errors
+    /// Returns the shared media, catalog-size, storage or session failure when refresh fails.
     pub async fn refresh_emoji_catalog(&self) -> Result<(), FfiEmojiCatalogError> {
         self.inner
             .emoji_catalog()

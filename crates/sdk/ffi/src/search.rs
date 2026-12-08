@@ -20,12 +20,18 @@ use std::{
 /// Typed request or boundary rejection, with no raw query in diagnostic text.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiSearchError {
+    /// Query, page, calendar or source identity failed shared/boundary validation.
     #[error("invalid search input")]
     InvalidData,
+    /// The query was explicitly canceled or replaced by another query.
     #[error("search canceled")]
     Cancelled,
+    /// Account lifetime, transport or unsupported shared failure.
     #[error("search failed")]
-    Failure { reason: FfiError },
+    Failure {
+        /// Sanitized underlying failure without raw search text.
+        reason: FfiError,
+    },
 }
 impl From<sdk::SearchError> for FfiSearchError {
     fn from(value: sdk::SearchError) -> Self {
@@ -80,10 +86,14 @@ pub struct FfiSearchSubscription {
 #[uniffi::export]
 impl FfiSearchSubscription {
     /// Returns one coherent image of this shared projection.
+    #[must_use]
     pub fn snapshot(&self) -> FfiSearchStatus {
         self.initial.clone()
     }
     /// Readiness is observed; the exact page is returned by its request, retaining its opaque query identity.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiSearchStatus>, FfiError> {
         Ok(self.stream.next().await?.map(|value| (&value).into()))
     }
@@ -123,15 +133,24 @@ impl FfiSearch {
 /// Original SDK navigation target after revalidating the search hit.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiSearchTarget {
+    /// Original account containing the accepted hit.
     pub account: FfiAccountId,
+    /// Source generation revalidated by the shared search service.
     pub generation: u64,
+    /// Exact backend conversation UUID.
     pub channel_id: String,
+    /// Exact backend message UUID.
     pub message_id: String,
+    /// Original unrounded message creation timestamp for focused navigation.
     pub created_at: String,
 }
 #[uniffi::export]
 impl FfiSearch {
     /// Parses a draft through shared search grammar using this account's current name evidence.
+    ///
+    /// # Errors
+    /// Returns `Closed` for a released surface or account, or `InvalidInput` for
+    /// malformed scope identities or calendar values. Grammar issues remain in the draft.
     pub fn read(
         &self,
         raw: String,
@@ -161,6 +180,9 @@ impl FfiSearch {
         }))
     }
     /// Captures the current shared image together with its subsequent observation.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` if this search surface was released.
     pub fn subscribe(&self) -> Result<Arc<FfiSearchSubscription>, FfiError> {
         let mut state = self.lock();
         if state.released {
@@ -181,6 +203,11 @@ impl FfiSearch {
         Ok(Arc::new(FfiSearchSubscription { initial, stream }))
     }
     /// Submits this surface's exact parsed draft using shared calendar localization and cancellation.
+    ///
+    /// # Errors
+    /// Returns `InvalidData` for a foreign or invalid draft or unrepresentable timezone
+    /// interval, `Cancelled` when another query supersedes this one, and typed shared
+    /// session/transport failures. Release returns a closed-account failure.
     pub async fn search(
         &self,
         draft: Arc<FfiSearchDraft>,
@@ -238,6 +265,10 @@ impl FfiSearch {
         }))
     }
     /// Loads the original opaque cursor for this surface's active query.
+    ///
+    /// # Errors
+    /// Returns `Cancelled` for a cursor outside the active query, a closed failure
+    /// after release, or the shared page-validation/session/transport failure.
     pub async fn page(
         &self,
         cursor: Arc<FfiSearchCursor>,
@@ -284,7 +315,11 @@ impl FfiSearch {
         }))
     }
     /// Revalidates the exact SDK hit before navigation; no timeline or read state is changed.
-    pub fn target(&self, hit: Arc<FfiSearchHit>) -> Result<FfiSearchTarget, FfiSearchError> {
+    ///
+    /// # Errors
+    /// Returns `InvalidData` for a hit from another search surface, a closed failure
+    /// after release, or the SDK's stale-generation, access or hit-validation failure.
+    pub fn target(&self, hit: &Arc<FfiSearchHit>) -> Result<FfiSearchTarget, FfiSearchError> {
         self.ensure_open()?;
         if !Arc::ptr_eq(&self.identity, &hit.surface) {
             return Err(FfiSearchError::InvalidData);
@@ -323,6 +358,9 @@ impl Drop for FfiSearch {
 #[uniffi::export]
 impl FfiSession {
     /// Creates an independent shared search surface for this exact session incarnation.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` if the captured account session has been revoked.
     pub fn open_search(&self) -> Result<Arc<FfiSearch>, FfiError> {
         if self.inner.is_closed() {
             return Err(FfiError::Closed);

@@ -3,9 +3,11 @@ use crate::error::FfiError;
 use papo_sdk_ui::message_content as content;
 
 /// Half-open UTF-16 code-unit range used by Android text editors.
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, Copy, uniffi::Record)]
 pub struct FfiTextRange {
+    /// Inclusive UTF-16 code-unit offset in the exact source string.
     pub start: u64,
+    /// Exclusive UTF-16 code-unit offset in the same source string.
     pub end: u64,
 }
 

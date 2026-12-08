@@ -67,6 +67,9 @@ impl FfiDirectMessageSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiDirectMessageUpdate>, FfiError> {
         Ok(self
             .stream
@@ -88,8 +91,9 @@ impl FfiDirectMessageSubscription {
 }
 /// Explicit account set and native ordering; recreate this observation when that set changes.
 #[uniffi::export]
+#[must_use]
 pub fn observe_direct_messages(
-    sessions: Vec<Arc<FfiSession>>,
+    sessions: &[Arc<FfiSession>],
 ) -> Arc<FfiDirectMessageSubscription> {
     let value = ui::DirectMessageService::new(
         sessions
@@ -125,9 +129,24 @@ pub struct FfiDirectCandidate {
 /// Concrete shared navigation target; presentation never grants access.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiJumpKind {
-    Channel { channel_id: String },
-    Direct { channel_id: String, peer_id: String },
-    Person { user_id: String },
+    /// An admitted server channel.
+    Channel {
+        /// Backend channel UUID in the candidate's source account.
+        channel_id: String,
+    },
+    /// An existing direct conversation and its peer.
+    Direct {
+        /// Backend direct-conversation UUID in the candidate's source account.
+        channel_id: String,
+        /// Backend person UUID of the conversation peer.
+        peer_id: String,
+    },
+    /// A person who can be selected before opening a direct conversation.
+    Person {
+        /// Backend person UUID in the candidate's source account.
+        user_id: String,
+    },
+    /// The candidate's source server without a specific channel or person.
     Server,
 }
 /// A shared bounded navigation candidate; it conveys no read acknowledgment.
@@ -158,13 +177,14 @@ fn images(sessions: &[Arc<FfiSession>]) -> Vec<(sdk::AccountId, Arc<sdk::Resourc
 }
 /// Ranked candidates with backend identity, blocking, banning and self exclusion shared with Desktop.
 #[uniffi::export]
-pub fn direct_candidates(sessions: Vec<Arc<FfiSession>>, query: String) -> Vec<FfiDirectCandidate> {
-    let images = images(&sessions);
+#[must_use]
+pub fn direct_candidates(sessions: &[Arc<FfiSession>], query: &str) -> Vec<FfiDirectCandidate> {
+    let images = images(sessions);
     let refs: Vec<_> = images
         .iter()
         .map(|(account, image)| (*account, image.as_ref()))
         .collect();
-    ui::direct_candidates(&refs, &query)
+    ui::direct_candidates(&refs, query)
         .into_iter()
         .map(|value| FfiDirectCandidate {
             account: value.account.into(),
@@ -176,13 +196,14 @@ pub fn direct_candidates(sessions: Vec<Arc<FfiSession>>, query: String) -> Vec<F
 }
 /// Shared bounded Ctrl+K/search targets; no network, navigation or read acknowledgement occurs.
 #[uniffi::export]
-pub fn jump_targets(sessions: Vec<Arc<FfiSession>>, query: String) -> Vec<FfiJumpTarget> {
-    let images = images(&sessions);
+#[must_use]
+pub fn jump_targets(sessions: &[Arc<FfiSession>], query: &str) -> Vec<FfiJumpTarget> {
+    let images = images(sessions);
     let refs: Vec<_> = images
         .iter()
         .map(|(account, image)| (*account, image.as_ref()))
         .collect();
-    ui::jump_targets(&refs, &query)
+    ui::jump_targets(&refs, query)
         .into_iter()
         .map(|value| FfiJumpTarget {
             account: value.account.into(),

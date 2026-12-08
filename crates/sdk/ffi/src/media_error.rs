@@ -6,28 +6,52 @@ use papo_sdk_ui::sdk;
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiMediaError {
     #[error("media unavailable")]
+    /// No authorized cached or remote representation is available.
     Unavailable,
     #[error("invalid media data")]
+    /// The returned bytes or representation metadata are invalid.
     InvalidData,
     #[error("media too large")]
+    /// The requested representation exceeds its SDK size limit.
     TooLarge,
     #[error("media filesystem operation failed")]
+    /// A media cache filesystem operation failed.
     Filesystem,
     #[error("media task stopped")]
+    /// The owning SDK task stopped before reading completed.
     TaskStopped,
     #[error("invalid backend media identifier")]
+    /// The backend media identifier is invalid.
     InvalidMediaId,
     #[error("invalid media range")]
+    /// The requested encoded byte range is invalid.
     InvalidRange,
     #[error("media request failed")]
-    Request { reason: FfiRequestFailure },
+    /// The authorized media network request failed.
+    Request {
+        /// Sanitized typed transport failure.
+        reason: FfiRequestFailure,
+    },
     #[error("media storage failed")]
-    Storage { cause: FfiError },
+    /// The SDK could not read or update media storage metadata.
+    Storage {
+        /// Original typed storage, session or boundary failure.
+        cause: FfiError,
+    },
     #[error("media session failed")]
-    Session { cause: FfiError },
+    /// The exact account session can no longer authorize this read.
+    Session {
+        /// Original typed storage, session or boundary failure.
+        cause: FfiError,
+    },
     #[error("media boundary capability unavailable")]
-    Boundary { cause: FfiError },
+    /// The foreign capability was released or the read arguments are invalid.
+    Boundary {
+        /// Original typed storage, session or boundary failure.
+        cause: FfiError,
+    },
     #[error("unrecognized media failure")]
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<FfiError> for FfiMediaError {

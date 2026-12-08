@@ -19,6 +19,7 @@ android {
     sourceSets["main"].kotlin.srcDir("../sdk/src/main/java")
     sourceSets["main"].kotlin.srcDir("../sdk/src/shared/kotlin")
     sourceSets["test"].kotlin.srcDir("../sdk/src/test/java")
+    sourceSets["androidTest"].kotlin.srcDir("../sdk/src/proof/kotlin")
     sourceSets["main"].jniLibs.srcDir(nativeDirectory)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

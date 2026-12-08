@@ -23,7 +23,7 @@ impl From<wire::Role> for FfiRoleDefinition {
             r#id: value.r#id,
             r#name: value.r#name,
             r#color: value.r#color,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
             r#created_at: value.r#created_at,
         }
     }
@@ -35,7 +35,7 @@ impl From<FfiRoleDefinition> for wire::Role {
             r#id: value.r#id,
             r#name: value.r#name,
             r#color: value.r#color,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
             r#created_at: value.r#created_at,
         }
     }
@@ -104,7 +104,7 @@ impl From<wire::RoleListResponse> for FfiRoleListResponse {
         Self {
             r#roles: value
                 .r#roles
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -114,7 +114,7 @@ impl From<FfiRoleListResponse> for wire::RoleListResponse {
         Self {
             r#roles: value
                 .r#roles
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -137,7 +137,7 @@ impl From<wire::CreateRoleRequest> for FfiCreateRoleRequest {
         Self {
             r#name: value.r#name,
             r#color: value.r#color,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
             r#users: value.r#users,
         }
     }
@@ -148,7 +148,7 @@ impl From<FfiCreateRoleRequest> for wire::CreateRoleRequest {
         Self {
             r#name: value.r#name,
             r#color: value.r#color,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
             r#users: value.r#users,
         }
     }

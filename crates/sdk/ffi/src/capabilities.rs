@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
+#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
 pub struct FfiGlobalPermissions {
     /// Whether this account is the server owner.
     pub owner: bool,
@@ -69,6 +70,7 @@ impl From<Result<sdk::permissions::GlobalPermissions, sdk::permissions::Permissi
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
+#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
 pub struct FfiChannelCapabilities {
     /// May read this channel under current shared evidence.
     pub read: bool,
@@ -153,6 +155,7 @@ impl From<Result<ui::ChannelCapabilities, sdk::permissions::PermissionDataError>
 
 /// Shared SDK permission facts; backend authorization is still authoritative.
 #[derive(Clone, uniffi::Record)]
+#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
 pub struct FfiServerCapabilities {
     /// May offer server management.
     pub manage_server: bool,
@@ -255,6 +258,9 @@ impl FfiCapabilitySubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiCapabilityView>, FfiError> {
         Ok(self.stream.next().await?.map(Into::into))
     }
@@ -277,6 +283,9 @@ impl FfiAccountCapabilitySubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiAccountCapabilityView>, FfiError> {
         Ok(self.stream.next().await?.map(Into::into))
     }
@@ -289,18 +298,22 @@ impl FfiAccountCapabilitySubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes fresh shared global and channel affordances for one exact channel.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the channel identifier is not a UUID.
     pub fn observe_capabilities(
         &self,
-        channel_id: String,
+        channel_id: &str,
     ) -> Result<Arc<FfiCapabilitySubscription>, FfiError> {
         let value =
-            ui::CapabilityService::new(self.inner.clone()).subscribe(parse_uuid(&channel_id)?);
+            ui::CapabilityService::new(self.inner.clone()).subscribe(parse_uuid(channel_id)?);
         Ok(Arc::new(FfiCapabilitySubscription {
             initial: value.snapshot.into(),
             stream: PullStream::new(value.stream),
         }))
     }
     /// Observes fresh shared global and server affordances for this account.
+    #[must_use]
     pub fn observe_account_capabilities(&self) -> Arc<FfiAccountCapabilitySubscription> {
         let value = ui::CapabilityService::new(self.inner.clone()).subscribe_account();
         Arc::new(FfiAccountCapabilitySubscription {

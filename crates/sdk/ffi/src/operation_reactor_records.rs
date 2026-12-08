@@ -23,7 +23,7 @@ impl From<wire::MessageReactionGroup> for FfiMessageReactionGroup {
             r#count: value.r#count,
             r#users: value
                 .r#users
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -36,7 +36,7 @@ impl From<FfiMessageReactionGroup> for wire::MessageReactionGroup {
             r#count: value.r#count,
             r#users: value
                 .r#users
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
         }
     }
 }

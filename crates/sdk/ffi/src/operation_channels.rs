@@ -1,7 +1,7 @@
 //! Typed account operations; the shared SDK owns dispatch, authorization and refresh semantics.
 
 use crate::{
-    identity::parse_uuid, operation_result::*, operation_wire::*, operations::FfiOperations,
+    identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::{FfiChangeChannelPositionRequest, FfiCreateChannelRequest, FfiUpdateChannelPermissionsRequest, FfiUpdateChannelRequest}, operations::FfiOperations,
 };
 
 #[uniffi::export]
@@ -48,7 +48,7 @@ impl FfiOperations {
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(self.ack(
             self.inner.delete_channel(parse_uuid(&channel_id)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Moves a channel using one-based positions. A stale old position is rejected by the backend.
@@ -119,7 +119,7 @@ impl FfiOperations {
             self.inner
                 .remove_channel_role(parse_uuid(&channel_id)?, parse_uuid(&role_id)?)
                 .await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
 }

@@ -26,7 +26,7 @@ impl FfiStagedReader {
         let mut held = self.inner.try_lock().map_err(|_| FfiError::Busy)?;
         let (file, _pin) = held.as_mut().ok_or(FfiError::Closed)?;
         file.seek(SeekFrom::Start(offset_bytes))
-            .map_err(source_error)?;
+            .map_err(|error| source_error(&error))?;
         let mut bytes = vec![0; length_bytes as usize];
         let mut read = 0;
         while read < bytes.len() {
@@ -34,7 +34,7 @@ impl FfiStagedReader {
                 Ok(0) => break,
                 Ok(count) => read += count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(source_error(error)),
+                Err(error) => return Err(source_error(&error)),
             }
         }
         bytes.truncate(read);
@@ -50,7 +50,7 @@ impl FfiStagedReader {
         drop(held);
     }
 }
-fn source_error(error: std::io::Error) -> FfiOutgoingError {
+fn source_error(error: &std::io::Error) -> FfiOutgoingError {
     FfiOutgoingError::Source {
         kind: FfiIoFailure::from(error.kind()),
     }

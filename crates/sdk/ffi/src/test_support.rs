@@ -16,9 +16,11 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+/// Test failures retain their original typed cause for the harness assertion output.
 pub(crate) type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 type SecretIdentity = (String, String, u64);
 #[derive(Default)]
+/// In-memory fixture credentials keyed by the complete SDK-allocated account and generation.
 pub(crate) struct MemorySecrets(Mutex<BTreeMap<SecretIdentity, SecretBytes>>);
 fn identity(key: FfiSecretKey) -> SecretIdentity {
     (key.account.server_id, key.account.user_id, key.generation)
@@ -52,6 +54,7 @@ impl FfiSecretStore for MemorySecrets {
         Ok(())
     }
 }
+/// Disposable loopback backend and real SDK profile, with a watchdog runtime for test driving.
 pub(crate) struct Harness {
     pub client: Arc<FfiClient>,
     pub server_id: sdk::ServerId,
@@ -60,6 +63,10 @@ pub(crate) struct Harness {
     _profile: tempfile::TempDir,
 }
 impl Harness {
+    /// Starts the actual SDK client with supplied native test ports and an isolated loopback server.
+    ///
+    /// # Errors
+    /// Preserves server/runtime creation, temporary-profile, client startup and registry failures.
     pub fn open(mut native: sdk::ClientConfig) -> TestResult<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -88,17 +95,26 @@ impl Harness {
             _profile: profile,
         })
     }
+    /// Returns the harness's live backend while the owner has not begun teardown.
     pub fn server(&self) -> &TestServer {
         self.server.as_ref().expect("server open")
     }
+    /// Drives a fixture operation under a 15-second watchdog without replacing its result.
+    ///
+    /// # Errors
+    /// Returns the watchdog deadline failure; the operation's own result remains nested and typed.
     pub fn run<F: Future>(&self, work: F) -> TestResult<F::Output> {
         Ok(self
             .runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(15), work).await })?)
     }
+    /// Registers/signs in a fixture account and waits for its real gateway transport to become online.
+    ///
+    /// # Errors
+    /// Preserves the watchdog, actual auth/credential/session failure or connection-watch closure.
     pub fn login(&self, username: &str) -> TestResult<Arc<FfiSession>> {
         self.run(async {
-            let auth = self.client.auth(self.server_id.to_string())?;
+            let auth = self.client.auth(&self.server_id.to_string())?;
             auth.register(username.to_owned(), "Aabcdefghijklmnop!".to_owned())
                 .await?;
             let session = auth
@@ -115,6 +131,10 @@ impl Harness {
             Ok(session)
         })?
     }
+    /// Creates a real voice channel and waits for this exact session's resource publication.
+    ///
+    /// # Errors
+    /// Preserves the watchdog, backend creation/identity failure or resource-watch closure.
     pub fn channel(&self, session: &FfiSession) -> TestResult<String> {
         self.run(async {
             let channel = self

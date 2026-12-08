@@ -7,25 +7,39 @@ use std::sync::Arc;
 /// Invalidation only; fetching still goes through the captured session's authority.
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiMediaChange {
-    Source { source: FfiMediaSource },
+    /// One mutable media representation was refreshed or invalidated.
+    Source {
+        /// The exact account-authorized representation whose cached image may have changed.
+        source: FfiMediaSource,
+    },
+    /// Re-read visible references after initial subscription or observer lag.
     Reset,
 }
 #[derive(uniffi::Object)]
+/// Bounded invalidation observer that never grants media access or retains a download.
 pub struct FfiMediaChanges {
     stream: PullStream<FfiMediaChange>,
 }
 #[uniffi::export]
 impl FfiMediaChanges {
+    /// Return one invalidation or reset; an absent result means the observer is closed.
+    ///
+    /// # Errors
+    /// Returns busy if another pull is pending; cancellation ends the observer promptly.
     pub async fn next(&self) -> Result<Option<FfiMediaChange>, FfiError> {
         self.stream.next().await
     }
+    /// Release the SDK invalidation observer and wake a pending pull.
     pub fn cancel(&self) {
         self.stream.close();
     }
 }
 #[uniffi::export]
 impl FfiSession {
-    /// Installs the bounded SDK observer before returning its initial Reset.
+    /// Installs the bounded SDK observer before returning its initial reset.
+    ///
+    /// # Errors
+    /// Returns closed when this exact session has been retired.
     pub fn subscribe_media_changes(&self) -> Result<Arc<FfiMediaChanges>, FfiError> {
         self.ensure_open()?;
         let changes = self.inner.media().changed_sources();

@@ -11,6 +11,11 @@ description = "One Android image for the typed SDK bindings and native media own
 name = "papo_sdk_android"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Only the dedicated instrumentation APK enables a loopback SDK fixture and native sample input.
+integration-proof = ["papo-ffi/integration-proof", "papo-call/test-support"]
+
 [dependencies]
 papo-ffi = { path = "../ffi" }
 papo-sdk = { path = "../core" }

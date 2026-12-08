@@ -2,6 +2,8 @@
 //! JNI handles are private adapter transport: each is a cloned generated handle consumed once.
 //! No engine registry, independent SDK image, decoded frame array or domain JSON crosses JNI.
 mod destination;
+#[cfg(feature = "integration-proof")]
+mod integration_proof;
 mod plugins;
 mod surface;
 

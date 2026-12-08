@@ -85,7 +85,10 @@ impl From<sdk::HistoryClosedReason> for FfiHistoryClosedReason {
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiHistoryFailure {
     /// Terminal channel/account revocation.
-    Closed { reason: FfiHistoryClosedReason },
+    Closed {
+        /// Exact terminal reason published by the shared history owner.
+        reason: FfiHistoryClosedReason,
+    },
     /// Initial reconciliation has not verified the channel.
     Unverified,
     /// Permission inputs need revalidation; the handle can recover.
@@ -99,7 +102,10 @@ pub enum FfiHistoryFailure {
     /// Disposable account-cache failure.
     Cache,
     /// Session, request or connection failure.
-    Session { error: crate::error::FfiError },
+    Session {
+        /// Sanitized session, transport or connection failure.
+        error: crate::error::FfiError,
+    },
     /// A future failure category.
     Other,
 }
@@ -129,15 +135,20 @@ impl From<sdk::HistoryError> for FfiHistoryFailure {
 pub enum FfiTimelineError {
     /// Canonical history failure.
     #[error("history operation failed")]
-    History { reason: FfiHistoryFailure },
+    History {
+        /// Typed failure from the history capability used by this window.
+        reason: FfiHistoryFailure,
+    },
     /// Durable read failure.
     #[error("reading operation failed")]
     Reading {
+        /// Typed failure while reading or committing durable position evidence.
         reason: crate::reading::FfiReadingError,
     },
     /// Outgoing observation could not be opened.
     #[error("outgoing observation failed")]
     Outgoing {
+        /// Typed failure opening the account's existing outgoing observation.
         reason: crate::outgoing_errors::FfiOutgoingError,
     },
     /// Invalid foreign input, configuration or offset table.
@@ -163,7 +174,10 @@ pub enum FfiTimelineError {
     AnchorTooFar,
     /// The exact window capability is revoked.
     #[error("timeline closed")]
-    Closed { reason: FfiHistoryClosedReason },
+    Closed {
+        /// Exact terminal reason published by the shared history owner.
+        reason: FfiHistoryClosedReason,
+    },
     /// The foreign owner explicitly released this window.
     #[error("timeline released")]
     Released,

@@ -79,9 +79,15 @@ impl From<ui::TimelineReadingState> for FfiTimelineReadingState {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiTimelineReadingEvent {
     /// Updated overlay state; it does not replace timeline rows.
-    Update { state: FfiTimelineReadingState },
+    Update {
+        /// Coherent catch-up and arrival state from one shared publication.
+        state: FfiTimelineReadingState,
+    },
     /// Revoked account/channel capability.
-    Closed { reason: FfiHistoryClosedReason },
+    Closed {
+        /// Exact shared reason this account or channel capability ended.
+        reason: FfiHistoryClosedReason,
+    },
 }
 
 /// Independent, bounded reading observation for one exact timeline window.
@@ -94,11 +100,15 @@ pub struct FfiTimelineReadingSubscription {
 #[uniffi::export]
 impl FfiTimelineReadingSubscription {
     /// Returns the atomic baseline captured with the stream.
+    #[must_use]
     pub fn snapshot(&self) -> FfiTimelineReadingState {
         self.initial.clone()
     }
 
     /// Waits for a coalesced overlay update without touching the message list.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiTimelineReadingEvent>, FfiError> {
         Ok(self.stream.next().await?.map(|event| match event {
             ui::TimelineReadingEvent::Update(state) => FfiTimelineReadingEvent::Update {
@@ -135,6 +145,10 @@ impl CancelObservation for FfiCatchUpSeek {
 #[uniffi::export]
 impl FfiCatchUpSeek {
     /// Resolves the missing prefix and opens the SDK's focused window at its proven start.
+    ///
+    /// # Errors
+    /// Returns `Cancelled` after cancellation or a previous finish, `Busy` for a
+    /// concurrent finish admission, or the shared seek, history/access and request failure.
     pub async fn finish(&self) -> Result<Arc<FfiTimeline>, FfiTimelineError> {
         if self.cancel.is_cancelled() {
             return Err(FfiTimelineError::Cancelled);
@@ -170,6 +184,10 @@ impl Drop for FfiCatchUpSeek {
 #[uniffi::export]
 impl FfiTimeline {
     /// Observes catch-up and arrivals independently of message item diffs.
+    ///
+    /// # Errors
+    /// Returns `Released` after window release or the shared history/publication
+    /// failure if this window can no longer publish reading evidence.
     pub fn subscribe_reading(
         &self,
     ) -> Result<Arc<FfiTimelineReadingSubscription>, FfiTimelineError> {
@@ -188,6 +206,10 @@ impl FfiTimeline {
     }
 
     /// Starts a cancellable hourglass operation using the SDK's existing coverage algorithm.
+    ///
+    /// # Errors
+    /// Returns configuration/timezone errors, `Released` after window release, or
+    /// the shared catch-up eligibility, access or already-active seek failure.
     pub fn seek_catch_up(
         &self,
         config: FfiTimelineConfig,
@@ -209,6 +231,10 @@ impl FfiTimeline {
 
     /// Explicitly clears the interval after the native user's deliberate action.
     /// Cancelling the await does not roll back a commit already admitted by the SDK.
+    ///
+    /// # Errors
+    /// Returns `Released` after window release or the shared reading-persistence,
+    /// history/access or account-lifetime failure if the clear cannot be committed.
     pub async fn clear_catch_up(&self) -> Result<(), FfiTimelineError> {
         self.inner()?.clear_catch_up().await.map_err(Into::into)
     }

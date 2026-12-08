@@ -34,6 +34,9 @@ pub enum FfiAccountInbox {
 #[uniffi::export]
 impl FfiClient {
     /// Fetches one account independently. Use this for incremental global-inbox presentation.
+    ///
+    /// # Errors
+    /// Returns invalid identity, a missing/revoked account, malformed page or backend failure.
     pub async fn notification_inbox(
         &self,
         account: FfiAccountId,
@@ -68,9 +71,12 @@ impl FfiClient {
     }
 
     /// Resolves an original held inbox row using the shared account/generation validation.
+    ///
+    /// # Errors
+    /// Rejects an account replacement, stale generation or missing/inaccessible channel.
     pub fn notification_target(
         &self,
-        record: Arc<FfiNotificationRecord>,
+        record: &Arc<FfiNotificationRecord>,
     ) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
         let item = ui::NotificationItem {
             record: record.inner.clone(),
@@ -81,6 +87,9 @@ impl FfiClient {
     }
 
     /// Resolves a push account hint only when explicit or unique. The payload is never display authority.
+    ///
+    /// # Errors
+    /// Returns invalid identity, an ambiguous implicit account, or an unavailable/revoked account.
     pub fn notification_push_account(
         &self,
         account: Option<FfiAccountId>,

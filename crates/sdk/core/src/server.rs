@@ -102,7 +102,7 @@ impl ServerId {
             return Err(InvalidServerId);
         }
         let mut bytes = [0_u8; 16];
-        for (output, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        for (output, pair) in bytes.iter_mut().zip(value.as_bytes().as_chunks::<2>().0) {
             let digit = |byte: u8| match byte {
                 b'0'..=b'9' => Ok(byte - b'0'),
                 b'a'..=b'f' => Ok(byte - b'a' + 10),

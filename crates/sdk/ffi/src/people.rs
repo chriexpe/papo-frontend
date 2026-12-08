@@ -54,6 +54,9 @@ impl FfiMemberSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiMemberUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiMemberUpdate {
             version: value.version,
@@ -121,6 +124,9 @@ impl FfiProfileSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiProfileUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiProfileUpdate {
             version: value.version,
@@ -188,6 +194,9 @@ impl FfiRoleSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiRoleUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiRoleUpdate {
             version: value.version,
@@ -208,22 +217,30 @@ impl FfiRoleSubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes shared lightweight roster rows; does not fetch full profiles.
+    #[must_use]
     pub fn observe_members(&self) -> Arc<FfiMemberSubscription> {
         FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).members())
     }
     /// Observes this account's confirmed blocked-person rows.
+    #[must_use]
     pub fn observe_blocks(&self) -> Arc<FfiMemberSubscription> {
         FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).blocks())
     }
     /// Observes profiles already admitted by explicit shared profile requests.
+    #[must_use]
     pub fn observe_profiles(&self) -> Arc<FfiProfileSubscription> {
         FfiProfileSubscription::new(ui::PeopleService::new(self.inner.clone()).profiles())
     }
     /// Observes confirmed shared role labels in source order.
+    #[must_use]
     pub fn observe_roles(&self) -> Arc<FfiRoleSubscription> {
         FfiRoleSubscription::new(ui::PeopleService::new(self.inner.clone()).roles())
     }
     /// Requests only named people. Profile-list observations deliver the admitted metadata.
+    ///
+    /// # Errors
+    /// Returns invalid-input errors for malformed person UUIDs, or the SDK session,
+    /// transport or supersession error when the requested profiles cannot be admitted.
     pub async fn load_profiles(&self, user_ids: Vec<String>) -> Result<u64, FfiError> {
         let ids = user_ids
             .iter()

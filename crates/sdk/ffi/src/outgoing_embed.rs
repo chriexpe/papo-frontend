@@ -2,44 +2,70 @@
 
 use papo_sdk_ui::sdk;
 
+/// Optional author attribution supplied as part of an outgoing embed.
 #[derive(Clone, Default, uniffi::Record)]
 pub struct FfiEmbedAuthorInput {
+    /// Author display name; absence omits the backend field.
     pub name: Option<String>,
+    /// Author link passed to the SDK/backend for validation.
     pub url: Option<String>,
+    /// Encoded author-icon URL reference; this is not an image byte buffer.
     pub icon_url: Option<String>,
 }
 
+/// Optional footer content for an outgoing embed.
 #[derive(Clone, Default, uniffi::Record)]
 pub struct FfiEmbedFooterInput {
+    /// Footer text; absence stays absent rather than becoming an empty string.
     pub text: Option<String>,
 }
 
+/// One ordered name/value field in an authored embed.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiEmbedFieldInput {
+    /// Required field label, validated by ordinary SDK/backend admission.
     pub name: String,
+    /// Required field value, preserving the author's supplied text.
     pub value: String,
+    /// Optional inline-layout request; omission preserves the backend default.
     pub inline: Option<bool>,
 }
 
+/// Authored embed media reference; source validation and attachment resolution remain in the SDK.
 #[derive(Clone, Default, uniffi::Record)]
 pub struct FfiEmbedMediaInput {
+    /// Optional external encoded-media URL; no decoded frames or pixels cross this record.
     pub url: Option<String>,
+    /// Optional attachment-name reference carried with the outgoing message.
     pub attachment_name: Option<String>,
+    /// Declared MIME type retained as input, without asserting the resource's actual encoding.
     pub mime_type: Option<String>,
 }
 
+/// Typed author-supplied embed input, preserving omission for every optional backend field.
 #[derive(Clone, Default, uniffi::Record)]
 pub struct FfiEmbedInput {
+    /// Optional embed heading.
     pub title: Option<String>,
+    /// Optional body text in the embed.
     pub description: Option<String>,
+    /// Optional embed destination URL, passed through ordinary validation.
     pub url: Option<String>,
+    /// Optional backend color representation; the binding does not replace it with a native color.
     pub color: Option<String>,
+    /// Optional source/site display label.
     pub site_name: Option<String>,
+    /// Optional author attribution block.
     pub author: Option<FfiEmbedAuthorInput>,
+    /// Optional footer block.
     pub footer: Option<FfiEmbedFooterInput>,
+    /// Optional thumbnail source reference.
     pub thumbnail: Option<FfiEmbedMediaInput>,
+    /// Optional main-image source reference.
     pub image: Option<FfiEmbedMediaInput>,
+    /// Optional encoded-video source reference.
     pub video: Option<FfiEmbedMediaInput>,
+    /// Optional ordered fields; absence remains distinct from an explicitly empty field list.
     pub fields: Option<Vec<FfiEmbedFieldInput>>,
 }
 

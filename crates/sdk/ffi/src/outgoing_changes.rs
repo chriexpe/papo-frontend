@@ -40,6 +40,8 @@ pub struct FfiOutgoingChanges {
 #[uniffi::export]
 impl FfiOutgoingChanges {
     /// Reads the initial committed image captured atomically with source registration.
+    /// # Errors
+    /// Returns `Closed` after explicit cancellation releases the baseline.
     pub fn snapshot(&self) -> Result<FfiOutgoingSnapshot, FfiError> {
         self.initial
             .lock()
@@ -50,6 +52,8 @@ impl FfiOutgoingChanges {
     }
 
     /// Awaits shared sequential changes; state coalescing remains the core watch's contract.
+    /// # Errors
+    /// Returns `Busy` for overlapping reads. Closure is represented by `None`.
     pub async fn next(&self) -> Result<Option<FfiOutgoingUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiOutgoingUpdate {
             account: value.snapshot.account.map(Into::into),
@@ -77,6 +81,8 @@ impl FfiOutgoingChanges {
 #[uniffi::export]
 impl FfiOutgoing {
     /// Native list UIs should use incremental delivery to keep progress independent of payload size.
+    /// # Errors
+    /// Preserves the SDK's outbox storage or session failure while obtaining the atomic baseline.
     pub async fn observe_changes(&self) -> Result<Arc<FfiOutgoingChanges>, FfiOutgoingError> {
         let source = ui::OutgoingListService::new(self.inner.clone())
             .subscribe()

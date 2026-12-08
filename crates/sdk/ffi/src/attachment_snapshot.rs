@@ -36,6 +36,10 @@ impl FfiAttachmentSnapshot {
 #[uniffi::export]
 impl FfiAttachmentSnapshot {
     /// The staged original, when available, for SDK inspection or native preview.
+    ///
+    /// # Errors
+    /// Returns closed after this snapshot was released; absence means this attachment has no
+    /// source of that kind.
     pub fn staged(&self) -> Result<Option<Arc<FfiStagedAttachment>>, FfiError> {
         Ok(self
             .capture()?
@@ -45,6 +49,10 @@ impl FfiAttachmentSnapshot {
     }
 
     /// The original weakly-observable pending copy or preparation output.
+    ///
+    /// # Errors
+    /// Returns closed after this snapshot was released; absence means this attachment has no
+    /// source of that kind.
     pub fn pending(&self) -> Result<Option<Arc<FfiPendingAttachment>>, FfiError> {
         Ok(self
             .capture()?

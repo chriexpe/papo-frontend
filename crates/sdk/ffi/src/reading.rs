@@ -13,9 +13,15 @@ use crate::{
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiUnreadCount {
     /// Complete known coverage.
-    Exact { count: u64 },
+    Exact {
+        /// Complete unread count under current coverage evidence.
+        count: u64,
+    },
     /// At least this many; unknown history may contribute more.
-    AtLeast { count: u64 },
+    AtLeast {
+        /// Proven lower bound without assuming unknown history is empty.
+        count: u64,
+    },
 }
 
 impl From<sdk::UnreadCount> for FfiUnreadCount {
@@ -111,6 +117,9 @@ pub struct FfiReadingSubscription {
 #[uniffi::export]
 impl FfiReadingSubscription {
     /// Returns the atomic initial image once, followed by coalesced changes; ends on session closure.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiReadingSnapshot>, FfiError> {
         Ok(self.updates.next().await?.map(|value| FfiReadingSnapshot {
             version: value.version,
@@ -134,6 +143,7 @@ impl FfiReadingSubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes shared read evidence; selected-channel identity never advances it.
+    #[must_use]
     pub fn observe_reading(&self) -> Arc<FfiReadingSubscription> {
         Arc::new(FfiReadingSubscription {
             updates: crate::subscription::Watch::new(self.inner.subscribe_reading()),
@@ -141,14 +151,17 @@ impl FfiSession {
     }
 
     /// Reads a durable saved anchor for this account and channel.
+    ///
+    /// # Errors
+    /// Returns `Closed` for a revoked session or `InvalidInput` for a malformed channel UUID.
     pub fn reading_position(
         &self,
-        channel_id: String,
+        channel_id: &str,
     ) -> Result<Option<FfiReadingPosition>, FfiError> {
         if self.inner.is_closed() {
             return Err(FfiError::Closed);
         }
-        let value = self.inner.reading_position(parse_uuid(&channel_id)?);
+        let value = self.inner.reading_position(parse_uuid(channel_id)?);
         Ok(value.map(|position| FfiReadingPosition {
             message_id: position.message_id.to_string(),
             offset_units: position.offset_units,
@@ -156,6 +169,10 @@ impl FfiSession {
     }
 
     /// Saves or clears the SDK-owned position. A cancelled await does not undo an admitted commit.
+    ///
+    /// # Errors
+    /// Returns invalid-input errors for malformed channel or message UUIDs, or the
+    /// SDK reading/storage/session failure if the durable position cannot be committed.
     pub async fn save_reading_position(
         &self,
         channel_id: String,
@@ -176,6 +193,10 @@ impl FfiSession {
     }
 
     /// Deliberately marks known server-channel heads read; the SDK excludes direct conversations.
+    ///
+    /// # Errors
+    /// Returns the shared reading, storage or session failure if the eligible heads
+    /// cannot be committed under this account incarnation.
     pub async fn mark_all_read(&self) -> Result<u64, FfiReadingError> {
         self.inner
             .mark_all_read()
@@ -197,11 +218,15 @@ pub enum FfiReadingError {
     /// History ownership or access failure.
     #[error("reading history unavailable")]
     History {
+        /// Original typed history-access or lifetime failure.
         reason: crate::history_records::FfiHistoryFailure,
     },
     /// Storage, session or boundary failure.
     #[error("reading operation failed")]
-    Failure { reason: FfiError },
+    Failure {
+        /// Sanitized storage, account-lifecycle or input failure.
+        reason: FfiError,
+    },
 }
 
 impl From<FfiError> for FfiReadingError {

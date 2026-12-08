@@ -1,6 +1,6 @@
 //! Sanitized HTTP/problem failures; transport and retry classification remain SDK-owned.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Backend problem categories; backend-provided prose is intentionally not exposed here.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -121,4 +121,3 @@ impl From<&sdk::ApiError> for FfiRequestFailure {
         }
     }
 }
-

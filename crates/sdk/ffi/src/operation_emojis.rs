@@ -2,7 +2,7 @@
 
 use crate::{
     attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, identity::parse_uuid,
-    operation_result::*, operation_wire::FfiCreateEmojiRequest, operations::FfiOperations,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::FfiCreateEmojiRequest, operations::FfiOperations,
 };
 use std::sync::Arc;
 #[uniffi::export]
@@ -61,7 +61,7 @@ impl FfiOperations {
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(self.ack(
             self.inner.delete_emoji(parse_uuid(&emoji_id)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
 }

@@ -32,16 +32,25 @@ impl FfiPreparedAttachment {
 /// Coherent SDK progress or its terminal result.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiPreparationState {
+    /// The SDK still owns unfinished preparation work.
     Preparing {
+        /// Progress from zero through 1000, as reported by the SDK.
         progress_permille: u16,
     },
+    /// Preparation produced a staged result and its measured report when available.
     Ready {
+        /// An owned capability retaining the prepared result bytes.
         staged: Arc<FfiStagedAttachment>,
+        /// Measured export result; absent when the preparation did not produce an export
+        /// report.
         report: Option<FfiPreparedReport>,
     },
+    /// Preparation ended without a usable result.
     Failed {
+        /// The original typed staging or export failure.
         reason: FfiStagingError,
     },
+    /// The foreign owner was released; this observer does not retain work.
     Released,
 }
 impl FfiPreparationState {
@@ -76,7 +85,7 @@ impl FfiPreparedAttachment {
     /// Returns a closed source/preparation or invalid edit representation.
     pub fn is_for(
         &self,
-        source: Arc<FfiStagedAttachment>,
+        source: &Arc<FfiStagedAttachment>,
         edit: FfiAttachmentEdit,
     ) -> Result<bool, FfiError> {
         Ok(self
@@ -179,7 +188,7 @@ impl FfiSession {
     /// Preserves account/source/edit admission errors; work failures appear on the handle.
     pub fn prepare_attachment(
         &self,
-        source: Arc<FfiStagedAttachment>,
+        source: &Arc<FfiStagedAttachment>,
         edit: FfiAttachmentEdit,
     ) -> Result<Arc<FfiPreparedAttachment>, FfiOutgoingError> {
         Ok(FfiPreparedAttachment::from_sdk(

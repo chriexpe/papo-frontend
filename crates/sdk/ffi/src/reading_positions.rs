@@ -37,6 +37,9 @@ pub struct FfiReadingPositionsSubscription {
 #[uniffi::export]
 impl FfiReadingPositionsSubscription {
     /// Returns the atomic initial image once, then changes; account closure ends observation.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiReadingPositions>, FfiError> {
         Ok(self.updates.next().await?.map(|value| FfiReadingPositions {
             generation: value.generation.get(),
@@ -64,6 +67,7 @@ impl FfiReadingPositionsSubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes durable position changes independently of timeline or unread publications.
+    #[must_use]
     pub fn observe_reading_positions(&self) -> Arc<FfiReadingPositionsSubscription> {
         Arc::new(FfiReadingPositionsSubscription {
             updates: Watch::new(self.inner.subscribe_reading_positions()),

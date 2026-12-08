@@ -89,6 +89,9 @@ impl FfiMemberGroupSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiMemberGroupUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiMemberGroupUpdate {
             version: value.version,
@@ -119,6 +122,7 @@ impl FfiMemberGroupSubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes incremental shared member grouping without remapping the full roster for each presence tick.
+    #[must_use]
     pub fn observe_member_groups(&self) -> Arc<FfiMemberGroupSubscription> {
         let value = ui::PeopleService::new(self.inner.clone())
             .member_groups()

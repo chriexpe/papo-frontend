@@ -79,11 +79,15 @@ pub struct FfiTimelineSubscription {
 #[uniffi::export]
 impl FfiTimelineSubscription {
     /// Atomic initial rows and evidence captured with stream registration.
+    #[must_use]
     pub fn snapshot(&self) -> FfiTimelineSnapshot {
         self.initial.clone()
     }
 
     /// Waits for one SDK batch or typed terminal event. Cancellation of this await consumes no later batch.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiTimelineEvent>, FfiError> {
         Ok(self.stream.next().await?.map(|event| match event {
             ui::TimelineEvent::Update(update) => FfiTimelineEvent::Update {
@@ -118,6 +122,10 @@ impl FfiTimelineSubscription {
 #[uniffi::export]
 impl FfiTimeline {
     /// Registers an atomic initial image and the existing SDK bounded stream.
+    ///
+    /// # Errors
+    /// Returns `Released` after explicit release, or the shared window/access failure
+    /// if the timeline can no longer provide an admitted publication.
     pub fn subscribe(&self) -> Result<Arc<FfiTimelineSubscription>, FfiTimelineError> {
         let mut owner = self.lock();
         let timeline = owner.timeline.as_ref().ok_or(FfiTimelineError::Released)?;
@@ -144,6 +152,10 @@ impl FfiTimeline {
     }
 
     /// Extends this window only. Loading rows and final messages arrive through its observation.
+    ///
+    /// # Errors
+    /// Returns `Released` after release, `Busy` for an existing page operation, or the
+    /// shared history, access, request or publication failure for this exact window.
     pub async fn paginate(
         &self,
         direction: FfiTimelineDirection,
@@ -157,6 +169,10 @@ impl FfiTimeline {
     }
 
     /// Fills a displayed gap. The SDK rejects stale or unrelated boundaries.
+    ///
+    /// # Errors
+    /// Returns `Released` after release or the shared stale-gap, invalid-cursor,
+    /// history/access or request failure if this window cannot fill the supplied gap.
     pub async fn fill_gap(&self, gap: FfiHistoryGap) -> Result<FfiTimelinePage, FfiTimelineError> {
         let timeline = self.inner()?;
         let gap = sdk::HistoryGap {
@@ -178,6 +194,11 @@ impl FfiTimeline {
     /// Evidence must be the stamp applied with these rows, not a freshly fetched stamp. Stale
     /// publications and another window's stamp are rejected. A cancelled await does not undo
     /// a durable commit already admitted by the SDK.
+    ///
+    /// # Errors
+    /// Returns `StaleSnapshot` for unrelated or superseded evidence, `InvalidInput`
+    /// for malformed message UUIDs, `Released` after release, or the shared visible-report,
+    /// read-persistence or account/channel failure.
     pub async fn report_visible(
         &self,
         stamp: Arc<FfiTimelineStamp>,
@@ -205,8 +226,12 @@ impl FfiTimeline {
     }
 
     /// Looks up an original in this account's canonical history without fetching or inferring deletion.
-    pub fn original(&self, message_id: String) -> Result<FfiReplyOriginal, FfiTimelineError> {
-        let id = parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?;
+    ///
+    /// # Errors
+    /// Returns `InvalidInput` for a malformed message UUID, `Released` after release,
+    /// or the shared history/access failure for this exact window.
+    pub fn original(&self, message_id: &str) -> Result<FfiReplyOriginal, FfiTimelineError> {
+        let id = parse_uuid(message_id).map_err(|_| FfiTimelineError::InvalidInput)?;
         self.inner()?
             .original(id)
             .map(Into::into)
@@ -234,16 +259,29 @@ pub enum FfiTimelineOpen {
     /// Latest history, following new messages.
     Live,
     /// Live window reaching a cached anchor, within the SDK's live restoration bound.
-    LiveAt { message_id: String },
+    LiveAt {
+        /// Cached backend message UUID to restore within the live window.
+        message_id: String,
+    },
     /// Focused window around a cached anchor, even when it lies further back.
-    FocusedAt { message_id: String },
+    FocusedAt {
+        /// Cached backend message UUID to place in its own focused window.
+        message_id: String,
+    },
     /// Focused context from an exact search/pin/reply cursor.
-    Focused { cursor: FfiHistoryCursor },
+    Focused {
+        /// Exact unrounded timestamp and message UUID ordering cursor.
+        cursor: FfiHistoryCursor,
+    },
 }
 
 #[uniffi::export]
 impl FfiSession {
     /// Opens against this exact session capability, never a subsequently restored replacement.
+    ///
+    /// # Errors
+    /// Returns typed identity/configuration/timezone errors, cached-anchor failures
+    /// for restoration modes, or the shared history, outgoing, access and account-lifetime failure.
     pub async fn open_timeline(
         &self,
         channel_id: String,

@@ -3,9 +3,9 @@
 mod attachment_capture;
 mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
+mod admission_failure;
 mod attachment_edit;
 mod composer;
-mod admission_failure;
 pub use admission_failure::AdmissionFailure;
 pub use composer::ComposerDraft;
 mod content;
@@ -27,9 +27,9 @@ mod receipt;
 mod request;
 mod service;
 mod stream;
-pub(crate) mod transient_upload;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transient_upload;
 mod voice_recording;
 
 use crate::{AccountId, ClientError, Message, StorageError, Uuid};

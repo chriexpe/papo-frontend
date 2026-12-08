@@ -25,6 +25,7 @@ fn expected(channels: &[Channel]) -> Vector<Arc<ChannelListItem>> {
                 name: channel.name.clone(),
                 kind: papo_sdk::ChannelKind::Text,
                 position: channel.position,
+                parent_id: channel.parent_id.as_deref().map(|id| id.parse().unwrap()),
                 topic: channel.topic.clone(),
                 created_at: channel.created_at.clone(),
                 unread: None,
@@ -60,6 +61,7 @@ fn every_delivered_batch_reconstructs_the_next_snapshot() {
                             item.name = Some(revision.to_string());
                             item.topic = Some(revision.to_string());
                             item.position = Some(i64::from(revision));
+                            item.parent_id = Some(uuid(revision).to_string());
                             item.created_at = Some(revision.to_string());
                         }
                     }

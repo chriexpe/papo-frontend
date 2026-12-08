@@ -7,35 +7,66 @@ use crate::{
 use papo_sdk_ui::sdk::operations::reactions as sdk;
 use std::sync::Arc;
 
+/// Desired own reaction membership submitted to the shared account coalescer.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiReactionIntent {
+    /// Backend channel UUID containing the target message.
     pub channel_id: String,
+    /// Exact confirmed message or unresolved local-message dependency.
     pub message: FfiMessageTarget,
+    /// Concrete custom emoji or Unicode glyph identity.
     pub emoji: FfiReactionEmoji,
+    /// Desired membership: true adds this account's reaction, false removes it.
     pub add: bool,
+    /// Caller-created UUID for this admission attempt.
     pub local_id: String,
+    /// Exact native timestamp in microseconds since the Unix epoch.
     pub at_us: i64,
 }
+/// Admission result; neither variant proves server delivery.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiReactionAdmission {
-    Queued { local_id: String },
-    CoalescedInto { local_id: String },
+    /// A new durable outgoing intent was admitted.
+    Queued {
+        /// Local UUID of the admitted operation.
+        local_id: String,
+    },
+    /// The desired membership was folded into an existing admitted intent.
+    CoalescedInto {
+        /// Original local UUID retained by the shared coalescer.
+        local_id: String,
+    },
+    /// A future shared admission result unknown to this binding.
     Unsupported,
 }
+/// Typed rejection from reaction validation, bounded admission or account lifetime.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiReactionError {
+    /// Shared validation rejected the desired membership or target.
     #[error("invalid reaction input")]
     InvalidInput,
+    /// The shared bounded reaction service has no available admission capacity.
     #[error("reaction capacity exceeded")]
     Busy,
+    /// The captured account incarnation was closed.
     #[error("reaction account closed")]
     Closed,
+    /// A newer account generation superseded this intent.
     #[error("reaction generation superseded")]
     Superseded,
+    /// The existing durable outbox could not admit the intent.
     #[error("reaction admission failed")]
-    Outgoing { reason: FfiOutgoingError },
+    Outgoing {
+        /// Exact typed outgoing admission or persistence failure.
+        reason: FfiOutgoingError,
+    },
+    /// Input decoding failed before shared reaction admission.
     #[error("reaction boundary failed")]
-    Boundary { reason: FfiError },
+    Boundary {
+        /// Sanitized malformed-identity or target failure.
+        reason: FfiError,
+    },
+    /// A future shared failure category unknown to this binding.
     #[error("unsupported reaction failure")]
     Unsupported,
 }
@@ -58,12 +89,15 @@ impl From<sdk::ReactionError> for FfiReactionError {
         }
     }
 }
+/// Exact account's shared desired-membership service and bounded coalescer.
 #[derive(uniffi::Object)]
 pub struct FfiReactions {
     inner: sdk::ReactionService,
 }
 #[uniffi::export]
 impl FfiSession {
+    /// Captures this account's existing reaction service without starting another queue.
+    #[must_use]
     pub fn reactions(&self) -> Arc<FfiReactions> {
         Arc::new(FfiReactions {
             inner: self.inner.reactions(),
@@ -73,6 +107,10 @@ impl FfiSession {
 #[uniffi::export]
 impl FfiReactions {
     /// Returns admission, never delivery; cancellation is not evidence of rollback.
+    ///
+    /// # Errors
+    /// Returns typed malformed-input, capacity, closed/superseded-account or durable
+    /// outgoing-admission failures. A cancelled await does not prove no intent was admitted.
     pub async fn set(
         &self,
         intent: FfiReactionIntent,

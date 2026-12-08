@@ -139,7 +139,7 @@ pub struct FfiInputSettings {
     pub mode: FfiInputMode,
     /// Whether the engine's speech detector decides what is sent.
     pub automatic_sensitivity: bool,
-    /// Manual threshold in dBov, -80 through 0.
+    /// Manual threshold in `dBov`, -80 through 0.
     pub sensitivity_dbov: i8,
     /// Delay after the last push-to-talk source releases, in milliseconds.
     pub release_delay_ms: u16,
@@ -230,6 +230,7 @@ impl TryFrom<FfiCallSettings> for sdk::CallSettings {
 
 /// The SDK's current arrival defaults.
 #[uniffi::export]
+#[must_use]
 pub fn default_call_settings() -> FfiCallSettings {
     sdk::CallSettings::default().into()
 }

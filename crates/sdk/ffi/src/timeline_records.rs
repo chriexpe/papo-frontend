@@ -229,11 +229,16 @@ pub struct FfiTimelineSnapshot {
 pub enum FfiTimelineEvent {
     /// Apply the complete batch before adopting its stamp.
     Update {
+        /// Exact window evidence to adopt after applying every diff in this batch.
         stamp: Arc<FfiTimelineStamp>,
+        /// Sequential shared vector edits; reset replaces the complete prior image.
         diffs: Vec<FfiTimelineDiff>,
     },
     /// Terminal account/channel revocation.
-    Closed { reason: FfiHistoryClosedReason },
+    Closed {
+        /// Exact account or channel revocation that ended this window.
+        reason: FfiHistoryClosedReason,
+    },
 }
 
 /// A page operation's metadata; payloads arrive through the existing timeline observation.

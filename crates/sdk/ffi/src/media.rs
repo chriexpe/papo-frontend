@@ -1,4 +1,4 @@
-//! Encoded media handles with bounded foreign reads. Decoded audio/video never crosses UniFFI.
+//! Encoded media handles with bounded foreign reads. Decoded audio/video never crosses `UniFFI`.
 use crate::{
     error::FfiError, media_error::FfiMediaError, media_source::FfiMediaSource, session::FfiSession,
 };
@@ -176,6 +176,7 @@ impl FfiMediaStream {
 #[uniffi::export]
 impl FfiMediaStream {
     /// Connection generation that admitted this stream; later reads do not acquire a new grant.
+    #[must_use]
     pub fn generation(&self) -> u64 {
         self.generation
     }
