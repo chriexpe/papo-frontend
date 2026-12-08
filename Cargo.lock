@@ -3111,6 +3111,7 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "log",
  "portable-atomic",
  "portable-atomic-util",
@@ -3138,6 +3139,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
 name = "jni"
@@ -4425,9 +4432,19 @@ dependencies = [
 name = "papo-ffi"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "chrono",
  "eyeball-im",
+ "futures-util",
+ "imbl",
+ "jiff",
  "papo-sdk-ui",
+ "papo-test-server",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
  "uniffi",
 ]
 
@@ -4460,6 +4477,22 @@ dependencies = [
  "url",
  "uuid",
  "winapi-util",
+]
+
+[[package]]
+name = "papo-sdk-android-native"
+version = "0.1.0"
+dependencies = [
+ "gstreamer",
+ "jni 0.21.1",
+ "ndk-sys",
+ "papo-call",
+ "papo-ffi",
+ "papo-sdk",
+ "papo-test-server",
+ "tempfile",
+ "tokio",
+ "uniffi",
 ]
 
 [[package]]
