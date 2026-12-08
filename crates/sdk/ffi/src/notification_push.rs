@@ -65,6 +65,10 @@ impl From<sdk::PushRegistration> for FfiPushRegistration {
 #[uniffi::export]
 impl FfiNotifications {
     /// SDK-owned token rotation. Availability of this binding does not enable shipping SDK push.
+    ///
+    /// # Errors
+    /// Returns invalid UTF-8/token metadata, released or stale ownership, or a definite backend
+    /// failure. An ambiguous remote write remains the explicit `Unknown` registration result.
     pub async fn register_push(
         &self,
         device: FfiPushDevice,
@@ -77,11 +81,19 @@ impl FfiNotifications {
     }
 
     /// Removes the SDK's current owner registration before disabling delivery or rotating a token.
+    ///
+    /// # Errors
+    /// Returns released/revoked ownership or a definite account/transport failure. Ambiguous removal
+    /// remains `Unknown`; the binding does not claim that the backend registration disappeared.
     pub async fn unregister_push(&self) -> Result<FfiPushRegistration, FfiNotificationError> {
         Ok(self.service()?.unregister_push().await?.into())
     }
 
     /// Resolves owner-scoped removal with a host token after restart/uncertainty.
+    ///
+    /// # Errors
+    /// Returns invalid token metadata, released/stale ownership or definite backend failure.
+    /// An uncertain remote write remains the explicit `Unknown` result.
     pub async fn unregister_push_device(
         &self,
         device: FfiPushDevice,

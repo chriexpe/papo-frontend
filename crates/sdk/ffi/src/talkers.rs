@@ -16,9 +16,13 @@ pub(crate) fn delay_ms(due: Option<Instant>, now: Instant) -> Option<u64> {
 /// Shared visible-ring/recent-speaker result and when it next changes without server traffic.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiTalkerView {
+    /// Backend person UUIDs whose speaking rings are currently visible.
     pub ringed: Vec<String>,
+    /// Backend person UUIDs retained by the shared recent-speaker policy.
     pub recent: Vec<String>,
+    /// Monotonic redraw delay until the next ring change, in milliseconds.
     pub next_ring_change_ms: Option<u64>,
+    /// Monotonic redraw delay until any shared recent-speaker state changes.
     pub next_change_ms: Option<u64>,
 }
 fn view(native: &ui::Talkers, now: Instant) -> FfiTalkerView {
@@ -40,9 +44,18 @@ fn view(native: &ui::Talkers, now: Instant) -> FfiTalkerView {
 /// Speaking age uses this process's monotonic clock.
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiSpoke {
+    /// No speaking evidence exists for this person in the followed call or room.
     Never,
-    Stopped { age_ms: u64 },
-    Talking { age_ms: u64 },
+    /// The person most recently stopped speaking.
+    Stopped {
+        /// Elapsed monotonic milliseconds since the stop transition.
+        age_ms: u64,
+    },
+    /// The person is currently speaking.
+    Talking {
+        /// Elapsed monotonic milliseconds since the speaking transition.
+        age_ms: u64,
+    },
 }
 /// One shared presentation history, reset by the SDK helper when its call/room changes.
 #[derive(uniffi::Object)]
@@ -51,13 +64,16 @@ pub struct FfiTalkers {
 }
 #[uniffi::export]
 impl FfiTalkers {
+    /// Creates an independent shared speaking-history reducer for one native presentation.
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(ui::Talkers::new()),
         })
     }
-    pub fn observe_active(&self, active: Arc<FfiActiveCallView>) -> FfiTalkerView {
+    /// Applies exact active-call facts to the shared speaking and recent-speaker reducer.
+    pub fn observe_active(&self, active: &Arc<FfiActiveCallView>) -> FfiTalkerView {
         let now = Instant::now();
         let mut native = self
             .inner
@@ -66,7 +82,8 @@ impl FfiTalkers {
         native.observe(&active.inner, now);
         view(&native, now)
     }
-    pub fn observe_room(&self, room: Arc<FfiVoiceRoomView>) -> FfiTalkerView {
+    /// Applies exact voice-room facts; the shared reducer resets when the followed room changes.
+    pub fn observe_room(&self, room: &Arc<FfiVoiceRoomView>) -> FfiTalkerView {
         let now = Instant::now();
         let mut native = self
             .inner
@@ -75,6 +92,7 @@ impl FfiTalkers {
         native.observe_room(&room.inner, now);
         view(&native, now)
     }
+    /// Computes the current monotonic presentation, including updated redraw delays.
     pub fn snapshot(&self) -> FfiTalkerView {
         let native = self
             .inner
@@ -82,8 +100,12 @@ impl FfiTalkers {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         view(&native, Instant::now())
     }
-    pub fn spoke(&self, user_id: String) -> Result<FfiSpoke, FfiError> {
-        let user = parse_uuid(&user_id)?;
+    /// Returns the shared speaking state and elapsed age for one person.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the person identifier is not a UUID.
+    pub fn spoke(&self, user_id: &str) -> Result<FfiSpoke, FfiError> {
+        let user = parse_uuid(user_id)?;
         let native = self
             .inner
             .lock()
@@ -98,12 +120,16 @@ impl FfiTalkers {
             ui::Spoke::Talking(since) => FfiSpoke::Talking { age_ms: age(since) },
         })
     }
-    pub fn arrival(&self, user_id: String) -> Result<Option<u64>, FfiError> {
+    /// Returns the person's zero-based arrival position, or absence when they are not present.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the person identifier is not a UUID.
+    pub fn arrival(&self, user_id: &str) -> Result<Option<u64>, FfiError> {
         Ok(self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .arrival(parse_uuid(&user_id)?)
+            .arrival(parse_uuid(user_id)?)
             .map(|at| at as u64))
     }
 }

@@ -299,6 +299,6 @@ impl FfiContent {
 /// Parses a composer preview with the same safe Markdown contract used by SDK timelines.
 #[uniffi::export]
 #[must_use]
-pub fn parse_message_content(source: String) -> Arc<FfiContent> {
-    FfiContent::from_arc(Arc::new(content::MessageContent::parse(&source)))
+pub fn parse_message_content(source: &str) -> Arc<FfiContent> {
+    FfiContent::from_arc(Arc::new(content::MessageContent::parse(source)))
 }

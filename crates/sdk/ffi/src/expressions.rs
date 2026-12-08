@@ -62,14 +62,21 @@ impl From<FfiGif> for sdk::Gif {
 /// Typed expression storage, lifecycle or provider failure.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiExpressionError {
+    /// The configured provider catalog is unavailable to this account.
     #[error("expression catalog unavailable")]
     Unavailable,
+    /// Stored or supplied expression metadata failed shared validation.
     #[error("invalid expression metadata")]
     InvalidData,
+    /// The provider rejected the request under its rate limit.
     #[error("expression catalog rate limited")]
     RateLimited,
+    /// Account lifecycle, storage or an unsupported shared failure.
     #[error("expression operation failed")]
-    Failure { reason: FfiError },
+    Failure {
+        /// Sanitized underlying failure category.
+        reason: FfiError,
+    },
 }
 impl From<sdk::ExpressionError> for FfiExpressionError {
     fn from(value: sdk::ExpressionError) -> Self {
@@ -97,8 +104,16 @@ impl From<FfiError> for FfiExpressionError {
 /// Original provider GIF or backend sticker identity.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiExpressionId {
-    Gif { id: String },
-    Sticker { id: String },
+    /// A provider GIF retained in shared favorites or recents.
+    Gif {
+        /// Stable provider identity, independent of the display title.
+        id: String,
+    },
+    /// A server custom emoji used as a sticker.
+    Sticker {
+        /// Exact backend emoji UUID.
+        id: String,
+    },
 }
 /// Shared favorite or recent expression with its original send metadata.
 #[derive(Clone, uniffi::Record)]
@@ -146,16 +161,29 @@ pub struct FfiExpressionLibrary {
 /// Typed failure of a rebuildable expression publication.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiExpressionFault {
+    /// The account's expression storage could not be read.
     Storage,
+    /// Persisted metadata failed shared validation.
     InvalidData,
+    /// A newer account generation superseded the publication.
     Superseded,
+    /// A future shared failure category unknown to this binding.
     Unsupported,
 }
 /// Shared complete library replacement, typed fault or terminal closure.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiExpressionUpdate {
-    Reset { value: FfiExpressionLibrary },
-    Fault { reason: FfiExpressionFault },
+    /// Replace the complete previously applied expression image.
+    Reset {
+        /// Coherent favorites, recents and usage from one shared publication.
+        value: FfiExpressionLibrary,
+    },
+    /// The latest rebuild failed; this does not imply an empty library.
+    Fault {
+        /// Typed reason the new image could not be produced.
+        reason: FfiExpressionFault,
+    },
+    /// The captured account incarnation ended.
     Closed,
 }
 impl From<ui::ExpressionLibraryUpdate> for FfiExpressionUpdate {
@@ -200,6 +228,9 @@ impl FfiExpressionSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiExpressionUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(Into::into))
     }
@@ -238,6 +269,9 @@ pub struct FfiTrendingSearches {
 #[uniffi::export]
 impl FfiSession {
     /// Observes confirmed shared favorites, recents and emoji usage.
+    ///
+    /// # Errors
+    /// Returns the shared storage or account-lifecycle failure if subscription fails.
     pub async fn observe_expressions(
         &self,
     ) -> Result<Arc<FfiExpressionSubscription>, FfiExpressionError> {
@@ -257,6 +291,10 @@ impl FfiSession {
         }))
     }
     /// Adds or removes validated original GIF metadata from this account's durable favorites.
+    ///
+    /// # Errors
+    /// Returns invalid-data errors for rejected GIF metadata or the shared persistence
+    /// and account-lifecycle failure when the favorite change cannot be committed.
     pub async fn favorite_gif(
         &self,
         gif: FfiGif,
@@ -269,6 +307,10 @@ impl FfiSession {
             .map_err(Into::into)
     }
     /// Adds or removes a concrete server sticker favorite through shared persistence.
+    ///
+    /// # Errors
+    /// Returns invalid-input errors for a malformed emoji UUID, invalid-data errors
+    /// for rejected metadata, or the shared persistence/account-lifecycle failure.
     pub async fn favorite_sticker(
         &self,
         emoji_id: String,
@@ -288,6 +330,9 @@ impl FfiSession {
             .map_err(Into::into)
     }
     /// Requests one provider trending page through the account's shared catalog service.
+    ///
+    /// # Errors
+    /// Returns the shared provider-availability, rate-limit, metadata or session failure.
     pub async fn trending_gifs(&self, offset: u32) -> Result<FfiCatalogPage, FfiExpressionError> {
         self.inner
             .expressions()
@@ -297,6 +342,9 @@ impl FfiSession {
             .map_err(Into::into)
     }
     /// Requests one provider search page through the account's shared catalog service.
+    ///
+    /// # Errors
+    /// Returns the shared query-validation, provider, rate-limit or session failure.
     pub async fn search_gifs(
         &self,
         query: String,
@@ -310,6 +358,9 @@ impl FfiSession {
             .map_err(Into::into)
     }
     /// Reads the provider's current trending terms through the shared catalog service.
+    ///
+    /// # Errors
+    /// Returns the shared provider-availability, rate-limit, metadata or session failure.
     pub async fn trending_gif_searches(&self) -> Result<FfiTrendingSearches, FfiExpressionError> {
         self.inner
             .expressions()

@@ -34,6 +34,7 @@ pub enum FfiDeleteAs {
 }
 /// Shared message-menu affordances from exact payload and current capabilities.
 #[derive(Clone, uniffi::Record)]
+#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
 pub struct FfiMessageActions {
     /// May offer replying to this message.
     pub reply: bool,
@@ -100,6 +101,11 @@ pub struct FfiMessagePresentation {
 impl FfiSession {
     /// Coalesces all row/menu policy into one boundary call. Observed outgoing/capability changes
     /// tell the native view when a displayed row needs this recomputed; no profile/history fetch.
+    ///
+    /// # Errors
+    /// Returns a typed outgoing-observation failure, invalid input for a missing or
+    /// malformed channel UUID, or a closed/superseded session error if the source
+    /// account changes while its evidence is being captured.
     pub async fn message_presentation(
         &self,
         message: Arc<FfiMessage>,
@@ -157,28 +163,55 @@ impl FfiSession {
 /// One privacy-aware shared snippet part.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSnippetPart {
-    Text { text: String },
-    Mention { target: FfiMentionTarget },
-    CustomEmoji { id: String, raw: String },
+    /// Plain text retained by the shared privacy-aware snippet reducer.
+    Text {
+        /// Display text without hidden spoiler content.
+        text: String,
+    },
+    /// A person or everyone mention for native label rendering.
+    Mention {
+        /// Exact shared mention identity.
+        target: FfiMentionTarget,
+    },
+    /// A resolved custom emoji with a text fallback.
+    CustomEmoji {
+        /// Backend emoji UUID.
+        id: String,
+        /// Original shortcode text for an unavailable image or plain-text renderer.
+        raw: String,
+    },
+    /// Hidden spoiler marker; its original contents are not exposed here.
     Spoiler,
 }
 /// Shared reply, notification or compact message snippet.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSnippet {
+    /// Ordered inline snippet parts after the shared reduction.
     Text {
+        /// Display parts, with spoilers represented only by their marker.
         parts: Vec<FfiSnippetPart>,
     },
+    /// A GIF whose redundant URL text is hidden by shared presentation policy.
     Gif,
+    /// An image attachment placeholder.
     Image,
+    /// A video attachment placeholder.
     Video,
+    /// An audio attachment placeholder.
     Audio,
+    /// An ordinary downloadable attachment.
     File {
+        /// Shared filename label.
         name: String,
     },
+    /// A link preview without a preferred text or attachment snippet.
     Link {
+        /// Shared preview title, when available.
         title: Option<String>,
+        /// Shared preview domain, when available.
         domain: Option<String>,
     },
+    /// No displayable shared snippet content is available.
     Empty,
 }
 impl From<ui::Snippet> for FfiSnippet {
@@ -213,12 +246,15 @@ impl From<ui::Snippet> for FfiSnippet {
 #[uniffi::export]
 impl FfiMessage {
     /// Builds the shared message/reply snippet from this exact payload and parsed content.
-    pub fn snippet(&self, content: Arc<FfiContent>) -> FfiSnippet {
+    #[must_use]
+    pub fn snippet(&self, content: &Arc<FfiContent>) -> FfiSnippet {
         ui::snippet(&self.inner, &content.inner).into()
     }
 }
 #[uniffi::export]
 impl FfiContent {
+    /// Returns the shared emoji identities present in this parsed message content.
+    #[must_use]
     pub fn emoji_used(&self) -> Vec<String> {
         ui::emoji_used(&self.inner)
     }

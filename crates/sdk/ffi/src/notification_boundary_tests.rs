@@ -63,12 +63,12 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
             actual_mention: false,
         },
     });
-    let target = notifications.target(record)?;
+    let target = notifications.target(&record)?;
     harness.run(async {
         session.auth().logout().await?;
         let replacement = harness
             .client
-            .auth(harness.server_id.to_string())?
+            .auth(&harness.server_id.to_string())?
             .login(
                 "notification-replacement".into(),
                 "Aabcdefghijklmnop!".into(),
@@ -78,7 +78,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
         assert!(session.is_closed());
         assert!(!replacement.is_closed());
         assert!(matches!(
-            notifications.current_target(target),
+            notifications.current_target(&target),
             Err(FfiNotificationError::Session {
                 cause: FfiError::Closed
             })

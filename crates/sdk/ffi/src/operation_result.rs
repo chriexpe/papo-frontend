@@ -1,7 +1,7 @@
 //! Acknowledgment, refresh and exact-source validation are separate foreign facts.
 
 use crate::{
-    error::FfiError, identity::FfiAccountId, image_error::FfiImageError, operation_wire::*,
+    error::FfiError, identity::FfiAccountId, image_error::FfiImageError, operation_wire::{FfiBlockListResponse, FfiChannelDetails, FfiChannelPermissionsResponse, FfiChannelUserSetting, FfiDirectConversation, FfiDirectConversationList, FfiEmojiDefinition, FfiGenericResponse, FfiPinnedMessage, FfiRoleDefinition, FfiRoleListResponse, FfiServerDetails, FfiUpdateChannelPermissionsResponse, FfiUserRole, FfiUserSettings, FfiWebhook, FfiWebhookListResponse},
 };
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
@@ -279,7 +279,7 @@ pub enum FfiOperationValue {
     /// A reactor page with its exact opaque continuation.
     Reactors {
         /// Concrete typed response for this operation.
-        value: crate::operation_interactions::FfiReactorPage,
+        value: Arc<crate::operation_interactions::FfiReactorPage>,
     },
     /// An audit page with its exact opaque continuation.
     Audit {
@@ -319,7 +319,8 @@ pub enum FfiOperationOutcome {
     /// The server acknowledged this individual element.
     Acknowledged {
         /// Original receipt including its separate refresh evidence.
-        receipt: FfiOperationResult,
+        // Keep each ordered batch row compact; UniFFI lowers Box transparently as the record.
+        receipt: Box<FfiOperationResult>,
     },
     /// This element failed or has an explicitly unknown outcome.
     Failed {

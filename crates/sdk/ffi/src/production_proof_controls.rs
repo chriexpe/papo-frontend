@@ -1,6 +1,6 @@
 //! Scripted loopback operations; every observation still travels through the real SDK boundary.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use papo_test_server::EncodedMedia;
 
@@ -15,19 +15,31 @@ use crate::{
 /// Payload-free counters used to prove admission and bounded read-upload behavior.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiProofRequestCounts {
+    /// Requests received by the real loopback outgoing route, including refused attempts.
     pub outgoing_requests: u64,
+    /// Messages actually accepted by that route after server-side idempotency handling.
     pub accepted_messages: u64,
+    /// Read-state upload requests observed by the backend fixture.
     pub read_requests: u64,
+    /// Read-state uploads currently in flight.
     pub inflight_reads: u64,
+    /// Largest concurrent read-upload count observed since fixture startup.
     pub max_inflight_reads: u64,
+    /// History-page requests handled by the backend fixture.
     pub history_pages: u64,
+    /// History rows returned by those page requests.
     pub history_rows: u64,
+    /// Authentication refresh requests received by this server.
     pub refresh_requests: u64,
 }
 
 #[uniffi::export]
 impl FfiProductionProof {
     /// Emits actual message events, including representative parsed text in every row.
+    ///
+    /// # Errors
+    /// Returns invalid channel/count or exhausted fixture identity/time space, a closed fixture,
+    /// fixture task failure or failure to publish through the loopback server.
     pub async fn publish_messages(
         &self,
         server: FfiProofServer,
@@ -46,6 +58,11 @@ impl FfiProductionProof {
         .await
     }
 
+    /// Applies a backend edit and emits its real gateway event with a monotonically reserved time.
+    ///
+    /// # Errors
+    /// Rejects content above 16 KiB or exhausted timestamp space, and preserves fixture closure,
+    /// task failure or the loopback server's refusal of the edit.
     pub async fn edit_message(
         &self,
         server: FfiProofServer,
@@ -65,6 +82,10 @@ impl FfiProductionProof {
         .await
     }
 
+    /// Deletes an actual fixture message; `false` means the backend found no matching row.
+    ///
+    /// # Errors
+    /// Returns fixture closure, task failure or a loopback deletion failure.
     pub async fn delete_message(
         &self,
         server: FfiProofServer,
@@ -76,6 +97,11 @@ impl FfiProductionProof {
         .await
     }
 
+    /// Renames a seeded channel through the fixture's normal typed gateway update.
+    ///
+    /// # Errors
+    /// Rejects an unknown channel index or an empty/name-over-limit value; also preserves fixture
+    /// closure and task failure. A missing server row is reported as `false`.
     pub async fn rename_channel(
         &self,
         server: FfiProofServer,
@@ -93,6 +119,9 @@ impl FfiProductionProof {
     }
 
     /// Disabling acceptance before disconnecting makes a deterministic unavailable server.
+    ///
+    /// # Errors
+    /// Returns fixture closure or failure to execute the server-control task.
     pub async fn set_gateway_available(
         &self,
         server: FfiProofServer,
@@ -105,6 +134,10 @@ impl FfiProductionProof {
         .await
     }
 
+    /// Disconnects this server's actual sockets without changing its willingness to accept retries.
+    ///
+    /// # Errors
+    /// Returns fixture closure or failure to execute the server-control task.
     pub async fn disconnect_gateway(&self, server: FfiProofServer) -> Result<(), FfiError> {
         self.with_server(server, move |server| async move {
             server.disconnect_gateways();
@@ -114,6 +147,10 @@ impl FfiProductionProof {
     }
 
     /// A history response is captured before the barrier signals that it started.
+    ///
+    /// # Errors
+    /// Returns an invalid channel index, fixture closure, task failure or inability to install the
+    /// next-response barrier. Releasing the returned handle never invents a history response.
     pub async fn hold_history(
         &self,
         server: FfiProofServer,
@@ -133,6 +170,9 @@ impl FfiProductionProof {
 
     /// Holds the next mutation before reading its body, enabling durable-admission cancellation
     /// and restart tests without inventing an outgoing receipt or bypassing the SDK dispatcher.
+    ///
+    /// # Errors
+    /// Returns an invalid channel index, fixture closure, task failure or barrier-installation failure.
     pub async fn hold_send(
         &self,
         server: FfiProofServer,
@@ -151,6 +191,9 @@ impl FfiProductionProof {
     }
 
     /// Holds saved-account verification on one server while the other starts independently.
+    ///
+    /// # Errors
+    /// Returns fixture closure, task failure or inability to install the verification barrier.
     pub async fn hold_verification(
         &self,
         server: FfiProofServer,
@@ -167,6 +210,9 @@ impl FfiProductionProof {
     }
 
     /// Holds a read acknowledgement after the server has accepted it.
+    ///
+    /// # Errors
+    /// Returns an invalid channel index, fixture closure, task failure or barrier-installation failure.
     pub async fn hold_read(
         &self,
         server: FfiProofServer,
@@ -186,6 +232,10 @@ impl FfiProductionProof {
 
     /// Synthetic encoded bytes stay on the native test server. Production consumers read them
     /// only through the existing bounded media stream; expected byte at offset n is n mod 251.
+    ///
+    /// # Errors
+    /// Rejects zero or more than 32 MiB, and preserves fixture closure, task failure or inability
+    /// to install the encoded response. The result does not bypass SDK media admission.
     pub async fn media_source(
         &self,
         server: FfiProofServer,
@@ -195,7 +245,7 @@ impl FfiProductionProof {
             return Err(FfiError::InvalidInput);
         }
         let id = papo_sdk_ui::sdk::Uuid::from_u128(
-            0x50000000000040008000000000000000 + u128::from(size_bytes),
+            0x5000_0000_0000_4000_8000_0000_0000_0000 + u128::from(size_bytes),
         )
         .to_string();
         self.with_server(server, move |server| async move {
@@ -203,7 +253,7 @@ impl FfiProductionProof {
                 .set_encoded_media(EncodedMedia {
                     path: format!("/attachments/{id}"),
                     bytes: (0..size_bytes).map(|index| (index % 251) as u8).collect(),
-                    users: Default::default(),
+                    users: BTreeSet::default(),
                     etag: None,
                     status: 200,
                     content_range: None,
@@ -217,6 +267,9 @@ impl FfiProductionProof {
     }
 
     /// Emits a new lightweight member through the real typed gateway contract.
+    ///
+    /// # Errors
+    /// Rejects an index above 10,000 and preserves fixture closure, task failure or server rejection.
     pub async fn add_member(&self, server: FfiProofServer, index: u32) -> Result<(), FfiError> {
         if index > 10_000 {
             return Err(FfiError::InvalidInput);
@@ -226,7 +279,7 @@ impl FfiProductionProof {
                 .set_profile(papo_sdk_ui::sdk::UserProfile {
                     id: Some(
                         papo_sdk_ui::sdk::Uuid::from_u128(
-                            0x60000000000040008000000000000000 + u128::from(index),
+                            0x6000_0000_0000_4000_8000_0000_0000_0000 + u128::from(index),
                         )
                         .to_string(),
                     ),
@@ -240,6 +293,10 @@ impl FfiProductionProof {
         .await
     }
 
+    /// Reads actual request/acceptance counters without exposing content, addresses or credentials.
+    ///
+    /// # Errors
+    /// Returns fixture closure or failure to execute the counter-read task.
     pub async fn request_counts(
         &self,
         server: FfiProofServer,

@@ -15,7 +15,9 @@ use std::sync::Arc;
 /// Export capabilities actually supplied by the native platform tools.
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 pub struct FfiExportCapabilities {
+    /// The host exporter can copy encoded streams into a new container.
     pub remux: bool,
+    /// The host exporter can re-encode video with SDK-selected settings.
     pub encode: bool,
 }
 
@@ -29,21 +31,36 @@ pub struct FfiExportInspection {
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiPlanningError {
     #[error("export planning refused")]
-    Refused { reason: FfiExportRefusal },
+    /// The shared planner cannot honor the requested edit without changing its constraints.
+    Refused {
+        /// The exact typed refusal, including explicit resolution-consent requirements.
+        reason: FfiExportRefusal,
+    },
     #[error("invalid edit representation")]
-    Boundary { cause: FfiError },
+    /// The edit contains a foreign value the current SDK cannot interpret.
+    Boundary {
+        /// Typed boundary input-conversion failure.
+        cause: FfiError,
+    },
 }
 #[uniffi::export]
 impl FfiExportInspection {
+    /// Return a value snapshot of the immutable original probe facts.
+    #[must_use]
     pub fn facts(&self) -> FfiMediaFacts {
         (&self.inner.facts).into()
     }
+    /// Return the native exporter capabilities captured by this inspection.
     pub fn capabilities(&self) -> FfiExportCapabilities {
         FfiExportCapabilities {
             remux: self.inner.capabilities.remux,
             encode: self.inner.capabilities.encode,
         }
     }
+    /// Plan an edit against the captured original facts without running native tools.
+    ///
+    /// # Errors
+    /// Returns the typed shared planner refusal or an unsupported foreign edit value.
     pub fn plan(&self, edit: FfiAttachmentEdit) -> Result<FfiExportPlan, FfiPlanningError> {
         let edit = edit
             .try_into()
@@ -54,12 +71,19 @@ impl FfiExportInspection {
                 reason: reason.into(),
             })
     }
+    /// Apply the shared bitrate policy to the requested interval or the whole source.
+    #[must_use]
     pub fn is_large(&self, range: Option<FfiTrimRange>) -> bool {
         sdk::video_plan::is_large(&self.inner.facts, range.map(Into::into))
     }
 }
 #[uniffi::export]
 impl FfiSession {
+    /// Probe an immutable staged source with the native exporter supplied to this SDK client.
+    ///
+    /// # Errors
+    /// Preserves source, session, storage and native-export failures; a released source is
+    /// closed.
     pub async fn inspect_export(
         &self,
         source: Arc<FfiStagedAttachment>,

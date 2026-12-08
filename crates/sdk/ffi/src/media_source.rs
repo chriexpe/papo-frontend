@@ -5,9 +5,21 @@ use papo_sdk_ui::sdk;
 /// A whole encoded representation eligible for byte ranges.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiRangeSource {
-    Blob { media_id: String },
-    Attachment { id: String },
-    EmbedVideo { id: String },
+    /// An original backend blob authorized by the exact session.
+    Blob {
+        /// Opaque backend identifier; a local digest does not grant access.
+        media_id: String,
+    },
+    /// An original attachment authorized through its message channel.
+    Attachment {
+        /// Backend attachment or embed UUID.
+        id: String,
+    },
+    /// A backend-relayed video representation.
+    EmbedVideo {
+        /// Backend attachment or embed UUID.
+        id: String,
+    },
 }
 impl TryFrom<FfiRangeSource> for sdk::MediaSource {
     type Error = FfiError;
@@ -23,41 +35,68 @@ impl TryFrom<FfiRangeSource> for sdk::MediaSource {
 /// An SDK media representation, resolved only through an owning session.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiMediaSource {
+    /// An original backend blob; authority is resolved by the owning session.
     Blob {
+        /// Opaque backend identifier, distinct from a local cache digest.
         media_id: String,
     },
+    /// The current server icon retained from server metadata; it has no independent download
+    /// request.
     ServerIcon,
+    /// An original attachment authorized through its message channel.
     Attachment {
+        /// Immutable backend attachment, embed or emoji UUID.
         id: String,
     },
+    /// A backend-generated attachment thumbnail.
     Thumbnail {
+        /// Immutable backend attachment, embed or emoji UUID.
         id: String,
     },
+    /// A backend-relayed embed video.
     EmbedVideo {
+        /// Immutable backend attachment, embed or emoji UUID.
         id: String,
     },
+    /// The backend-relayed link-card image or video poster at one exact revision.
     EmbedImage {
+        /// Backend embed UUID.
         embed: String,
+        /// Exact backend revision text identifying this representation.
         revision: String,
     },
+    /// An inclusive encoded byte range; this never grants access to a larger representation.
     Range {
+        /// Whole representation eligible for a bounded range request.
         source: FfiRangeSource,
+        /// First requested encoded byte, inclusive.
         start_bytes: u64,
+        /// Last requested encoded byte, inclusive.
         end_bytes: u64,
     },
+    /// A user avatar kept fresh by shared SDK cache and refresh policy.
     UserAvatar {
+        /// Backend user UUID.
         user: String,
     },
+    /// A webhook avatar kept fresh by shared SDK cache and refresh policy.
     WebhookAvatar {
+        /// Backend webhook UUID.
         webhook: String,
     },
+    /// Anonymous HTTPS media fetched without the Papo cookie jar.
     External {
+        /// HTTPS provider URL; SDK validation and anonymous transport rules still apply.
         url: String,
     },
+    /// An inline emoji representation from authenticated backend data.
     Emoji {
+        /// Immutable backend attachment, embed or emoji UUID.
         id: String,
+        /// Exact backend revision text identifying this representation.
         revision: String,
     },
+    /// A future or nested representation that this binding cannot safely express.
     Unsupported,
 }
 impl TryFrom<FfiMediaSource> for sdk::MediaSource {

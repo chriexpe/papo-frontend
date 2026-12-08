@@ -40,7 +40,7 @@ impl FfiProofServer {
 }
 
 /// Representative data volume, bounded to keep fixture misuse finite.
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, Copy, uniffi::Record)]
 pub struct FfiProofConfig {
     /// Seeded rows in each of the first two text channels, between 1 and 100,000.
     pub messages_per_channel: u32,
@@ -52,6 +52,7 @@ pub struct FfiProofConfig {
 
 /// Defaults cover substantial history, member lists and channel lists across two accounts.
 #[uniffi::export]
+#[must_use]
 pub fn default_production_proof_config() -> FfiProofConfig {
     FfiProofConfig {
         messages_per_channel: 2_000,
@@ -144,16 +145,17 @@ impl FfiProductionProof {
     }
 
     fn config() -> sdk::ClientConfig {
-        let mut config = sdk::ClientConfig::default();
-        config.insecure_loopback = true;
-        config.media_engine = Some(Arc::new(sdk::FakeMediaFactory::default()));
-        config
+        sdk::ClientConfig {
+            insecure_loopback: true,
+            media_engine: Some(Arc::new(sdk::FakeMediaFactory::default())),
+            ..sdk::ClientConfig::default()
+        }
     }
 
     async fn login_fresh(&self, server: FfiProofServer) -> Result<Arc<FfiSession>, FfiError> {
         let session = self
             .client()?
-            .auth(self.server_ids[server.index()].to_string())?
+            .auth(&self.server_ids[server.index()].to_string())?
             .login(seeds::USERNAME.into(), seeds::PASSWORD.into(), 0)
             .await
             .map_err(auth_error)?;
@@ -221,7 +223,7 @@ impl FfiProductionProof {
                     .await?
                     .id;
                 client
-                    .auth(id.to_string())?
+                    .auth(&id.to_string())?
                     .register(seeds::USERNAME.into(), seeds::PASSWORD.into())
                     .await
                     .map_err(auth_error)?;

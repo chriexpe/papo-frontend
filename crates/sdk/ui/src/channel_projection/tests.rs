@@ -247,6 +247,31 @@ fn metadata_edit_sets_only_the_changed_identity() {
 }
 
 #[test]
+fn category_relationship_change_replaces_only_that_channel() {
+    let (sender, receiver) = watch::channel(source(0, 1, vec![channel(1, 0), channel(2, 0)]));
+    let mut subscription = subscribe(receiver);
+    let unaffected = Arc::clone(&subscription.snapshot[1]);
+    sender.send_replace(source(
+        1,
+        1,
+        vec![
+            Channel {
+                parent_id: Some(uuid(9).to_string()),
+                ..channel(1, 0)
+            },
+            channel(2, 0),
+        ],
+    ));
+    let update = subscription.stream.next().now_or_never().unwrap().unwrap();
+    assert!(matches!(update.diffs.as_slice(), [VectorDiff::Set { index: 0, .. }]));
+    for diff in update.diffs {
+        diff.apply(&mut subscription.snapshot);
+    }
+    assert_eq!(subscription.snapshot[0].parent_id, Some(uuid(9)));
+    assert!(Arc::ptr_eq(&unaffected, &subscription.snapshot[1]));
+}
+
+#[test]
 fn missing_empty_or_duplicate_ids_are_inadmissible() {
     for ids in [
         vec![None],

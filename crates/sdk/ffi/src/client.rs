@@ -82,9 +82,9 @@ impl FfiClient {
     /// Opens an authentication attempt for an already saved server.
     /// # Errors
     /// Returns malformed identity, missing server or closed-client failures.
-    pub fn auth(&self, server_id: String) -> Result<Arc<FfiAuth>, FfiError> {
+    pub fn auth(&self, server_id: &str) -> Result<Arc<FfiAuth>, FfiError> {
         Ok(FfiAuth::from_sdk(
-            self.handle.auth(parse_server(&server_id)?)?,
+            self.handle.auth(parse_server(server_id)?)?,
         ))
     }
 

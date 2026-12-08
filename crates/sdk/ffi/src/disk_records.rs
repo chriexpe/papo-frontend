@@ -2,6 +2,7 @@
 
 use papo_sdk_ui::sdk;
 
+/// Profile-wide physical accounting with separate ordinary and protected outgoing pressure.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiDiskReport {
     /// Configured ceiling for ordinary allocation.

@@ -11,12 +11,15 @@ use std::sync::Arc;
 
 /// Applies the shared selected-account fallback to the account list the native view has applied.
 /// Using that image, rather than re-reading a newer registry version, keeps one rail batch coherent.
+///
+/// # Errors
+/// Returns `FfiError::InvalidInput` for a malformed server or account identity.
 #[uniffi::export]
 pub fn shown_account(
     accounts: Vec<FfiSavedAccount>,
-    server_id: String,
+    server_id: &str,
 ) -> Result<Option<FfiSavedAccount>, FfiError> {
-    let server = parse_server(&server_id)?;
+    let server = parse_server(server_id)?;
     let accounts = accounts
         .into_iter()
         .map(|account| {
@@ -69,6 +72,9 @@ impl FfiServerListSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiServerListUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiServerListUpdate {
             version: value.version,
@@ -123,6 +129,9 @@ impl FfiAccountListSubscription {
         self.initial.clone()
     }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiAccountListUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiAccountListUpdate {
             version: value.version,
@@ -154,12 +163,15 @@ impl FfiClient {
         })
     }
     /// Captures the shared account list for one explicit server and subsequent ordered changes.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the saved-server identifier is malformed.
     pub fn observe_accounts(
         &self,
-        server_id: String,
+        server_id: &str,
     ) -> Result<Arc<FfiAccountListSubscription>, FfiError> {
         let value = ui::ServerListService::new(self.handle.clone())
-            .subscribe_accounts(parse_server(&server_id)?);
+            .subscribe_accounts(parse_server(server_id)?);
         Ok(Arc::new(FfiAccountListSubscription {
             initial: FfiAccountListSnapshot {
                 version: value.version,

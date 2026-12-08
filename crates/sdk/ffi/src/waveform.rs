@@ -31,6 +31,7 @@ pub struct FfiWaveformLimits {
 
 /// Returns boundary budgets and the SDK's common waveform presentation constants.
 #[uniffi::export]
+#[must_use]
 pub fn waveform_limits() -> FfiWaveformLimits {
     FfiWaveformLimits {
         windows: ui::WINDOWS as u64,
@@ -52,6 +53,9 @@ pub struct FfiWaveformBuilder {
 #[uniffi::export]
 impl FfiWaveformBuilder {
     /// Creates a reducer; expected length is in frames, each frame containing one sample per channel.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` when the channel count is zero.
     #[uniffi::constructor]
     pub fn new(channels: u16, expected_frames: Option<u64>) -> Result<Arc<Self>, FfiError> {
         if channels == 0 {
@@ -65,8 +69,12 @@ impl FfiWaveformBuilder {
 
     /// Reduces one bounded interleaved batch immediately. Complete frames are required; the shared
     /// reducer clips samples outside ±1 and treats non-finite values as silence.
-    pub fn push(&self, samples: Vec<f32>) -> Result<(), FfiError> {
-        if samples.len() > MAX_BATCH_SAMPLES || samples.len() % usize::from(self.channels) != 0 {
+    ///
+    /// # Errors
+    /// Returns `InvalidInput` for a batch over the boundary limit or an incomplete
+    /// interleaved frame, and `Closed` after this builder was finished or released.
+    pub fn push(&self, samples: &[f32]) -> Result<(), FfiError> {
+        if samples.len() > MAX_BATCH_SAMPLES || !samples.len().is_multiple_of(usize::from(self.channels)) {
             return Err(FfiError::InvalidInput);
         }
         let mut inner = self
@@ -76,11 +84,14 @@ impl FfiWaveformBuilder {
         inner
             .as_mut()
             .ok_or(FfiError::Closed)?
-            .push(&samples, self.channels);
+            .push(samples, self.channels);
         Ok(())
     }
 
     /// Returns a cheap immutable partial image; undecoded stretches remain unknown.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` after this builder was finished or released.
     pub fn snapshot(&self) -> Result<Arc<FfiWaveform>, FfiError> {
         let inner = self
             .inner
@@ -92,6 +103,9 @@ impl FfiWaveformBuilder {
     }
 
     /// Ends this reducer exactly once and returns a complete image, using the actual decoded length.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` after a previous finish or release.
     pub fn finish(&self) -> Result<Arc<FfiWaveform>, FfiError> {
         let inner = self
             .inner
@@ -133,6 +147,9 @@ pub struct FfiWaveformBars {
 #[uniffi::export]
 impl FfiWaveform {
     /// Samples the fixed reduction at the native layout's bar count, at most its 1,024 windows.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the requested bar count exceeds the shared window count.
     pub fn bars(&self, count: u32) -> Result<FfiWaveformBars, FfiError> {
         let count = count as usize;
         if count > ui::WINDOWS {
@@ -162,6 +179,7 @@ fn key(account: FfiAccountId, attachment: &str) -> Result<ui::WaveformKey, FfiEr
 impl FfiWaveformCache {
     /// Creates the SDK default cache, bounded to 128 finished reductions.
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             inner: ui::WaveformCache::default(),
@@ -169,41 +187,52 @@ impl FfiWaveformCache {
     }
 
     /// Reads and touches only this account's attachment entry.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` for a malformed account or attachment identity.
     pub fn get(
         &self,
         account: FfiAccountId,
-        attachment_id: String,
+        attachment_id: &str,
     ) -> Result<Option<Arc<FfiWaveform>>, FfiError> {
         Ok(self
             .inner
-            .get(key(account, &attachment_id)?)
+            .get(key(account, attachment_id)?)
             .map(|inner| Arc::new(FfiWaveform { inner })))
     }
 
     /// Offers a reduction to the existing cache; shared policy ignores incomplete snapshots.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` for a malformed account or attachment identity.
     pub fn insert(
         &self,
         account: FfiAccountId,
-        attachment_id: String,
-        waveform: Arc<FfiWaveform>,
+        attachment_id: &str,
+        waveform: &Arc<FfiWaveform>,
     ) -> Result<(), FfiError> {
         self.inner
-            .insert(key(account, &attachment_id)?, waveform.inner.clone());
+            .insert(key(account, attachment_id)?, waveform.inner.clone());
         Ok(())
     }
 
     /// Forgets all reductions for an account when its native owner observes removal.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the account identity is malformed.
     pub fn forget_account(&self, account: FfiAccountId) -> Result<(), FfiError> {
         self.inner.forget_account(account.try_into()?);
         Ok(())
     }
 
     /// Returns the current bounded entry count.
+    #[must_use]
     pub fn len(&self) -> u64 {
         self.inner.len() as u64
     }
 
     /// Whether the shared cache currently holds no finished reduction.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }

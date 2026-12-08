@@ -21,6 +21,7 @@ pub struct FfiBackgroundCancellation {
 impl FfiBackgroundCancellation {
     /// Creates an independent scheduler cancellation capability.
     #[uniffi::constructor]
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             cancel: CancellationToken::new(),
@@ -121,6 +122,9 @@ impl From<sdk::BackgroundReport> for FfiBackgroundReport {
 #[uniffi::export]
 impl FfiClient {
     /// Holds the SDK's existing interactive preemption capability; does not open another transport.
+    ///
+    /// # Errors
+    /// Returns `Closed` when the original client no longer admits work.
     pub fn interactive_sync(&self) -> Result<Arc<FfiInteractiveSync>, FfiError> {
         if self.handle.is_closed() {
             return Err(FfiError::Closed);
@@ -132,6 +136,10 @@ impl FfiClient {
 
     /// Bounded catch-up using the original client runtime. Cancellation of the foreign await also
     /// cancels the SDK's independently dispatched work through its existing cancel-on-drop guard.
+    ///
+    /// # Errors
+    /// Returns an unrepresentable deadline or shared client/dispatcher failure. Independent account
+    /// failures and interrupted bounded work remain explicit outcomes in a successful report.
     pub async fn background_sync(
         &self,
         timeout_ms: u64,
@@ -148,6 +156,10 @@ impl FfiClient {
     }
 
     /// Uses a push payload only as an account wake hint, then fetches authoritative SDK records.
+    ///
+    /// # Errors
+    /// Returns malformed account identity, an unrepresentable deadline, explicit scheduler
+    /// cancellation or shared SDK admission/dispatch failures. It never switches to another account.
     pub async fn push_wake(
         &self,
         account: FfiAccountId,

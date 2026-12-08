@@ -12,6 +12,7 @@ on:
       - "crates/sdk/**"
       - "android/sdk/**"
       - "android/sdk-proof/**"
+      - "android/sdk-native-proof/**"
       - "android/settings.gradle.kts"
       - "android/build.gradle.kts"
       - "android/gradle.properties"
@@ -144,6 +145,7 @@ jobs:
       - name: Check production adapters, JVM tests and build generated-binding instrumentation
         run: |
           ./android/gradlew -p android :sdk:checkSdkFormatting :sdk-proof:checkSdkProofFormatting \
+            :sdk-native-proof:checkSdkNativeProofFormatting \
             :sdk-proof:testDebugUnitTest :sdk-proof:assembleDebug :sdk-proof:assembleDebugAndroidTest --console=plain
       - name: Enable KVM for the emulator
         run: |

@@ -17,8 +17,8 @@ impl From<wire::UserConfig> for FfiUserConfig {
     fn from(value: wire::UserConfig) -> Self {
         Self {
             r#theme: value.r#theme,
-            r#notifications: value.r#notifications.map(|value| value.into()),
-            r#display: value.r#display.map(|value| value.into()),
+            r#notifications: value.r#notifications.map(Into::into),
+            r#display: value.r#display.map(Into::into),
         }
     }
 }
@@ -27,8 +27,8 @@ impl From<FfiUserConfig> for wire::UserConfig {
     fn from(value: FfiUserConfig) -> Self {
         Self {
             r#theme: value.r#theme,
-            r#notifications: value.r#notifications.map(|value| value.into()),
-            r#display: value.r#display.map(|value| value.into()),
+            r#notifications: value.r#notifications.map(Into::into),
+            r#display: value.r#display.map(Into::into),
         }
     }
 }
@@ -121,7 +121,7 @@ impl From<wire::UserSettings> for FfiUserSettings {
         Self {
             r#user_id: value.r#user_id,
             r#version: value.r#version,
-            r#config: value.r#config.map(|value| value.into()),
+            r#config: value.r#config.map(Into::into),
             r#updated_at: value.r#updated_at,
         }
     }
@@ -132,7 +132,7 @@ impl From<FfiUserSettings> for wire::UserSettings {
         Self {
             r#user_id: value.r#user_id,
             r#version: value.r#version,
-            r#config: value.r#config.map(|value| value.into()),
+            r#config: value.r#config.map(Into::into),
             r#updated_at: value.r#updated_at,
         }
     }

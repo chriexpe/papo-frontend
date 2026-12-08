@@ -1,6 +1,6 @@
 //! SDK-bounded ordered batches retain each individual acknowledgment or unknown outcome.
 
-use crate::{identity::parse_uuid, operation_result::*, operations::FfiOperations};
+use crate::{identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationOutcome, FfiOperationValue}, operations::FfiOperations};
 
 /// One explicit backend user/role pair in an ordered batch.
 #[derive(Clone, uniffi::Record)]
@@ -21,8 +21,8 @@ pub struct FfiBanChange {
 }
 fn ids(values: Vec<String>) -> Result<Vec<papo_sdk_ui::sdk::Uuid>, FfiOperationError> {
     values
-        .iter()
-        .map(|value| parse_uuid(value).map_err(Into::into))
+        .into_iter()
+        .map(|value| parse_uuid(&value).map_err(Into::into))
         .collect()
 }
 #[uniffi::export]
@@ -36,7 +36,7 @@ impl FfiOperations {
     ) -> Result<Vec<FfiOperationOutcome>, FfiOperationError> {
         Ok(self.batch(
             self.inner.delete_channels_batch(ids(channel_ids)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Deletes emojis in input order without retrying rejected or ambiguous elements.
@@ -48,7 +48,7 @@ impl FfiOperations {
     ) -> Result<Vec<FfiOperationOutcome>, FfiOperationError> {
         Ok(self.batch(
             self.inner.delete_emojis_batch(ids(emoji_ids)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Revokes webhooks in input order, retaining each original operation's source generation.
@@ -60,7 +60,7 @@ impl FfiOperations {
     ) -> Result<Vec<FfiOperationOutcome>, FfiOperationError> {
         Ok(self.batch(
             self.inner.delete_webhooks_batch(ids(webhook_ids)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Assigns roles in input order; each element retains backend rejection or uncertain outcome.

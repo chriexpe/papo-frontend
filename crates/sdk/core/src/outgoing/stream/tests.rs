@@ -100,7 +100,7 @@ fn cancelled_stream_emits_terminal_error_once_then_terminates_with_none() {
             epoch_cancel,
             tasks: TaskTracker::new(),
             lease: Arc::clone(&lease),
-            progress,
+            progress: Some(progress),
         };
         let mut cx = Context::from_waker(Waker::noop());
 

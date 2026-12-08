@@ -55,16 +55,32 @@ pub struct FfiDecodedMentions {
 /// Shared composer styling category.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiPreviewKind {
-    Heading { level: u8 },
+    /// Markdown heading syntax.
+    Heading {
+        /// Heading depth admitted by the shared parser.
+        level: u8,
+    },
+    /// Strong-emphasis syntax.
     Bold,
+    /// Emphasis syntax.
     Italic,
+    /// Struck-through text syntax.
     Strikethrough,
+    /// Inline code syntax.
     Code,
+    /// Fenced or indented code-block syntax.
     CodeBlock,
+    /// Spoiler-delimited text syntax.
     Spoiler,
+    /// Markdown link syntax.
     Link,
+    /// Block-quotation syntax.
     BlockQuote,
-    Mention { target: FfiMentionTarget },
+    /// A bound person mention or shared everyone token.
+    Mention {
+        /// Stable mention identity, independent of its display text.
+        target: FfiMentionTarget,
+    },
 }
 impl From<content::PreviewSpanKind> for FfiPreviewKind {
     fn from(value: content::PreviewSpanKind) -> Self {
@@ -111,22 +127,26 @@ pub struct FfiComposerAnalysis {
     pub emoji: Option<FfiComposerQuery>,
 }
 /// One coherent shared pass for composer highlighting and completion boundaries.
+///
+/// # Errors
+/// Returns `FfiError::InvalidInput` for malformed mention UUIDs or UTF-16
+/// caret/binding ranges that do not fit the exact source text.
 #[uniffi::export]
 pub fn analyze_composer(
-    text: String,
+    text: &str,
     caret_utf16: u64,
-    bindings: Vec<FfiComposerMention>,
+    bindings: &[FfiComposerMention],
 ) -> Result<FfiComposerAnalysis, FfiError> {
-    let caret = byte_caret(&text, caret_utf16)?;
+    let caret = byte_caret(text, caret_utf16)?;
     let bindings: Vec<_> = bindings
         .iter()
-        .map(|value| value.binding(&text))
+        .map(|value| value.binding(text))
         .collect::<Result<_, _>>()?;
     let pills: Vec<_> = bindings
         .iter()
         .map(|value| value.byte_range.clone())
         .collect();
-    let preview = content::preview_spans_with_bindings(&text, &bindings)
+    let preview = content::preview_spans_with_bindings(text, &bindings)
         .into_iter()
         .map(|value| FfiPreviewSpan {
             kind: value.kind.into(),
@@ -138,27 +158,31 @@ pub fn analyze_composer(
         .collect();
     Ok(FfiComposerAnalysis {
         preview,
-        mention: ui::mention_query(&text, caret, &pills).map(|value| FfiComposerQuery {
-            range: FfiTextRange::from_bytes(&text, &value.byte_range),
+        mention: ui::mention_query(text, caret, &pills).map(|value| FfiComposerQuery {
+            range: FfiTextRange::from_bytes(text, &value.byte_range),
             text: value.text,
         }),
-        emoji: ui::emoji_query(&text, caret, &pills).map(|value| FfiComposerQuery {
-            range: FfiTextRange::from_bytes(&text, &value.byte_range),
+        emoji: ui::emoji_query(text, caret, &pills).map(|value| FfiComposerQuery {
+            range: FfiTextRange::from_bytes(text, &value.byte_range),
             text: value.text,
         }),
     })
 }
 #[uniffi::export]
 /// Encodes validated native mention bindings with canonical backend person identities.
+///
+/// # Errors
+/// Returns `FfiError::InvalidInput` for malformed person UUIDs or binding ranges
+/// that cannot be represented in the exact source text.
 pub fn encode_composer_mentions(
-    text: String,
-    bindings: Vec<FfiComposerMention>,
+    text: &str,
+    bindings: &[FfiComposerMention],
 ) -> Result<String, FfiError> {
     let bindings: Vec<_> = bindings
         .iter()
-        .map(|value| value.binding(&text))
+        .map(|value| value.binding(text))
         .collect::<Result<_, _>>()?;
-    Ok(content::encode_composer_mentions(&text, &bindings))
+    Ok(content::encode_composer_mentions(text, &bindings))
 }
 /// A shared channel-eligible mention candidate.
 #[derive(Clone, uniffi::Record)]
@@ -173,13 +197,16 @@ pub struct FfiMentionSuggestion {
 #[uniffi::export]
 impl FfiSession {
     /// Decodes wire mentions for editing with current shared display names and stable bindings.
-    pub fn decode_composer_mentions(&self, wire: String) -> Result<FfiDecodedMentions, FfiError> {
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` if the captured account session has been revoked.
+    pub fn decode_composer_mentions(&self, wire: &str) -> Result<FfiDecodedMentions, FfiError> {
         if self.inner.is_closed() {
             return Err(FfiError::Closed);
         }
         let source = self.inner.subscribe_resources();
         let image = Arc::clone(&source.borrow());
-        let value = content::decode_composer_mentions(&wire, |id| {
+        let value = content::decode_composer_mentions(wire, |id| {
             image.users.get(id).and_then(|user| {
                 ui::display_name(user.nickname.as_deref(), user.username.as_deref())
             })
@@ -190,10 +217,14 @@ impl FfiSession {
         })
     }
     /// Computes shared channel-eligible mention candidates without loading profiles.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Closed` for a revoked session or `FfiError::InvalidInput`
+    /// if the channel identifier is not a UUID.
     pub fn mention_suggestions(
         &self,
-        channel_id: String,
-        query: String,
+        channel_id: &str,
+        query: &str,
     ) -> Result<Vec<FfiMentionSuggestion>, FfiError> {
         if self.inner.is_closed() {
             return Err(FfiError::Closed);
@@ -203,8 +234,8 @@ impl FfiSession {
         Ok(ui::mention_suggestions(
             &image,
             self.inner.account().user(),
-            parse_uuid(&channel_id)?,
-            &query,
+            parse_uuid(channel_id)?,
+            query,
         )
         .into_iter()
         .map(|value| FfiMentionSuggestion {
@@ -218,12 +249,21 @@ impl FfiSession {
 /// Shared Markdown formatting command over the native selection.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSelectionFormat {
+    /// Toggle shared strong-emphasis delimiters.
     Bold,
+    /// Toggle shared emphasis delimiters.
     Italic,
+    /// Toggle shared strikethrough delimiters.
     Strikethrough,
+    /// Toggle shared inline-code delimiters.
     Code,
+    /// Toggle shared spoiler delimiters.
     Spoiler,
-    Link { url: Option<String> },
+    /// Format the selection as a Markdown link.
+    Link {
+        /// Destination text; absence uses the shared editable link placeholder.
+        url: Option<String>,
+    },
 }
 impl From<FfiSelectionFormat> for content::SelectionFormat {
     fn from(value: FfiSelectionFormat) -> Self {
@@ -247,13 +287,17 @@ pub struct FfiSelectionEdit {
 }
 #[uniffi::export]
 /// Applies the shared Markdown command and returns its resulting native UTF-16 selection.
+///
+/// # Errors
+/// Returns `FfiError::InvalidInput` if the selection does not fit the source text
+/// or the shared formatting command rejects its range.
 pub fn format_selection(
-    text: String,
+    text: &str,
     selection: FfiTextRange,
     format: FfiSelectionFormat,
 ) -> Result<FfiSelectionEdit, FfiError> {
-    let range = selection.bytes(&text)?;
-    let value = content::apply_selection_format(&text, range, &format.into())
+    let range = selection.bytes(text)?;
+    let value = content::apply_selection_format(text, range, &format.into())
         .map_err(|_| FfiError::InvalidInput)?;
     Ok(FfiSelectionEdit {
         text: value.text,
@@ -310,41 +354,48 @@ pub struct FfiPairClosing {
 impl FfiPairClosing {
     #[uniffi::constructor]
     /// Creates an independent owner for this shared helper.
+    #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(None),
         })
     }
     /// Applies one native editor change to the shared delimiter-pair state.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the UTF-16 caret does not fit the new text.
     pub fn change(
         &self,
-        previous: String,
-        text: String,
+        previous: &str,
+        text: &str,
         caret_utf16: u64,
         source: FfiTextChangeSource,
     ) -> Result<Option<FfiPairEdit>, FfiError> {
-        let caret = byte_caret(&text, caret_utf16)?;
+        let caret = byte_caret(text, caret_utf16)?;
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(
-            content::on_pair_change(&previous, &text, caret, source.into(), &mut inner)
+            content::on_pair_change(previous, text, caret, source.into(), &mut inner)
                 .map(Into::into),
         )
     }
     /// Uses the shared remembered delimiter state to step across an eligible closing character.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if the UTF-16 caret does not fit the source text.
     pub fn skip_closer(
         &self,
-        text: String,
+        text: &str,
         caret_utf16: u64,
     ) -> Result<Option<FfiPairEdit>, FfiError> {
-        let caret = byte_caret(&text, caret_utf16)?;
+        let caret = byte_caret(text, caret_utf16)?;
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(content::skip_pair_closer(&text, caret, &mut inner).map(Into::into))
+        Ok(content::skip_pair_closer(text, caret, &mut inner).map(Into::into))
     }
     /// Forgets this editor's remembered shared delimiter pair.
     pub fn reset(&self) {
@@ -356,11 +407,13 @@ impl FfiPairClosing {
 }
 #[uniffi::export]
 /// Normalizes fenced blocks with the SDK parser's canonical formatting rule.
-pub fn normalize_fenced_code_blocks(text: String) -> String {
-    content::normalize_fenced_code_blocks(&text)
+#[must_use]
+pub fn normalize_fenced_code_blocks(text: &str) -> String {
+    content::normalize_fenced_code_blocks(text)
 }
 #[uniffi::export]
 /// Checks the shared Markdown link policy before a native link action.
-pub fn safe_message_link(href: String) -> bool {
-    content::is_safe_href(&href)
+#[must_use]
+pub fn safe_message_link(href: &str) -> bool {
+    content::is_safe_href(href)
 }

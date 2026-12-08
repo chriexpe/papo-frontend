@@ -18,6 +18,10 @@ use papo_sdk_ui::sdk;
 
 /// Server-reported device facts; absent device state stays absent after cold presence.
 #[derive(Clone, Debug, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Microphone mute and camera, screen and screen-audio publication are independent backend facts."
+)]
 pub struct FfiVoiceDeviceState {
     /// Microphone muted on the backend.
     pub muted: bool,
@@ -173,7 +177,7 @@ pub struct FfiCallSnapshot {
     pub camera_capture: FfiCaptureState,
     /// Opaque native preview destination identity.
     pub local_preview: Option<u64>,
-    /// WebRTC transport state.
+    /// `WebRTC` transport state.
     pub transport: FfiMediaTransportState,
     /// Measured round trip in milliseconds.
     pub round_trip_ms: Option<u32>,

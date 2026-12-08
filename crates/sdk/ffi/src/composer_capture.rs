@@ -40,11 +40,11 @@ impl FfiComposer {
     pub fn capture(
         &self,
         sequence: u64,
-        local_id: String,
+        local_id: &str,
         message: FfiOutgoingMessage,
         at_us: i64,
     ) -> Result<Arc<FfiComposerSubmission>, FfiComposerError> {
-        let local = parse_uuid(&local_id).map_err(FfiComposerError::before_admission)?;
+        let local = parse_uuid(local_id).map_err(FfiComposerError::before_admission)?;
         let message = message
             .try_into()
             .map_err(FfiComposerError::before_admission)?;

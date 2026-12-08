@@ -1,13 +1,18 @@
 //! Image cleaning and editing failures, preserving the SDK's refusal reasons.
 use crate::io_error::FfiIoFailure;
 use papo_sdk_ui::sdk;
-/// UnsupportedImage reported by the SDK.
+/// A recognized image family that the SDK cannot safely clean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiUnsupportedImage {
+    /// HEIC or related HEIF image encoding.
     Heic,
+    /// TIFF image encoding.
     Tiff,
+    /// Camera raw image encoding.
     Raw,
+    /// Another recognized image encoding without a safe cleaner.
     Other,
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::UnsupportedFormat> for FfiUnsupportedImage {
@@ -26,20 +31,34 @@ impl From<sdk::UnsupportedFormat> for FfiUnsupportedImage {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiImageError {
     #[error("image format cannot be cleaned")]
-    Unsupported { format: FfiUnsupportedImage },
+    /// The recognized image family cannot be safely cleaned.
+    Unsupported {
+        /// Recognized but unsupported image family.
+        format: FfiUnsupportedImage,
+    },
     #[error("not an image")]
+    /// The source bytes do not identify an image.
     NotAnImage,
     #[error("image structure not understood")]
+    /// The image structure is invalid or cannot be understood.
     Malformed,
     #[error("animated image cannot be edited")]
+    /// The requested pixel edit cannot preserve the animation.
     Animated,
     #[error("image too large")]
+    /// The source exceeds the image decoder or output limits.
     TooLarge,
     #[error("invalid image edit")]
+    /// The requested crop, rotation or fixed target is invalid.
     InvalidEdit,
     #[error("image filesystem operation failed")]
-    Source { kind: FfiIoFailure },
+    /// Reading, writing or obtaining random-name entropy failed.
+    Source {
+        /// Portable I/O category without source paths.
+        kind: FfiIoFailure,
+    },
     #[error("unrecognized image failure")]
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::ImageError> for FfiImageError {

@@ -1,11 +1,15 @@
 //! Immutable typed probe facts; the native inspection remains the source for export planning.
 use papo_sdk_ui::sdk;
-/// Typed ProbedContainer from the media probe/planner.
+/// The source container classification used by the export planner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiProbedContainer {
+    /// ISO base-media or `QuickTime` container, including MP4, MOV and M4A.
     Mp4,
+    /// Matroska or `WebM` container.
     Matroska,
+    /// A readable container that can be re-encoded but cannot use the lossless copy path.
     Other,
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::ProbedContainer> for FfiProbedContainer {
@@ -18,15 +22,22 @@ impl From<sdk::ProbedContainer> for FfiProbedContainer {
         }
     }
 }
-/// Typed VideoCoding from the media probe/planner.
+/// Video codec facts read by the native probe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiVideoCoding {
+    /// H.264 / AVC video.
     H264,
+    /// H.265 / HEVC video.
     Hevc,
+    /// VP8 video.
     Vp8,
+    /// VP9 video.
     Vp9,
+    /// AV1 video.
     Av1,
+    /// Another codec understood by the native probe.
     Other,
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::VideoCoding> for FfiVideoCoding {
@@ -42,16 +53,24 @@ impl From<sdk::VideoCoding> for FfiVideoCoding {
         }
     }
 }
-/// Typed AudioCoding from the media probe/planner.
+/// Audio codec facts read by the native probe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiAudioCoding {
+    /// AAC audio.
     Aac,
+    /// Opus audio.
     Opus,
+    /// MP3 audio.
     Mp3,
+    /// Vorbis audio.
     Vorbis,
+    /// FLAC audio.
     Flac,
+    /// Uncompressed PCM audio.
     Pcm,
+    /// Another codec understood by the native probe.
     Other,
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::AudioCoding> for FfiAudioCoding {
@@ -68,13 +87,18 @@ impl From<sdk::AudioCoding> for FfiAudioCoding {
         }
     }
 }
-/// Typed Chroma from the media probe/planner.
+/// Chroma subsampling facts that constrain safe re-encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiChroma {
+    /// 4:2:0 chroma sampling.
     Yuv420,
+    /// 4:2:2 chroma sampling.
     Yuv422,
+    /// 4:4:4 chroma sampling.
     Yuv444,
+    /// Another sampling layout or an unknown layout.
     Other,
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<sdk::Chroma> for FfiChroma {
@@ -91,7 +115,9 @@ impl From<sdk::Chroma> for FfiChroma {
 /// Exact rational frame rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct FfiFrameRate {
+    /// Number of frames in the rational rate.
     pub numerator: u32,
+    /// Number of seconds in the rational rate; valid probe rates are nonzero.
     pub denominator: u32,
 }
 impl From<sdk::FrameRate> for FfiFrameRate {
@@ -105,17 +131,29 @@ impl From<sdk::FrameRate> for FfiFrameRate {
 /// Video facts read by the exporter.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiVideoFacts {
+    /// Detected video codec.
     pub codec: FfiVideoCoding,
+    /// Coded image width in pixels.
     pub width: u32,
+    /// Coded image height in pixels.
     pub height: u32,
+    /// Displayed width in pixels after sample aspect ratio and rotation.
     pub display_width: u32,
+    /// Displayed height in pixels after sample aspect ratio and rotation.
     pub display_height: u32,
+    /// Clockwise display rotation: zero, 90, 180 or 270 degrees.
     pub rotation_degrees: u16,
+    /// Average rational frame rate when stated by the stream.
     pub frame_rate: Option<FfiFrameRate>,
+    /// Whether source frames have uneven presentation intervals.
     pub variable_frame_rate: bool,
+    /// Bits per pixel component reported by the probe.
     pub bit_depth: u8,
+    /// Source chroma sampling that a safe export must preserve.
     pub chroma: FfiChroma,
+    /// Whether the transfer function is HDR, which the export must preserve or refuse.
     pub hdr: bool,
+    /// Video bitrate in bits per second when stated by the container.
     pub bitrate_bps: Option<u64>,
 }
 impl From<sdk::VideoFacts> for FfiVideoFacts {
@@ -139,9 +177,13 @@ impl From<sdk::VideoFacts> for FfiVideoFacts {
 /// Audio facts read by the exporter.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiAudioFacts {
+    /// Detected audio codec.
     pub codec: FfiAudioCoding,
+    /// Number of audio channels.
     pub channels: u16,
+    /// Samples per second per channel.
     pub sample_rate_hz: u32,
+    /// Audio bitrate in bits per second when stated by the container.
     pub bitrate_bps: Option<u64>,
 }
 impl From<sdk::AudioFacts> for FfiAudioFacts {
@@ -157,12 +199,19 @@ impl From<sdk::AudioFacts> for FfiAudioFacts {
 /// The complete bounded probe facts used by the SDK planner.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiMediaFacts {
+    /// Source duration in microseconds from its first presented frame or sample.
     pub duration_us: u64,
+    /// Container classification used by the planner.
     pub container: FfiProbedContainer,
+    /// First video stream that is not attached cover art, when present.
     pub video: Option<FfiVideoFacts>,
+    /// Audio streams in their original order.
     pub audio: Vec<FfiAudioFacts>,
+    /// Count of subtitle, data and attachment streams, excluding cover art.
     pub other_streams: u16,
+    /// Ascending video keyframe positions in microseconds on the source timeline.
     pub keyframes_us: Vec<u64>,
+    /// Encoded source length in bytes.
     pub size_bytes: u64,
 }
 impl From<&sdk::MediaFacts> for FfiMediaFacts {

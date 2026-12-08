@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Papo"
-include(":compose", ":sdk", ":sdk-proof", ":video-proof")
+include(":compose", ":sdk", ":sdk-proof", ":sdk-native-proof", ":video-proof")

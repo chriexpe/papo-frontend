@@ -1,6 +1,6 @@
 //! Concrete foreign list edits; ordered batching and Reset decisions remain with SDK UI.
 
-/// Defines a concrete UniFFI enum without introducing a second list or diff algorithm.
+/// Defines a concrete `UniFFI` enum without introducing a second list or diff algorithm.
 macro_rules! define_list_diff {
     ($name:ident, $item:ty) => {
         /// One sequential SDK list edit. Apply all edits in a batch before publishing its stamp.

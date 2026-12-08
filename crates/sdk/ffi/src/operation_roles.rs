@@ -1,7 +1,7 @@
 //! Typed account operations; the shared SDK owns dispatch, authorization and refresh semantics.
 
 use crate::{
-    identity::parse_uuid, operation_result::*, operation_wire::*, operations::FfiOperations,
+    identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::{FfiCreateRoleRequest, FfiRoleDefinition, FfiRolePermissions}, operations::FfiOperations,
 };
 
 #[uniffi::export]
@@ -56,7 +56,7 @@ impl FfiOperations {
         role_id: String,
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(
-            self.ack(self.inner.delete_role(parse_uuid(&role_id)?).await?, |_| {
+            self.ack(self.inner.delete_role(parse_uuid(&role_id)?).await?, |()| {
                 FfiOperationValue::Empty
             }),
         )
@@ -90,7 +90,7 @@ impl FfiOperations {
             self.inner
                 .remove_role(parse_uuid(&user_id)?, parse_uuid(&role_id)?)
                 .await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
 }

@@ -4,8 +4,8 @@ use crate::{
     attachment_edit::FfiCropRect,
     attachments::FfiStagedAttachment,
     identity::{FfiAccountId, parse_uuid},
-    operation_result::*,
-    operation_wire::*,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operation_wire::{FfiUpdateAvatarRequest, FfiUpdateBannerRequest, FfiUpdateStatusRequest, FfiUpdateUserRequest},
     operations::FfiOperations,
     secret::SecretBytes,
 };

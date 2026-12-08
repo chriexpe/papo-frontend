@@ -49,6 +49,7 @@ pub struct FfiSearchHitView {
 #[uniffi::export]
 impl FfiSearchHit {
     /// Returns one coherent image of this shared projection.
+    #[must_use]
     pub fn snapshot(&self) -> FfiSearchHitView {
         FfiSearchHitView {
             message: Arc::new((&self.inner.message).into()),
@@ -63,8 +64,16 @@ impl FfiSearchHit {
 /// Shared exact or lower-bound count after local filtering.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiSearchCount {
-    Exact { count: u64 },
-    AtLeast { count: u64 },
+    /// Complete known count after applying the shared local calendar filter.
+    Exact {
+        /// Number of accepted results.
+        count: u64,
+    },
+    /// More backend pages may contribute accepted results.
+    AtLeast {
+        /// Proven lower bound of accepted results.
+        count: u64,
+    },
 }
 /// One accepted shared result publication with opaque next-page capability.
 #[derive(Clone, uniffi::Record)]
@@ -82,7 +91,7 @@ pub struct FfiSearchBatch {
     /// Shared indication to continue paging for an incomplete filtered page.
     pub wants_next: bool,
 }
-/// One accumulated query's shared SearchResults. Its append method delivers only newly admitted rows.
+/// One accumulated query's shared `SearchResults`. Its append method delivers only newly admitted rows.
 #[derive(uniffi::Object)]
 pub struct FfiSearchResults {
     inner: Mutex<ui::SearchResults>,
@@ -129,6 +138,9 @@ impl FfiSearchResults {
 #[uniffi::export]
 impl FfiSearchPage {
     /// Creates the canonical result accumulator from this query's first page.
+    ///
+    /// # Errors
+    /// Returns `FfiSearchError::InvalidData` if this page is a continuation rather than a first page.
     pub fn results(&self) -> Result<Arc<FfiSearchResults>, FfiSearchError> {
         if self.from_cursor.is_some() {
             return Err(FfiSearchError::InvalidData);
@@ -154,7 +166,11 @@ impl FfiSearchResults {
         self.batch(&inner, 0)
     }
     /// Rejects cross-query, cross-incarnation and out-of-order pages before changing the projection.
-    pub fn append(&self, page: Arc<FfiSearchPage>) -> Result<FfiSearchBatch, FfiSearchError> {
+    ///
+    /// # Errors
+    /// Returns `FfiSearchError::InvalidData` for a different surface, query, account,
+    /// generation or predecessor cursor, including repeated or terminal-page appends.
+    pub fn append(&self, page: &Arc<FfiSearchPage>) -> Result<FfiSearchBatch, FfiSearchError> {
         if !Arc::ptr_eq(&self.surface, &page.surface)
             || !Arc::ptr_eq(&self.query, &page.query)
             || self.account != page.inner.account
@@ -174,9 +190,12 @@ impl FfiSearchResults {
         Ok(self.batch(&inner, start))
     }
     /// Reprojects parsed emoji after a catalog revision; returned rows replace the current list.
+    ///
+    /// # Errors
+    /// Returns `FfiSearchError::InvalidData` if the catalog belongs to another account.
     pub fn set_custom_emojis(
         &self,
-        catalog: Arc<crate::emoji::FfiEmojiCatalog>,
+        catalog: &Arc<crate::emoji::FfiEmojiCatalog>,
     ) -> Result<FfiSearchBatch, FfiSearchError> {
         if self.account != catalog.account {
             return Err(FfiSearchError::InvalidData);

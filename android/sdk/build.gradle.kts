@@ -1,5 +1,10 @@
 plugins { alias(libs.plugins.android.library) }
 
+abstract class GenerateSdkBindings : Exec() {
+    @get:OutputDirectory abstract val nativeOutput: DirectoryProperty
+    @get:OutputDirectory abstract val kotlinOutput: DirectoryProperty
+}
+
 val sdkAbis =
     providers.gradleProperty("papoSdkAbis").orElse("arm64-v8a,x86_64").get().split(',').distinct()
 require(sdkAbis.isNotEmpty() && sdkAbis.all { it in setOf("arm64-v8a", "x86_64") }) {
@@ -16,7 +21,6 @@ android {
         ndk { abiFilters += sdkAbis }
         consumerProguardFiles("consumer-rules.pro")
     }
-    sourceSets["main"].kotlin.srcDir("src/shared/kotlin")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -27,10 +31,8 @@ listOf("debug", "release").forEach { variant ->
     val suffix = variant.replaceFirstChar { it.uppercase() }
     val nativeDirectory = layout.buildDirectory.dir("native/$variant")
     val generatedDirectory = layout.buildDirectory.dir("generated/uniffi/$variant")
-    android.sourceSets[variant].jniLibs.srcDir(nativeDirectory.get().asFile)
-    android.sourceSets[variant].kotlin.srcDir(generatedDirectory.get().asFile)
     val bindings =
-        tasks.register<Exec>("generate${suffix}SdkBindings") {
+        tasks.register<GenerateSdkBindings>("generate${suffix}SdkBindings") {
             group = "build"
             description = "Build and bind the production SDK native image for $variant"
             workingDir(rootProject.file(".."))
@@ -44,8 +46,8 @@ listOf("debug", "release").forEach { variant ->
             inputs.file(rootProject.file("../scripts/papo-sdk-android.sh"))
             inputs.property("abis", sdkAbis)
             inputs.property("profile", variant)
-            outputs.dir(nativeDirectory)
-            outputs.dir(generatedDirectory)
+            nativeOutput.set(nativeDirectory)
+            kotlinOutput.set(generatedDirectory)
             commandLine(
                 "bash",
                 "scripts/papo-sdk-android.sh",
@@ -65,7 +67,13 @@ listOf("debug", "release").forEach { variant ->
                 )
             }
         }
-    tasks.matching { it.name == "pre${suffix}Build" }.configureEach { dependsOn(bindings) }
+    // AGP 9's public variant API avoids the incompatible library DSL source-set cast and
+    // carries the generation dependency directly into Kotlin compilation and JNI packaging.
+    androidComponents.onVariants(androidComponents.selector().withBuildType(variant)) { component ->
+        component.sources.kotlin?.addStaticSourceDirectory("src/shared/kotlin")
+        component.sources.kotlin?.addGeneratedSourceDirectory(bindings, GenerateSdkBindings::kotlinOutput)
+        component.sources.jniLibs?.addGeneratedSourceDirectory(bindings, GenerateSdkBindings::nativeOutput)
+    }
 }
 
 dependencies {

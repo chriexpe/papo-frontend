@@ -42,9 +42,9 @@ impl From<wire::Channel> for FfiChannelDetails {
             r#parent_id: value.r#parent_id,
             r#permissions: value
                 .r#permissions
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
             r#created_at: value.r#created_at,
-            r#last_message: value.r#last_message.map(|value| value.into()),
+            r#last_message: value.r#last_message.map(Into::into),
             r#last_read_message: value.r#last_read_message,
             r#last_read_at: value.r#last_read_at,
             r#notification_settings: value.r#notification_settings,
@@ -63,9 +63,9 @@ impl From<FfiChannelDetails> for wire::Channel {
             r#parent_id: value.r#parent_id,
             r#permissions: value
                 .r#permissions
-                .map(|value| value.into_iter().map(|value| value.into()).collect()),
+                .map(|value| value.into_iter().map(Into::into).collect()),
             r#created_at: value.r#created_at,
-            r#last_message: value.r#last_message.map(|value| value.into()),
+            r#last_message: value.r#last_message.map(Into::into),
             r#last_read_message: value.r#last_read_message,
             r#last_read_at: value.r#last_read_at,
             r#notification_settings: value.r#notification_settings,
@@ -163,7 +163,7 @@ impl From<wire::ChannelPermissionEntry> for FfiChannelPermissionEntry {
         Self {
             r#role_id: value.r#role_id,
             r#role_name: value.r#role_name,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
         }
     }
 }
@@ -173,7 +173,7 @@ impl From<FfiChannelPermissionEntry> for wire::ChannelPermissionEntry {
         Self {
             r#role_id: value.r#role_id,
             r#role_name: value.r#role_name,
-            r#permissions: value.r#permissions.map(|value| value.into()),
+            r#permissions: value.r#permissions.map(Into::into),
         }
     }
 }

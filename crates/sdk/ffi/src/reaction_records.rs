@@ -1,10 +1,19 @@
 //! Typed reaction identity, shared by affordances, picker ranking and durable operation inputs.
 use crate::{error::FfiError, identity::parse_uuid};
 use papo_sdk_ui::operations::ReactionEmoji;
+/// Exact reaction identity; display names never substitute for a backend UUID or glyph.
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiReactionEmoji {
-    Custom { emoji_id: String },
-    Unicode { glyph: String },
+    /// A server custom emoji.
+    Custom {
+        /// Exact backend emoji UUID.
+        emoji_id: String,
+    },
+    /// A Unicode emoji sequence.
+    Unicode {
+        /// Complete original glyph sequence, including variation selectors.
+        glyph: String,
+    },
 }
 impl From<&ReactionEmoji> for FfiReactionEmoji {
     fn from(value: &ReactionEmoji) -> Self {

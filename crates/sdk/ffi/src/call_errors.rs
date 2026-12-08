@@ -35,8 +35,8 @@ pub enum FfiCallError {
     /// Account session unavailable.
     #[error("Account session unavailable")]
     AccountNotFound,
-    /// Session closed.
-    #[error("Session closed")]
+    /// Session or native destination capability closed.
+    #[error("call capability closed")]
     Closed,
     /// A newer SDK state this binding does not understand.
     #[error("unrecognized SDK state")]

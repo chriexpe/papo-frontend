@@ -16,7 +16,7 @@ pub struct FfiNativeServices {
 }
 
 impl FfiNativeServices {
-    /// Wraps native SDK ports from the image containing this exact UniFFI component.
+    /// Wraps native SDK ports from the image containing this exact `UniFFI` component.
     /// Runtime, profile, credential and account ownership begin only when the client opens.
     #[must_use]
     pub fn from_sdk(config: papo_sdk_ui::sdk::ClientConfig) -> Arc<Self> {
@@ -33,7 +33,7 @@ impl FfiClient {
     pub fn open_with_native(
         config: FfiClientConfig,
         store: Arc<dyn FfiSecretStore>,
-        services: Arc<FfiNativeServices>,
+        services: &Arc<FfiNativeServices>,
     ) -> Result<Arc<Self>, FfiError> {
         Self::open_native(config, store, services.config.clone())
     }

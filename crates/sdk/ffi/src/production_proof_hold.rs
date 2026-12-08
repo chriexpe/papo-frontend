@@ -34,7 +34,8 @@ impl FfiProofHold {
                     result = hold.wait_started() => result.map_err(|_| FfiError::Unavailable),
                 };
                 let reached = result.is_ok();
-                published.send_replace(result.map(|()| true));
+                // The old observation is replaced, not a second completion result to handle.
+                let _previous = published.send_replace(result.map(|()| true));
                 if reached {
                     tokio::select! {
                         () = shutdown.cancelled() => (),
@@ -52,6 +53,10 @@ impl FfiProofHold {
 #[uniffi::export]
 impl FfiProofHold {
     /// Waits for request admission; no clock-based sleep is needed to order the test.
+    ///
+    /// # Errors
+    /// Returns `Closed` if the fixture stops, `Cancelled` if this barrier was released before the
+    /// request arrived, or `Unavailable` when the real loopback barrier could not observe admission.
     pub async fn wait_started(&self) -> Result<(), FfiError> {
         let mut state = self.started.clone();
         loop {

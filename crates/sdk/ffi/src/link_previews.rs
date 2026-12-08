@@ -15,13 +15,13 @@ use crate::{
 /// Provider identities accepted by the shared player allowlist.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiPlayerProvider {
-    /// YouTube video player.
+    /// `YouTube` video player.
     YouTube,
-    /// TikTok video player.
+    /// `TikTok` video player.
     TikTok,
     /// Spotify audio player.
     Spotify,
-    /// SoundCloud audio player.
+    /// `SoundCloud` audio player.
     SoundCloud,
 }
 impl From<ui::PlayerProvider> for FfiPlayerProvider {
@@ -74,6 +74,7 @@ impl From<ui::ProviderPlayer> for FfiProviderPlayer {
 #[uniffi::export]
 impl FfiProviderPlayer {
     /// Returns provider metadata without loading or exposing the player address.
+    #[must_use]
     pub fn snapshot(&self) -> FfiProviderPlayerView {
         FfiProviderPlayerView {
             provider: self.inner.provider.into(),
@@ -88,12 +89,14 @@ impl FfiProviderPlayer {
         }
     }
     /// Native playback calls this only after the user's play or allowed-site choice.
+    #[must_use]
     pub fn address(&self) -> String {
         self.inner.address()
     }
     /// Validates a navigation against this original player, without broadening its provider policy.
-    pub fn keeps(&self, address: String) -> bool {
-        self.inner.keeps(&address)
+    #[must_use]
+    pub fn keeps(&self, address: &str) -> bool {
+        self.inner.keeps(address)
     }
 }
 
@@ -151,12 +154,16 @@ impl From<ui::CardPicture> for FfiCardPicture {
 pub enum FfiCardVideo {
     /// None means the provider cannot be embedded; the poster may still open the page.
     Provider {
+        /// Original allowlisted player, absent when only the provider page may be opened.
         player: Option<Arc<FfiProviderPlayer>>,
     },
     /// A clip fetched through the owning account's shared media store.
     Clip {
+        /// Account-mediated relay identity for the clip bytes.
         source: FfiMediaSource,
+        /// Shared exact, shape-only or unknown dimension evidence.
         size: FfiMediaSize,
+        /// Server-stored media type used by shared clip classification.
         mime: String,
     },
 }
@@ -238,6 +245,10 @@ impl FfiLinkCard {
     }
 
     /// Applies the SDK's picture, clip and provider-poster geometry inside native measured bounds.
+    ///
+    /// # Errors
+    /// Returns `FfiError::InvalidInput` if either supplied layout bound is nonfinite
+    /// or nonpositive.
     pub fn media_box(&self, bounds: FfiMediaBounds) -> Result<Option<FfiMediaBox>, FfiError> {
         Ok(ui::card_box(&self.inner, bounds.try_into()?).map(Into::into))
     }
@@ -247,12 +258,19 @@ impl FfiLinkCard {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiLinkPreview {
     /// Full original card anatomy and layout capability.
-    Card { card: Arc<FfiLinkCard> },
+    Card {
+        /// Original shared card and its layout capability.
+        card: Arc<FfiLinkCard>,
+    },
     /// Bare media using Image size and the account-mediated relay source.
     Media {
+        /// Exact backend embed UUID.
         embed_id: String,
+        /// Safe original page link, when present.
         page: Option<FfiPageLink>,
+        /// Shared optional media title.
         title: Option<String>,
+        /// Account-mediated picture metadata and dimensions.
         picture: FfiCardPicture,
     },
 }

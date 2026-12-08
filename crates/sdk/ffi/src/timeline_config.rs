@@ -11,8 +11,16 @@ use crate::history_records::FfiTimelineError;
 /// Android's system database is preferred, with a bundled database on hosts without one.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiTimeZone {
-    Iana { name: String },
-    Fixed { seconds_east: i32 },
+    /// Use the named timezone's historical and recurring offset rules.
+    Iana {
+        /// Exact IANA timezone identifier selected by the native host.
+        name: String,
+    },
+    /// Use one explicitly selected fixed offset at every representable instant.
+    Fixed {
+        /// Signed seconds east of UTC, validated by the shared offset type.
+        seconds_east: i32,
+    },
 }
 
 impl FfiTimeZone {
@@ -50,10 +58,14 @@ impl UtcOffsetProvider for Zone {
     }
 }
 
+/// Bounded timeline paging, observer capacity and native-selected timezone policy.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiTimelineConfig {
+    /// Requested messages per backend page, from 1 through 100.
     pub page_size: u8,
+    /// Maximum queued shared publications per subscriber, from 1 through 1,024.
     pub subscriber_capacity: u32,
+    /// Pure shared date-grouping rules captured when this window opens.
     pub time_zone: FfiTimeZone,
 }
 

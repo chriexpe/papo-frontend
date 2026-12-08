@@ -12,10 +12,19 @@ use crate::{
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
+/// Exact server message or an earlier local operation whose backend identity is unresolved.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiMessageTarget {
-    Remote { id: String },
-    Local { id: String },
+    /// A confirmed backend message.
+    Remote {
+        /// Backend message UUID.
+        id: String,
+    },
+    /// An earlier operation in this same account and channel.
+    Local {
+        /// Caller-chosen local operation UUID, resolved only by the SDK.
+        id: String,
+    },
 }
 
 impl TryFrom<FfiMessageTarget> for sdk::MessageTarget {
@@ -210,9 +219,12 @@ impl FfiOutgoingMessage {
     }
 }
 
+/// Durable authored content and the exact mention identities retained by the shared draft.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiDraftBody {
+    /// Authored payload; its attachment handles retain the captured SDK sources.
     pub message: FfiOutgoingMessage,
+    /// Backend user UUIDs selected by the authoring model.
     pub mentions: Vec<String>,
 }
 impl TryFrom<FfiDraftBody> for sdk::DraftBody {
@@ -237,10 +249,14 @@ impl From<&sdk::DraftBody> for FfiDraftBody {
     }
 }
 
+/// One committed draft revision with independently retained attachment capabilities.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiDraft {
+    /// SDK optimistic revision; compare only within the same account and channel.
     pub revision: u64,
+    /// Captured authored content and mention bindings.
     pub body: FfiDraftBody,
+    /// Local save timestamp in Unix microseconds.
     pub updated_at_us: i64,
 }
 impl From<sdk::Draft> for FfiDraft {
@@ -253,23 +269,37 @@ impl From<sdk::Draft> for FfiDraft {
     }
 }
 
+/// Typed durable intent; the SDK owns dependency resolution, ordering and dispatch.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiOperationKind {
+    /// Create a new message from its exact authored payload.
     Message {
+        /// Authored content, reply, embeds and captured attachments.
         message: FfiOutgoingMessage,
     },
+    /// Replace text and optionally custom embeds on an existing or earlier local message.
     Edit {
+        /// Exact message target, never a content/time match.
         target: FfiMessageTarget,
+        /// Replacement canonical wire text.
         content: String,
+        /// None preserves embeds; an empty list explicitly clears them.
         embeds: Option<Vec<FfiEmbedInput>>,
     },
+    /// Delete one exact message according to backend authority.
     Delete {
+        /// Existing server message or preceding local operation.
         target: FfiMessageTarget,
     },
+    /// Add or remove one custom or Unicode reaction.
     Reaction {
+        /// Existing server message or preceding local operation.
         target: FfiMessageTarget,
+        /// Custom emoji UUID, mutually exclusive with a Unicode reaction.
         emoji_id: Option<String>,
+        /// Unicode reaction text, mutually exclusive with a custom emoji UUID.
         unicode: Option<String>,
+        /// True adds the reaction; false removes this account's reaction.
         add: bool,
     },
 }

@@ -1,6 +1,6 @@
 //! Typed account operations; the shared SDK owns dispatch, authorization and refresh semantics.
 
-use crate::{identity::parse_uuid, operation_result::*, operations::FfiOperations};
+use crate::{identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operations::FfiOperations};
 
 #[uniffi::export]
 impl FfiOperations {
@@ -61,7 +61,7 @@ impl FfiOperations {
             self.inner
                 .close_direct_conversation(parse_uuid(&conversation_id)?)
                 .await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Reads only this user's outbound blocks; absence does not prove reverse-block absence.
@@ -82,7 +82,7 @@ impl FfiOperations {
         user_id: String,
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(
-            self.ack(self.inner.block_user(parse_uuid(&user_id)?).await?, |_| {
+            self.ack(self.inner.block_user(parse_uuid(&user_id)?).await?, |()| {
                 FfiOperationValue::Empty
             }),
         )
@@ -96,7 +96,7 @@ impl FfiOperations {
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(self.ack(
             self.inner.unblock_user(parse_uuid(&user_id)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
 }

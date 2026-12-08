@@ -83,33 +83,61 @@ impl From<ui::AccountPart> for FfiAuditAccountPart {
 pub enum FfiAuditDeed {
     /// A message changed; webhook authorship is a shared SDK fact.
     Message {
+        /// Whether the recorded message was created, edited or removed.
         change: FfiAuditChange,
+        /// Whether retained backend metadata attributes the action to a webhook.
         by_webhook: bool,
     },
     /// A message was pinned or unpinned.
-    Pin { pinned: bool },
+    Pin {
+        /// True for a pin action; false for an unpin action.
+        pinned: bool,
+    },
     /// Moderation rejected a message.
     MessageBlocked,
     /// An attachment was uploaded.
-    Upload { filename: Option<String> },
+    Upload {
+        /// Original filename if the backend retained a nonblank value.
+        filename: Option<String>,
+    },
     /// A channel changed.
     Channel {
+        /// Whether the channel was created, changed or removed.
         change: FfiAuditChange,
+        /// Name retained at that time, without a fabricated name for a deleted channel.
         name: Option<String>,
     },
     /// A channel's ordering changed.
-    ChannelMoved { name: Option<String> },
+    ChannelMoved {
+        /// Channel name retained in the move event, if any.
+        name: Option<String>,
+    },
     /// A role's channel access changed.
-    ChannelAccess { role: Option<String>, removed: bool },
+    ChannelAccess {
+        /// Parsed role identity recorded with the access change, if valid.
+        role: Option<String>,
+        /// Whether the recorded access entry was removed.
+        removed: bool,
+    },
     /// A role definition changed.
     Role {
+        /// Whether the role definition was created, changed or removed.
         change: FfiAuditChange,
+        /// Name retained at that time, absent when the backend kept none.
         name: Option<String>,
     },
     /// A member gained or lost a role.
-    RoleMember { role: Option<String>, given: bool },
+    RoleMember {
+        /// Parsed role identity, if retained and valid.
+        role: Option<String>,
+        /// True for role assignment; false for removal from the target member.
+        given: bool,
+    },
     /// A member was banned or unbanned.
-    Ban { banned: bool },
+    Ban {
+        /// True for a ban action; false when the target was unbanned.
+        banned: bool,
+    },
     /// The target's password was reset.
     PasswordReset,
     /// The actor changed their own password.
@@ -117,20 +145,41 @@ pub enum FfiAuditDeed {
     /// An account was registered.
     Registered,
     /// The actor changed their own account.
-    OwnAccount { part: FfiAuditAccountPart },
+    OwnAccount {
+        /// Portion of the actor's own account identified by the shared interpretation.
+        part: FfiAuditAccountPart,
+    },
     /// One or all connections were dropped.
-    ConnectionsDropped { all: bool },
+    ConnectionsDropped {
+        /// Whether the backend recorded all target connections instead of one connection.
+        all: bool,
+    },
     /// A custom emoji was added or removed.
-    Emoji { added: bool, name: Option<String> },
+    Emoji {
+        /// True for creation; false for deletion.
+        added: bool,
+        /// Name retained in the event; deleted emoji may have no retained name.
+        name: Option<String>,
+    },
     /// A server was created or changed.
-    Server { created: bool, name: Option<String> },
+    Server {
+        /// True for initial server creation; false for a subsequent update.
+        created: bool,
+        /// Server name retained in the event, if any.
+        name: Option<String>,
+    },
     /// A webhook was created, changed or revoked.
     Webhook {
+        /// Creation, update or revocation of the webhook.
         change: FfiAuditChange,
+        /// Retained webhook name, without resolving the current mutable resource.
         name: Option<String>,
     },
     /// An action the current SDK does not interpret; the code is retained.
-    Unknown { action: String },
+    Unknown {
+        /// Verbatim action code retained by the SDK for an unrecognized deed.
+        action: String,
+    },
     /// A newer SDK interpretation that this binding does not yet expose.
     Unsupported,
 }

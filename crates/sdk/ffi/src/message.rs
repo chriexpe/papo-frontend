@@ -34,9 +34,15 @@ impl From<&sdk::Message> for FfiMessage {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiAuthorIdentity {
     /// A backend person, eligible for profile and member projections.
-    Person { user_id: String },
+    Person {
+        /// Exact backend person UUID.
+        user_id: String,
+    },
     /// An external app author with its original source identity.
-    External { author: FfiExternalAuthor },
+    External {
+        /// Original external source, author identity and display metadata.
+        author: FfiExternalAuthor,
+    },
     /// A webhook without complete external identity.
     App,
     /// Missing or malformed identity.
@@ -47,9 +53,15 @@ pub enum FfiAuthorIdentity {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiAvatarOwner {
     /// A backend person's image.
-    User { user_id: String },
+    User {
+        /// Exact backend person UUID used by the account's avatar resolver.
+        user_id: String,
+    },
     /// A webhook's image, including a relayed external-author avatar.
-    Webhook { webhook_id: String },
+    Webhook {
+        /// Exact webhook UUID used by the account's avatar resolver.
+        webhook_id: String,
+    },
     /// A future owner not understood by this binding; never a fallback person.
     Unavailable,
 }

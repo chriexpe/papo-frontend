@@ -18,7 +18,7 @@ env:
 jobs:
   prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@master
@@ -69,5 +69,42 @@ jobs:
         with:
           name: session15-ffi-clippy
           path: ${{ runner.temp }}/session15-ffi-clippy.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Check architectural boundaries and API contract regression tests
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install PyYAML==6.0.3
+          python3 -B -m unittest discover -s tests -p 'test_sdk_boundaries.py'
+          python3 -B scripts/check-sdk-boundaries.py
+          python3 -B -m unittest discover -s tests -p 'test_papo_api_contract.py'
+      - name: Build private-item SDK documentation with warnings denied
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server --all-features --no-deps --document-private-items 2>&1 | tee "$RUNNER_TEMP/session15-rustdoc.log"
+      - name: Execute the actual SDK unit, integration and documentation tests
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server --all-features 2>&1 | tee "$RUNNER_TEMP/session15-rust-tests.log"
+      - name: Build the production SDK feature sets
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server 2>&1 | tee "$RUNNER_TEMP/session15-build.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-sdk-validation
+          path: |
+            ${{ runner.temp }}/session15-rustdoc.log
+            ${{ runner.temp }}/session15-rust-tests.log
+            ${{ runner.temp }}/session15-build.log
           if-no-files-found: ignore
           retention-days: 7

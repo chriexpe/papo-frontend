@@ -6,22 +6,40 @@ use papo_sdk_ui::sdk;
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiStagingError {
     #[error("attachment too large")]
+    /// The attachment exceeds the SDK attachment-size ceiling.
     TooLarge,
     #[error("attachment source unreadable")]
-    Unreadable { kind: FfiIoFailure },
+    /// The source reader failed before staging completed.
+    Unreadable {
+        /// Portable source I/O category.
+        kind: FfiIoFailure,
+    },
     #[error("attachment preparation cancelled")]
+    /// The last owner cancelled staging or preparation before completion.
     Cancelled,
     #[error("outgoing staging allowance exhausted")]
+    /// The account staging allowance cannot admit this attachment.
     Budget,
     #[error("staging storage failed")]
+    /// The SDK could not persist the staged bytes or their metadata.
     Storage,
     #[error("attachment edit refused")]
+    /// The requested edit cannot be safely applied to this source.
     Refused,
     #[error("attachment export failed")]
-    Export { reason: FfiExportError },
+    /// The media exporter refused or failed the preparation.
+    Export {
+        /// Original typed export refusal or execution failure.
+        reason: FfiExportError,
+    },
     #[error("attachment capability unavailable")]
-    Boundary { cause: FfiError },
+    /// The foreign input or capability is unavailable or invalid.
+    Boundary {
+        /// Boundary lifecycle or input-validation cause.
+        cause: FfiError,
+    },
     #[error("unrecognized staging failure")]
+    /// A future SDK value that this binding cannot interpret.
     Unrecognized,
 }
 impl From<FfiError> for FfiStagingError {

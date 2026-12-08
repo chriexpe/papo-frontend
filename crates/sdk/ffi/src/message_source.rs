@@ -5,6 +5,7 @@ use crate::{
 };
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
+/// Original history-message observation retained by a viewer independently of its timeline.
 #[derive(uniffi::Object)]
 pub struct FfiSourceMessageSubscription {
     stream: PullStream<Arc<sdk::Message>>,
@@ -25,6 +26,9 @@ impl FfiSourceMessageSubscription {
 #[uniffi::export]
 impl FfiSourceMessageSubscription {
     /// Initial held payload and subsequent complete/embed-only changes; None is terminal.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<Arc<FfiMessage>>, FfiError> {
         Ok(self.stream.next().await?.map(FfiMessage::from_arc))
     }
@@ -37,6 +41,10 @@ impl FfiSourceMessageSubscription {
 impl FfiTimeline {
     /// Captures this message's original history incarnation. Explicitly owned by the viewer,
     /// independently of the timeline release, as defined by the shared SDK source observer.
+    ///
+    /// # Errors
+    /// Returns `Released` if this window was released, or the shared history failure
+    /// if the original message cannot be observed under this channel incarnation.
     pub async fn observe_source_message(
         &self,
         message: Arc<FfiMessage>,

@@ -3,7 +3,7 @@
 use crate::{
     attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, identity::parse_uuid,
     message::FfiMessage, message_fields::FfiExternalAuthor, operation_administration::secret_text,
-    operation_result::*, operation_wire::*, operations::FfiOperations,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operation_wire::{FfiCreateWebhookRequest, FfiUpdateWebhookIdentityRequest, FfiWebhook}, operations::FfiOperations,
     outgoing_embed::FfiEmbedInput, outgoing_payload::FfiOutgoingAttachment, secret::SecretBytes,
 };
 use papo_sdk_ui::sdk;
@@ -157,7 +157,7 @@ impl FfiOperations {
     ) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(self.ack(
             self.inner.delete_webhook(parse_uuid(&webhook_id)?).await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
     /// Sends once with only the supplied scoped credential, never the account bearer.
@@ -230,7 +230,7 @@ impl FfiOperations {
                     secret_text(token)?,
                 )
                 .await?,
-            |_| FfiOperationValue::Empty,
+            |()| FfiOperationValue::Empty,
         ))
     }
 }

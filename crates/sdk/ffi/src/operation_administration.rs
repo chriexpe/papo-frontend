@@ -1,7 +1,7 @@
 //! Server configuration translation with redacted secret fields and SDK-owned image preparation.
 
 use crate::{
-    attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, operation_result::*,
+    attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
     operations::FfiOperations, secret::SecretBytes,
 };
 use papo_sdk_ui::sdk::operations::administration as sdk;

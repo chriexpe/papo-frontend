@@ -44,6 +44,8 @@ pub struct FfiChannelItem {
     pub kind: FfiChannelKind,
     /// Backend ordering metadata; list order is already supplied by the SDK.
     pub position: Option<i64>,
+    /// Admitted parent category UUID, when supplied; no hierarchy is inferred by the binding.
+    pub parent_id: Option<String>,
     /// Backend description.
     pub topic: Option<String>,
     /// Exact backend timestamp.
@@ -61,6 +63,7 @@ impl From<&ui::ChannelListItem> for FfiChannelItem {
             name: value.name.clone(),
             kind: value.kind.into(),
             position: value.position,
+            parent_id: value.parent_id.map(|id| id.to_string()),
             topic: value.topic.clone(),
             created_at: value.created_at.clone(),
             unread: value.unread.as_ref().map(Into::into),
@@ -107,6 +110,9 @@ impl FfiChannelSubscription {
         self.initial.clone()
     }
     /// Awaits an ordered SDK batch. No additional callback queue is created.
+    ///
+    /// # Errors
+    /// Returns `FfiError::Busy` when another caller is already awaiting this observer.
     pub async fn next(&self) -> Result<Option<FfiChannelUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|update| FfiChannelUpdate {
             version: update.version,
@@ -127,6 +133,7 @@ impl FfiChannelSubscription {
 #[uniffi::export]
 impl FfiSession {
     /// Observes admitted channels and independent shared read/badge overlays.
+    #[must_use]
     pub fn observe_channels(&self) -> Arc<FfiChannelSubscription> {
         let subscription = ui::ChannelListService::new(self.inner.clone()).subscribe();
         Arc::new(FfiChannelSubscription {
