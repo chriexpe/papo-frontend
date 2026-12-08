@@ -236,6 +236,9 @@ impl Operations {
                 let prepared = match prepared {
                     Ok(prepared) => prepared,
                     Err(crate::outgoing::transient_upload::TransientUploadError::Attachment(
+                        crate::OutgoingError::Session(error),
+                    )) => return Ok(Err(OperationError::Session(error))),
+                    Err(crate::outgoing::transient_upload::TransientUploadError::Attachment(
                         error,
                     )) => return Ok(Err(OperationError::Attachment(error))),
                     Err(crate::outgoing::transient_upload::TransientUploadError::Staging(
