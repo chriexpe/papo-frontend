@@ -23,7 +23,12 @@ fn user(n: u128) -> Uuid {
 }
 
 /// A call view where `talking` are selected and `muted` are muted (everyone else is quiet).
-fn view(attempt: u64, people: &[u128], talking: &[u128], muted: &[u128]) -> ActiveCallView {
+pub(in crate::calls) fn view(
+    attempt: u64,
+    people: &[u128],
+    talking: &[u128],
+    muted: &[u128],
+) -> ActiveCallView {
     let server = ServerAddress::parse("https://talk.example").unwrap().id();
     let account = AccountId::new(server, user(ME));
     let attempt = CallAttemptId::from_raw(attempt);

@@ -65,10 +65,7 @@ impl Shell {
         let held = self.popup_over_app()
             || self.nav.accounts_open()
             || self.nav.direct_accounts_open()
-            || self.nav.card_open()
-            || self.settings.is_some()
-            || self.call_card_open()
-            || self.members().sheet_shown();
+            || self.nav.card_open();
         if held {
             return false;
         }

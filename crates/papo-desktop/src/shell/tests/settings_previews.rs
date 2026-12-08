@@ -154,6 +154,58 @@ fn inside(rt: &Runtime<Shell>, inner: &str, outer: &str) -> bool {
 }
 
 #[test]
+fn minimum_window_scrolls_focused_navigation_and_keeps_search_in_place() {
+    check_minimum_navigation(shape_page_at((360.0, 400.0)));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn maximum_text_and_spacing_keep_localized_navigation_reachable() {
+    const EXPECTED: &str = "PAPO_TEST_MINIMUM_SETTINGS_TITLE";
+    let Ok(title) = std::env::var(EXPECTED) else {
+        // The compiled catalog is process-wide. Each child runs only this test, so switching
+        // the real catalog cannot change the text of another parallel test.
+        let thread = std::thread::current();
+        let test = thread.name().expect("named test");
+        for (locale, label) in [("en-US", "Diagnostics"), ("pt-BR", "Diagnóstico")] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env("LANGUAGE", locale)
+                .env(EXPECTED, label)
+                .status()
+                .unwrap();
+            assert!(status.success(), "minimum window with {locale}");
+        }
+        return;
+    };
+    crate::strings::use_system_language();
+    let mut rt = shape_page_at((360.0, 400.0));
+    let mut appearance = saved(&rt);
+    appearance.shape.text_pt = ShapeValue::TextSize.range().1;
+    appearance.shape.spacing = ShapeValue::Spacing.range().1;
+    rt.update(|shell, tx| shell.set_appearance(appearance, tx));
+    settles(&mut rt);
+    assert_eq!(crate::strings::settings_diagnostics(), title);
+    check_minimum_navigation(rt);
+}
+
+fn check_minimum_navigation(mut rt: Runtime<Shell>) {
+    let search = rect(&rt, crate::settings::SEARCH_KEY);
+    let last = "settings-nav-Diagnostics";
+    rt.accessibility_action(last, Action::Focus, None);
+    settles(&mut rt);
+    assert!(inside(&rt, last, "settings-nav-scroll"));
+    assert_eq!(rect(&rt, crate::settings::SEARCH_KEY), search);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(FRAME_S);
+    assert_eq!(rt.state.settings().unwrap().page(), PageId::Diagnostics);
+    assert!(tree(&rt).contains(crate::strings::settings_diagnostics()));
+}
+
+#[test]
 fn a_short_window_keeps_a_sub_pages_controls_first_and_usable() {
     // The supported minimum height, wide enough that the width never decides.
     let mut rt = shape_page_at((1000.0, 400.0));

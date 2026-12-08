@@ -35,19 +35,29 @@ pub(crate) struct SessionIceFetcher {
 
 impl IceFetcher for SessionIceFetcher {
     fn fetch(&self, generation: Generation) -> IceFetchFuture {
-        let client = self.client.clone();
-        let session = Arc::clone(&self.session);
+        let session = crate::Session {
+            client: self.client.clone(),
+            inner: Arc::clone(&self.session),
+        };
         Box::pin(async move {
-            let rest = {
-                let guard = session.verified_rest.lock().await;
-                match guard.as_ref() {
-                    Some((rest_gen, rest)) if *rest_gen == generation => rest.clone(),
-                    _ => return Err(ClientError::Superseded),
+            let epoch = session.inner.epochs.current();
+            session.inner.epochs.validate(generation)?;
+            let rest = crate::scoped_request::authenticated(&session, &epoch).await?;
+            let seen = session.inner.credentials.renewal.rotations();
+            let request = session.client.inner.request(rest.ice_servers()).await;
+            let response = match request {
+                Err(error) if crate::auth::renewal::is_rejection(&error) => {
+                    crate::auth::renewal::renew(
+                        &session,
+                        crate::auth::renewal::Trigger::Rejected { seen },
+                    )
+                    .await?;
+                    let rest = crate::scoped_request::authenticated(&session, &epoch).await?;
+                    session.client.inner.request(rest.ice_servers()).await?
                 }
+                result => result?,
             };
-            session.epochs.validate(generation)?;
-            let response = client.inner.request(rest.ice_servers()).await?;
-            session.epochs.validate(generation)?;
+            session.inner.epochs.validate(generation)?;
             Ok(response
                 .ice_servers
                 .unwrap_or_default()

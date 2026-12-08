@@ -5,7 +5,7 @@
 //! password while the server still renews the session.
 
 use crate::{
-    AuthState, ClientError, ClientHandle, SavedAccount, ServerAddress, Session, secret::SecretKey,
+    AuthState, ClientError, ClientHandle, SavedAccount, ServerAddress, secret::SecretKey,
     session::SessionInner,
 };
 use std::sync::Arc;
@@ -25,54 +25,58 @@ pub(crate) async fn restore(
         SecretKey::new(account.id, account.credential_generation),
         Arc::clone(&client.inner.pool.next),
         client.inner.pool.root.child_token(),
-        AuthState::NeedsServer,
+        AuthState::Restoring,
         client.inner.config.call,
         Arc::clone(&client.inner.call_lease),
     );
-    let secret_result = inner.read_secret(&client.inner.secrets, &inner.root).await;
-    if let Ok(Some(secret)) = &secret_result {
-        let expiry = papo_api::CredentialSnapshot::import(secret.expose())
-            .ok()
-            .and_then(|snapshot| snapshot.session_expiry());
-        let pending = client.inner.registry.rotation_pending(account.id).await?;
-        inner.renewal.restored(expiry, pending);
-        crate::reading::catch_up_sync::hydrate_from_storage(client, &inner).await?;
-    }
+    // Read the durable rotation marker locally. The job holds admission closed until it
+    // has imported this credential; even an immediate account-auth request observes it.
+    let pending = client.inner.registry.rotation_pending(account.id).await?;
+    let mut jar = Arc::clone(&inner.credentials.jar).lock_owned().await;
+    let task = inner.tasks.token();
     client.inner.pool.insert(Arc::clone(&inner)).await;
-    let result = match secret_result {
-        Ok(Some(_)) => {
-            let session = Session {
-                inner: Arc::clone(&inner),
-                client: client.clone(),
-            };
-            let epoch = inner.epochs.current();
-            crate::scoped_request::authenticated(&session, &epoch)
-                .await
-                .map(|_| true)
-        }
-        Ok(None) => Ok(false),
-        Err(error) => Err(error.into()),
-    };
-    match result {
-        Ok(true) => {
-            inner.auth.send_replace(AuthState::Ready);
-            crate::connection_driver::start(client.clone(), inner);
-        }
-        Ok(false) => {
-            inner.auth.send_replace(AuthState::SignedOut);
-        }
-        Err(error) => {
-            // Not a verdict on the credentials (storage, a stopped task): keep trying, as for
-            // an unreachable server, rather than claim a `Ready` that never connects.
-            let state = match super::AuthService::failure_state(&error, true) {
-                AuthState::Ready => AuthState::NeedsServer,
-                state => state,
-            };
-            inner.auth.send_replace(state);
-            if state == AuthState::NeedsServer {
-                crate::connection_driver::start(client.clone(), inner);
+    let owner = client.clone();
+    client.inner.runtime.spawn(async move {
+        let _task = task;
+        let secret = tokio::select! {
+            biased;
+            () = inner.driver_cancel.cancelled() => return,
+            result = inner.credentials.read_secret(&owner.inner.secrets, &inner.root) => result,
+        };
+        let transport = secret.map_err(ClientError::from).and_then(|secret| {
+            secret
+                .map(|secret| owner.inner.transport(&inner.address, Some(secret.expose())))
+                .transpose()
+        });
+        match transport {
+            Ok(Some(rest)) => {
+                inner
+                    .credentials
+                    .renewal
+                    .restored(rest.session_expiry(), pending);
+                *jar = Some(super::credentials::Jar {
+                    verified_at: None,
+                    rest,
+                });
+            }
+            Ok(None) => {
+                inner.auth.send_replace(AuthState::SignedOut);
+                return;
+            }
+            Err(error) => {
+                let state =
+                    inner.admitted_auth_state(super::AuthService::failure_state(&error, true));
+                inner.auth.send_replace(state);
+                if state != AuthState::NeedsServer {
+                    return;
+                }
+                // Both the host read and HTTP client construction can fail transiently.
+                // Retry through the normal driver, rotating an unknown token before use.
+                inner.credentials.renewal.restored(None, pending);
             }
         }
-    }
+        drop(jar);
+        crate::connection_driver::start(owner, inner);
+    });
     Ok(())
 }

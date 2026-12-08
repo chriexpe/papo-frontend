@@ -16,7 +16,11 @@ parser.add_argument('--media-codec', choices=('h264', 'vp8'),
                     help='run the real GStreamer SFU proof on a fresh PostgreSQL database')
 parser.add_argument('--rune-proof', action='store_true',
                     help='display fenced RTP in the Rune native window')
+parser.add_argument('--credential-continuity', action='store_true',
+                    help='prove ongoing SDK-call audio, camera and screen across credential rotation')
 args = parser.parse_args()
+if args.credential_continuity and (not args.media_codec or args.rune_proof):
+    parser.error('--credential-continuity requires --media-codec and a dedicated headless proof')
 if args.rune_proof and not args.media_codec:
     parser.error('--rune-proof also requires --media-codec')
 backend = args.backend.resolve()
@@ -61,6 +65,10 @@ with tempfile.TemporaryDirectory(prefix='papo-backend-proof-') as directory:
                 if args.rune_proof:
                     command += ['--features', 'rune-proof']
                     env['PAPO_CALL_PROOF_RUNE'] = '1'
+                if args.credential_continuity:
+                    command = ['cargo', 'test', '--locked', '-p', 'papo-call-proof',
+                               'negotiated_call_survives_public_credential_refresh',
+                               '--', '--ignored', '--nocapture']
                 subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=300)
                 raise SystemExit(0)
             env['PAPO_BACKEND_PROOF_ADDRESS'] = address

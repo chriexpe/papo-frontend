@@ -143,7 +143,7 @@ impl Shell {
         let shown = self.composer.shown().map(|(key, _)| key);
         let settings_open = self.settings.is_some();
         if let Some(current) = self.recorder.current.as_mut()
-            && (settings_open || shown != Some(current.key))
+            && (!self.window.shown() || settings_open || shown != Some(current.key))
         {
             stop(current);
         }

@@ -15,12 +15,14 @@ use std::collections::HashMap;
 use papo_sdk::{AccountId, Uuid};
 use papo_sdk_ui::ProviderPlayer;
 
+use crate::message_media::received::MediaAt;
 use crate::web_view::PageId;
 
 mod sound;
 
 /// The most live players.
 pub(crate) const MAX_LIVE: usize = 2;
+const RECENT_PLAYERS: usize = 128;
 /// How long a player below half shown stays live.
 pub(crate) const RELEASE_AFTER_S: f64 = 10.0;
 /// The share of its box a player shows to count as in view.
@@ -64,6 +66,7 @@ pub(crate) enum Command {
     /// Open `page` for `key`'s player.
     Open {
         key: PlayerKey,
+        at: MediaAt,
         page: PageId,
         player: ProviderPlayer,
         muted: bool,
@@ -161,8 +164,33 @@ impl PlayerStore {
         self.viewer
     }
 
+    /// Retire the oldest offscreen posters when the working set exceeds its recent-card
+    /// allowance. Live pages and cards still on screen retain their current controls.
+    pub(crate) fn trim_posters(&mut self, drawn: impl Fn(&PlayerKey) -> bool) {
+        let excess = self.entries.len().saturating_sub(RECENT_PLAYERS);
+        if excess == 0 {
+            return;
+        }
+        let mut candidates: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(key, entry)| entry.page.is_none() && !drawn(key))
+            .map(|(key, entry)| (entry.touched, *key))
+            .collect();
+        if excess < candidates.len() {
+            candidates.select_nth_unstable_by_key(excess, |(touched, _)| *touched);
+            candidates.truncate(excess);
+        }
+        for (_, key) in candidates {
+            self.entries.remove(&key);
+        }
+    }
+
     /// A press on play for a site not allowed: the ask opens on `key`'s poster.
     pub(crate) fn ask(&mut self, key: PlayerKey, player: ProviderPlayer) {
+        if self.page(key).is_some() {
+            return;
+        }
         let touched = self.tick();
         self.entries.insert(
             key,
@@ -196,6 +224,7 @@ impl PlayerStore {
         &mut self,
         key: PlayerKey,
         player: ProviderPlayer,
+        at: MediaAt,
         muted: bool,
         now_s: f64,
     ) -> Vec<Command> {
@@ -214,12 +243,6 @@ impl PlayerStore {
                 muted,
             },
         );
-        commands.push(Command::Open {
-            key,
-            page,
-            player,
-            muted,
-        });
         while self.live_count() > MAX_LIVE {
             let oldest = self
                 .entries
@@ -232,15 +255,29 @@ impl PlayerStore {
             };
             commands.extend(self.close(oldest));
         }
+        // The host consumes in order. Release a displaced page before opening its replacement.
+        commands.push(Command::Open {
+            key,
+            at,
+            page,
+            player,
+            muted,
+        });
         commands
     }
 
     /// Starts `key` again from where its poster is: after it stopped or failed.
-    pub(crate) fn restart(&mut self, key: PlayerKey, muted: bool, now_s: f64) -> Vec<Command> {
+    pub(crate) fn restart(
+        &mut self,
+        key: PlayerKey,
+        at: MediaAt,
+        muted: bool,
+        now_s: f64,
+    ) -> Vec<Command> {
         let Some(player) = self.entries.get(&key).map(|entry| entry.player.clone()) else {
             return Vec::new();
         };
-        self.start(key, player, muted, now_s)
+        self.start(key, player, at, muted, now_s)
     }
 
     /// `key` was used (pressed, typed into, its buttons): it goes last in line for release.

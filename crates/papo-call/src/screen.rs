@@ -14,6 +14,7 @@
 //!   no announcement in time). It never opens again until a new request. Audio and the camera
 //!   are never touched.
 
+use crate::attempt_workers::AttemptWorkers;
 use crate::{
     diagnostics,
     graph_events::{Event, EventQueue, OpenedScreen},
@@ -42,6 +43,7 @@ const START_BPS: u32 = 600_000;
 const MAX_FRAMES_PER_SECOND: u32 = 30;
 
 pub(crate) struct Screen {
+    capture_workers: AttemptWorkers,
     /// The source of the share asked for, while it is asked for and hasn't ended.
     source: Option<Arc<dyn ScreenSource>>,
     /// The latest `SetScreenShare` request, named by the share's end.
@@ -94,8 +96,9 @@ struct OpenCapture {
 }
 
 impl Screen {
-    pub fn new(events: EventQueue) -> Self {
+    pub fn new(events: EventQueue, capture_workers: AttemptWorkers) -> Self {
         Self {
+            capture_workers,
             source: None,
             request: 0,
             encoder: Encoder::NotYet,
@@ -177,7 +180,7 @@ impl Screen {
                     cancelled: Some(cancelled),
                     terminal: None,
                 });
-                tokio::task::spawn_blocking(move || {
+                self.capture_workers.spawn_blocking(move || {
                     let result = ScreenCapture::open(
                         element,
                         format,
@@ -240,21 +243,21 @@ impl Screen {
                     .is_some_and(|source| Arc::ptr_eq(source, &pending.source))
         });
         if !current {
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return steps;
         }
         let Some(mut pending) = self.opening.take() else {
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return steps;
         };
         match &self.encoder {
             Encoder::Chosen { .. } => {}
             Encoder::Missing => {
-                tokio::task::spawn_blocking(move || drop(opened));
+                self.capture_workers.spawn_blocking(move || drop(opened));
                 return self.end(ScreenShareEnd::Failed, host.negotiated, steps);
             }
             Encoder::NotYet => {
-                tokio::task::spawn_blocking(move || drop(opened));
+                self.capture_workers.spawn_blocking(move || drop(opened));
                 return steps;
             }
         }
@@ -270,7 +273,7 @@ impl Screen {
                 }
                 PendingTerminal::Ended | PendingTerminal::Failed { .. } => ScreenShareEnd::Failed,
             };
-            tokio::task::spawn_blocking(move || drop(opened));
+            self.capture_workers.spawn_blocking(move || drop(opened));
             return self.end(end, host.negotiated, steps);
         }
         match opened.result {

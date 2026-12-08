@@ -99,8 +99,12 @@ impl Registry {
         created_at_us: i64,
         expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
-        let (mut kind, draft_revision) = match source {
-            EnqueueSource::Kind(kind) => (*kind, None),
+        let (mut kind, capture) = match source {
+            EnqueueSource::Kind(kind) => (*kind, drafts::Capture::Independent),
+            EnqueueSource::Composer { message, revision } => (
+                OperationKind::Message(*message),
+                drafts::Capture::Transfer(revision),
+            ),
             EnqueueSource::Draft { revision } => {
                 let draft = self
                     .draft_load(session.clone(), channel)
@@ -109,14 +113,16 @@ impl Registry {
                 if draft.revision != revision {
                     return Err(OutgoingError::StaleDraft);
                 }
-                (OperationKind::Message(draft.body.message), Some(revision))
+                (
+                    OperationKind::Message(draft.body.message),
+                    drafts::Capture::UntilSent(revision),
+                )
             }
         };
         kind.validate()?;
-        // Only a message sent as it stands can wait as Preparing; a draft's or a generation's
-        // enqueue applies its edits inline, where an export edit is refused.
-        if draft_revision.is_none()
-            && expected_generation.is_none()
+        // Generation-bound commands cannot outlive admission. Durable messages can wait
+        // for their files, whether captured from a draft or submitted directly.
+        if expected_generation.is_none()
             && let OperationKind::Message(message) = &mut kind
         {
             self.outgoing_prepare_exports(&session, message).await?;
@@ -124,11 +130,11 @@ impl Registry {
         if let OperationKind::Message(message) = &kind
             && super::preparing::has_copying(message)
         {
-            if draft_revision.is_some() || expected_generation.is_some() {
+            if expected_generation.is_some() {
                 return Err(OutgoingError::InvalidInput);
             }
             return self
-                .outgoing_enqueue_preparing(session, channel, local, kind, created_at_us)
+                .outgoing_enqueue_preparing(session, channel, local, kind, created_at_us, capture)
                 .await;
         }
         // Edited copies are unreferenced until the commit below; holding their handles keeps
@@ -160,18 +166,11 @@ impl Registry {
                 let admit = || {
                     visible(tx, &session)?;
                     let account = session.account();
-                    if let Some(expected) = draft_revision {
-                        drafts::verify_revision(tx, account, channel, expected)?;
-                    }
                     ensure_unique_local_id(tx, local)?;
                     check_admission_budget(tx, account, payload.len(), attachment_bytes)?;
                     if let Some(dependency_id) = dependency {
                         verify_dependency(tx, account, channel, dependency_id)?;
                     }
-                    let db_revision = draft_revision
-                        .map(i64::try_from)
-                        .transpose()
-                        .map_err(|_| OutgoingError::InvalidData)?;
                     tx.execute(
                         INSERT_OPERATION_SQL,
                         params![
@@ -182,12 +181,12 @@ impl Registry {
                             payload,
                             dependency.map(|id| id.as_bytes().to_vec()),
                             created_at_us,
-                            db_revision,
+                            capture.db_revision()?,
                             encode(&references)?,
                             attachment_bytes
                         ],
                     )?;
-                    Ok(())
+                    capture.admit(tx, account, channel, local)
                 };
                 if let Some(generation) = expected_generation {
                     // Waiting for the shared writer must not admit an obsolete ephemeral command.

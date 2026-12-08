@@ -87,6 +87,7 @@ fn channel_decode_failure_quarantines_until_equal_readback_resumes_the_same_hist
         let channel = Uuid::parse_str(CHANNEL)?;
         let set = set_id(&account).await?;
         let row = original.channels.get_arc(channel).ok_or("channel")?;
+        let source = account.session.history(channel).await?;
         account
             .script("GET", "/channels", json!({"channels":[false]}))
             .await?;
@@ -98,6 +99,13 @@ fn channel_decode_failure_quarantines_until_equal_readback_resumes_the_same_hist
             account.session.history(channel).await,
             Err(HistoryError::AccessUnknown)
         ));
+        let observing = source.subscribe_when_readable();
+        tokio::pin!(observing);
+        tokio::select! {
+            biased;
+            _ = &mut observing => panic!("quarantined subscription completed"),
+            () = std::future::ready(()) => {}
+        }
         assert!(!account.snapshot().channel_census_complete);
         assert_eq!(set_id(&account).await?, set);
         assert_eq!(account.cached_messages().await?, SEEDED_MESSAGES);
@@ -113,6 +121,7 @@ fn channel_decode_failure_quarantines_until_equal_readback_resumes_the_same_hist
             refresh(&account, MetadataScope::Channels).await?,
             RefreshStatus::Updated
         );
+        observing.await?;
         account.session.history(channel).await?;
         let restored = account.snapshot();
         assert!(restored.channel_census_complete);

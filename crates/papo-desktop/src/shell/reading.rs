@@ -43,33 +43,36 @@ impl Shell {
     /// Drafts not saved yet are saved as it goes.
     pub(crate) fn window_visibility(&mut self, shown: bool, tx: &mut Tx) {
         log::debug!("the window shows: {shown}");
-        let mut videos_synced = false;
-        if shown {
-            // Back from the tray, the timeline returns to its place and refreshes call videos.
-            if self.window_back(tx) {
-                videos_synced = true;
-            } else {
-                self.window.presence = super::Presence::Shown;
-            }
-        } else if self.window.presence == super::Presence::Shown {
-            self.window.presence = super::Presence::OffScreen;
-        }
         if !shown {
-            self.flush_composer();
-            // The preview isn't seen: the camera closes.
-            self.stop_camera_test();
-            // Hidden to tray: any focused push-to-talk hold or pending release delay ends now.
-            self.call_keys_lost();
-        }
-        // Video is received only while the window shows; refresh call talker recency when returning.
-        if !videos_synced {
-            if shown {
-                self.call_step(crate::call::Event::Tick, tx);
+            if self.window.presence == super::Presence::Shown {
+                self.window.presence = super::Presence::OffScreen;
             }
+            self.enter_hidden_state(tx);
+            return;
+        }
+        if !self.window_back(tx) {
+            self.window.presence = super::Presence::Shown;
+            self.call_step(crate::call::Event::Tick, tx);
             self.follow_call_videos();
         }
-        self.video_window_shown(shown, tx);
+        self.video_window_shown(true, tx);
         self.report_reading();
+        self.sync_seen_channel();
+        self.sync_tray_menu();
+    }
+
+    /// Releases foreground-only work after either native visibility loss or a tray close.
+    /// Call audio and explicitly allowed background players keep their normal owners.
+    pub(super) fn enter_hidden_state(&mut self, tx: &mut Tx) {
+        self.flush_composer();
+        self.stop_microphone_test();
+        self.stop_camera_test();
+        if !self.window.quitting && !rune::quitting() {
+            self.recording_follows_view();
+        }
+        self.call_keys_lost();
+        self.follow_call_videos();
+        self.video_window_shown(false, tx);
         self.sync_seen_channel();
         self.sync_tray_menu();
     }

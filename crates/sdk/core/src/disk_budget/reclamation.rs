@@ -61,13 +61,7 @@ pub(super) async fn history(
                     continue;
                 };
                 report.database_bytes = database_bytes;
-                report.allocated_bytes = report
-                    .database_bytes
-                    .checked_add(report.media_bytes)
-                    .and_then(|n| n.checked_add(report.outgoing_bytes))
-                    .and_then(|n| n.checked_add(report.profile_bytes))
-                    .ok_or(DiskError::Measurement)?;
-                report.pressure = report.allocated_bytes > report.budget_bytes;
+                report.update_pressure()?;
             }
             if busy {
                 break;

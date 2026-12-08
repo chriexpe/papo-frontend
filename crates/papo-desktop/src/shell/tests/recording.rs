@@ -241,3 +241,19 @@ fn no_file_joins_a_conversation_while_it_records() {
     assert_eq!(notice(&rt).as_deref(), words);
     assert_eq!(names(&rt), Vec::<String>::new());
 }
+
+#[test]
+fn hiding_or_closing_stops_an_opening_recorder_and_keeps_its_draft() {
+    for close in [false, true] {
+        let mut rt = recording("keep");
+        rt.update(|shell, tx| {
+            if close {
+                shell.window_closing(tx);
+            } else {
+                shell.window_visibility(false, tx);
+            }
+        });
+        assert_eq!(rt.state.recording_stop_wanted(), Some(true));
+        assert_eq!(rt.state.composer.shown().unwrap().1.edit.text, "keep");
+    }
+}

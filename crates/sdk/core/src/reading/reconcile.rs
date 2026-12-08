@@ -2,7 +2,7 @@
 
 use super::{
     ReadState, UnreadCount, counts,
-    reconcile_marks::{Mark, marks, resolve},
+    reconcile_marks::{self, Mark, marks},
     upload,
 };
 use crate::{
@@ -55,15 +55,7 @@ pub(crate) async fn resources(
         )
         .await?;
     }
-    install_resources(
-        session,
-        connection,
-        image,
-        heads,
-        unresolved,
-        snapshot.server.is_some(),
-    )
-    .await?;
+    install_resources(session, connection, image, heads, unresolved, snapshot).await?;
     drop(serial);
     refresh(&handle).await?;
     resume_uploads(&handle).await;
@@ -143,16 +135,15 @@ async fn build_channel_image(
             } else if same_generation && previously_unresolved.get(&channel) == Some(&server) {
                 None
             } else {
-                resolve(
-                    handle,
-                    connection,
-                    snapshot.generation,
-                    channel,
+                match reconcile_marks::cached(
+                    session.history.resident_snapshot(channel).await.as_deref(),
                     &server,
                     &state,
                     heads.get(&channel).copied(),
-                )
-                .await?
+                )? {
+                    reconcile_marks::Cached::Resolved(point) => Some(point),
+                    reconcile_marks::Cached::Unknown | reconcile_marks::Cached::Deleted => None,
+                }
             };
             if point.is_none() {
                 unresolved.insert(channel, server.clone());
@@ -214,7 +205,8 @@ async fn save_resolved(
         known_point: state.uploaded_point.max(point),
     };
     if saved != Some(&uploaded) {
-        save_admitted_mark(handle, channel, generation, uploaded).await?;
+        let incarnation = handle.inner.reading.positions.revocation_epoch(channel);
+        save_admitted_mark(handle, channel, generation, uploaded, incarnation).await?;
     }
     Ok(())
 }
@@ -224,14 +216,14 @@ async fn save_admitted_mark(
     channel: Uuid,
     generation: crate::Generation,
     uploaded: UploadedPoint,
+    expected_epoch: u64,
 ) -> Result<bool, ClientError> {
-    let expected_epoch = {
+    {
         let admissions = session.inner.history.admission.read().await;
         if admissions.channel(channel) != Some(ChannelAdmission::Allowed) {
             return Ok(false);
         }
-        session.inner.reading.positions.revocation_epoch(channel)
-    };
+    }
     session
         .client
         .inner
@@ -252,11 +244,11 @@ async fn install_resources(
     mut image: super::ReadingSnapshot,
     mut heads: BTreeMap<Uuid, MessageKey>,
     mut unresolved: BTreeMap<Uuid, ServerReadPoint>,
-    has_server: bool,
+    snapshot: &ResourceSnapshot,
 ) -> Result<(), ClientError> {
     let mut stored_heads = session.reading.heads.lock().await;
     let mut stored_unresolved = session.reading.unresolved.lock().await;
-    let mut stored_connection = session.reading.connection.lock().await;
+    let mut stored_source = session.reading.source.lock().await;
     // A backend denial can finish while reading resolves a mark or waits for storage.
     // Hold R1 across the final fence update and publication, with all awaits completed.
     let admissions = session.history.admission.read().await;
@@ -279,7 +271,7 @@ async fn install_resources(
     heads.retain(|id, _| allowed.contains(id));
     unresolved.retain(|id, _| allowed.contains(id));
     session.epochs.apply(image.generation, || {
-        if has_server {
+        if snapshot.server.is_some() {
             session
                 .reading
                 .positions
@@ -287,7 +279,7 @@ async fn install_resources(
         }
         *stored_heads = heads;
         *stored_unresolved = unresolved;
-        *stored_connection = Some((image.generation, connection.clone()));
+        *stored_source = Some(super::upload_evidence::Source::new(snapshot, connection));
         session.reading.publish_current(image)
     })?
 }
@@ -321,7 +313,17 @@ fn start(session: &Session) {
 }
 
 pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
-    let serial = session.inner.reading.serial.lock().await;
+    refresh_reading(session).await?;
+    session
+        .inner
+        .history
+        .trim(session.client.inner.config.history)
+        .await;
+    Ok(())
+}
+
+pub(crate) async fn refresh_reading(session: &Session) -> Result<(), ClientError> {
+    let _serial = session.inner.reading.serial.lock().await;
     let generation = session.generation();
     session.inner.epochs.validate(generation)?;
     let snapshots = session.inner.history.snapshots().await;
@@ -336,34 +338,37 @@ pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
             continue;
         }
         if let Some(state) = image.channels.get_mut(channel) {
-            if let Some(server) = unresolved.get(channel) {
-                let point = snapshot
-                    .messages
-                    .iter()
-                    .map(|message| {
-                        MessageKey::from_message(message).map_err(|_| ClientError::ResourceData)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .find(|point| point.message_id == server.message_id);
-                if let Some(point) = point {
-                    let mark = UploadedPoint {
-                        server: server.clone(),
-                        created_at_us: Some(point.created_at_us),
-                        known_point: state.uploaded_point.max(Some(point)),
-                    };
-                    if !save_admitted_mark(session, *channel, generation, mark).await? {
-                        continue;
-                    }
-                    session.inner.epochs.validate(generation)?;
-                    state.uploaded_point = state.uploaded_point.max(Some(point));
-                    unresolved.remove(channel);
+            // The published key belongs to this channel incarnation. A denial followed
+            // by a same-generation grant while resolving it invalidates the FULL commit.
+            if let Some((server, incarnation)) = unresolved.get(channel).map(|server| {
+                (
+                    server,
+                    session.inner.reading.positions.revocation_epoch(*channel),
+                )
+            }) && let Some(point) = session
+                .inner
+                .history
+                .published_key(*channel, snapshot, server.message_id)
+                .await
+                .map_err(|_| ClientError::ResourceData)?
+            {
+                let mark = UploadedPoint {
+                    server: server.clone(),
+                    created_at_us: Some(point.created_at_us),
+                    known_point: state.uploaded_point.max(Some(point)),
+                };
+                if !save_admitted_mark(session, *channel, generation, mark, incarnation).await? {
+                    continue;
                 }
+                session.inner.epochs.validate(generation)?;
+                state.uploaded_point = state.uploaded_point.max(Some(point));
+                unresolved.remove(channel);
             }
-            counts::update(state, snapshot, heads.get(channel).copied())
-                .map_err(|_| ClientError::ResourceData)?;
             if unresolved.contains_key(channel) {
                 counts::unresolved(state);
+            } else {
+                counts::update(state, snapshot, heads.get(channel).copied())
+                    .map_err(|_| ClientError::ResourceData)?;
             }
         }
     }
@@ -372,12 +377,6 @@ pub(crate) async fn refresh(session: &Session) -> Result<(), ClientError> {
         session.inner.reading.publish(&session.inner, image).await?;
     }
     super::catch_up_sync::reconcile_catch_up_snapshots(session, generation, &snapshots).await?;
-    drop(serial);
-    session
-        .inner
-        .history
-        .trim(session.client.inner.config.history)
-        .await;
     Ok(())
 }
 

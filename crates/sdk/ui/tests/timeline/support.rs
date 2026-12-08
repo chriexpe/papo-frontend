@@ -137,6 +137,14 @@ impl Fixture {
             self.store.clone(),
             self.config.clone(),
         )?);
+        self.run(async {
+            let handle = self.client().handle();
+            let accounts = handle.subscribe_registry().borrow().accounts.clone();
+            for account in accounts {
+                handle.wait_for_session(account.id).await?;
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })??;
         Ok(())
     }
     pub fn finish(mut self) -> Result {

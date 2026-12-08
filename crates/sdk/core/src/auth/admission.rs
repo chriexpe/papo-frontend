@@ -22,36 +22,32 @@ pub(crate) async fn authenticated(
     let mut round = 1;
     loop {
         settle(session, epoch).await?;
-        // Refused once, the stored cookie is never presented again: it may be a replaced one.
-        if let Some(refusal) = session.inner.renewal.refusal() {
+        let credentials = &session.inner.credentials;
+        let mut slot = credentials.jar.lock().await;
+        session.inner.epochs.validate(epoch.generation)?;
+        // The gate may have changed the token's standing while admission was waiting.
+        if let Some(refusal) = credentials.renewal.refusal() {
             return Err(refusal);
         }
-        let mut verified = session.inner.verified_rest.lock().await;
-        session.inner.epochs.validate(epoch.generation)?;
-        if let Some((generation, rest)) = &*verified
-            && *generation == epoch.generation
-        {
-            return Ok(rest.clone());
-        }
         // A rotation may have ended unsettled while this waited for the gate.
-        if session.inner.renewal.must_renew(clock_now(session)) {
-            drop(verified);
+        if credentials.renewal.must_renew(clock_now(session)) {
+            drop(slot);
             if round == ROUNDS {
                 return Err(ClientError::Api(papo_api::Error::NotDispatched));
             }
             round += 1;
             continue;
         }
-        let seen = session.inner.renewal.rotations();
-        let secret = session
-            .inner
-            .read_secret(&session.client.inner.secrets, &epoch.cancel)
-            .await?
-            .ok_or(ClientError::SignedOut)?;
-        let rest = session
-            .client
-            .inner
-            .transport(&session.inner.address, Some(secret.expose()))?;
+        if let Some(jar) = slot.as_ref()
+            && jar.verified_at == Some(epoch.generation)
+        {
+            return Ok(jar.rest.clone());
+        }
+        let seen = credentials.renewal.rotations();
+        let rest = match slot.as_ref() {
+            Some(jar) if jar.verified_at.is_none() => jar.rest.clone(),
+            _ => super::stored_transport(session, &epoch.cancel).await?,
+        };
         // Superseding the generation stops the identity check, as it stops the request it guards.
         let checked = tokio::select! {
             biased;
@@ -61,11 +57,14 @@ pub(crate) async fn authenticated(
         match checked {
             Ok(()) => {
                 renewal::report_refusals(session, &rest);
-                *verified = Some((epoch.generation, rest.clone()));
+                *slot = Some(super::credentials::Jar {
+                    verified_at: Some(epoch.generation),
+                    rest: rest.clone(),
+                });
                 return Ok(rest);
             }
             Err(error) if round < ROUNDS && renewal::is_rejection(&error) => {
-                drop(verified);
+                drop(slot);
                 round += 1;
                 wait(epoch, renewal::renew(session, Trigger::Rejected { seen })).await?;
             }
@@ -76,7 +75,12 @@ pub(crate) async fn authenticated(
 
 /// Renews first when the stored cookie cannot be presented as it is.
 pub(crate) async fn settle(session: &Session, epoch: &Epoch) -> Result<(), ClientError> {
-    if session.inner.renewal.must_renew(clock_now(session)) {
+    if session
+        .inner
+        .credentials
+        .renewal
+        .must_renew(clock_now(session))
+    {
         wait(epoch, renewal::renew(session, Trigger::Due)).await?;
     }
     Ok(())

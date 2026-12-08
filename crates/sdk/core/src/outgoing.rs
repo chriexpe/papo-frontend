@@ -3,6 +3,8 @@
 mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod attachment_edit;
+mod composer;
+pub use composer::ComposerDraft;
 mod content;
 pub(crate) mod dispatch;
 mod drafts;
@@ -11,6 +13,7 @@ mod export;
 pub use export::{ExportError, PreparedReport};
 mod file_io;
 pub(crate) mod files;
+pub(crate) use files::Reservations;
 mod pending;
 mod persistence;
 mod prepared;
@@ -100,7 +103,13 @@ impl OperationState {
 
 pub(super) enum EnqueueSource {
     Kind(Box<OperationKind>),
-    Draft { revision: u64 },
+    Draft {
+        revision: u64,
+    },
+    Composer {
+        message: Box<OutgoingMessage>,
+        revision: u64,
+    },
 }
 
 /// Sanitized durable failure category; no backend diagnostic text or payload is retained here.
@@ -209,8 +218,8 @@ pub enum OutgoingError {
     /// A newer draft revision replaced the captured value.
     #[error("draft revision superseded")]
     StaleDraft,
-    /// The account's queue admission budget is exhausted.
-    #[error("outgoing queue budget exceeded")]
+    /// The account's queue or the profile's private outgoing storage allowance is exhausted.
+    #[error("outgoing budget exceeded")]
     Budget,
     /// Durable state did not decode to its expected schema.
     #[error("invalid outgoing durable state")]

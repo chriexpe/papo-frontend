@@ -50,6 +50,16 @@ pub struct BadgesSnapshot {
     pub channels: BTreeMap<Uuid, Arc<ChannelBadges>>,
 }
 
+impl BadgesSnapshot {
+    /// Whether this open session's watch has published evaluated badge evidence.
+    /// During reconnect the last image remains available, including any intervening
+    /// redactions. Only compare with the generation of the session owning the watch.
+    #[must_use]
+    pub fn is_available_at(&self, generation: Generation) -> bool {
+        self.version != 0 && self.generation <= generation
+    }
+}
+
 pub(crate) struct Badges {
     pub image: Arc<crate::observable::StateCell<Arc<BadgesSnapshot>>>,
     started: AtomicBool,

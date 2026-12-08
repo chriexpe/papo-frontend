@@ -167,9 +167,7 @@ impl Registry {
         tokio::task::spawn_blocking(move || {
             let (_guard, _token, _lease) = (guard, token, lease);
             let mut notified = false;
-            let gate = oversized_video.then(|| {
-                files::SourceGate::new(&root, session.client.inner.outgoing_source_reserved.clone())
-            });
+            let gate = files::SourceGate::for_session(&root, &session, oversized_video);
             let (reference, (_serial, pin)) = files::stage_reader_published(
                 &root,
                 account,
@@ -236,7 +234,7 @@ impl Registry {
                         let (reference, published) = files::stage_reader_published(
                             &root,
                             account,
-                            None,
+                            files::SourceGate::for_session(&root, &session, false),
                             Cursor::new(bytes),
                             || session.is_closed(),
                             || {

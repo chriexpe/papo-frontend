@@ -62,7 +62,7 @@ fn people(generation: u64, known: bool, connected: Vec<(Uuid, Presence)>) -> Acc
         generation: Generation::for_test(generation),
         live: true,
         presence_known: known,
-        presence: connected.into_iter().collect::<BTreeMap<_, _>>(),
+        presence: connected.into_iter().collect(),
         typing: BTreeMap::new(),
     }
 }
@@ -352,4 +352,143 @@ fn a_ban_alone_lists_the_roster_again_without_waiting_for_presence() {
         .flatten()
         .expect("the ban lists the roster again at once");
     assert_eq!(names(grouped(&next).1), ["lia", "me"]);
+}
+
+mod workload {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/roster/workload.rs"
+    ));
+}
+
+#[tokio::test]
+#[ignore = "large-roster workload"]
+async fn scaling_member_presence_projection() {
+    measure_groups(false);
+}
+
+#[tokio::test]
+#[ignore = "large-roster workload"]
+async fn scaling_member_typing_projection() {
+    measure_groups(true);
+}
+
+fn measure_groups(typing: bool) {
+    use futures_util::FutureExt;
+    let size = workload::size();
+    let image = roster(
+        1,
+        (0..size)
+            .map(|n| person(n as u128, &format!("person{n:05}"), ""))
+            .collect(),
+    );
+    let mut people = people(
+        1,
+        true,
+        (0..size)
+            .filter(|n| n % 2 == 0)
+            .map(|n| presence(n as u128, PresenceStatus::Online, Some("a status")))
+            .collect(),
+    );
+    let mut grouper = Grouper::default();
+    grouper.roster(&image);
+    let first = Arc::new(grouper.groups(&image, &people));
+    let (_publish, resources) = watch::channel(Arc::clone(&image));
+    let (send, input) = tokio::sync::mpsc::unbounded_channel();
+    let events = Box::pin(stream::unfold(input, |mut input| async move {
+        let next = input.recv().await?;
+        Some((next, input))
+    }));
+    let mut listings = Box::pin(changes(
+        (events, resources),
+        grouper,
+        (image, people.clone()),
+        first,
+    ));
+    workload::measure(|tick| {
+        if typing {
+            let channel = id(1);
+            if tick % 2 == 0 {
+                people.typing.insert(
+                    channel,
+                    vec![crate::TypingItem {
+                        user: id(3),
+                        phrase: None,
+                    }],
+                );
+            } else {
+                people.typing.remove(&channel);
+            }
+            send.send(people.clone()).unwrap();
+            assert!(
+                listings.next().now_or_never().is_none(),
+                "typing never publishes a roster"
+            );
+            return;
+        }
+        let (id, value) = presence(1, PresenceStatus::Busy, Some("a new status"));
+        if tick % 2 == 0 {
+            people.presence.insert(id, value);
+        } else {
+            people.presence.remove(&id);
+        }
+        send.send(people.clone()).unwrap();
+        let next = listings
+            .next()
+            .now_or_never()
+            .flatten()
+            .expect("changed member grouped");
+        let (online, offline) = grouped(&next);
+        assert_eq!(online.len() + offline.len(), size);
+        std::hint::black_box(next);
+    });
+}
+
+#[test]
+fn coalesced_presence_edits_match_full_grouping_and_preserve_unaffected_rows() {
+    let image = roster(
+        1,
+        (0..128)
+            .map(|n| person(n, &format!("name{n:03}"), ""))
+            .collect(),
+    );
+    let mut previous = people(1, true, vec![presence(3, PresenceStatus::Online, None)]);
+    let mut grouper = Grouper::default();
+    grouper.roster(&image);
+    let mut last = grouper.groups(&image, &previous);
+    let untouched = Arc::clone(&grouped(&last).0[0]);
+    // Both single-branch diffs and a bulk snapshot can arrive after watch coalescing.
+    for wave in [vec![7, 9], vec![9], (10..100).collect()] {
+        let mut next = previous.clone();
+        for n in wave {
+            let (id, state) = presence(n, PresenceStatus::Away, Some("live status"));
+            if next.presence.remove(&id).is_none() {
+                next.presence.insert(id, state);
+            }
+        }
+        let groups = grouper
+            .changed_presence(&image, &previous, &next, &last)
+            .unwrap();
+        let rebuilt = list(&image, &next);
+        assert_eq!(grouped(&groups), grouped(&rebuilt));
+        assert!(Arc::ptr_eq(&grouped(&groups).0[0], &untouched));
+        last = groups;
+        previous = next;
+    }
+    let mut phrase = previous.clone();
+    let user = id(3);
+    phrase.presence.get_mut(&user).unwrap().typing_phrase = Some("typing".into());
+    assert!(
+        grouper
+            .changed_presence(&image, &previous, &phrase, &last)
+            .is_none()
+    );
+    let stale = AccountActivity {
+        generation: Generation::for_test(2),
+        ..phrase
+    };
+    let reset = grouper
+        .changed_presence(&image, &previous, &stale, &last)
+        .unwrap();
+    assert!(matches!(reset.listing, MemberListing::Unsorted(_)));
 }

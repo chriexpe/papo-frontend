@@ -15,7 +15,6 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use papo_sdk::permissions::global_permissions;
 use papo_sdk::{AccountId, ClientHandle, ResourceSnapshot};
 use papo_sdk_ui::ServerCapabilities;
 use rune::Tx;
@@ -48,36 +47,22 @@ pub(crate) struct AdminWatch {
 
 /// The account's capabilities in `resources`, when its permissions are known there.
 fn capabilities(resources: &ResourceSnapshot, account: AccountId) -> Option<ServerCapabilities> {
-    global_permissions(resources, account.user())
-        .ok()
-        .map(ServerCapabilities::from_grants)
+    ServerCapabilities::for_account(resources, account.user()).ok()
 }
 
 impl Shell {
-    /// The selected server's account, and whether it may use a server settings page, by the
-    /// resources the shown conversation holds: ⚙ shows only then.
+    /// Whether the selected server's account has access to a settings page.
     pub(crate) fn server_settings_allowed(&self) -> bool {
-        let Some(account) = self
-            .nav
-            .selected()
-            .and_then(|server| server.account.as_ref())
-        else {
+        let Some(server) = self.nav.selected() else {
             return false;
         };
-        let watched = self
-            .server_admin
+        let Some(account) = &server.account else {
+            return false;
+        };
+        self.server_admin
             .as_ref()
             .filter(|watch| watch.account == account.id)
-            .and_then(|watch| watch.capabilities);
-        let shown = || {
-            let open = self
-                .tabs
-                .shown()
-                .filter(|open| open.key.account == account.id)?;
-            capabilities(open.resources.as_deref()?, account.id)
-        };
-        watched
-            .or_else(shown)
+            .map_or(server.capabilities, |watch| watch.capabilities)
             // Any page it may use: a role that only bans, manages roles or webhooks has one too.
             .is_some_and(|can| !crate::settings::rows::server::server_pages(can).is_empty())
     }
@@ -126,7 +111,8 @@ impl Shell {
             .and_then(|open| open.resources.clone());
         let capabilities = resources
             .as_deref()
-            .and_then(|resources| capabilities(resources, account));
+            .and_then(|resources| capabilities(resources, account))
+            .or_else(|| self.nav.selected().and_then(|server| server.capabilities));
         self.server_admin = Some(AdminWatch {
             account,
             ticket,

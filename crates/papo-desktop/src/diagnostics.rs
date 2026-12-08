@@ -38,13 +38,30 @@ impl Link {
     }
 }
 
-/// The media cache's size, in bytes, as the SDK measured it; none when it
-/// could not.
-pub(crate) async fn media_bytes(client: ClientHandle) -> Option<u64> {
+/// Profile allocations shown in Diagnostics, from a single physical usage report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StorageUsage {
+    pub(crate) total: u64,
+    pub(crate) ordinary: u64,
+    pub(crate) outgoing: u64,
+    pub(crate) media: u64,
+    pub(crate) staging: u64,
+    pub(crate) staging_budget: u64,
+}
+
+/// Measures both buckets together so clearing media never misreports staged attachments.
+pub(crate) async fn storage_usage(client: ClientHandle) -> Option<StorageUsage> {
     match client.disk_usage().await {
-        Ok(report) => Some(report.media_bytes),
+        Ok(report) => Some(StorageUsage {
+            total: report.allocated_bytes,
+            ordinary: report.ordinary_bytes,
+            outgoing: report.outgoing_bytes,
+            media: report.media_bytes,
+            staging: report.staging_bytes,
+            staging_budget: report.staging_budget_bytes,
+        }),
         Err(error) => {
-            log::warn!("the media cache could not be measured: {error}");
+            log::warn!("profile storage could not be measured: {error}");
             None
         }
     }
@@ -53,7 +70,7 @@ pub(crate) async fn media_bytes(client: ClientHandle) -> Option<u64> {
 /// Clears every signed-in account's media from the cache (`clear_cache`
 /// removes the files no account refers to any more), then measures it
 /// again; true when every account's clear worked.
-pub(crate) async fn clear_media(client: ClientHandle) -> (bool, Option<u64>) {
+pub(crate) async fn clear_media(client: ClientHandle) -> (bool, Option<StorageUsage>) {
     let registry = std::sync::Arc::clone(&client.subscribe_registry().borrow());
     let mut cleared = true;
     for account in &registry.accounts {
@@ -65,15 +82,12 @@ pub(crate) async fn clear_media(client: ClientHandle) -> (bool, Option<u64>) {
             cleared = false;
         }
     }
-    (cleared, media_bytes(client).await)
+    (cleared, storage_usage(client).await)
 }
 
 /// Starts a new connection for `account`.
 pub(crate) fn reconnect(client: &ClientHandle, account: AccountId) {
-    match client
-        .session(account)
-        .and_then(|session| session.reconnect())
-    {
+    match client.reconnect_account(account) {
         Ok(()) => log::info!("Diagnostics: reconnecting an account"),
         Err(error) => log::info!("Diagnostics: an account did not reconnect: {error}"),
     }

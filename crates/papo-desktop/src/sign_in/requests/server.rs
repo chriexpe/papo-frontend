@@ -37,15 +37,7 @@ pub(crate) fn remove_left_server(shell: &Shell, id: ServerId) {
 }
 
 async fn remove_if_no_account(client: &ClientHandle, id: ServerId) {
-    let registry = Arc::clone(&client.subscribe_registry().borrow());
-    if registry
-        .accounts
-        .iter()
-        .any(|account| account.id.server() == id)
-    {
-        return;
-    }
-    if let Err(error) = client.remove_server(id).await {
+    if let Err(error) = client.remove_server_if_empty(id).await {
         log::warn!("a server left without an account was not removed: {error}");
     }
 }
@@ -122,9 +114,9 @@ fn saved_accounts(
     {
         // An account without a session yet is one just signed in.
         let state = client
-            .session(account.id)
+            .account_auth(account.id)
             .ok()
-            .map(|session| session.auth().state());
+            .map(|auth| auth.state());
         let Some(credentials) = state.and_then(account_watch::lapse) else {
             return SavedAccounts::Working;
         };

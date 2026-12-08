@@ -8,13 +8,15 @@ use crate::{
 };
 use std::collections::HashMap;
 
-pub(super) fn mentions(
+pub(super) async fn mentions(
+    session: &crate::Session,
+    channel: Uuid,
     snapshot: &HistorySnapshot,
     read: ChannelReadEvidence,
     policy: ChannelPolicy,
-    user: Uuid,
     dm: bool,
 ) -> Result<UnreadCount, crate::InvalidMessageKey> {
+    let user = session.account().user();
     if policy.badges_disabled() {
         return Ok(UnreadCount::Exact(0));
     }
@@ -37,14 +39,11 @@ pub(super) fn mentions(
             .head()
             .is_none_or(|head| Some(head) <= cached_head.max(point));
     let read = read.with_point(point);
+    // Both passes start at the proven boundary without walking the read prefix.
+    let unread = || snapshot.messages.focus().narrow(range.messages.clone());
     let mut parents = HashMap::new();
     // Index only requested parents for this recount, not another message/history store.
-    for message in snapshot
-        .messages
-        .iter()
-        .skip(range.messages.start)
-        .take(range.messages.len())
-    {
+    for message in unread() {
         if let Some(parent) = message
             .reply_to
             .as_deref()
@@ -53,25 +52,13 @@ pub(super) fn mentions(
             parents.insert(parent, None);
         }
     }
-    if !parents.is_empty() {
-        for message in &snapshot.messages {
-            if let Some(author) = message
-                .id
-                .as_deref()
-                .and_then(|id| id.parse::<Uuid>().ok())
-                .and_then(|id| parents.get_mut(&id))
-            {
-                *author = message.author_id.as_deref().and_then(|id| id.parse().ok());
-            }
-        }
-    }
+    session
+        .inner
+        .history
+        .held_authorship(channel, snapshot, user, &mut parents)
+        .await;
     let mut count = 0;
-    for message in snapshot
-        .messages
-        .iter()
-        .skip(range.messages.start)
-        .take(range.messages.len())
-    {
+    for message in unread() {
         if !authored_by_other(message, user) {
             continue;
         }
@@ -84,14 +71,14 @@ pub(super) fn mentions(
             }
             ReadEvidence::Unread => {}
         }
-        let parent_author = message
+        let parent_is_own = message
             .reply_to
             .as_deref()
             .and_then(|id| id.parse::<Uuid>().ok())
             .and_then(|id| parents.get(&id))
             .copied()
             .flatten();
-        match policy.badge_eligible(policy::classify(message, user, dm, parent_author)) {
+        match policy.badge_eligible(policy::classify(message, user, dm, parent_is_own)) {
             Some(true) => count += 1,
             Some(false) => {}
             None => exact = false,

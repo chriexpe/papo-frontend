@@ -11,13 +11,15 @@
 //! the shell's (`shell/notified`).
 
 pub(crate) mod text;
+#[cfg(test)]
+mod visibility_workload;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use papo_sdk::{
     ClientHandle, MessageKey, NotificationDelivery, NotificationService, NotificationSettings,
-    NotificationTarget, Session, Uuid,
+    NotificationTarget, Session,
 };
 use tokio::sync::watch;
 
@@ -75,36 +77,73 @@ pub(crate) async fn run(client: ClientHandle, shown: Arc<Shown>) {
     .await;
 }
 
-/// Runs until the client closes: tells each open session which of its
-/// channels is seen (`Shell::sync_seen_channel`), when it opens and at every
-/// change, so its messages do not notify.
-pub(crate) async fn tell_seen(client: ClientHandle, seen: watch::Receiver<Option<TimelineKey>>) {
-    crate::session_tasks::run(
-        client,
-        |session| tell_session(session, seen.clone()),
-        |_| {},
-    )
-    .await;
-}
-
-/// Tells `session` its seen channel now and at every change.
-async fn tell_session(session: Session, mut seen: watch::Receiver<Option<TimelineKey>>) {
-    let notifications = session.notifications();
+/// Routes the window's focused conversation to the existing per-session policy. An account
+/// with no focused conversation already has an empty visibility set when its session opens.
+pub(crate) async fn tell_seen(
+    client: ClientHandle,
+    mut seen: watch::Receiver<Option<TimelineKey>>,
+) {
+    let mut sessions = client.subscribe_session_changes();
+    let mut applied: Option<(TimelineKey, Session)> = None;
     loop {
-        let channels: BTreeSet<Uuid> = seen
-            .borrow_and_update()
-            .filter(|key| key.account == session.account())
-            .map(|key| key.channel)
-            .into_iter()
-            .collect();
-        if let Err(error) = notifications.set_visible_channels(channels) {
-            log::debug!("the seen channel was not told: {error}");
-            return;
+        sessions.borrow_and_update();
+        let wanted = *seen.borrow_and_update();
+        let open =
+            wanted.and_then(|key| client.session(key.account).ok().map(|owner| (key, owner)));
+
+        // Clear the actual former owner. A same-account channel switch replaces the set
+        // directly, so the SDK never sees an intermediate empty set.
+        if let Some((was, previous)) = &applied {
+            if previous.is_closed() {
+                applied = None;
+            } else if open
+                .as_ref()
+                .is_none_or(|(next, _)| next.account != was.account)
+            {
+                set_seen(previous, None);
+                applied = None;
+            }
         }
-        if seen.changed().await.is_err() {
-            return;
+        if let Some((key, owner)) = open
+            && applied
+                .as_ref()
+                .is_none_or(|(previous, _)| *previous != key)
+            && set_seen(&owner, Some(key.channel))
+        {
+            applied = Some((key, owner));
+        }
+        if client.is_closed() {
+            break;
+        }
+        tokio::select! {
+            result = seen.changed() => if result.is_err() { break; },
+            result = sessions.changed() => if result.is_err() { break; },
         }
     }
+    if let Some((_, owner)) = applied
+        && !owner.is_closed()
+    {
+        set_seen(&owner, None);
+    }
+}
+
+fn set_seen(owner: &Session, channel: Option<papo_sdk::Uuid>) -> bool {
+    let notifications = owner.notifications();
+    loop {
+        match notifications.set_visible_channels(channel.into_iter().collect()) {
+            Ok(()) => break,
+            // This local synchronous setter fences its write to the current epoch. Re-read
+            // that epoch after a concurrent reconnect; the session owner stays the same.
+            Err(papo_sdk::NotificationError::Session(papo_sdk::ClientError::Superseded)) => {}
+            Err(error) => {
+                log::debug!("the seen channel was not told: {error}");
+                return false;
+            }
+        }
+    }
+    #[cfg(test)]
+    visibility_workload::record(owner.account(), channel);
+    true
 }
 
 /// The device layer that lets the account decide: every switch on, no muted

@@ -23,7 +23,6 @@ use crate::{
     pipeline::{Branch, element, filter, pad},
     send_level::{SendLevel, level_writer},
     test_session::DeviceTests,
-    test_session::OwnCaptureHeld,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -169,14 +168,14 @@ struct OwnCapture {
     _capture: Capture,
     _line: Branch,
     // Last: counted until the device has stopped.
-    _held: OwnCaptureHeld,
+    _held: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl OwnCapture {
     fn open(
         session: &DeviceTests,
         settings: &MicrophoneTestSettings,
-        held: OwnCaptureHeld,
+        held: tokio::sync::OwnedSemaphorePermit,
     ) -> Option<Self> {
         let graph = gst::Pipeline::new();
         let format = filter(&pcm_caps()).ok()?;

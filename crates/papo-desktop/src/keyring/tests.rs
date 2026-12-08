@@ -190,6 +190,25 @@ fn nothing_reaches_the_keyring_before_the_first_poll() {
 }
 
 #[test]
+fn exit_releases_a_queued_read_and_drains_the_admitted_mutations() {
+    let harness = harness();
+    let mut write = harness.keyring.write(key(1, 1), value(b"first"));
+    assert!(poll_once(&mut write).is_pending());
+    harness.started.recv().unwrap();
+    let mut read = harness.keyring.read(key(1, 1));
+    assert!(poll_once(&mut read).is_pending());
+    let mut delete = harness.keyring.delete(key(1, 1));
+    assert!(poll_once(&mut delete).is_pending());
+    harness.keyring.interrupt_reads();
+    assert_eq!(block_on(read).err(), Some(SecretStoreError::Unavailable));
+    harness.gate.add_permits(1);
+    block_on(write).unwrap();
+    block_on(delete).unwrap();
+    harness.keyring.close();
+    assert!(harness.shelf.lock().unwrap().entries.is_empty());
+}
+
+#[test]
 fn a_closed_keyring_refuses_calls() {
     let harness = harness();
     harness.keyring.close();

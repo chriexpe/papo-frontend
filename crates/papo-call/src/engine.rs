@@ -10,6 +10,9 @@
 //! nothing the call still held is heard after they do.
 
 use crate::{
+    GstreamerMediaFactory,
+    attempt_devices::AttemptDevices,
+    attempt_workers::AttemptWorkers,
     audio_processing::{EchoReference, Processing},
     bandwidth_estimate::BandwidthEstimate,
     call_input::CallInputs,
@@ -17,7 +20,7 @@ use crate::{
     diagnostics,
     graph_events::{Event, EventQueue, connect},
     ice::IceConfig,
-    local_playback::{CallOffer, LocalPlayback},
+    local_playback::CallOffer,
     mic::Mic,
     negotiation::{Codec, Negotiation},
     pipeline::{Branch, MediaResult, element},
@@ -28,7 +31,7 @@ use crate::{
     screen::Screen,
     send_rate::{SendRate, Size, VideoTarget},
     slots::ReceiveSlots,
-    test_session::{CallLineRegistration, CallLines},
+    test_session::CallLineRegistration,
     transmission_gate::TransmissionGate,
     transport_metrics::TransportMetrics,
 };
@@ -50,8 +53,7 @@ mod send_rate;
 
 pub(crate) const QUEUE_CAPACITY: usize = 128;
 
-/// The longest the call waits for a Test microphone to let the device go before opening it:
-/// the test looks every 50 ms.
+/// The grace period for a Settings camera to yield before the call opens its camera.
 const TEST_YIELD: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Bounded FIFO window of signalled CSRC IDs remembered for best-effort SSRC avoidance when
@@ -108,16 +110,20 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub fn new(
-        devices: Arc<dyn MediaDevices>,
-        slots: ReceiveSlots,
+        factory: GstreamerMediaFactory,
         ice: Vec<IceServerConfig>,
         settings: InitialMediaSettings,
         stop: &CancellationToken,
         devices_queued: Arc<AtomicBool>,
         gate: &TransmissionGate,
-        local_playback: &LocalPlayback,
-        call_lines: &CallLines,
+        capture_workers: AttemptWorkers,
     ) -> Result<Self, MediaStartError> {
+        let GstreamerMediaFactory {
+            devices,
+            slots,
+            local_playback,
+            call_lines,
+        } = factory;
         ensure_start_active(stop)?;
         diagnostics::initialize()?;
         ensure_start_active(stop)?;
@@ -170,18 +176,18 @@ impl Engine {
         let inputs = reference
             .is_some()
             .then(|| CallInputs::new(&graph, audio.mixer()));
-        let playback_offer = CallOffer::new(local_playback, inputs);
+        let playback_offer = CallOffer::new(&local_playback, inputs);
         let test_line = Some(call_lines.open(mic.level_out.clone()));
         let mut engine = Self {
             graph,
             negotiation: Negotiation::new(peer),
-            devices,
+            devices: Arc::new(AttemptDevices::new(devices, capture_workers.clone())),
             mic,
             audio,
             events,
             overflow,
-            camera: Camera::new(&settings, event_queue.clone()),
-            screen: Screen::new(event_queue),
+            camera: Camera::new(&settings, event_queue.clone(), capture_workers.clone()),
+            screen: Screen::new(event_queue, capture_workers),
             send_rate: SendRate::new(estimate.available()),
             rate_source: None,
             rate_screen: false,
@@ -229,6 +235,11 @@ impl Engine {
         round_trip_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let overflow = self.overflow.clone();
+            let pending = self
+                .test_line
+                .as_ref()
+                .and_then(CallLineRegistration::pending_microphone);
+            let microphone = async { pending?.acquire_owned().await.ok() };
             tokio::select! {
                 biased;
                 () = stop.cancelled() => return Ok(()),
@@ -269,19 +280,41 @@ impl Engine {
                     send_reports(reports, attempt, update)?;
                     self.share_capture_state();
                 }
+                Some(permit) = microphone => {
+                    if let Some(line) = &mut self.test_line {
+                        line.accept_microphone(permit);
+                        let mut changed = Vec::new();
+                        self.mic_capture(&mut changed);
+                        self.share_capture_state();
+                        send_reports(reports, attempt, changed)?;
+                    }
+                }
             }
         }
     }
 
     /// Tells the device tests whether the call's microphone is open, so a test reads the call's
     /// level then and opens the device itself otherwise.
-    fn share_capture_state(&self) {
-        if let Some(line) = &self.test_line {
-            line.capture(self.mic.is_open());
+    fn share_capture_state(&mut self) {
+        if let Some(line) = &mut self.test_line {
+            line.capture_state(self.mic.is_open(), self.settings.muted);
         }
     }
 
-    pub fn drain(&mut self, runtime: Option<&Handle>) -> bool {
+    /// A host destination or source release can unwind during teardown. Still stop the owned
+    /// native graph; the attempt supervisor must retain the unconfirmed-release fence.
+    pub fn drain_owned(&mut self, runtime: Option<&Handle>, workers: &AttemptWorkers) -> bool {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.drain(runtime))) {
+            Ok(drained) => drained,
+            Err(_) => {
+                workers.release_unconfirmed();
+                let _ = self.graph.set_state(gst::State::Null);
+                false
+            }
+        }
+    }
+
+    fn drain(&mut self, runtime: Option<&Handle>) -> bool {
         self.playback_offer.close();
         self.audio.silence();
         self.playback_offer.withdraw();

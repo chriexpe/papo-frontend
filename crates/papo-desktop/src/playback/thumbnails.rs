@@ -24,10 +24,16 @@ pub(super) fn thumbnails(
     box_px: [u32; 2],
     each: &(dyn Fn(usize, PackedNv12) + Send + Sync),
     stop: &AtomicBool,
+    reads: &tokio_util::sync::CancellationToken,
 ) -> Result<(), PlaybackFailure> {
     init()?;
+    let bytes = Arc::new(super::source::PipelineSource {
+        bytes,
+        stopped: reads.clone(),
+    });
     let graph = pipeline::build(bytes, Mode::Probe, Some(box_px), None, None)?;
     let read = read_each(&graph, times_ms, each, stop);
+    reads.cancel();
     let _ = graph.pipeline.set_state(gst::State::Null);
     drop(graph);
     super::memory::return_freed_memory();

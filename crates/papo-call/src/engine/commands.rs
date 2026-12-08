@@ -2,7 +2,7 @@
 //! sound settings, devices, the camera and the receive plan, each applied to the graph by the
 //! part that owns it; and the Test microphone's capture let go before the call opens its own.
 
-use super::{Engine, TEST_YIELD};
+use super::Engine;
 use crate::{
     negotiation::{Candidate, Codec, opus_receive_caps, wait_for_rtp},
     pipeline::MediaResult,
@@ -15,9 +15,6 @@ impl Engine {
         &mut self,
         command: MediaCommand,
     ) -> MediaResult<Vec<MediaReportKind>> {
-        if self.opens_microphone(&command) {
-            self.yield_test_microphone().await;
-        }
         let mut reports = Vec::new();
         match command {
             MediaCommand::StartNegotiation { video_codec } => {
@@ -105,7 +102,7 @@ impl Engine {
                 // Before negotiation a closed microphone opens with the offer, as it always has;
                 // a device change never opens it sooner.
                 let closed_until_offer = self.codec.is_none() && !self.mic.is_open();
-                let muted = self.settings.muted || closed_until_offer;
+                let muted = self.settings.muted || closed_until_offer || !self.reserve_microphone();
                 let (graph, devices) = (&self.graph, self.devices.as_ref());
                 let moved = speaker.moved;
                 self.mic
@@ -165,7 +162,10 @@ impl Engine {
     }
 
     /// Opens, keeps or closes the microphone for the mute setting and the host's device choice.
-    fn mic_capture(&mut self, reports: &mut Vec<MediaReportKind>) {
+    pub(super) fn mic_capture(&mut self, reports: &mut Vec<MediaReportKind>) {
+        if !self.settings.muted && !self.reserve_microphone() {
+            return;
+        }
         self.mic.update(
             &self.graph,
             self.devices.as_ref(),
@@ -174,29 +174,9 @@ impl Engine {
         );
     }
 
-    /// Whether `command` will open the call's microphone.
-    fn opens_microphone(&self, command: &MediaCommand) -> bool {
-        let unmuted = !self.settings.muted;
-        !self.mic.is_open()
-            && match command {
-                MediaCommand::SetMuted { muted } => !muted,
-                MediaCommand::StartNegotiation { .. } => unmuted,
-                MediaCommand::DevicesChanged => unmuted && self.codec.is_some(),
-                _ => false,
-            }
-    }
-
-    /// Before the call opens its microphone: a Test microphone's own capture of it lets go
-    /// first, as some devices can't be open twice. Tells the test the call's microphone is
-    /// opening (the test then reads the call's line) and waits for it, `TEST_YIELD` at most.
-    async fn yield_test_microphone(&self) {
-        let Some(line) = &self.test_line else {
-            return;
-        };
-        line.capture(true);
-        let until = tokio::time::Instant::now() + TEST_YIELD;
-        while line.test_holds_microphone() && tokio::time::Instant::now() < until {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+    fn reserve_microphone(&mut self) -> bool {
+        self.test_line
+            .as_mut()
+            .is_some_and(crate::test_session::CallLineRegistration::request_microphone)
     }
 }

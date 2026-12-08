@@ -131,7 +131,7 @@ pub struct NotificationDelivery {
 /// Who sent a notified message, as the message states it; never its content.
 #[derive(Clone, Default)]
 pub struct NotificationSender {
-    /// The author's backend user; for a webhook's message it names no person.
+    /// The backend person who wrote the message, absent for a webhook or bridged identity.
     pub author: Option<Uuid>,
     /// The webhook that posted the message.
     pub webhook: Option<Uuid>,

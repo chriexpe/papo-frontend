@@ -202,17 +202,49 @@ fn without_an_account_there_is_no_connection_to_show() {
 #[test]
 fn the_media_cache_shows_its_measured_size() {
     let facts = DiagnosticsFacts {
-        cache_bytes: Some(13_002_342),
+        storage_usage: Some(crate::diagnostics::StorageUsage {
+            total: 340 * 1024 * 1024,
+            ordinary: 20 * 1024 * 1024,
+            outgoing: 320 * 1024 * 1024,
+            media: 13_002_342,
+            staging: 300 * 1024 * 1024,
+            staging_budget: 2 * 1024 * 1024 * 1024,
+        }),
         ..DiagnosticsFacts::default()
     };
     let rows = diagnostics_rows(&facts);
     assert_eq!(sub_of(&rows, RowId::Cache).as_deref(), Some("12.4 MB used"));
+    assert_eq!(
+        sub_of(&rows, RowId::AttachmentStaging).as_deref(),
+        Some("320 MB of 2 GB used · 300 MB in temporary files and editable originals")
+    );
+    assert_eq!(
+        sub_of(&rows, RowId::ProfileStorage).as_deref(),
+        Some("340 MB total · 20 MB charged to the cache budget")
+    );
     assert_eq!(crate::strings::size(1000), "1 KB");
     assert_eq!(crate::strings::size(2_684_354_560), "2.5 GB");
     // The SDK's limits are binary: they read as round numbers.
     assert_eq!(
         crate::strings::size(papo_sdk::MAX_ATTACHMENT_BYTES),
         "100 MB"
+    );
+}
+
+#[test]
+fn embedded_player_usage_separates_http_cache_from_protected_website_data() {
+    let facts = DiagnosticsFacts {
+        provider_storage: Some(crate::web_view::site_storage::Usage {
+            cache_bytes: 3 * 1024 * 1024,
+            persistent_bytes: 12 * 1024,
+        }),
+        ..DiagnosticsFacts::default()
+    };
+    assert_eq!(
+        sub_of(&diagnostics_rows(&facts), RowId::ProviderStorage).as_deref(),
+        Some(
+            "3 MB cache, 12 KB site data. Above 256 MB, idle sites release cached files. Cookies and site data stay until you clear them."
+        )
     );
 }
 

@@ -50,14 +50,10 @@ impl Shell {
     /// the speaker are known, and a tile that left is forgotten.
     pub(super) fn spotlight_follows_call(&mut self, tx: &mut Tx) {
         let now = (self.instants)();
-        let due = match self.call.active() {
-            Some(active) => {
-                let call = Some((active.account, active.attempt));
-                let stage = self.call.stage(active.account, active.channel);
-                self.calls.spotlight.observe(call, stage.people(), now)
-            }
-            None => self.calls.spotlight.observe(None, &[], now),
-        };
+        let due = self
+            .calls
+            .spotlight
+            .observe(self.call.active(), self.call.talkers(), now);
         // A speaker waiting their turn is featured when it comes: one timed wake.
         self.calls.speaker_due = due;
         if let Some(due) = due {
@@ -79,7 +75,7 @@ impl Shell {
             return false;
         }
         self.spotlight_follows_call(tx);
-        self.follow_call_videos();
+        self.calls.interest_pending = true;
         true
     }
 }

@@ -7,7 +7,7 @@
 
 use futures_util::{Stream, StreamExt, stream};
 use papo_sdk::{
-    ActivitySnapshot, ConnectionState, Generation, Presence, PresenceStatus, ResourceSnapshot,
+    ActivitySnapshot, ConnectionState, Generation, PresenceMap, PresenceStatus, ResourceSnapshot,
     Session, Uuid,
 };
 use std::{collections::BTreeMap, pin::Pin, sync::Arc};
@@ -47,7 +47,7 @@ pub struct AccountActivity {
     /// then someone missing from it is unknown, never offline.
     pub presence_known: bool,
     /// Live backend presence of everyone connected, by person.
-    pub presence: BTreeMap<Uuid, Presence>,
+    pub presence: PresenceMap,
     /// Other people typing, by channel, each in a stable order. Entries expire ten seconds
     /// after their newest start in the SDK.
     pub typing: BTreeMap<Uuid, Vec<TypingItem>>,
@@ -168,7 +168,7 @@ fn project(
         generation: status.generation,
         live: false,
         presence_known: false,
-        presence: BTreeMap::new(),
+        presence: PresenceMap::new(),
         typing: BTreeMap::new(),
     };
     if session.is_closed()

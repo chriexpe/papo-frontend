@@ -315,3 +315,155 @@ async fn epoch_only_snapshot_shares_its_vector_and_old_snapshots_survive_one_edi
     assert!(Arc::ptr_eq(&before.messages[0], &edited.messages[0]));
     assert_eq!(before.messages.len(), edited.messages.len());
 }
+
+#[tokio::test]
+async fn published_read_keys_require_the_exact_readable_channel_snapshot() {
+    let store = super::channel::HistoryStore::default();
+    let id = Uuid::nil();
+    let held = Uuid::from_u128(1);
+    let channel = store.channel(id).await;
+    let old = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[message(1)]);
+        channel.publish(&state, Generation(1)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    let key = super::MessageKey::from_message(&message(1)).unwrap();
+    assert_eq!(
+        store.published_key(id, &old, held).await.unwrap(),
+        Some(key)
+    );
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(3))
+            .await
+            .unwrap(),
+        None
+    );
+    channel.quarantine();
+    assert_eq!(store.published_key(id, &old, held).await.unwrap(), None);
+    channel.release();
+    channel.generation_changed(Generation(2)).unwrap();
+    assert_eq!(store.published_key(id, &old, held).await.unwrap(), None);
+    let current = channel.subscribe().unwrap().snapshot;
+    assert_eq!(
+        store.published_key(id, &current, held).await.unwrap(),
+        Some(key)
+    );
+
+    // A delete by omission removes the applied payload as well as the row. The old
+    // snapshot can still be held by an observer; it cannot resolve a durable mark.
+    let deleted = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[message(2)]);
+        channel.publish(&state, Generation(2)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    assert_eq!(store.published_key(id, &current, held).await.unwrap(), None);
+    assert_eq!(store.published_key(id, &deleted, held).await.unwrap(), None);
+
+    channel.close(HistoryClosedReason::ChannelDeleted);
+    store.channels.lock().await.remove(&id);
+    let replacement = store.channel(id).await;
+    let state = replacement.state.lock().await;
+    replacement.publish(&state, Generation(2)).unwrap();
+    assert_eq!(
+        store
+            .published_key(id, &deleted, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_failed_publication_keeps_read_marks_on_the_last_accepted_payloads() {
+    let store = super::channel::HistoryStore::default();
+    let id = Uuid::nil();
+    let channel = store.channel(id).await;
+    let mut state = channel.state.lock().await;
+    merge(&mut state, &[message(1)]);
+    channel.publish(&state, Generation(1)).unwrap();
+    let old = channel.subscribe().unwrap().snapshot;
+    merge(&mut state, &[message(2)]);
+    // Payload replacement runs before coverage validation. Fail after applying its rows.
+    let first = &mut state.model.chunks[0].first.created_at;
+    let valid = std::mem::take(first);
+    assert!(channel.publish(&state, Generation(1)).is_err());
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .published_key(id, &old, Uuid::from_u128(1))
+            .await
+            .unwrap(),
+        Some(super::MessageKey::from_message(&message(1)).unwrap())
+    );
+    state.model.chunks[0].first.created_at = valid;
+    channel.publish(&state, Generation(1)).unwrap();
+    let current = channel.subscribe().unwrap().snapshot;
+    assert_eq!(
+        store
+            .published_key(id, &current, Uuid::from_u128(2))
+            .await
+            .unwrap(),
+        Some(super::MessageKey::from_message(&message(2)).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn batch_parent_authorship_belongs_only_to_the_observed_readable_publication() {
+    use std::collections::HashMap;
+    let store = super::channel::HistoryStore::default();
+    let account = Uuid::from_u128(20);
+    let id = Uuid::nil();
+    let channel = store.channel(id).await;
+    let mut parent = message(1);
+    parent.author_id = Some(account.to_string());
+    let mut webhook = message(2);
+    webhook.author_id = Some(account.to_string());
+    webhook.webhook_id = Some(Uuid::from_u128(9).to_string());
+    let old = {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[webhook, parent]);
+        channel.publish(&state, Generation(1)).unwrap();
+        channel.subscribe().unwrap().snapshot
+    };
+    let query = || {
+        (1..=3)
+            .map(|i| (Uuid::from_u128(i), None))
+            .collect::<HashMap<_, _>>()
+    };
+    // Dense requests walk canonical UUIDs outside the publication lock.
+    let mut dense = (1..=150)
+        .map(|id| (Uuid::from_u128(id), None))
+        .collect::<HashMap<_, _>>();
+    store.held_authorship(id, &old, account, &mut dense).await;
+    assert_eq!(dense[&Uuid::from_u128(1)], Some(true));
+    assert_eq!(dense[&Uuid::from_u128(2)], Some(false));
+    assert_eq!(dense[&Uuid::from_u128(3)], None);
+    let mut parents = query();
+    store.held_authorship(id, &old, account, &mut parents).await;
+    assert_eq!(parents[&Uuid::from_u128(1)], Some(true));
+    assert_eq!(parents[&Uuid::from_u128(2)], Some(false));
+    assert_eq!(parents[&Uuid::from_u128(3)], None);
+    let mut late = message(3);
+    late.author_id = Some(account.to_string());
+    {
+        let mut state = channel.state.lock().await;
+        merge(&mut state, &[late]);
+        channel.publish(&state, Generation(1)).unwrap();
+    }
+    let mut stale = query();
+    store.held_authorship(id, &old, account, &mut stale).await;
+    assert_eq!(parents, stale);
+    channel.quarantine();
+    let mut sealed = query();
+    store.held_authorship(id, &old, account, &mut sealed).await;
+    assert!(sealed.values().all(Option::is_none));
+}

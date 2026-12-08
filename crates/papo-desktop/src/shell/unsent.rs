@@ -47,7 +47,7 @@ impl Shell {
     /// messages no queue holds any more are forgotten. A sent message stays
     /// drawn while its echo shows, so its row keeps its height (§9).
     pub(super) fn unsent_follow(&mut self, account: AccountId, outgoing: &OutgoingSnapshot) {
-        self.keep_own_sizes(outgoing);
+        self.keep_own_sizes(account, outgoing);
         for operation in &outgoing.operations {
             let OperationKind::Message(message) = operation.kind.as_ref() else {
                 continue;

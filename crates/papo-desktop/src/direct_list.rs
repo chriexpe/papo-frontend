@@ -15,7 +15,7 @@ use papo_sdk::{AccountId, ClientHandle, RegistrySnapshot, Session};
 use papo_sdk_ui::{DirectMessageItem, DirectMessageService};
 
 use crate::sdk_bridge::Updates;
-use crate::server_list::shown_account;
+use papo_sdk_ui::shown_account;
 
 /// The rows, newest activity first.
 pub(crate) type DirectRows = Vector<Arc<DirectMessageItem>>;

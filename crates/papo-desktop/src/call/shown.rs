@@ -3,6 +3,8 @@
 //! whether you are in, joining or outside, your camera, and what to say. Pure; the drawing is `call_stage`'s and
 //! `channel_pane`'s.
 
+use std::sync::Arc;
+
 use papo_sdk::{AccountId, CameraTransmission, LocalAudio, ScreenTransmission, ServerId, Uuid};
 use papo_sdk_ui::{ActiveCallView, Talkers, VoiceCapability};
 
@@ -89,15 +91,15 @@ impl PersonAudio {
 pub(crate) enum Stage {
     /// You are not in it: who is (nobody: the 64 pt stage), Join if you may, and what to say.
     Outside {
-        people: Vec<Person>,
+        people: Arc<[Person]>,
         join: Option<JoinControls>,
         setback: Option<Setback>,
     },
     /// A Join on its way, before the call shows: who is there, "Connecting…" and Leave.
-    Joining { people: Vec<Person> },
+    Joining { people: Arc<[Person]> },
     /// You are in it.
     Inside {
-        people: Vec<Person>,
+        people: Arc<[Person]>,
         /// What is wrong with the call, as the pill says it: Connecting and Reconnecting with
         /// the ring, Weak connection without.
         problem: Option<Problem>,
@@ -186,7 +188,10 @@ impl CallState {
     pub(crate) fn stage(&self, account: AccountId, channel: Uuid) -> Stage {
         if let Some(active) = self.active_on(account, channel) {
             return Stage::Inside {
-                people: self.people(account, channel),
+                people: Arc::clone(
+                    self.active_people
+                        .get_or_init(|| self.people(account, channel).into()),
+                ),
                 problem: Problem::of(active),
                 mic: YourMic::of(active),
                 camera: YourCamera {
@@ -196,7 +201,7 @@ impl CallState {
                 share: active.screen_share,
             };
         }
-        let people = self.people(account, channel);
+        let people = self.people(account, channel).into();
         let joining = self
             .joining
             .is_some_and(|joining| joining.account == account && joining.channel == channel);

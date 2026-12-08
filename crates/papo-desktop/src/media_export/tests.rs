@@ -133,6 +133,45 @@ fn media_export_probes_cuts_and_reencodes_real_clips() {
 }
 
 #[test]
+#[ignore = "requires installed FFmpeg, ffprobe and libx264"]
+fn media_export_bounds_pass_logs_and_output_and_can_retry() {
+    let exporter = FfmpegExporter::default();
+    assert!(exporter.capabilities().encode, "requires real libx264");
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "source.mp4", 3, &[]);
+    let scratch = dir.path().join("work");
+    std::fs::create_dir(&scratch).unwrap();
+    let output = dir.path().join("result");
+    let fit = ExportKind::Encode(EncodeSettings::new(
+        VideoRate::TwoPass { bps: 300_000 },
+        Some(240),
+        64_000,
+    ));
+    let mut job = ExportJob::new(&source, &output, &scratch, None, fit, 560_000);
+    job.max_work_bytes = 8192;
+    let run = |job: &ExportJob<'_>| {
+        exporter.export(job, &ExportStop::never(), &ExportProgress::unwatched())
+    };
+    assert_eq!(
+        run(&job),
+        Err(ExportFailure::Io(std::io::ErrorKind::QuotaExceeded))
+    );
+    assert!(!output.exists(), "pass two never started");
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+
+    job.max_work_bytes = papo_sdk::MAX_EXPORT_WORK_BYTES;
+    run(&job).unwrap();
+    assert!(std::fs::metadata(&output).unwrap().len() <= job.max_bytes);
+    assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
+    std::fs::remove_file(&output).unwrap();
+
+    job.kind = ExportKind::Remux;
+    job.max_bytes = 8192;
+    assert_eq!(run(&job), Err(ExportFailure::OverLimit));
+    assert!(std::fs::metadata(&output).unwrap().len() <= job.max_bytes);
+}
+
+#[test]
 #[ignore = "runs the system's FFmpeg"]
 fn media_export_cuts_an_m4a_on_its_frames_without_hiding_samples() {
     let Some(exporter) = exporter() else {

@@ -105,13 +105,18 @@ impl Scan {
         })
     }
 }
+pub(crate) struct CollectionStep {
+    pub(crate) finished: bool,
+    pub(crate) reclaimed: bool,
+}
+
 impl MediaStore {
     /// One turn inspects at most 100 directory entries, including non-content names.
     pub(crate) async fn collect_step(
         &self,
         grace: Duration,
         now: SystemTime,
-    ) -> Result<bool, MediaError> {
+    ) -> Result<CollectionStep, MediaError> {
         self.collect_scan_step(Arc::clone(&self.collection), grace, now)
             .await
     }
@@ -121,7 +126,7 @@ impl MediaStore {
         scan: Arc<std::sync::Mutex<Scan>>,
         grace: Duration,
         now: SystemTime,
-    ) -> Result<bool, MediaError> {
+    ) -> Result<CollectionStep, MediaError> {
         let gate = Arc::new(Arc::clone(&self.gate).lock_owned().await);
         let root = self.root.clone();
         let lease = Arc::clone(&self.lease);
@@ -140,6 +145,12 @@ impl MediaStore {
         .await
         .map_err(|_| MediaError::TaskStopped)??;
         let finished = batch.finished;
+        if batch.candidates.is_empty() {
+            return Ok(CollectionStep {
+                finished,
+                reclaimed: false,
+            });
+        }
         let pins = self.pins.snapshot();
         let eligible = self
             .writer
@@ -161,23 +172,37 @@ impl MediaStore {
                                 [candidate.digest.as_slice()],
                             )?;
                         }
-                        eligible.push(candidate.path);
+                        eligible.push(candidate);
                     }
                 }
                 Ok(eligible)
             })
             .await?;
+        if eligible.is_empty() {
+            return Ok(CollectionStep {
+                finished,
+                reclaimed: false,
+            });
+        }
         let lease = Arc::clone(&self.lease);
+        let verified = self.verified.clone();
         tokio::task::spawn_blocking(move || {
             let (_lease, _gate) = (lease, gate);
-            for path in eligible {
-                super::files::unlink(&path)?;
+            for candidate in eligible {
+                if candidate.partial {
+                    super::files::unlink(&candidate.path)?;
+                } else {
+                    verified.unlink_content(&candidate.digest, &candidate.path)?;
+                }
             }
             Ok::<_, MediaError>(())
         })
         .await
         .map_err(|_| MediaError::TaskStopped)??;
-        Ok(finished)
+        Ok(CollectionStep {
+            finished,
+            reclaimed: true,
+        })
     }
 
     pub(crate) async fn collect(&self, grace: Duration) -> Result<(), MediaError> {
@@ -196,6 +221,7 @@ impl MediaStore {
             while !store
                 .collect_scan_step(Arc::clone(&scan), grace, now)
                 .await?
+                .finished
             {
                 tokio::task::yield_now().await;
             }

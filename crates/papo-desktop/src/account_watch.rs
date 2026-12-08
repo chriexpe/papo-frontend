@@ -7,8 +7,9 @@
 
 use std::sync::Arc;
 
+use crate::session_tasks::{AccountWatches, wake_on_change};
 use papo_sdk::{AccountId, AuthState, ClientHandle, RegistrySnapshot};
-use tokio::task::JoinSet;
+use tokio::sync::watch;
 
 use crate::sdk_bridge::Updates;
 
@@ -79,12 +80,12 @@ pub(crate) async fn run<S: 'static>(
     let mut registry = client.subscribe_registry();
     let mut sessions = client.subscribe_session_changes();
     let mut posted = None;
+    let (mut watches, mut wake) = AccountWatches::new();
     loop {
         let snapshot = Arc::clone(&registry.borrow_and_update());
         sessions.borrow_and_update();
-        // Rebuilt on every pass; dropping the old set stops its waits.
-        let mut auth_changes = JoinSet::new();
-        let accounts = summarize(&client, &snapshot, &mut auth_changes);
+        wake.borrow_and_update();
+        let accounts = summarize(&client, &snapshot, &mut watches);
         if posted.as_ref() != Some(&accounts) {
             posted = Some(accounts.clone());
             updates.send(move |state| apply(state, accounts));
@@ -92,34 +93,31 @@ pub(crate) async fn run<S: 'static>(
         tokio::select! {
             changed = registry.changed() => if changed.is_err() { return },
             changed = sessions.changed() => if changed.is_err() { return },
-            Some(_) = auth_changes.join_next(), if !auth_changes.is_empty() => {}
+            changed = wake.changed() => if changed.is_err() { return },
         }
     }
 }
 
-/// Reads each saved account's authentication state, and queues a wait for
-/// its next change in `auth_changes`.
+/// Reads each saved session through its long-lived authentication watch.
 fn summarize(
     client: &ClientHandle,
     registry: &RegistrySnapshot,
-    auth_changes: &mut JoinSet<()>,
+    watches: &mut AccountWatches<watch::Receiver<AuthState>>,
 ) -> Accounts {
     let mut signed_out = Vec::new();
     for account in &registry.accounts {
         // An account just saved may not have its session yet; the session
         // change that adds it wakes this loop again.
-        let Ok(session) = client.session(account.id) else {
+        let Ok(auth) = client.account_auth(account.id) else {
             continue;
         };
-        let mut auth = session.auth().subscribe();
-        let state = *auth.borrow_and_update();
-        auth_changes.spawn(async move {
-            if auth.changed().await.is_err() {
-                // A closed session never changes again; the session change
-                // that closed it wakes the loop instead.
-                std::future::pending::<()>().await;
-            }
-        });
+        let state = auth.subscribe();
+        let auth = watches.get(
+            account.id,
+            |current| current.same_channel(&state),
+            |tasks, wake| wake_on_change(state.clone(), tasks, wake),
+        );
+        let state = *auth.borrow();
         let Some(credentials) = lapse(state) else {
             continue;
         };
@@ -137,6 +135,7 @@ fn summarize(
             });
         }
     }
+    watches.retain(|id| registry.accounts.iter().any(|saved| saved.id == id));
     Accounts {
         saved: registry.accounts.len(),
         signed_out,
@@ -181,9 +180,45 @@ mod tests {
         ] {
             assert!(must_sign_in(state), "{state:?}");
         }
-        for state in [AuthState::Ready, AuthState::NeedsServer] {
+        for state in [
+            AuthState::Restoring,
+            AuthState::Ready,
+            AuthState::NeedsServer,
+        ] {
             assert!(!must_sign_in(state), "{state:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn replaced_auth_channels_retire_the_old_wake_task_for_the_same_account() {
+        let server = papo_sdk::ServerAddress::parse("https://lumen.example.invalid").unwrap();
+        let id = AccountId::new(server.id(), papo_sdk::Uuid::nil());
+        let (mut watches, mut changes) = AccountWatches::new();
+        let (first, old) = watch::channel(AuthState::Ready);
+        let (next, new) = watch::channel(AuthState::SignedOut);
+        let mut attach = |state: &watch::Receiver<AuthState>| {
+            *watches
+                .get(
+                    id,
+                    |current: &watch::Receiver<AuthState>| current.same_channel(state),
+                    |tasks, wake| wake_on_change(state.clone(), tasks, wake),
+                )
+                .borrow()
+        };
+        assert_eq!(attach(&old), AuthState::Ready);
+        first.send_replace(AuthState::Expired);
+        changes.changed().await.unwrap();
+        assert_eq!(attach(&new), AuthState::SignedOut);
+        tokio::task::yield_now().await;
+        assert_eq!(first.receiver_count(), 1);
+        assert_eq!(attach(&new), AuthState::SignedOut);
+        assert_eq!(next.receiver_count(), 3);
+        next.send_replace(AuthState::Ready);
+        changes.changed().await.unwrap();
+        assert_eq!(attach(&new), AuthState::Ready);
+        watches.retain(|_| false);
+        tokio::task::yield_now().await;
+        assert_eq!(next.receiver_count(), 1);
     }
 
     #[test]

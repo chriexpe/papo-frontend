@@ -7,6 +7,7 @@
 //! and its card are `shell/call_pill.rs`'s.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use papo_sdk::{AccountId, CallAttemptId, CallError, Uuid};
@@ -53,6 +54,9 @@ pub(crate) struct CallSide {
     pub(super) speaker_due: Option<Instant>,
     /// Who is where on the stage and in the viewer (`call_places`).
     pub(super) places: crate::call_places::CallPlaces,
+    pub(super) growth: std::cell::RefCell<Option<(super::call_stage_view::Growth, f32)>>,
+    /// Presenter changes waiting for the placement at the end of the current poll.
+    pub(super) interest_pending: bool,
     /// Which picture the stage spotlights (`call_spotlight`).
     pub(super) spotlight: crate::call_spotlight::Spotlight,
     /// How the call shows besides its stage (`call_presentation`).
@@ -92,10 +96,9 @@ impl Shell {
         });
     }
 
-    /// Plays media through `local`, the handle the call engine offers its calls on, so a call's
-    /// echo canceller hears what Papo plays. Called once, before any player opens.
-    pub(crate) fn share_playback(&mut self, local: papo_call::LocalPlayback) {
-        self.videos.use_engine(crate::playback::engine(local));
+    /// Installs the playback engine shared with the call mixer and the process exit fence.
+    pub(crate) fn share_playback(&mut self, engine: Arc<dyn crate::playback::Engine>) {
+        self.videos.use_engine(engine);
     }
 
     /// The client's call now. Redraws only when what is drawn of it changes: a new round trip
@@ -327,7 +330,7 @@ impl Shell {
         self.calls.wake_s = None;
         let before = self.call_drawn();
         self.call_step(Event::Tick, tx);
-        self.follow_call_videos();
+        self.calls.interest_pending = true;
         before != self.call_drawn()
     }
 

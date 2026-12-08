@@ -277,12 +277,47 @@ pub(super) async fn deny(
     flight: Flight,
     denial: MediaError,
 ) {
+    revoke_if_current(session, epoch, source, move || {
+        if !flight.is_current() {
+            return false;
+        }
+        flight.land(Err(denial));
+        true
+    })
+    .await;
+}
+
+/// Saves observe the same registration. When another reader owns it, its completion or
+/// invalidation fences the save's answer just as dropping a superseded owned flight does.
+pub(super) async fn deny_save(
+    session: &Session,
+    epoch: &Epoch,
+    source: &MediaSource,
+    joined: Joined,
+    denial: MediaError,
+) {
+    match joined {
+        Joined::Started(flight, _) => deny(session, epoch, source, flight, denial).await,
+        Joined::Waiting(waiting) => {
+            revoke_if_current(session, epoch, source, || {
+                matches!(*waiting.borrow(), flights::Landing::Pending)
+            })
+            .await;
+        }
+    }
+}
+
+async fn revoke_if_current(
+    session: &Session,
+    epoch: &Epoch,
+    source: &MediaSource,
+    current: impl FnOnce() -> bool,
+) {
     let store = &session.client.inner.media;
-    let _gate = Arc::clone(&store.gate).lock_owned().await;
-    if !flight.is_current() {
+    let _gate = store.gate.lock().await;
+    if session.inner.epochs.validate(epoch.generation).is_err() || !current() {
         return;
     }
-    flight.land(Err(denial));
     if let Err(failure) = store.revoke_family(session, epoch.generation, source).await {
         super::report_disk_fault(&session.client, &failure);
     }
@@ -350,17 +385,4 @@ async fn missing_emoji(
         generation: epoch.generation,
         value,
     })
-}
-
-impl super::MediaStore {
-    pub(super) async fn revoke_denied(
-        &self,
-        session: &Session,
-        generation: crate::Generation,
-        source: &MediaSource,
-    ) -> Result<(), MediaError> {
-        let _gate = self.gate.lock().await;
-        session.inner.epochs.validate(generation)?;
-        self.revoke_family(session, generation, source).await
-    }
 }

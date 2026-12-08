@@ -103,9 +103,8 @@ pub(crate) struct ClientInner {
     /// The one heavy export (`MediaExporter`) the client runs at a time, across accounts, so
     /// re-encoding never competes with itself for the CPU.
     pub outgoing_export: Arc<tokio::sync::Semaphore>,
-    /// Bytes of oversized sources and export scratch space this client is still writing,
-    /// beyond what is already on disk ([`crate::outgoing`]'s source budget).
-    pub outgoing_source_reserved: Arc<std::sync::atomic::AtomicU64>,
+    /// The profile-wide ledger of published outgoing files, active copies and export scratch.
+    pub outgoing_source_reserved: Arc<std::sync::Mutex<crate::outgoing::Reservations>>,
     pub media: crate::media::MediaStore,
     pub push: crate::notifications::push::PushState,
     pub background: crate::background::BackgroundState,
@@ -127,6 +126,9 @@ pub struct Client {
 impl Client {
     /// Locks the profile and resumes removals before restoring any account session.
     /// Never reads legacy-client files. Credentials are supplied only by the host capability.
+    /// Returns after local profile recovery and registry publication. Saved accounts verify
+    /// independently on owned workers. Use [`ClientHandle::account_auth`] for authentication
+    /// status and [`ClientHandle::subscribe_session_changes`] for private-session readiness.
     /// # Errors
     /// Returns `RuntimeContext` before creating a runtime, `ProfileInUse` for a second
     /// owner, configuration errors, or typed durable storage failures.
@@ -191,7 +193,7 @@ impl Client {
                 outgoing_staging: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_collection: Arc::new(tokio::sync::Semaphore::new(1)),
                 outgoing_export: Arc::new(tokio::sync::Semaphore::new(1)),
-                outgoing_source_reserved: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                outgoing_source_reserved: Arc::default(),
                 call_lease: Arc::new(crate::calls::ClientCallLease::default()),
                 voice_recording: crate::outgoing::RecordingSlot::default(),
             }),

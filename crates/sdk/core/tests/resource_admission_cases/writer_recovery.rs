@@ -69,8 +69,7 @@ fn failed_cleanup_preserves_the_switched_image_and_next_generation_can_write_aga
         let account = Account::start(&fixture, "writer-recovery").await?;
         let before = account.status().generation;
         let id = Uuid::parse_str(CHANNEL)?;
-        let mut reconnect = account.server().hold_next_rest("GET", "/server").await?;
-        database_statement(&account, FAIL_PRUNE).await?;
+        let mut partial = account.server().hold_next_rest("GET", "/channels").await?;
         name_next_channel(&account, "switched").await?;
         let update = ChannelUpdateEvent {
             channel_id: CHANNEL.into(),
@@ -82,6 +81,17 @@ fn failed_cleanup_preserves_the_switched_image_and_next_generation_can_write_aga
             .emit_event(KnownEvent::ChannelUpdate(Box::new(update)))
             .await?;
 
+        // Inject the cleanup fault on the specific writer whose switch this case proves.
+        // The server holds its partial fetch while the SQLite trigger is installed.
+        partial.wait_started().await?;
+        assert_eq!(
+            account.status().generation,
+            before,
+            "generation before injected failure"
+        );
+        let mut reconnect = account.server().hold_next_rest("GET", "/server").await?;
+        database_statement(&account, FAIL_PRUNE).await?;
+        partial.release();
         // The replacement has opened the same database and loaded the switched image.
         // No authoritative reconnect response can have overwritten the cache yet.
         reconnect.wait_started().await?;

@@ -22,6 +22,17 @@ fn key(n: u128) -> PlayerKey {
     }
 }
 
+fn at(n: u128) -> MediaAt {
+    let key = key(n);
+    MediaAt {
+        surface: crate::message_media::received::MediaSurface::Timeline,
+        account: key.account,
+        channel: key.channel,
+        message: key.message,
+        index: 0,
+    }
+}
+
 fn player() -> ProviderPlayer {
     ProviderPlayer::from_embed_address("https://www.youtube.com/embed/dQw4w9WgXcQ").unwrap()
 }
@@ -49,7 +60,7 @@ fn closed(commands: &[Command]) -> Vec<PageId> {
 #[test]
 fn a_player_loads_then_plays_on_its_first_frame() {
     let mut store = PlayerStore::default();
-    let commands = store.start(key(1), player(), false, 3.0);
+    let commands = store.start(key(1), player(), at(1), false, 3.0);
     let page = opened(&commands)[0];
     assert_eq!(store.phase(key(1)), Some(Phase::Loading { since_s: 3.0 }));
     assert!(store.painted(page));
@@ -70,10 +81,11 @@ fn the_ask_holds_no_page_and_cancelling_brings_the_poster_back() {
 #[test]
 fn a_third_player_releases_the_one_touched_longest_ago() {
     let mut store = PlayerStore::default();
-    let first = opened(&store.start(key(1), player(), false, 0.0))[0];
-    let second = opened(&store.start(key(2), player(), false, 0.0))[0];
+    let first = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
+    let second = opened(&store.start(key(2), player(), at(2), false, 0.0))[0];
     store.touch(key(1));
-    let commands = store.start(key(3), player(), false, 0.0);
+    let commands = store.start(key(3), player(), at(3), false, 0.0);
+    assert!(matches!(commands.first(), Some(Command::Close(page)) if *page == second));
     assert_eq!(closed(&commands), vec![second]);
     assert_eq!(store.phase(key(2)), None, "its poster returns");
     assert_eq!(store.page(key(1)), Some(first));
@@ -83,7 +95,7 @@ fn a_third_player_releases_the_one_touched_longest_ago() {
 #[test]
 fn a_player_out_of_view_for_ten_seconds_stops_and_a_quick_pass_costs_nothing() {
     let mut store = PlayerStore::default();
-    let page = opened(&store.start(key(1), player(), false, 0.0))[0];
+    let page = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
     store.painted(page);
     let gone = HashMap::new();
     let half = HashMap::from([(key(1), 0.5)]);
@@ -96,7 +108,7 @@ fn a_player_out_of_view_for_ten_seconds_stops_and_a_quick_pass_costs_nothing() {
     assert_eq!(closed(&commands), vec![page]);
     assert_eq!(next, None);
     assert_eq!(store.phase(key(1)), Some(Phase::Stopped));
-    let again = store.restart(key(1), false, 31.0);
+    let again = store.restart(key(1), at(1), false, 31.0);
     assert_eq!(
         opened(&again).len(),
         1,
@@ -107,7 +119,7 @@ fn a_player_out_of_view_for_ten_seconds_stops_and_a_quick_pass_costs_nothing() {
 #[test]
 fn the_viewer_keeps_its_player_in_view_wherever_its_row_is() {
     let mut store = PlayerStore::default();
-    let page = opened(&store.start(key(1), player(), false, 0.0))[0];
+    let page = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
     store.set_viewer(Some(key(1)));
     store.shown(&HashMap::new(), 1.0);
     assert_eq!(store.release_due(60.0), (Vec::new(), None));
@@ -122,18 +134,18 @@ fn the_viewer_keeps_its_player_in_view_wherever_its_row_is() {
 #[test]
 fn a_failed_page_closes_and_shows_failed_until_retried() {
     let mut store = PlayerStore::default();
-    let page = opened(&store.start(key(1), player(), false, 0.0))[0];
+    let page = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
     assert_eq!(closed(&store.failed(page)), vec![page]);
     assert_eq!(store.phase(key(1)), Some(Phase::Failed));
     assert_eq!(store.page(key(1)), None);
-    assert_eq!(opened(&store.restart(key(1), false, 1.0)).len(), 1);
+    assert_eq!(opened(&store.restart(key(1), at(1), false, 1.0)).len(), 1);
 }
 
 #[test]
 fn one_sound_at_a_time_among_players_and_with_other_media() {
     let mut store = PlayerStore::default();
-    let first = opened(&store.start(key(1), player(), false, 0.0))[0];
-    let second = opened(&store.start(key(2), player(), false, 0.0))[0];
+    let first = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
+    let second = opened(&store.start(key(2), player(), at(2), false, 0.0))[0];
     let change = store.sound(second, true);
     assert!(change.quiet_others, "other media pause");
     assert_eq!(change.commands, vec![Command::Mute(first, true)]);
@@ -150,10 +162,46 @@ fn one_sound_at_a_time_among_players_and_with_other_media() {
 #[test]
 fn switching_players_off_releases_every_one() {
     let mut store = PlayerStore::default();
-    let first = opened(&store.start(key(1), player(), false, 0.0))[0];
+    let first = opened(&store.start(key(1), player(), at(1), false, 0.0))[0];
     store.ask(key(2), player());
     let mut pages = closed(&store.release_all());
     pages.sort_unstable();
     assert_eq!(pages, vec![first]);
     assert_eq!(store.phase(key(2)), None);
+}
+
+#[test]
+fn thousands_of_posters_leave_the_live_viewer_and_its_page_alone() {
+    let mut store = PlayerStore::default();
+    store.start(key(1), player(), at(1), false, 0.0);
+    let page = store.page(key(1));
+    store.set_viewer(Some(key(1)));
+    for n in 2..1024 {
+        store.ask(key(n), player());
+        store.trim_posters(|_| false);
+    }
+    store.ask(key(1), player());
+    assert_eq!(store.page(key(1)), page);
+    assert_eq!(store.viewer(), Some(key(1)));
+    assert_eq!(store.entries.len(), RECENT_PLAYERS);
+    assert!(store.phase(key(2)).is_none());
+}
+
+#[test]
+fn visible_stopped_card_survives_poster_turnover_and_restarts_from_the_pressed_card() {
+    let mut store = PlayerStore::default();
+    store.start(key(1), player(), at(1), false, 0.0);
+    store.stop(key(1));
+    for n in 2..1024 {
+        store.ask(key(n), player());
+        store.trim_posters(|drawn| *drawn == key(1));
+    }
+    assert_eq!(store.phase(key(1)), Some(Phase::Stopped));
+    assert_eq!(store.entries.len(), RECENT_PLAYERS);
+    let mut origin = at(1);
+    origin.index = 3;
+    assert!(
+        matches!(store.restart(key(1), origin, false, 1.0).as_slice(),
+        [Command::Open { at, .. }] if *at == origin)
+    );
 }

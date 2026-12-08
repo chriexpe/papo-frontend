@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 
-use papo_sdk::{AccountId, DetachedMessageUpdate, Message, Uuid};
+use papo_sdk::{AccountId, DetachedMessageSource, DetachedMessageUpdate, Message, Uuid};
 
 use super::Shell;
 use super::search::Found;
@@ -30,9 +30,9 @@ const MAX_KEPT: usize = 32;
 #[derive(Clone)]
 pub(crate) enum Hydration {
     /// Being looked for.
-    Asked,
+    Asked(Arc<()>),
     /// Its whole message.
-    Ready(Arc<Message>),
+    Ready(Arc<Message>, DetachedMessageSource),
     /// Not found in time, or gone: the hit draws it.
     Gone,
 }
@@ -51,8 +51,15 @@ impl Hydrated {
     /// Result `id`'s whole message, once it is known.
     pub(crate) fn message(&self, id: Uuid) -> Option<&Arc<Message>> {
         match self.entries.get(&id)? {
-            Hydration::Ready(message) => Some(message),
-            Hydration::Asked | Hydration::Gone => None,
+            Hydration::Ready(message, source) if source.is_current() => Some(message),
+            _ => None,
+        }
+    }
+
+    pub(super) fn source(&self, id: Uuid) -> Option<DetachedMessageSource> {
+        match self.entries.get(&id)? {
+            Hydration::Ready(_, source) if source.is_current() => Some(source.clone()),
+            _ => None,
         }
     }
 
@@ -72,19 +79,20 @@ impl Hydrated {
     fn in_flight(&self) -> usize {
         self.entries
             .values()
-            .filter(|entry| matches!(entry, Hydration::Asked))
+            .filter(|entry| matches!(entry, Hydration::Asked(_)))
             .count()
     }
 
     /// Marks `id` asked, letting the oldest settled entry go past [`MAX_KEPT`].
-    fn ask(&mut self, id: Uuid) {
-        self.entries.insert(id, Hydration::Asked);
+    fn ask(&mut self, id: Uuid) -> Arc<()> {
+        let ticket = Arc::new(());
+        self.entries.insert(id, Hydration::Asked(ticket.clone()));
         self.order.push_back(id);
         while self.order.len() > MAX_KEPT {
             let Some(oldest) = self
                 .order
                 .iter()
-                .position(|id| !matches!(self.entries.get(id), Some(Hydration::Asked)))
+                .position(|id| !matches!(self.entries.get(id), Some(Hydration::Asked(_))))
             else {
                 break;
             };
@@ -92,6 +100,7 @@ impl Hydrated {
                 self.entries.remove(&id);
             }
         }
+        ticket
     }
 }
 
@@ -129,22 +138,26 @@ impl Shell {
         let free = MAX_IN_FLIGHT.saturating_sub(search.hydrated.in_flight());
         let account = search.account;
         for (id, hit) in wanted.into_iter().take(free) {
-            search.hydrated.ask(id);
+            let ticket = search.hydrated.ask(id);
             let updates = sdk.updates();
             sdk.run(move |client| async move {
                 let found = match client.session(account) {
                     Ok(session) => hydrate(&session, &hit).await,
                     Err(_) => None,
                 };
-                updates.send(move |shell| shell.hit_hydrated(account, id, found));
+                updates.send(move |shell| shell.hit_hydrated(account, id, &ticket, found));
             });
         }
     }
 
-    /// Result `id` of `account`'s search was looked for: its whole message, or none. A whole
-    /// message does not depend on the query, so it lands across a changed query; a search
-    /// closed, or for another account, since takes nothing.
-    fn hit_hydrated(&mut self, account: AccountId, id: Uuid, found: Option<Arc<Message>>) -> bool {
+    /// Only the still-pending request for this result can install a detached source.
+    fn hit_hydrated(
+        &mut self,
+        account: AccountId,
+        id: Uuid,
+        ticket: &Arc<()>,
+        found: Option<(Arc<Message>, DetachedMessageSource)>,
+    ) -> bool {
         let Some(search) = self
             .search
             .as_mut()
@@ -155,7 +168,14 @@ impl Shell {
         let Some(entry) = search.hydrated.entries.get_mut(&id) else {
             return false;
         };
-        *entry = found.map_or(Hydration::Gone, Hydration::Ready);
+        if !matches!(entry, Hydration::Asked(pending) if Arc::ptr_eq(pending, ticket)) {
+            return false;
+        }
+        *entry = found
+            .filter(|(_, source)| source.is_current())
+            .map_or(Hydration::Gone, |(message, source)| {
+                Hydration::Ready(message, source)
+            });
         self.hydrate_next_hits();
         // Its media load as a pin's do.
         self.want_media();
@@ -165,11 +185,14 @@ impl Shell {
 
 /// `hit`'s whole message from history, within [`MAX_TURNS`] turns; none when it is not found
 /// in time or the account or search went.
-async fn hydrate(session: &papo_sdk::Session, hit: &papo_sdk::SearchHit) -> Option<Arc<Message>> {
+async fn hydrate(
+    session: &papo_sdk::Session,
+    hit: &papo_sdk::SearchHit,
+) -> Option<(Arc<Message>, DetachedMessageSource)> {
     let request = session.hydrate_search_hit(hit).ok()?;
     for _ in 0..MAX_TURNS {
         match request.next_batch().await.ok()? {
-            DetachedMessageUpdate::Ready(message) => return Some(message),
+            DetachedMessageUpdate::Ready(message) => return Some((message, request.source())),
             DetachedMessageUpdate::Pending => {}
             DetachedMessageUpdate::Unavailable => return None,
         }
@@ -196,7 +219,7 @@ mod tests {
         assert!(
             matches!(
                 hydrated.entries.get(&Uuid::from_u128(0)),
-                Some(Hydration::Asked)
+                Some(Hydration::Asked(_))
             ),
             "the one still asked stays"
         );

@@ -48,7 +48,7 @@ pub(crate) fn remove(shell: &Shell, server: ServerId) {
     };
     let writes = shell.registry_writes();
     let held = std::sync::Arc::clone(&writes).try_lock_owned();
-    sdk.run(move |client| async move {
+    sdk.finish(move |client| async move {
         let _writes = match held {
             Ok(held) => held,
             Err(_) => writes.lock_owned().await,

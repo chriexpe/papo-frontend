@@ -15,6 +15,15 @@ use a configured user server. Output contains counts and measurements only.
 Linux SDK CI runs all scenarios and uploads their JSON Lines artifacts. Structural
 assertions fail the run; durations are advisory and are not CI thresholds.
 
+## Cold account startup
+
+Run `cargo test --locked -p papo-sdk --features test-support --test account_startup -- --nocapture --test-threads=1`.
+The two-account cases measure from profile reopen. The ordinary case reports local
+open and both accounts reaching Online. The held case delays one previously valid
+identity response for up to 30 seconds, reports the other account reaching Online,
+then measures shutdown while the delayed response is still held. Each server and
+profile is local to the fixture.
+
 ## Scenarios and hard assertions
 
 - **History:** hydrate 10k/100k messages, then observe independent live/focused
@@ -135,8 +144,11 @@ creation timestamps use the existing 7c seed convention.
 filesystem allocated-size APIs, not SQLite row sizes or logical file lengths.
 Content-addressed files count once. Directory entries, exported client files,
 OS credentials and process memory are outside this file-allocation report.
-Concurrent writers can change allocation during maintenance; final pressure is
-always measured again, never inferred from deleted row counts.
+`staging_bytes` is the subset of outgoing allocation used by active copies,
+oversized editable originals and export scratch. Up to `staging_budget_bytes`
+(2 GiB by default) is charged to a separate allowance. Ordinary published
+sendable blobs remain charged to the cache budget. The total physical ceiling
+is the sum of the two budgets. Maintenance remeasures after reclamation.
 
 Before eviction, maintenance checkpoints WALs and incrementally vacuums already
 free cache pages in 64-page turns. It then retires global LRU media refs/files,
@@ -174,3 +186,100 @@ allows another account's hit, survives eviction/collection, and cannot deliver
 after its reference is retired. Queued stale denial callbacks cannot revoke a
 new-generation grant. Under-budget orphan cleanup and resumable 100-entry turns
 are separately checked, including explicit collection starting a full pass.
+
+## Resident unresolved read-mark maintenance (AUD-14, V1)
+
+Measured on 2026-12-07 with Linux 7.3.7-2-cachyos, AMD Ryzen 9 7900X and
+rustc 1.99.1, release profile (thin LTO, one codegen unit), CPU 8. The fixture
+in `bb62321e` drives the SDK's whole history-change reading refresh for one
+channel with an unresolved mark outside its held rows. It uses the normal
+canonical publication and the session reading store. Each size gets five warmup
+refreshes and 51 timed batches (1,000, 20 and 2 refreshes per batch).
+Three rounds rotated the order of three release binaries. Each cell shows
+median-of-rounds p50 / p95 of per-refresh batch means, in microseconds.
+
+| Held messages | Audit 31000cfc | Canonical lookup db7f3764 | Publication lookup b57c83c5 |
+| ---: | ---: | ---: | ---: |
+| 200 | 13.300 / 25.843 | 4.210 / 4.811 | 0.476 / 2.134 |
+| 10,000 | 2,440.489 / 5,647.815 | 224.870 / 269.054 | 0.469 / 0.536 |
+| 100,000 | 31,148.883 / 50,302.217 | 16,282.495 / 29,543.260 | 0.485 / 0.586 |
+
+Median of the three mean scheduled thread CPU times, from
+`/proc/thread-self/schedstat`, in microseconds per refresh:
+
+| Held messages | Audit | Canonical lookup | Publication lookup |
+| ---: | ---: | ---: | ---: |
+| 200 | 11.842 | 4.140 | 0.476 |
+| 10,000 | 1,883.202 | 231.163 | 0.516 |
+| 100,000 | 28,603.271 | 15,751.240 | 0.918 |
+
+For each revision use the same test-only fixture (`bb62321e` can be
+cherry-picked onto the audit control), build with
+`cargo test --locked --release -p papo-sdk --lib --features test-support --no-run`,
+then execute the reported test binary:
+
+```sh
+taskset -c 8 "$test_binary" repeated_unresolved_read_mark_maintenance --ignored --nocapture --test-threads=1
+```
+
+The indexed path reuses the publication's existing UUID-to-payload mapping.
+The unknown-mark result also makes the preliminary exact-count traversal
+redundant. A failed publication falls back to the last accepted snapshot.
+These timings cover local scheduled maintenance with one representative
+200-row window and two stress sizes. The missing-mark branch performs no
+network request or durable write. A separate 151-message loopback test pages
+in the missing mark with equal timestamps and verifies its durable SQLite
+point. UI delivery, allocation volume, and storage latency were not measured.
+
+## Unread badge replies on resident history (AUD-14 #3, V1)
+
+On 2026-12-07, `badges::recount::evaluate` ran against one real SDK session
+with a published complete channel and SQLite read evidence. Both revisions
+used the same test fixture and exact expected mention count. The control is
+`f3ca4efa`, which already includes the independent read-mark changes above.
+The corrected revision is `6f2e0452`.
+
+The mixed conversation has 100 unread messages, of which 13 reply to four
+recent parents. The recent stress case has 100 replies to the four oldest
+parents. The broad cases make half the channel unread, with each unread
+message replying either to one of four old parents or to a different parent.
+Each parent is an account-authored person and each reply is foreign. Separate
+regressions cover webhook and bridged identities, unavailable parents, a
+quarantined channel, and a newer publication replacing the observed one.
+
+Each cell shows p50 / p95 wall-clock milliseconds, or mean scheduled CPU
+milliseconds for the caller thread. Values are medians of four rounds. The
+release binaries alternated order on CPU 8 of a Ryzen 9 7900X, Linux
+7.3.7-2-cachyos, rustc 1.99.1 (thin LTO, one codegen unit). Each workload
+had three warmups and 31 individually timed recounts per round. Other builds
+ran on this host. Wall time includes the SQLite query. Caller CPU excludes
+work on separate SQLite threads.
+
+| Held | Unread workload | Control p50 / p95 | Corrected p50 / p95 | Control CPU | Corrected CPU |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 200 | Mixed | 0.251 / 0.315 | 0.246 / 0.341 | 0.036 | 0.027 |
+| 200 | Recent, four parents | 0.260 / 0.382 | 0.243 / 0.333 | 0.043 | 0.028 |
+| 200 | Half unread, four parents | 0.259 / 0.357 | 0.248 / 0.304 | 0.044 | 0.032 |
+| 200 | Half unread, distinct parents | 0.260 / 0.358 | 0.259 / 0.346 | 0.048 | 0.043 |
+| 10,000 | Mixed | 1.259 / 2.420 | 0.258 / 0.297 | 1.100 | 0.028 |
+| 10,000 | Recent, four parents | 0.799 / 1.784 | 0.250 / 0.313 | 0.719 | 0.034 |
+| 10,000 | Half unread, four parents | 4.649 / 5.634 | 1.440 / 2.431 | 4.135 | 1.263 |
+| 10,000 | Half unread, distinct parents | 5.348 / 6.109 | 3.762 / 4.191 | 4.893 | 3.368 |
+| 100,000 | Mixed | 23.484 / 25.011 | 0.240 / 0.303 | 22.875 | 0.029 |
+| 100,000 | Recent, four parents | 19.494 / 21.655 | 0.257 / 0.423 | 18.939 | 0.036 |
+| 100,000 | Half unread, four parents | 55.431 / 61.707 | 31.415 / 34.187 | 53.658 | 30.743 |
+| 100,000 | Half unread, distinct parents | 63.238 / 73.112 | 46.511 / 50.824 | 63.136 | 44.680 |
+
+At 200 rows the wall times largely overlap and mixed p95 rose by 0.026 ms.
+Larger histories benefit from starting iteration at the read boundary, using
+existing published payload keys for sparse parent sets, and sharing the
+accepted key sequence for one dense scan outside the publication lock. No
+additional retained index is allocated. This fixture measures a changed
+channel's recount. It does not drive UI delivery or measure allocator traffic.
+
+Build and run the fixture at each revision:
+
+```sh
+cargo test --locked --release -p papo-sdk --lib --features test-support --no-run
+taskset -c 8 "$test_binary" unread_reply_parent_cost --ignored --nocapture --test-threads=1
+```

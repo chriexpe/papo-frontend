@@ -41,6 +41,12 @@ fn repeated_sigkills_cover_staging_queued_claimed_inflight_upload_accepted_and_c
     Ok(())
 }
 
+#[test]
+fn kill_after_composer_preparation_admission_recovers_the_operation_and_an_empty_editor() -> Result
+{
+    interrupt("composer_preparing")
+}
+
 fn interrupt(mode: &str) -> Result {
     let (mut f, saved, channels, secret) = prepare()?;
     let mut hold = f.run(async {
@@ -82,7 +88,10 @@ fn interrupt(mode: &str) -> Result {
         .env("PAPO_KILL_CHANNEL_B", &channels[1]);
     let mut process = Process::start(command)?;
     let needs_enqueued = mode != "staging";
-    let needs_probe = !matches!(mode, "inflight" | "upload_mid" | "accepted");
+    let needs_probe = !matches!(
+        mode,
+        "inflight" | "upload_mid" | "accepted" | "composer_preparing"
+    );
     process.ready(needs_enqueued, needs_probe)?;
     if let Some(hold) = hold.as_mut() {
         control.block_on(async {
@@ -151,6 +160,20 @@ fn check_integrity(f: &Fixture, account: papo_sdk::AccountId, mode: &str) -> Res
         );
         return Ok(());
     }
+    if mode == "composer_preparing" {
+        let (state, captured, revision, empty): (String, i64, i64, bool) = db.query_row(
+            "SELECT o.state, o.draft_revision, d.revision, d.body IS NULL
+             FROM operations o JOIN drafts d USING (server_id, user_id, channel_id)
+             WHERE o.local_id = ?1",
+            [local(1).as_bytes()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(
+            (state.as_str(), captured, revision, empty),
+            ("Failed", 1, 2, true)
+        );
+        return Ok(());
+    }
     let state: String = db.query_row(
         "SELECT state FROM operations WHERE local_id=?1",
         [local(1).as_bytes()],
@@ -192,6 +215,30 @@ fn check_integrity(f: &Fixture, account: papo_sdk::AccountId, mode: &str) -> Res
     Ok(())
 }
 
+async fn verify_preparation_fallback(
+    f: &Fixture,
+    queue: &papo_sdk::OutgoingService,
+    channel: &str,
+) -> Result {
+    let mut image = queue.subscribe().await?;
+    let empty = queue
+        .composer(channel.parse()?)
+        .load()
+        .await?
+        .ok_or("draft missing")?;
+    assert_eq!(empty.body.message.content, "");
+    let snapshot = image.borrow_and_update().clone();
+    let operations = &snapshot.operations;
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0].state, OperationState::Failed);
+    assert_eq!(
+        operations[0].failure,
+        Some(papo_sdk::OperationFailure::AttachmentLost)
+    );
+    assert_eq!(f.server().outgoing_request_counts().await.requests, 0);
+    Ok(())
+}
+
 async fn verify_restart(
     f: &Fixture,
     account: papo_sdk::AccountId,
@@ -202,6 +249,9 @@ async fn verify_restart(
     fixture::online(&session).await?;
     let queue = session.outgoing();
     let mut image = queue.subscribe().await?;
+    if mode == "composer_preparing" {
+        return verify_preparation_fallback(f, &queue, channel).await;
+    }
     if mode == "staging" {
         // Wait for startup recovery/collection to initialize the outgoing observable.
         while image.borrow_and_update().version == 0 {

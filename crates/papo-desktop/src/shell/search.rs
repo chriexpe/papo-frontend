@@ -116,7 +116,7 @@ pub(crate) struct Search {
 }
 
 impl Search {
-    fn new(account: AccountId, place: Place) -> Search {
+    pub(super) fn new(account: AccountId, place: Place) -> Search {
         Search {
             account,
             place,

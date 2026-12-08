@@ -149,8 +149,10 @@ fn soundcloud(parts: &[&str]) -> Option<(PlayerProvider, String)> {
 /// The path's parts, without empty ones (a trailing `/`).
 fn parts(url: &Url) -> Vec<&str> {
     url.path_segments()
-        .map(|segments| segments.filter(|part| !part.is_empty()).collect())
-        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect()
 }
 
 /// `YouTube`'s 11-character video id.

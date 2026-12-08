@@ -4,7 +4,6 @@
 //! draws as is the store's.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ops::Range;
 
 use rune::{Color, El, InlineImage, Pixels, TextStyle, el, text};
@@ -105,8 +104,9 @@ pub(crate) fn with_images(
 }
 
 thread_local! {
-    /// The loading squares drawn so far, by colour, size and radius.
-    static LOADING: RefCell<HashMap<(u32, u32, u32), Pixels>> = RefCell::new(HashMap::new());
+    // Theme changes can produce thousands of colours. A small working set covers the
+    // density and font variants in one theme.
+    static LOADING: RefCell<Vec<LoadingSquare>> = const { RefCell::new(Vec::new()) };
     /// One clear pixel, scaled to any box.
     static CLEAR: Pixels = {
         let pixels = Pixels::new();
@@ -114,6 +114,9 @@ thread_local! {
         pixels
     };
 }
+
+type LoadingSquare = ((u32, u32, u32), Pixels);
+const RECENT_SQUARES: usize = 16;
 
 /// Pixels a point a loading square is drawn at, so it stays sharp when scaled.
 const LOADING_PX_PER_PT: f32 = 4.0;
@@ -128,7 +131,11 @@ fn loading_square(ink: Color, side_pt: f32, radius_pt: f32) -> Pixels {
     let side = (side_pt * LOADING_PX_PER_PT).round().clamp(1.0, 512.0) as u32;
     let rgba = srgb8(ink);
     let key = (u32::from_be_bytes(rgba), side, radius_pt.to_bits());
-    if let Some(pixels) = LOADING.with_borrow(|kept| kept.get(&key).cloned()) {
+    if let Some(pixels) = LOADING.with_borrow(|kept| {
+        kept.iter()
+            .find(|(kind, _)| *kind == key)
+            .map(|(_, pixels)| pixels.clone())
+    }) {
         return pixels;
     }
     let pixels = Pixels::new();
@@ -137,7 +144,12 @@ fn loading_square(ink: Color, side_pt: f32, radius_pt: f32) -> Pixels {
         side,
         rounded_square(side, radius_pt * LOADING_PX_PER_PT, rgba),
     );
-    LOADING.with_borrow_mut(|kept| kept.insert(key, pixels.clone()));
+    LOADING.with_borrow_mut(|kept| {
+        if kept.len() == RECENT_SQUARES {
+            kept.remove(0);
+        }
+        kept.push((key, pixels.clone()));
+    });
     pixels
 }
 

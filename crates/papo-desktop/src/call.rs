@@ -50,6 +50,8 @@ pub(crate) struct CallState {
     client: Option<ClientCall>,
     /// Each signed-in account's rooms and voice access, as its `CallService` last posted them.
     accounts: HashMap<AccountId, Arc<CallView>>,
+    /// The projected participants shared by stage consumers between reducer events.
+    active_people: std::cell::OnceCell<Arc<[shown::Person]>>,
     /// Who talks in the client's call, over time.
     talkers: Talkers,
     /// Who talks in each room watched without joining it, by account and channel.
@@ -130,6 +132,7 @@ impl CallState {
         CallState {
             client: None,
             accounts: HashMap::new(),
+            active_people: std::cell::OnceCell::new(),
             talkers: Talkers::new(),
             room_talkers: HashMap::new(),
             now,
@@ -156,6 +159,7 @@ impl CallState {
 
     /// Takes `event`, seen at `now`, and returns what the shell must do for it.
     pub(crate) fn step(&mut self, event: Event, now: Instant) -> Effects<Effect> {
+        self.active_people.take();
         self.now = now;
         match event {
             Event::ClientPosted(client) => self.client_posted(client),

@@ -39,7 +39,8 @@ impl Shell {
             link: subject
                 .and_then(|(_, account)| self.activity.get(&account.id))
                 .and_then(|activity| activity.link),
-            cache_bytes: panel.and_then(|panel| panel.cache_bytes),
+            storage_usage: panel.and_then(|panel| panel.storage_usage),
+            provider_storage: panel.and_then(|panel| panel.provider_storage),
             clearing: panel.is_some_and(|panel| panel.clearing),
             asking: panel.and_then(|panel| panel.asking),
         }
@@ -50,16 +51,34 @@ impl Shell {
         let Some(sdk) = self.sdk.clone() else {
             return;
         };
+        let observed = self
+            .settings
+            .as_ref()
+            .and_then(|panel| panel.provider_storage);
         let ticket = self.diagnostics_requests.issue();
         sdk.request(
             ticket,
             |shell: &Shell| &shell.diagnostics_requests,
-            crate::diagnostics::media_bytes,
-            |shell: &mut Shell, bytes| {
+            |client| async move {
+                let storage = tokio::task::spawn_blocking(|| {
+                    let root = crate::profile_dir::profile_dir()?.join("web");
+                    crate::web_view::site_storage::measure(&root)
+                        .ok()
+                        .map(|scan| scan.usage)
+                });
+                let (media, storage) =
+                    tokio::join!(crate::diagnostics::storage_usage(client), storage);
+                (media, storage.ok().flatten())
+            },
+            move |shell: &mut Shell, (bytes, storage)| {
                 let Some(panel) = shell.settings.as_mut() else {
                     return false;
                 };
-                panel.cache_bytes = bytes;
+                panel.storage_usage = bytes;
+                // A native sweep may already have published a newer disk inventory.
+                if panel.provider_storage == observed {
+                    panel.provider_storage = storage;
+                }
                 true
             },
         );
@@ -123,7 +142,7 @@ impl Shell {
                     return false;
                 };
                 panel.clearing = false;
-                panel.cache_bytes = bytes;
+                panel.storage_usage = bytes;
                 // A failed clear says so under its row, with Try again.
                 panel.saved(RowId::ClearCache, Target::ClearCache, cleared);
                 true

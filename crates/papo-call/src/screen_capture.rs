@@ -119,11 +119,18 @@ impl ScreenCapture {
             let _ = pipeline.set_state(gst::State::Null);
             return Err(papo_sdk::MediaFatalError::DeviceError);
         }
-        Ok(Self {
+        let capture = Self {
             input,
             flowed,
             pipeline,
-        })
+        };
+        #[cfg(test)]
+        assert_ne!(
+            source.name().as_str(),
+            "papo-test-unwind-after-screen-open",
+            "injected capture opener unwind after the native graph entered Playing"
+        );
+        Ok(capture)
     }
 
     /// The source has given a frame since it opened.

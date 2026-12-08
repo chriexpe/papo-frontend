@@ -191,8 +191,10 @@ fn repeated_wakes_continue_beyond_four_pages_and_restart_repeats_the_scan() -> R
         let client = f.client().handle();
         let session = client.session(account)?;
         let other = client.session(other_account)?;
-        fixture::online(&session).await?;
-        fixture::online(&other).await?;
+        let generation = fixture::online(&session).await?;
+        fixture::caught_up(&session, generation).await?;
+        let generation = fixture::online(&other).await?;
+        fixture::caught_up(&other, generation).await?;
         let before = f.server().read_request_counts().await.history_pages;
         for _ in 0..2 {
             let report = client.push_wake(account, deadline()).await?;

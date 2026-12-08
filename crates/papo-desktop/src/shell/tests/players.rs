@@ -297,6 +297,34 @@ fn o_opens_the_viewer_with_the_same_page_and_escape_gives_it_back() {
 }
 
 #[test]
+fn viewer_survives_row_eviction_and_releases_a_lost_source_once() {
+    let mut rt = with_youtube();
+    let key = player_key(&rt);
+    play_once(&mut rt);
+    rt.update(move |shell, tx| {
+        shell.open_player_viewer(key, tx);
+        shell.tabs.shown_mut().unwrap().items.clear();
+    });
+    settle(&mut rt);
+    assert!(rt.find("provider-viewer").is_some());
+    let page = rt.state.players.store.page(key).unwrap();
+    rt.update(move |shell, _tx| {
+        assert!(!shell.player_source_lost(key, page + 1));
+        assert!(shell.player_source_lost(key, page));
+        assert!(!shell.player_source_lost(key, page));
+    });
+    settle(&mut rt);
+    assert!(rt.find("provider-viewer").is_none());
+    assert_eq!(
+        calls()
+            .iter()
+            .filter(|call| *call == &format!("close {page}"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn with_players_off_or_wpe_missing_nothing_loads() {
     let mut rt = with_youtube();
     let key = player_key(&rt);
@@ -409,17 +437,25 @@ fn a_press_anywhere_on_the_poster_plays() {
 }
 
 #[test]
-fn a_video_player_stops_the_moment_the_window_hides_by_default() {
-    let mut rt = with_youtube();
-    let key = player_key(&rt);
-    play_once(&mut rt);
-    assert!(rt.state.players.store.page(key).is_some());
-    rt.update(|shell, tx| shell.window_visibility(false, tx));
-    assert_eq!(
-        rt.state.players.store.page(key),
-        None,
-        "Keep playing: Audio"
-    );
+fn a_video_player_stops_on_both_visibility_loss_and_tray_close() {
+    for close in [false, true] {
+        let mut rt = with_youtube();
+        let key = player_key(&rt);
+        play_once(&mut rt);
+        assert!(rt.state.players.store.page(key).is_some());
+        rt.update(|shell, tx| {
+            if close {
+                shell.window_closing(tx);
+            } else {
+                shell.window_visibility(false, tx);
+            }
+        });
+        assert_eq!(
+            rt.state.players.store.page(key),
+            None,
+            "Keep playing: Audio"
+        );
+    }
 }
 
 #[test]
@@ -485,3 +521,36 @@ fn wpe_starts_lazily_on_play_and_unavailable_restores_the_poster() {
     );
     assert_eq!(opened(), Vec::<String>::new(), "no player loads");
 }
+
+mod retention;
+
+#[test]
+fn retry_after_the_source_disappeared_never_dispatches_an_unowned_native_close() {
+    use crate::link_cards::player::PlayerEvent;
+    use crate::message_media::received::{MediaAt, MediaSurface};
+
+    let mut rt = with_youtube();
+    let key = player_key(&rt);
+    play_once(&mut rt);
+    let page = rt.state.players.store.page(key).unwrap();
+    rt.update(move |shell, tx| {
+        shell.web_event(WebEvent::Page(page, PageEvent::Failed), tx);
+        shell.tabs.shown_mut().unwrap().items.clear();
+        let at = MediaAt {
+            surface: MediaSurface::Timeline,
+            account: key.account,
+            channel: key.channel,
+            message: key.message,
+            index: 0,
+        };
+        shell.player_event(at, key, PlayerEvent::Retry, tx);
+    });
+    assert_eq!(opened().len(), 1);
+    let closes: Vec<_> = calls()
+        .into_iter()
+        .filter(|call| call.starts_with("close "))
+        .collect();
+    assert_eq!(closes, [format!("close {page}")]);
+}
+
+mod source_lifetime;

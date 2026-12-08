@@ -11,6 +11,17 @@ use papo_sdk_ui::{CallSlots, Contender, SlotKind, Talkers};
 
 use crate::call::shown::Person;
 
+/// A share already drawn in a video tile does not also promote its owner's avatar.
+pub(super) fn avatar_kind(person: &Person, share_drawn: bool) -> SlotKind {
+    if person.sharing && !share_drawn {
+        SlotKind::Share
+    } else if person.camera {
+        SlotKind::Camera
+    } else {
+        SlotKind::Anyone
+    }
+}
+
 /// Avatars only (a strip, a room of avatars): who shows, in their places, and how many fold
 /// into the last place's "+n".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +76,7 @@ impl PeoplePlaces {
             .map(|person| Contender {
                 key: person.user,
                 user: person.user,
-                kind: SlotKind::Anyone,
+                kind: avatar_kind(person, false),
                 yours: person.you,
             })
             .collect();

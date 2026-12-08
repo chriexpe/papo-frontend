@@ -479,3 +479,79 @@ fn collection_during_an_export_leaves_its_scratch_and_source_alone() -> Result {
     })??;
     f.finish()
 }
+
+#[test]
+fn exact_draft_export_survives_a_new_draft_and_sends_only_the_captured_files() -> Result {
+    let (f, exporter) = exporting(both())?;
+    f.run(async {
+        let (session, channel) = signed_in(&f).await?;
+        let queue = session.outgoing();
+        let original = queue
+            .stage_attachment(std::io::Cursor::new(fixture("tagged.mp4")))
+            .await?;
+        exporter.probe_as(video(2_000_000, original.size_bytes()));
+        exporter.then_write(fixture("tagged.mp4"));
+        let edit = AttachmentEdit {
+            trim: Some(TrimRange {
+                start_us: 400_000,
+                end_us: 1_300_000,
+            }),
+            ..Default::default()
+        };
+        let attachment = OutgoingAttachment::from_staged("clip.mp4", original).with_edit(edit);
+        let captured = DraftBody {
+            message: OutgoingMessage {
+                content: "captured".into(),
+                attachments: vec![
+                    attachment,
+                    OutgoingAttachment::from_bytes("details.txt", vec![42]),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let revision = queue
+            .save_draft(channel, captured, UnixMicros(1), None)
+            .await?;
+        exporter.hold();
+        queue
+            .enqueue_draft(channel, id(1), revision, UnixMicros(2))
+            .await?;
+        state(&session, id(1), OperationState::Preparing).await?;
+        assert!(matches!(
+            queue
+                .enqueue_draft(channel, id(1), revision, UnixMicros(2))
+                .await,
+            Err(OutgoingError::AlreadyExists)
+        ));
+        state(&session, id(1), OperationState::Preparing).await?;
+        let newer = queue
+            .save_draft(
+                channel,
+                DraftBody {
+                    message: OutgoingMessage {
+                        content: "newer".into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                UnixMicros(3),
+                Some(revision),
+            )
+            .await?;
+        queue.cancel_upload(id(1)).await?;
+        state(&session, id(1), OperationState::Failed).await?;
+        queue.retry(id(1), RetryDecision::DefiniteFailure).await?;
+        exporter.release();
+        state(&session, id(1), OperationState::Sent).await?;
+        let saved = queue.draft(channel).await?.ok_or("new draft lost")?;
+        assert_eq!(saved.revision, newer);
+        assert_eq!(saved.body.message.content, "newer");
+        let upload = f.server().take_received_upload().await.ok_or("no upload")?;
+        assert_eq!(upload.files.len(), 2);
+        assert_eq!(upload.files[1].filename, "details.txt");
+        assert_eq!(f.server().outgoing_request_counts().await.accepted, 1);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}

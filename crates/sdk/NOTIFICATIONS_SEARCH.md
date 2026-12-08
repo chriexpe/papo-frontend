@@ -87,7 +87,12 @@ payload solely as a wake hint for an explicitly resolved account. It does not
 trust push previews, IDs or the current active account as delivery authority.
 An absent account hint resolves only when exactly one signed-in account exists.
 
-Four account jobs may execute concurrently across all background invocations.
+Cold restoration counts against the caller's deadline. A background job waits
+for its original account session to verify and hydrate before acquiring a
+polling slot. Removing or replacing that session retires the waiting job.
+Interactive preemption and cancellation also interrupt this wait.
+
+Four account jobs may poll concurrently across all background invocations.
 Each account serializes its own polling cursor, verifies identity, refreshes
 backend account policy and reads fresh channel/DM metadata independently of UI
 state. Already verified transports are reused only in their connection generation.

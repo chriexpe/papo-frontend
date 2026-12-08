@@ -97,3 +97,61 @@ fn public_idle_streams_close_on_account_replacement_then_removal_without_retarge
     })??;
     fixture.finish()
 }
+
+#[test]
+fn message_watch_outlives_its_window_and_stops_on_deletion_or_account_replacement() -> Result {
+    use futures_util::{FutureExt, StreamExt};
+    use papo_sdk::MessageKey;
+
+    let fixture = Fixture::new(12, vec![])?;
+    fixture.run(async {
+        let first = fixture.signed_in("source-watch").await?;
+        let window = Timeline::live(first.clone(), channel(), config()).await?;
+        let key = MessageKey::from_message(&fixture.messages[11])?;
+        let other_key = MessageKey::from_message(&fixture.messages[10])?;
+        let source = window.follow_message(key).await?;
+        let other = window.follow_message(other_key).await?;
+        futures_util::pin_mut!(source, other);
+        drop(window);
+        assert_eq!(
+            MessageKey::from_message(source.next().await.ok_or("missing source")?.as_ref())?,
+            key
+        );
+        assert!(other.next().await.is_some());
+        let edited_at = "2026-01-01T03:00:00.123456Z";
+        fixture
+            .server()
+            .edit_message(&key.message_id.to_string(), "updated", edited_at)
+            .await?;
+        assert_eq!(
+            source
+                .next()
+                .await
+                .ok_or("missing edit")?
+                .edited_at
+                .as_deref(),
+            Some(edited_at)
+        );
+        assert!(other.next().now_or_never().is_none());
+        assert!(
+            fixture
+                .server()
+                .delete_message(&key.message_id.to_string())
+                .await?
+        );
+        // An edit publishes content and embeds separately. Either both snapshots
+        // or their coalesced result may precede the terminal delete.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(last_edit) = source.next().await {
+                assert_eq!(last_edit.edited_at.as_deref(), Some(edited_at));
+            }
+        })
+        .await?;
+        let auth = fixture.client().handle().auth(first.account().server())?;
+        let replacement = login(&auth, "source-watch").await?;
+        online(&replacement).await?;
+        assert!(other.next().await.is_none());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}

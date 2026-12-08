@@ -32,14 +32,12 @@ mod tests;
 
 use std::future::Future;
 use std::sync::Mutex;
-use std::sync::mpsc as std_mpsc;
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use papo_sdk::secret::{
     SecretFuture, SecretKey, SecretRead, SecretStore, SecretStoreError, SecretValue,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) use secret_service::SecretService;
 
@@ -97,13 +95,8 @@ impl Request {
 pub(crate) struct Keyring {
     /// `None` once [`Keyring::close`] has run: later calls fail as unavailable.
     requests: Mutex<Option<mpsc::UnboundedSender<Request>>>,
-    worker: Mutex<Option<Worker>>,
-}
-
-/// The worker thread and the signal it sends when it ends.
-struct Worker {
-    thread: JoinHandle<()>,
-    ended: std_mpsc::Receiver<()>,
+    exiting: watch::Sender<bool>,
+    worker: Mutex<Option<crate::lifecycle::ExitWorker>>,
 }
 
 impl Keyring {
@@ -117,38 +110,33 @@ impl Keyring {
         backend: impl FnOnce() -> B + Send + 'static,
     ) -> std::io::Result<Keyring> {
         let (requests, queue) = mpsc::unbounded_channel();
-        let (ended_tx, ended) = std_mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("papo-keyring".to_owned())
-            .spawn(move || {
-                serve(backend(), queue);
-                // The fence may already have stopped waiting; nobody to tell then.
-                let _ = ended_tx.send(());
-            })?;
+        let (exiting, exit) = watch::channel(false);
+        let worker = crate::lifecycle::ExitWorker::start("papo-keyring", move || {
+            serve(backend(), queue, exit);
+        })?;
         Ok(Keyring {
             requests: Mutex::new(Some(requests)),
-            worker: Mutex::new(Some(Worker { thread, ended })),
+            exiting,
+            worker: Mutex::new(Some(worker)),
         })
+    }
+
+    /// Unblock profile restoration before waiting for the bridge. Accepted writes
+    /// and deletes retain their serial position and can finish during shutdown.
+    pub(crate) fn interrupt_reads(&self) {
+        self.exiting.send_replace(true);
     }
 
     /// The exit fence's part: refuses new calls, lets the call in progress
     /// and those queued finish, and joins the thread. A call still running
     /// after [`CLOSE_DEADLINE`] keeps its thread; the process is ending.
     pub(crate) fn close(&self) {
+        self.interrupt_reads();
         drop(lock(&self.requests).take());
         let Some(worker) = lock(&self.worker).take() else {
             return;
         };
-        match worker.ended.recv_timeout(CLOSE_DEADLINE) {
-            Ok(()) | Err(std_mpsc::RecvTimeoutError::Disconnected) => {
-                if worker.thread.join().is_err() {
-                    log::warn!("the keyring worker panicked");
-                }
-            }
-            Err(std_mpsc::RecvTimeoutError::Timeout) => {
-                log::warn!("a keyring call was still running at exit; leaving it");
-            }
-        }
+        worker.finish(CLOSE_DEADLINE);
     }
 
     /// Queues `request`, or fails when the keyring is closed or its worker
@@ -165,9 +153,17 @@ impl Keyring {
 impl SecretStore for Keyring {
     fn read(&self, key: SecretKey) -> SecretFuture<'_, SecretRead> {
         Box::pin(async move {
+            let mut exit = self.exiting.subscribe();
+            if *exit.borrow() {
+                return Err(SecretStoreError::Unavailable);
+            }
             let (reply, answer) = oneshot::channel();
             self.submit(Request::Read { key, reply })?;
-            let value = answer.await.map_err(|_| SecretStoreError::Unavailable)??;
+            let value = tokio::select! {
+                biased;
+                _ = exit.wait_for(|exiting| *exiting) => return Err(SecretStoreError::Unavailable),
+                result = answer => result.map_err(|_| SecretStoreError::Unavailable)??,
+            };
             // Every mutation submitted before this read has finished: see the
             // module header.
             Ok(SecretRead::settled(value.map(SecretValue::new)))
@@ -193,7 +189,11 @@ impl SecretStore for Keyring {
 
 /// The worker's loop: one request at a time, in submission order, until
 /// every sender is gone.
-fn serve<B: Backend>(mut backend: B, mut queue: mpsc::UnboundedReceiver<Request>) {
+fn serve<B: Backend>(
+    mut backend: B,
+    mut queue: mpsc::UnboundedReceiver<Request>,
+    mut exit: watch::Receiver<bool>,
+) {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -211,7 +211,12 @@ fn serve<B: Backend>(mut backend: B, mut queue: mpsc::UnboundedReceiver<Request>
             }
             match request {
                 Request::Read { key, reply } => {
-                    let _ = reply.send(backend.read(key).await);
+                    let result = tokio::select! {
+                        biased;
+                        _ = exit.wait_for(|exiting| *exiting) => Err(SecretStoreError::Unavailable),
+                        value = backend.read(key) => value,
+                    };
+                    let _ = reply.send(result);
                 }
                 Request::Write { key, value, reply } => {
                     let _ = reply.send(backend.write(key, value).await);

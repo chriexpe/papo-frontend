@@ -50,6 +50,7 @@ fn raw_watch_pins_history_and_evicted_channel_revocation_cannot_restore_old_rows
     })?;
     fixture.run(async {
         let session = signed_in(&fixture).await?;
+        fixture::caught_up(&session, session.generation()).await?;
         let channel: Uuid = seed(0, 1).channel_id.parse()?;
         let handle = session.history(channel).await?;
         let watch = handle.subscribe().await?;

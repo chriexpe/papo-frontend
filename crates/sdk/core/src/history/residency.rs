@@ -17,52 +17,70 @@ const CHUNK_METADATA_ESTIMATE_BYTES: usize = 256;
 const UUID_BYTES: usize = 16;
 
 impl HistoryStore {
-    /// Called after reading has consumed accepted snapshots. The map lock fences admission;
-    /// an extra Arc protects operations between map lookup and their handle counter increment.
+    /// Enforce idle limits after reading has consumed accepted snapshots.
     pub(crate) async fn trim(&self, budget: HistoryBudget) {
+        self.sweep(Some(budget), None).await;
+    }
+
+    /// Capture the retained idle set and evict from that same admission transaction.
+    /// Only reported in-flight channels need a later read of their protected state.
+    async fn sweep(
+        &self,
+        budget: Option<HistoryBudget>,
+        mut protected: Option<&mut Vec<Arc<Channel>>>,
+    ) -> HistoryDiagnostics {
         let mut channels = self.channels.lock().await;
         let mut idle = Vec::new();
-        let mut idle_bytes = 0_usize;
+        let mut report = HistoryDiagnostics::default();
         for (id, channel) in channels.iter() {
             if pinned(channel) {
+                if let Some(protected) = protected.as_mut() {
+                    protected.push(Arc::clone(channel));
+                }
                 continue;
             }
+            // Without an open capability or another channel Arc, no operation owns
+            // this state. Admission cannot hand it out until the map lock is released.
             let bytes = retained_bytes(channel).await;
-            idle_bytes = idle_bytes.saturating_add(bytes);
-            idle.push((channel.last_access.load(Ordering::Relaxed), *id, bytes));
-        }
-        idle.sort_unstable_by_key(|(access, id, _)| (*access, *id));
-        let mut count = idle.len();
-        for (_, id, bytes) in idle {
-            if count <= budget.idle_channels && idle_bytes <= budget.idle_bytes {
-                break;
+            report.idle_channels += 1;
+            report.idle_bytes = report.idle_bytes.saturating_add(bytes);
+            if budget.is_some() {
+                idle.push((channel.last_access.load(Ordering::Relaxed), *id, bytes));
             }
-            // No capability can be admitted while this map lock is held. Existing receivers
-            // can only disappear; a new receiver requires an already-counted channel Arc.
-            if channels.get(&id).is_some_and(|channel| !pinned(channel)) {
+        }
+        if let Some(budget) = budget
+            && (report.idle_channels > budget.idle_channels
+                || report.idle_bytes > budget.idle_bytes)
+        {
+            idle.sort_unstable_by_key(|(access, id, _)| (*access, *id));
+            for (_, id, bytes) in idle {
+                if report.idle_channels <= budget.idle_channels
+                    && report.idle_bytes <= budget.idle_bytes
+                {
+                    break;
+                }
                 channels.remove(&id);
-                count -= 1;
-                idle_bytes = idle_bytes.saturating_sub(bytes);
+                report.idle_channels -= 1;
+                report.idle_bytes = report.idle_bytes.saturating_sub(bytes);
                 self.counters.evictions.fetch_add(1, Ordering::Relaxed);
             }
         }
+        if protected.is_some() {
+            report.work = self.counters.snapshot();
+        }
+        report
     }
 
-    pub(super) async fn diagnostics(&self) -> HistoryDiagnostics {
-        let channels = self.channels.lock().await;
-        let mut report = HistoryDiagnostics {
-            work: self.counters.snapshot(),
-            ..HistoryDiagnostics::default()
-        };
-        for channel in channels.values() {
-            let bytes = retained_bytes(channel).await;
-            if pinned(channel) {
-                report.pinned_channels += 1;
-                report.pinned_bytes = report.pinned_bytes.saturating_add(bytes);
-            } else {
-                report.idle_channels += 1;
-                report.idle_bytes = report.idle_bytes.saturating_add(bytes);
-            }
+    pub(super) async fn diagnostics(&self, budget: Option<HistoryBudget>) -> HistoryDiagnostics {
+        let mut protected = Vec::new();
+        let mut report = self.sweep(budget, Some(&mut protected)).await;
+        // An admitted writer can hold the model while sealing its channel under the
+        // map lock. Obtain its byte estimate after releasing that lock.
+        report.pinned_channels = protected.len();
+        for channel in protected {
+            report.pinned_bytes = report
+                .pinned_bytes
+                .saturating_add(retained_bytes(&channel).await);
         }
         report
     }
@@ -124,22 +142,27 @@ impl Session {
                 if session.is_closed() {
                     return Err(ClientError::Closed);
                 }
-                Ok(session.inner.history.diagnostics().await)
+                Ok(session.inner.history.diagnostics(None).await)
             })
             .await
     }
 
     /// Refresh unread state, then enforce configured idle-history limits without deleting disk data.
-    /// Active handles, subscriptions and in-flight operations remain pinned. Automatic maintenance
-    /// also runs on history changes and once per second while the session is active.
+    /// The returned idle counts describe the eviction pass. A capability released afterwards
+    /// becomes eligible on the next pass. Active handles, subscriptions and operations stay pinned.
+    /// Maintenance also runs on history changes and once per second while the session is active.
     /// # Errors
     /// Returns closed/superseded session, read-state storage or executor failure.
     pub async fn trim_history(&self) -> Result<HistoryDiagnostics, ClientError> {
         let session = self.clone();
         self.client
             .dispatch(async move {
-                crate::reading::reconcile::refresh(&session).await?;
-                Ok(session.inner.history.diagnostics().await)
+                crate::reading::reconcile::refresh_reading(&session).await?;
+                Ok(session
+                    .inner
+                    .history
+                    .diagnostics(Some(session.client.inner.config.history))
+                    .await)
             })
             .await
     }

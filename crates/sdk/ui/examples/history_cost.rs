@@ -44,6 +44,7 @@ fn run() -> Result {
                 papo_sdk::DiskBudget {
                     bytes: 2 * 1024 * 1024,
                     maintenance_interval: Duration::from_hours(1),
+                    ..papo_sdk::DiskBudget::default()
                 }
             } else {
                 papo_sdk::DiskBudget::default()
@@ -57,7 +58,8 @@ fn run() -> Result {
                 "history" => history::run(&client, count).await,
                 "overlay" => overlay::run(&client, count).await,
                 "residency" => residency::run(&client, 500).await,
-                "reconnect" => reconnect::run(&client, 100).await,
+                "reconnect" => reconnect::run(&client, 100, false).await,
+                "reconnect-latency" => reconnect::run(&client, 30, true).await,
                 "disk" => disk::run(&client, count).await,
                 "content" => content::run(&client, count).await,
                 _ => Err("unknown fixture scenario".into()),

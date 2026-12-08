@@ -7,6 +7,8 @@ mod fixture;
 mod mark_read;
 #[path = "reading_cases/reconcile.rs"]
 mod reconcile;
+#[path = "reading_cases/upload_freshness.rs"]
+mod upload_freshness;
 use fixture::{Fixture, Result, login, register};
 use papo_api::{HistoryQuery, Uuid};
 use papo_sdk::{ConnectionState, HistorySnapshot, ReadState, ReadingSnapshot, Session, UnixMicros};

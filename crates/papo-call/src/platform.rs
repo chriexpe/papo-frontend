@@ -93,7 +93,9 @@ pub enum DeviceChoice {
 }
 
 /// Supplies device elements on the media executor. Return a new unparented element for each call.
-/// Implementations may select platform devices or provide deterministic sources for media proofs.
+/// The host owns its platform resources until it returns an element, including cleanup if a
+/// callback unwinds before returning. Implementations may select platform devices or provide
+/// deterministic sources for media proofs.
 pub trait MediaDevices: Send + Sync + 'static {
     /// Opens a microphone source on demand. `None` enables listen-only operation.
     fn microphone(&self) -> Option<Element> {

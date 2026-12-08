@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use papo_sdk::{
     AccountId, AuthFailure, AuthService, ClientError, ClientHandle, LoginRequest,
-    LoginServerRequest, RegisterRequest, ServerId, UnixMicros,
+    LoginServerRequest, RegisterRequest, ServerId, Session, UnixMicros,
 };
 use rune::machine::Effects;
 
@@ -97,28 +97,31 @@ fn request(shell: &mut Shell, effect: Effect) {
         }
         Effect::SignIn { username, password } => {
             let expected = renewed_account(shell);
-            let adding = is_adding(shell);
+            let selection = adding_selection(shell);
             with_auth(
                 shell,
                 &sdk,
                 Event::SignedIn,
                 Err,
                 move |auth, client| async move {
-                    let account = sign_in(&auth, username, password, expected).await?;
-                    if adding {
-                        make_active(&client, account).await;
+                    let session = sign_in(&auth, username, password, expected).await?;
+                    if let Some(selection) = selection {
+                        select_signed_in(&selection, &client, &session).await;
                     }
                     Ok(())
                 },
             );
         }
         Effect::CreateAccount { username, password } => {
+            let selection = adding_selection(shell);
             with_auth(
                 shell,
                 &sdk,
                 Event::Created,
                 Created::NotRegistered,
-                move |auth, _| async move { create_account(&auth, username, password).await },
+                move |auth, client| async move {
+                    create_account(&auth, &client, selection, username, password).await
+                },
             );
         }
         Effect::RemoveServer(id) => remove_left_server(shell, id),
@@ -126,19 +129,22 @@ fn request(shell: &mut Shell, effect: Effect) {
     }
 }
 
-/// Whether the flow adds an account to a saved server.
-fn is_adding(shell: &Shell) -> bool {
-    shell.sign_in().is_some_and(
-        |flow| matches!(flow.screen(), Screen::Account { server, .. } if server.adding),
-    )
+/// Reserve the selection on submission, before login or registration can be overtaken.
+fn adding_selection(shell: &mut Shell) -> Option<crate::shell::Selection> {
+    let Screen::Account { server, .. } = shell.sign_in()?.screen() else {
+        return None;
+    };
+    let id = server.adding.then_some(server.id)?;
+    Some(shell.begin_sign_in_selection(id))
 }
 
-/// Makes `account` its server's active one: Add account signing in an
-/// account already saved there, which the SDK leaves as it was. A failure
-/// keeps the account that was active, and the sign-in still stands.
-async fn make_active(client: &ClientHandle, account: AccountId) {
-    if let Err(error) = client
-        .set_active_account(account.server(), Some(account))
+async fn select_signed_in(
+    selection: &crate::shell::Selection,
+    client: &ClientHandle,
+    session: &Session,
+) {
+    if let Err(error) = selection
+        .apply(client, session.account(), Some(session))
         .await
     {
         log::warn!("the signed-in account was not made active: {error}");
@@ -168,7 +174,7 @@ impl AuthSource {
     fn resolve(self, client: &ClientHandle) -> Result<AuthService, ClientError> {
         match self {
             AuthSource::Server(server) => client.auth(server),
-            AuthSource::Account(account) => Ok(client.session(account)?.auth()),
+            AuthSource::Account(account) => client.account_auth(account),
         }
     }
 }
@@ -236,21 +242,27 @@ async fn sign_in(
     username: String,
     password: String,
     expected: Option<AccountId>,
-) -> Result<AccountId, Failure> {
+) -> Result<Session, Failure> {
     let session = auth
-        .login(LoginRequest { username, password }, now())
+        .login_preserving_active_account(LoginRequest { username, password }, now())
         .await
         .map_err(|error| failure("sign-in", &error))?;
     if expected.is_some_and(|account| account != session.account()) {
         log::info!("sign-in again was for another account");
         return Err(Failure::WrongCredentials);
     }
-    Ok(session.account())
+    Ok(session)
 }
 
 /// Registers, then signs in with the same credentials: one action for the
 /// person.
-async fn create_account(auth: &AuthService, username: String, password: String) -> Created {
+async fn create_account(
+    auth: &AuthService,
+    client: &ClientHandle,
+    selection: Option<crate::shell::Selection>,
+    username: String,
+    password: String,
+) -> Created {
     let registered = auth
         .register(RegisterRequest {
             username: username.clone(),
@@ -261,7 +273,12 @@ async fn create_account(auth: &AuthService, username: String, password: String) 
         return Created::NotRegistered(failure("registration", &error));
     }
     match sign_in(auth, username, password, None).await {
-        Ok(_) => Created::SignedIn,
+        Ok(session) => {
+            if let Some(selection) = selection {
+                select_signed_in(&selection, client, &session).await;
+            }
+            Created::SignedIn
+        }
         Err(failure) => Created::NotSignedIn(failure),
     }
 }

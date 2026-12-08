@@ -2,7 +2,7 @@
 //! Wire transport belongs to `papo-api`; UI projections and platform integration live above this crate.
 
 mod activity;
-pub use activity::{ActivitySnapshot, Presence, PresenceStatus, Typing};
+pub use activity::{ActivitySnapshot, Presence, PresenceMap, PresenceStatus, Typing};
 mod account;
 mod account_cache;
 mod auth;
@@ -66,9 +66,9 @@ mod images;
 mod media_export;
 pub use history::{
     HistoryBudget, HistoryChunk, HistoryClosedReason, HistoryCoverage, HistoryDiagnostics,
-    HistoryError, HistoryGap, HistoryHandle, HistoryPage, HistoryRange, HistorySnapshot,
-    HistorySource, HistorySubscription, HistoryUpdate, HistoryWork, InvalidMessageKey,
-    LocatedMessage, MessageKey, MessageLocator, ResolvedKey, authored_by_other,
+    HistoryError, HistoryGap, HistoryHandle, HistoryMessageObserver, HistoryPage, HistoryRange,
+    HistorySnapshot, HistorySource, HistorySubscription, HistoryUpdate, HistoryWork,
+    InvalidMessageKey, LocatedMessage, MessageKey, MessageLocator, ResolvedKey, authored_by_other,
     parse_message_timestamp_us,
 };
 pub use papo_api::wire::Message;
@@ -82,8 +82,9 @@ pub use av_containers::{
 };
 pub use media_export::{
     AudioCoding, AudioFacts, Chroma, EncodeSettings, ExportCapabilities, ExportFailure, ExportJob,
-    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameCap, FrameRate, MAX_KEYFRAMES,
-    MediaExporter, MediaFacts, ProbedContainer, VideoCoding, VideoFacts, VideoRate,
+    ExportKind, ExportProgress, ExportStop, ExportedFile, FrameCap, FrameRate,
+    MAX_EXPORT_WORK_BYTES, MAX_KEYFRAMES, MediaExporter, MediaFacts, ProbedContainer, VideoCoding,
+    VideoFacts, VideoRate,
 };
 pub mod video_plan;
 pub use images::{
@@ -92,11 +93,11 @@ pub use images::{
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{
-    AttachmentInspection, AttachmentProgress, Draft, DraftBody, MessageTarget, Operation,
-    OperationFailure, OperationKind, OperationState, OutgoingAttachment, OutgoingAttachmentContent,
-    OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot, PendingAttachment,
-    PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment, StagingFailure,
-    UploadProgress,
+    AttachmentInspection, AttachmentProgress, ComposerDraft, Draft, DraftBody, MessageTarget,
+    Operation, OperationFailure, OperationKind, OperationState, OutgoingAttachment,
+    OutgoingAttachmentContent, OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot,
+    PendingAttachment, PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment,
+    StagingFailure, UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
@@ -159,19 +160,20 @@ pub use resources::{
     RoleRecord, ServerRecord, SnapshotRows, UserRecord,
 };
 mod notifications;
+use auth::admission as scoped_request;
 pub use notifications::{
     AccountNotifications, ChannelNotificationMode, InboxCursor, InboxPage, NotificationDelivery,
     NotificationDiagnostics, NotificationError, NotificationPreview, NotificationRecord,
     NotificationSender, NotificationService, NotificationSettings, NotificationStatus,
     NotificationTarget, PushDevice, PushRegistration,
 };
-mod scoped_request;
 mod search;
 pub use search::{
-    DateOrder, DateWords, DetachedMessageRequest, DetachedMessageUpdate, FilterValue, HasKind,
-    LocalDays, MAX_SEARCH_BYTES, MAX_SEARCH_CANDIDATES, SearchCalendar, SearchCursor, SearchDate,
-    SearchDraft, SearchError, SearchFilter, SearchHit, SearchKeyword, SearchNames, SearchPage,
-    SearchProblem, SearchQuery, SearchRequestHandle, SearchScope, SearchTarget, parse_search_date,
+    DateOrder, DateWords, DetachedMessageRequest, DetachedMessageSource, DetachedMessageUpdate,
+    FilterValue, HasKind, LocalDays, MAX_SEARCH_BYTES, MAX_SEARCH_CANDIDATES, SearchCalendar,
+    SearchCursor, SearchDate, SearchDraft, SearchError, SearchFilter, SearchHit, SearchKeyword,
+    SearchNames, SearchPage, SearchProblem, SearchQuery, SearchRequestHandle, SearchScope,
+    SearchTarget, parse_search_date,
 };
 mod session;
 mod session_pool;

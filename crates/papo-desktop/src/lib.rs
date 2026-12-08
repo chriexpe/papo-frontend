@@ -214,7 +214,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // when no tray can show the icon (`Shell::started_hidden`).
     let app = if hidden { app.windowless() } else { app };
     let post = Arc::new(app.handle());
-    let players_playback = local_playback.clone();
+    let players = playback::engine(local_playback);
+    let players_playback = Arc::clone(&players);
     app.handle()
         .update(move |shell, _tx| shell.share_playback(players_playback));
     let (devices, tests) = (Arc::clone(&media.devices), media.factory.device_tests());
@@ -223,7 +224,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if hidden {
         // Before the tray and its watch can answer, so either one finding no
         // tray opens the window.
-        app.handle().update(|shell, _tx| shell.started_hidden());
+        app.handle().update(Shell::started_hidden);
     }
     let tray_grace = if hidden {
         TRAY_AT_LOGIN_GRACE
@@ -232,7 +233,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     lifecycle.attach(Arc::new(app.handle()), tray_grace);
     listen_to_notifications(app.handle());
-    start_tray(&app.handle());
+    let tray_start = start_tray(&app.handle(), lifecycle.quitting_flag());
     let bridge = Rc::new(RefCell::new(BridgeSlot::NotStarted));
     let starter = Rc::clone(&bridge);
     let secrets = Arc::clone(&keyring);
@@ -258,10 +259,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // process ends, then the keyring it used. Papo's name goes last, once the
     // SDK has released the profile, so a launch waiting for it can open it.
     lifecycle.quitting();
+    keyring.interrupt_reads();
+    players.drain();
     if let BridgeSlot::Running(bridge) = bridge.replace(BridgeSlot::Unavailable) {
         bridge.shutdown();
     }
     keyring.close();
+    if let Some(worker) = tray_start {
+        worker.finish(Duration::from_secs(2));
+    }
     lifecycle.stop();
     result?;
     Ok(())
@@ -302,17 +308,24 @@ fn starts_hidden(prefs: &rune::prefs::Prefs) -> bool {
 
 /// Makes the tray's icon off the main thread (it can wait seconds for the
 /// session bus) and hands it to the shell.
-fn start_tray(app: &rune::AppHandle<Shell>) {
+fn start_tray(
+    app: &rune::AppHandle<Shell>,
+    quitting: Arc<std::sync::atomic::AtomicBool>,
+) -> Option<lifecycle::ExitWorker> {
     let maker = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("papo-tray-start".to_owned())
-        .spawn(move || {
-            let tray = system_tray::start(&maker);
+    let spawned = lifecycle::ExitWorker::start("papo-tray-start", move || {
+        let tray = system_tray::start(&maker);
+        if !quitting.load(std::sync::atomic::Ordering::Acquire) {
             adopt_tray(&maker, tray);
-        });
-    if let Err(error) = spawned {
-        log::warn!("no tray icon: its thread did not start: {error}");
-        adopt_tray(app, None);
+        }
+    });
+    match spawned {
+        Ok(worker) => Some(worker),
+        Err(error) => {
+            log::warn!("no tray icon: its thread did not start: {error}");
+            adopt_tray(app, None);
+            None
+        }
     }
 }
 

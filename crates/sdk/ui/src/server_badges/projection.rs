@@ -110,7 +110,7 @@ pub(super) fn capture(
             AccountBadges::default,
             |(generation, source, snapshot)| {
                 let open = source.has_changed().is_ok();
-                let value = if open && snapshot.version != 0 && snapshot.generation == generation {
+                let value = if open && snapshot.is_available_at(generation) {
                     aggregate(&snapshot)
                 } else {
                     AccountBadges::default()

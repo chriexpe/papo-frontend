@@ -169,8 +169,6 @@ pub fn newest_editable(
 /// that happens to carry the account's ID. The one rule for "your message" in this crate.
 pub(crate) fn is_own(message: &Message, account_user: Uuid) -> bool {
     !authored_by_other(message, account_user)
-        && message.webhook_id.is_none()
-        && message.external_author.is_none()
 }
 
 /// A deletion that has not failed: the message is going away.

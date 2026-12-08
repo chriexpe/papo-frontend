@@ -9,7 +9,9 @@
 //! where it is heard, playing or paused as it was, so none is skipped.
 
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
+
+use tokio_util::sync::CancellationToken;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -32,6 +34,16 @@ const WAKE: &str = "papo-wake";
 /// GStreamer, started on first use, its players' sound going where `outputs` say.
 pub(super) struct GstEngine {
     outputs: SoundOutputs,
+    /// Closed at application exit. Dropping a UI player only queues its stop.
+    workers: Mutex<Option<Vec<PlayerWorker>>>,
+    closing: CancellationToken,
+    /// Concurrent blocking analyses hold read leases until their native graphs have settled.
+    analyses: RwLock<()>,
+}
+
+struct PlayerWorker {
+    mailbox: Mailbox,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl GstEngine {
@@ -44,7 +56,18 @@ impl GstEngine {
     pub(super) fn with_own_device(local: LocalPlayback, own_device: OwnDevice) -> GstEngine {
         GstEngine {
             outputs: SoundOutputs::new(local, own_device),
+            workers: Mutex::new(Some(Vec::new())),
+            closing: CancellationToken::new(),
+            analyses: RwLock::new(()),
         }
+    }
+
+    fn analyse(&self) -> Result<RwLockReadGuard<'_, ()>, PlaybackFailure> {
+        let lease = self.analyses.read().unwrap_or_else(PoisonError::into_inner);
+        if self.closing.is_cancelled() {
+            return Err(PlaybackFailure::Unavailable);
+        }
+        Ok(lease)
     }
 
     fn open_player(
@@ -63,7 +86,11 @@ impl GstEngine {
             seeking: setup.start_ms > 0,
             pipeline: None,
         }));
+        let stop = self.closing.child_token();
+        let stopped = stop.clone();
+        let bytes = Arc::new(super::source::PipelineSource { bytes, stopped });
         let mailbox = Mailbox {
+            stop,
             commands,
             shared: Arc::clone(&shared),
         };
@@ -80,10 +107,20 @@ impl GstEngine {
             inbox,
             outputs,
         };
-        let spawned = std::thread::Builder::new()
-            .name("papo-player".into())
-            .spawn(move || worker.run(bytes, sink));
-        if spawned.is_err() {
+        let mut owned = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(workers) = owned.as_mut() {
+            workers.retain(|worker| !worker.thread.is_finished());
+            match std::thread::Builder::new()
+                .name("papo-player".into())
+                .spawn(move || worker.run(bytes, sink))
+            {
+                Ok(thread) => workers.push(PlayerWorker {
+                    mailbox: player.mailbox.clone(),
+                    thread,
+                }),
+                Err(_) => player.fail(PlaybackFailure::Unavailable),
+            }
+        } else {
             player.fail(PlaybackFailure::Unavailable);
         }
         player
@@ -102,12 +139,36 @@ impl GstEngine {
 }
 
 impl Engine for GstEngine {
+    fn drain(&self) {
+        self.closing.cancel();
+        let workers = self
+            .workers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or_default();
+        for worker in &workers {
+            worker.mailbox.send(Command::Stop);
+        }
+        for worker in workers {
+            if worker.thread.join().is_err() {
+                log::warn!("a media player worker panicked at shutdown");
+            }
+        }
+        drop(
+            self.analyses
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
     fn probe(
         &self,
         bytes: Arc<dyn ByteSource>,
         poster_px: [u32; 2],
     ) -> Result<Probe, PlaybackFailure> {
-        super::probe::probe(bytes, poster_px)
+        let _lease = self.analyse()?;
+        super::probe::probe(bytes, poster_px, &self.closing.child_token())
     }
 
     fn open(
@@ -127,7 +188,10 @@ impl Engine for GstEngine {
         progress: &(dyn Fn(papo_sdk_ui::Waveform) + Send + Sync),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<super::AudioRead, PlaybackFailure> {
-        super::peaks::read_audio(bytes, ahead_max_ms, progress, stop)
+        let _lease = self.analyse()?;
+        super::peaks::read_audio(bytes, ahead_max_ms, progress, &|| {
+            stop.load(std::sync::atomic::Ordering::Relaxed) || self.closing.is_cancelled()
+        })
     }
 
     fn thumbnails(
@@ -138,7 +202,15 @@ impl Engine for GstEngine {
         each: &(dyn Fn(usize, super::PackedNv12) + Send + Sync),
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<(), PlaybackFailure> {
-        super::thumbnails::thumbnails(bytes, times_ms, box_px, each, stop)
+        let _lease = self.analyse()?;
+        super::thumbnails::thumbnails(
+            bytes,
+            times_ms,
+            box_px,
+            each,
+            stop,
+            &self.closing.child_token(),
+        )
     }
 }
 
@@ -201,6 +273,7 @@ enum Command {
 /// Commands to a player's thread, which they wake.
 #[derive(Clone)]
 struct Mailbox {
+    stop: CancellationToken,
     commands: mpsc::Sender<Command>,
     shared: Arc<Mutex<Shared>>,
 }
@@ -222,6 +295,9 @@ impl Mailbox {
     }
 
     fn send(&self, command: Command) {
+        if matches!(command, Command::Stop) {
+            self.stop.cancel();
+        }
         if self.commands.send(command).is_err() {
             return;
         }

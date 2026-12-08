@@ -21,7 +21,7 @@
 use std::time::Instant;
 
 use papo_sdk::{Uuid, VideoKind};
-use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, SlotKind, Talkers};
+use papo_sdk_ui::{CallSlots, Contender, SLOT_SWAP_HOLD, Talkers};
 
 use crate::call::shown::Person;
 use crate::call_arrangement::{Arrangement, CallLayout};
@@ -283,7 +283,11 @@ impl SurfacePlaces {
             .map(|person| Contender {
                 key: person.user,
                 user: person.user,
-                kind: SlotKind::Anyone,
+                kind: people::avatar_kind(
+                    person,
+                    tiles.contains(&TileKey::screen(person.user))
+                        || spotlit == Some(TileKey::screen(person.user)),
+                ),
                 yours: person.you,
             })
             .collect();

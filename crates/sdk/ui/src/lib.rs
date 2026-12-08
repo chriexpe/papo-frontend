@@ -1,6 +1,8 @@
 //! Observable Papo UI services belong here; transport and durable state belong to `papo-sdk`.
 //! Platform widgets, navigation and translated text belong to client applications.
 
+mod avatar;
+pub use avatar::AvatarOwner;
 mod attachment_kind;
 pub use attachment_kind::{AttachmentKind, MAX_PICTURE_BYTES};
 mod moderation;
@@ -82,8 +84,8 @@ pub use calls::{
     ActiveCallView, CallParticipantItem, CallParticipantKey, CallService, CallSlots,
     CallSubscription, CallView, ClientCall, ClientCallService, ClientCallSubscription, Contender,
     MAX_RECENT_TALKERS, ParticipantVideoBinding, Placed, RECENT_TALKER_WINDOW, RoomParticipantItem,
-    SLOT_SWAP_HOLD, SlotKind, Spoke, TALKING_RING_HOLD, Talkers, VOICE_SLOT_HOLD, VoiceCapability,
-    VoiceHold, VoiceRoomView, voice_hold,
+    SLOT_SWAP_HOLD, SlotKind, Spoke, Spotlight, TALKING_RING_HOLD, Talkers, TileKey,
+    VOICE_SLOT_HOLD, VoiceCapability, VoiceHold, VoiceRoomView, voice_hold,
 };
 pub use expressions::{
     ExpressionId, ExpressionItem, ExpressionLibraryService, ExpressionLibrarySubscription,
@@ -150,5 +152,5 @@ pub use channel_list::{
 };
 pub use server_list::{
     AccountListStream, AccountListSubscription, AccountListUpdate, ServerListService,
-    ServerListSnapshot, ServerListStream, ServerListSubscription, ServerListUpdate,
+    ServerListSnapshot, ServerListStream, ServerListSubscription, ServerListUpdate, shown_account,
 };

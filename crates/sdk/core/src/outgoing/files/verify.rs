@@ -86,7 +86,8 @@ pub(in crate::outgoing) fn verify(
             continue;
         }
         let mut source = open_validated_file(&directory, *reference, MAX_FILE_BYTES)?;
-        let Some((digest, size_bytes)) = hash_file(&mut source, &mut cancelled)? else {
+        let Some((digest, size_bytes)) = hash_file(&mut source, MAX_FILE_BYTES, &mut cancelled)?
+        else {
             return Err(crate::ClientError::Closed.into());
         };
         if size_bytes != reference.size_bytes || digest != reference.digest {
@@ -154,6 +155,7 @@ fn open_validated_file(
 
 pub(super) fn hash_file(
     file: &mut File,
+    limit: u64,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<Option<([u8; 32], u64)>, StorageError> {
     file.seek(SeekFrom::Start(0))?;
@@ -171,7 +173,7 @@ pub(super) fn hash_file(
         total = total
             .checked_add(u64::try_from(count).map_err(|_| StorageError::InvalidState)?)
             .ok_or(StorageError::InvalidState)?;
-        if total > MAX_FILE_BYTES {
+        if total > limit {
             return Err(StorageError::InvalidState);
         }
         hash.update(&bytes[..count]);

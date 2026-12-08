@@ -161,7 +161,7 @@ fn skip_to<R: Read>(src: &mut R, from: u64, to: u64) -> Result<(), AvError> {
     Ok(())
 }
 
-fn patch<R: BufRead + Seek>(src: &mut R) -> Result<Patch, AvError> {
+pub(super) fn patch<R: BufRead + Seek>(src: &mut R) -> Result<Patch, AvError> {
     let total = stream::length(src)?;
     stream::rewind(src)?;
     let mut walk = Walk {

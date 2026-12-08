@@ -6,205 +6,30 @@
 
 use crate::{
     CpuVideoDestination, GstreamerMediaFactory, HostScreen, MediaDevices, ReceiveSlots,
-    SyntheticCamera, synthetic_camera,
+    SyntheticCamera, init_gstreamer, synthetic_camera,
 };
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_sdp as sdp;
 use gstreamer_webrtc as rtc;
 use papo_sdk::{
-    CallAttemptId, CameraFacing, CameraFailure, CaptureState, InitialMediaSettings, MediaCommand,
+    CallAttemptId, CameraFailure, CaptureState, InitialMediaSettings, MediaCommand,
     MediaEngineFactory, MediaLease, MediaReport, MediaReportKind, MediaReportSink, ScreenShareEnd,
     ScreenSource, Uuid, VideoCodec, VideoDestination, VideoDestinationId, VideoKind, VideoTarget,
 };
 use std::{
-    collections::VecDeque,
-    fs::OpenOptions,
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
-    process::Command,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 
 const PATIENCE: Duration = Duration::from_secs(10);
-/// One 64x64 I420 frame (6,144 bytes — fits inside a single Linux pipe buffer so releasing the
-/// FIFO latch never blocks even if the reader tears down immediately).
-const I420_64X64_FRAME_BYTES: usize = 64 * 64 * 3 / 2;
-
-static FIFO_SEQ: AtomicU64 = AtomicU64::new(0);
-
-/// A GStreamer source bin (`filesrc location=<fifo> ! rawvideoparse ...`) that transitions
-/// `NULL -> READY` immediately and blocks synchronously inside `READY -> PAUSED` on `open(fifo)`
-/// until [`BlockingSource::release_latch`] opens the FIFO for writing.
-struct BlockingSource {
-    fifo_path: PathBuf,
-    filesrc: gst::Element,
-    released_latch: bool,
-}
-
-impl BlockingSource {
-    fn new() -> (Self, gst::Element) {
-        crate::init_gstreamer().expect("GStreamer available");
-        let id = FIFO_SEQ.fetch_add(1, Ordering::Relaxed);
-        let fifo_path = std::env::temp_dir().join(format!(
-            "papo-ready-to-paused-latch-{}-{id}.fifo",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&fifo_path);
-        let status = Command::new("mkfifo")
-            .arg(&fifo_path)
-            .status()
-            .expect("mkfifo available");
-        assert!(
-            status.success(),
-            "mkfifo failed for {}",
-            fifo_path.display()
-        );
-
-        let bin = gst::parse::bin_from_description(
-            &format!(
-                "filesrc name=blocker location={} ! queue ! \
-                 rawvideoparse format=i420 width=64 height=64 framerate=30/1",
-                fifo_path.display()
-            ),
-            true,
-        )
-        .expect("blocking filesrc bin");
-        let filesrc = bin.by_name("blocker").expect("blocker filesrc");
-        let handle = Self {
-            fifo_path,
-            filesrc,
-            released_latch: false,
-        };
-        (handle, bin.upcast())
-    }
-
-    /// Waits until `filesrc` has reached `READY` and settled into blocking inside `READY -> PAUSED`.
-    async fn wait_blocked_in_ready_to_paused(&self) {
-        let deadline = Instant::now() + PATIENCE;
-        while self.filesrc.current_state() != gst::State::Ready {
-            assert!(
-                Instant::now() < deadline,
-                "source never reached READY (current={:?})",
-                self.filesrc.current_state()
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        // Let the worker enter `filesrc`'s `READY -> PAUSED` `open(fifo)` call and confirm it
-        // stays held in `READY` rather than advancing to `PAUSED` or `PLAYING`.
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert_eq!(
-            self.filesrc.current_state(),
-            gst::State::Ready,
-            "source did not stay blocked in READY -> PAUSED"
-        );
-    }
-
-    /// Unblocks `open(fifo)` and writes one valid I420 frame so a non-canceled open would succeed
-    /// and produce video frames. Asserts via `O_WRONLY | O_NONBLOCK` that `filesrc` was actually
-    /// blocked inside `open(fifo, O_RDONLY)` (`READY -> PAUSED`) when called.
-    fn release_latch(&mut self) {
-        self.release_latch_inner(true, true);
-    }
-
-    /// Unblocks `open(fifo)` without writing any frame bytes (so `flowed()` remains `false`).
-    fn release_latch_empty(&mut self) {
-        self.release_latch_inner(true, false);
-    }
-
-    fn release_latch_inner(&mut self, require_reader: bool, write_frame: bool) {
-        if self.released_latch {
-            return;
-        }
-        self.released_latch = true;
-        // `O_NONBLOCK` on Linux (`0o4000`): succeeds only if `filesrc` is actively blocked in
-        // `open(O_RDONLY)`, and returns `ENXIO` otherwise without hanging.
-        const O_NONBLOCK: i32 = 0o4000;
-        let opened = OpenOptions::new()
-            .write(true)
-            .custom_flags(O_NONBLOCK)
-            .open(&self.fifo_path);
-        match opened {
-            Ok(mut writer) => {
-                if write_frame {
-                    let frame = vec![0u8; I420_64X64_FRAME_BYTES];
-                    let _ = writer.write_all(&frame);
-                    let _ = writer.flush();
-                }
-            }
-            Err(error) if require_reader => {
-                panic!(
-                    "expected filesrc to be blocked in READY -> PAUSED open(fifo) at latch \
-                     release, but O_WRONLY|O_NONBLOCK failed: {error}"
-                );
-            }
-            Err(_) => {}
-        }
-    }
-
-    /// Waits until `filesrc` has returned all the way to `gst::State::Null`.
-    async fn wait_null(&self) {
-        let deadline = Instant::now() + PATIENCE;
-        while self.filesrc.current_state() != gst::State::Null {
-            assert!(
-                Instant::now() < deadline,
-                "canceled source did not return to Null (state={:?})",
-                self.filesrc.current_state()
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
-}
-
-impl Drop for BlockingSource {
-    fn drop(&mut self) {
-        self.release_latch_inner(false, false);
-        let _ = std::fs::remove_file(&self.fifo_path);
-    }
-}
-
-struct TestDevices {
-    cameras: Mutex<VecDeque<gst::Element>>,
-}
-
-impl TestDevices {
-    fn new(cameras: Vec<gst::Element>) -> Self {
-        Self {
-            cameras: Mutex::new(cameras.into()),
-        }
-    }
-}
-
-impl MediaDevices for TestDevices {
-    fn speaker(&self) -> Option<gst::Element> {
-        gst::ElementFactory::make("fakesink")
-            .property("sync", false)
-            .property("async", false)
-            .build()
-            .ok()
-    }
-
-    fn microphone(&self) -> Option<gst::Element> {
-        gst::ElementFactory::make("audiotestsrc")
-            .property("is-live", true)
-            .build()
-            .ok()
-    }
-
-    fn camera(&self, _facing: CameraFacing) -> Option<gst::Element> {
-        self.cameras
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .or_else(synthetic_camera)
-    }
-}
+#[path = "../tests/blocked_capture/mod.rs"]
+mod blocked_capture;
+use blocked_capture::{BlockingSource, TestDevices};
 
 struct NegotiatedEngine {
     lease: Box<dyn MediaLease>,
@@ -332,6 +157,71 @@ async fn run_promise(fire: impl FnOnce(&gst::Promise)) -> Option<gst::Structure>
         .expect("GStreamer promise dropped")
 }
 
+/// Delays the two permanent silence sources after negotiation of raw audio but before their
+/// first buffer. Both the microphone's Opus line and the speaker must survive a late first
+/// input on a busy host. The sink is linked after both sources are installed in the real graph.
+#[tokio::test]
+async fn a_late_first_audio_buffer_still_opens_the_call_and_feeds_the_speaker() {
+    struct Output(gst::Element);
+    impl MediaDevices for Output {
+        fn speaker(&self) -> Option<gst::Element> {
+            Some(self.0.clone())
+        }
+    }
+
+    init_gstreamer().unwrap();
+    let output = gst::ElementFactory::make("fakesink")
+        .property("sync", false)
+        .property("async", false)
+        .build()
+        .unwrap();
+    let sink = output.static_pad("sink").unwrap();
+    let delayed = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&delayed);
+    sink.connect_linked(move |sink, _| {
+        let graph = sink
+            .parent_element()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .downcast::<gst::Pipeline>()
+            .unwrap();
+        for source in graph.iterate_sources().into_iter().flatten() {
+            if source
+                .factory()
+                .is_some_and(|factory| factory.name() == "audiotestsrc")
+            {
+                let observed = Arc::clone(&observed);
+                source.static_pad("src").unwrap().add_probe(
+                    gst::PadProbeType::BUFFER,
+                    move |_, _| {
+                        observed.fetch_add(1, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(200));
+                        gst::PadProbeReturn::Remove
+                    },
+                );
+            }
+        }
+    });
+    let (heard, mut speaker) = mpsc::channel(1);
+    sink.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+        let _ = heard.try_send(());
+        gst::PadProbeReturn::Remove
+    });
+
+    let engine = NegotiatedEngine::start(Arc::new(Output(output))).await;
+    tokio::time::timeout(PATIENCE, speaker.recv())
+        .await
+        .expect("speaker got audio")
+        .expect("speaker open");
+    assert_eq!(
+        delayed.load(Ordering::Relaxed),
+        2,
+        "both audio sources were delayed"
+    );
+    engine.drain().await;
+}
+
 /// Builds a blocking `HostScreen` whose release callback asserts `filesrc` is already in `Null`
 /// and counts how many times release runs.
 fn blocking_host_screen() -> (BlockingSource, Arc<dyn ScreenSource>, Arc<AtomicUsize>) {
@@ -386,7 +276,7 @@ async fn screen_share_stop_sharing_handled_while_ready_to_paused_blocks() {
 
     // Release the latch: canceled capture must drop to Null, release HostScreen exactly once, and
     // never publish a screen offer.
-    blocker.release_latch();
+    blocker.release_latch(true);
     blocker.wait_null().await;
     let deadline = Instant::now() + PATIENCE;
     while releases.load(Ordering::Acquire) == 0 {
@@ -426,39 +316,26 @@ async fn screen_share_leave_handled_while_ready_to_paused_blocks() {
     blocker.wait_blocked_in_ready_to_paused().await;
     assert_eq!(releases.load(Ordering::Acquire), 0);
 
-    // Leave while READY -> PAUSED is still blocked: engine must drain completely before the latch
-    // is released.
     engine.lease.stop();
-    let mut saw_screen_offer = false;
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            let report = engine.reports.recv().await.expect("reports open");
-            match report.kind {
-                MediaReportKind::Drained => break,
-                MediaReportKind::LocalOffer { publishing, .. } if publishing.screen => {
-                    saw_screen_offer = true;
-                }
-                MediaReportKind::Fatal(error) => panic!("unexpected fatal on Leave: {error:?}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("engine drained while capture remained blocked in READY -> PAUSED");
-    assert!(!saw_screen_offer);
+    assert_eq!(
+        engine.lease.send(MediaCommand::DevicesChanged),
+        Err(papo_sdk::MediaLeaseError::Closed)
+    );
+    let early = engine.reports_within(Duration::from_millis(300)).await;
+    assert!(
+        !early
+            .iter()
+            .any(|kind| matches!(kind, MediaReportKind::Drained | MediaReportKind::Fatal(_)))
+    );
     assert_eq!(blocker.filesrc.current_state(), gst::State::Ready);
     assert_eq!(releases.load(Ordering::Acquire), 0);
-
-    // Release the latch after Leave completed: source returns to Null and releases once.
-    blocker.release_latch();
-    blocker.wait_null().await;
-    let deadline = Instant::now() + PATIENCE;
-    while releases.load(Ordering::Acquire) == 0 {
-        assert!(Instant::now() < deadline, "HostScreen was never released");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    blocker.release_latch(true);
+    engine
+        .next(|kind| matches!(kind, MediaReportKind::Drained))
+        .await;
+    assert_eq!(blocker.filesrc.current_state(), gst::State::Null);
     assert_eq!(releases.load(Ordering::Acquire), 1);
+    assert!(engine.reports.recv().await.is_none());
 }
 
 #[tokio::test]
@@ -503,7 +380,7 @@ async fn screen_share_replacement_while_ready_to_paused_blocks_fences_stale_open
 
     // Releasing the stale first source's latch must drop it cleanly without disrupting the active
     // replacement share.
-    blocker.release_latch();
+    blocker.release_latch(true);
     blocker.wait_null().await;
     let deadline = Instant::now() + PATIENCE;
     while blocked_releases.load(Ordering::Acquire) == 0 {
@@ -558,7 +435,7 @@ async fn camera_turn_off_handled_while_ready_to_paused_blocks_and_fences_stale_o
     assert_eq!(blocker.filesrc.current_state(), gst::State::Ready);
 
     // Release the latch: canceled camera must return to Null and never become active or publish.
-    blocker.release_latch();
+    blocker.release_latch(true);
     blocker.wait_null().await;
     let later = engine.reports_within(Duration::from_millis(300)).await;
     assert!(
@@ -619,32 +496,27 @@ async fn camera_leave_handled_while_ready_to_paused_blocks() {
     });
     blocker.wait_blocked_in_ready_to_paused().await;
 
-    // Leave while camera READY -> PAUSED is held: engine must emit Drained before latch release.
     engine.lease.stop();
-    let mut saw_camera_activity = false;
-    tokio::time::timeout(PATIENCE, async {
-        loop {
-            let report = engine.reports.recv().await.expect("reports open");
-            match report.kind {
-                MediaReportKind::Drained => break,
-                MediaReportKind::CameraCapture(CaptureState::Active) => {
-                    saw_camera_activity = true;
-                }
-                MediaReportKind::LocalOffer { publishing, .. } if publishing.camera => {
-                    saw_camera_activity = true;
-                }
-                MediaReportKind::Fatal(error) => panic!("unexpected fatal on Leave: {error:?}"),
-                _ => {}
-            }
-        }
-    })
-    .await
-    .expect("engine drained while camera remained blocked in READY -> PAUSED");
-    assert!(!saw_camera_activity);
+    assert_eq!(
+        engine.lease.send(MediaCommand::DevicesChanged),
+        Err(papo_sdk::MediaLeaseError::Closed)
+    );
+    let early = engine.reports_within(Duration::from_millis(300)).await;
+    assert!(!early.iter().any(|kind| matches!(
+        kind,
+        MediaReportKind::Drained
+            | MediaReportKind::Fatal(_)
+            | MediaReportKind::CameraCapture(CaptureState::Active)
+    )));
     assert_eq!(blocker.filesrc.current_state(), gst::State::Ready);
 
-    blocker.release_latch();
-    blocker.wait_null().await;
+    blocker.release_latch(true);
+    engine
+        .next(|kind| matches!(kind, MediaReportKind::Drained))
+        .await;
+    assert_eq!(blocker.filesrc.current_state(), gst::State::Null);
+
+    assert!(engine.reports.recv().await.is_none());
 }
 
 #[tokio::test]
@@ -680,7 +552,7 @@ async fn preview_only_camera_startup_error_before_opened_completion_is_preserved
         .next(|kind| matches!(kind, MediaReportKind::MicCapture(CaptureState::Active)))
         .await;
 
-    blocker.release_latch();
+    blocker.release_latch(true);
     let mut saw_unavailable = false;
     let mut saw_busy_failed = false;
     let mut saw_active = false;
@@ -745,7 +617,7 @@ async fn screen_eos_before_opened_completion_is_preserved_end_to_end() {
         .await;
     assert_eq!(releases.load(Ordering::Acquire), 0);
 
-    blocker.release_latch();
+    blocker.release_latch(true);
     let ended = engine
         .next(|kind| matches!(kind, MediaReportKind::ScreenShareEnded { .. }))
         .await;
@@ -790,7 +662,7 @@ async fn screen_startup_error_before_opened_completion_is_preserved_end_to_end()
         .await;
     assert_eq!(releases.load(Ordering::Acquire), 0);
 
-    blocker.release_latch_empty();
+    blocker.release_latch(false);
     let ended = engine
         .next(|kind| matches!(kind, MediaReportKind::ScreenShareEnded { .. }))
         .await;
@@ -811,3 +683,6 @@ async fn screen_startup_error_before_opened_completion_is_preserved_end_to_end()
 
     engine.drain().await;
 }
+
+#[path = "capture_unwind_tests.rs"]
+mod unwind;

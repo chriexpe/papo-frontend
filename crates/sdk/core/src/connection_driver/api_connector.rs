@@ -127,14 +127,24 @@ impl super::Connector for ApiConnector {
     ) -> IoFuture<'a, Box<dyn Socket>> {
         Box::pin(async move {
             // The generation's shared jar, renewed first if its cookie cannot be presented.
-            let rest = crate::scoped_request::authenticated(
-                &crate::Session {
-                    inner: Arc::clone(session),
-                    client: self.0.clone(),
-                },
-                epoch,
-            )
-            .await?;
+            let owner = crate::Session {
+                inner: Arc::clone(session),
+                client: self.0.clone(),
+            };
+            let rest = crate::scoped_request::authenticated(&owner, epoch).await?;
+            if !session
+                .private_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                // The driver is the sole initializer for restored sessions. Hydrate once,
+                // after whoami, before handing a Session or cached projections to any caller.
+                crate::reading::catch_up_sync::hydrate_from_storage(&self.0, session).await?;
+                session.epochs.apply(epoch.generation, || {
+                    self.0.inner.pool.admit_private(session);
+                    session.auth.send_replace(crate::AuthState::Ready);
+                })?;
+                crate::outgoing::dispatch::start(owner);
+            }
             let cache = self.0.inner.caches.for_reconcile(session.account).await?;
             session.epochs.validate(epoch.generation)?;
             let gateway =
@@ -174,7 +184,7 @@ impl super::Connector for ApiConnector {
             let trigger = crate::auth::renewal::Trigger::Rejected { seen };
             match crate::auth::renewal::renew(&session, trigger).await {
                 // Renewed, or shared another renewal; unless that one was refused.
-                Ok(()) => session.inner.renewal.refusal(),
+                Ok(()) => session.inner.credentials.renewal.refusal(),
                 Err(error) => Some(error),
             }
         })

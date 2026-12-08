@@ -2,9 +2,7 @@
 
 use crate::{
     AccountId, AuthService, AuthState, ClientError, ClientHandle, ConnectionState,
-    ConnectionStatus, Generated, Generation, ServerAddress,
-    generation::Epochs,
-    secret::{SecretError, SecretFailure, SecretKey, SecretStoreBoundary, SecretValue},
+    ConnectionStatus, Generated, Generation, ServerAddress, generation::Epochs, secret::SecretKey,
 };
 use papo_api::gateway::Event;
 use std::sync::{
@@ -17,7 +15,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 pub(crate) struct SessionInner {
     pub account: AccountId,
     pub address: ServerAddress,
-    pub key: SecretKey,
+    pub credentials: crate::auth::Credentials,
     pub root: CancellationToken,
     pub driver_cancel: CancellationToken,
     pub epochs: Epochs,
@@ -30,20 +28,19 @@ pub(crate) struct SessionInner {
     pub resources: Arc<crate::observable::StateCell<Arc<crate::ResourceSnapshot>>>,
     pub activity: Arc<crate::observable::StateCell<crate::ActivitySnapshot>>,
     pub typing_command: watch::Sender<Option<Generated<(papo_api::Uuid, tokio::time::Instant)>>>,
+    /// True after fresh identity verification and restoration of the account's private state.
+    pub private_ready: AtomicBool,
     pub driver_running: AtomicBool,
-    pub secret_serial: tokio::sync::Mutex<()>,
     pub auth_serial: tokio::sync::Mutex<()>,
-    /// The credential gate: this generation's one authenticated cookie jar, shared by every
-    /// consumer, which renewal rotates in place while holding the lock.
-    pub verified_rest: tokio::sync::Mutex<Option<(Generation, papo_api::RestClient)>>,
-    /// What is known about the session token in use, and its renewal.
-    pub renewal: crate::auth::renewal::Renewal,
     /// Held through the revision switch and installation. A failed install requires a full reload.
     pub resource_serial: Arc<tokio::sync::Mutex<()>>,
     pub resource_observation: AtomicU64,
     pub resource_recovery: watch::Sender<Option<Generation>>,
     pub admission: crate::resource_admission::Diagnostics,
     pub operations_serial: tokio::sync::Mutex<()>,
+    /// Orders profile batches through their read, metadata commit and inline picture install.
+    /// An older overlapping answer cannot replace a later observation, even for equal metadata.
+    pub profile_batches: crate::profiles::ProfileBatches,
     /// Held by `change_profile` from its read-back to its save, so two changes of
     /// one account's profile never merge over the same read-back.
     pub profile_serial: tokio::sync::Mutex<()>,
@@ -66,6 +63,20 @@ pub(crate) struct SessionInner {
     pub calls: Arc<crate::calls::SessionCalls>,
 }
 impl SessionInner {
+    /// An operation whose failure leaves a verified account usable cannot publish readiness
+    /// for a cold account still waiting for identity verification and hydration.
+    pub(crate) fn admitted_auth_state(&self, state: AuthState) -> AuthState {
+        if state == AuthState::Ready
+            && !self
+                .private_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            AuthState::NeedsServer
+        } else {
+            state
+        }
+    }
+
     #[cfg(test)]
     pub fn new(
         account: AccountId,
@@ -104,7 +115,7 @@ impl SessionInner {
         Arc::new(Self {
             account,
             address,
-            key,
+            credentials: crate::auth::Credentials::new(key, root.clone()),
             root,
             driver_cancel,
             epochs,
@@ -121,16 +132,15 @@ impl SessionInner {
             ))),
             activity: crate::activity::cell(generation),
             typing_command: watch::channel(None).0,
+            private_ready: AtomicBool::new(auth_state == AuthState::Ready),
             driver_running: AtomicBool::new(false),
-            secret_serial: tokio::sync::Mutex::new(()),
             auth_serial: tokio::sync::Mutex::new(()),
-            verified_rest: tokio::sync::Mutex::new(None),
-            renewal: crate::auth::renewal::Renewal::default(),
             resource_serial: Arc::new(tokio::sync::Mutex::new(())),
             resource_observation: AtomicU64::new(0),
             resource_recovery: watch::channel(None).0,
             admission: crate::resource_admission::Diagnostics::default(),
             operations_serial: tokio::sync::Mutex::new(()),
+            profile_batches: crate::profiles::ProfileBatches::default(),
             profile_serial: tokio::sync::Mutex::new(()),
             settings_serial: tokio::sync::Mutex::new(()),
             history: crate::history::HistoryStore::default(),
@@ -194,6 +204,8 @@ impl SessionInner {
             .version
             .checked_add(1)
             .ok_or(ClientError::Closed)?;
+        self.profile_batches
+            .observe(&self.resources.borrow(), &snapshot);
         let published = Arc::new(snapshot);
         let runtime = tokio::runtime::Handle::try_current().ok();
         // A resource watcher may join a newly admitted voice channel immediately.
@@ -220,42 +232,6 @@ impl SessionInner {
         })?;
         Ok(())
     }
-    async fn acquire_secret_slot(
-        &self,
-        cancel: &CancellationToken,
-    ) -> Result<tokio::sync::MutexGuard<'_, ()>, SecretError> {
-        tokio::select! {
-            biased;
-            () = self.root.cancelled() => Err(SecretError::Failure(SecretFailure::Canceled)),
-            () = cancel.cancelled() => Err(SecretError::Failure(SecretFailure::Canceled)),
-            guard = self.secret_serial.lock() => Ok(guard),
-        }
-    }
-    pub async fn read_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        cancel: &CancellationToken,
-    ) -> Result<Option<SecretValue>, SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.read(self.key, cancel).await
-    }
-    pub async fn write_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        value: SecretValue,
-        cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.write(self.key, value, cancel).await
-    }
-    pub async fn delete_secret(
-        &self,
-        secrets: &SecretStoreBoundary,
-        cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
-        let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.delete(self.key, cancel).await
-    }
 }
 
 /// One signed-in account. Replacement/removal revokes every clone of this handle.
@@ -275,6 +251,16 @@ impl Session {
     pub fn is_closed(&self) -> bool {
         self.inner.root.is_cancelled()
     }
+    /// Selects this server's active account while this session incarnation is still live.
+    /// # Errors
+    /// A replacement or removal supersedes the request. Storage failures are propagated.
+    pub async fn make_active(&self) -> Result<(), ClientError> {
+        let account = self.account();
+        self.client
+            .select_account(account.server(), Some(account), Some(self.clone()))
+            .await
+    }
+
     /// Returns the current request/socket epoch.
     #[must_use]
     pub fn generation(&self) -> Generation {
@@ -318,17 +304,47 @@ impl Session {
     pub fn resource_admission(&self) -> crate::AdmissionDiagnostics {
         self.inner.admission.snapshot()
     }
+    /// Wait on this exact incarnation, without acquiring any network or cache resource.
+    pub(crate) async fn wait_for_private(self) -> Result<Self, ClientError> {
+        let admitted = || {
+            self.inner
+                .private_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+        };
+        if !admitted() {
+            let mut auth = self.inner.auth.subscribe();
+            tokio::select! {
+                biased;
+                () = self.inner.root.cancelled() => return Err(ClientError::Closed),
+                changed = auth.wait_for(|state| {
+                    admitted() || matches!(state, AuthState::SignedOut | AuthState::Expired | AuthState::NeedsServerPassword)
+                }) => { changed.map_err(|_| ClientError::Closed)?; }
+            }
+        }
+        if self.inner.root.is_cancelled() {
+            return Err(ClientError::Closed);
+        }
+        if !admitted() {
+            return Err(ClientError::Unverified);
+        }
+        Ok(self)
+    }
+
     /// Requests a new connection generation, canceling old socket and REST work.
     /// # Errors
     /// Returns `SignedOut` without a usable account or `Closed` if the session was revoked.
     pub fn reconnect(&self) -> Result<(), ClientError> {
+        self.reconnect_from(None)
+    }
+
+    pub(crate) fn reconnect_from(&self, expected: Option<Generation>) -> Result<(), ClientError> {
         if !matches!(
             *self.inner.auth.borrow(),
             AuthState::Ready | AuthState::NeedsServer
         ) {
             return Err(ClientError::SignedOut);
         }
-        self.inner.epochs.replace(None, |generation| {
+        self.inner.epochs.replace(expected, |generation| {
             crate::activity::clear(&self.inner, generation);
             let resources = self.inner.resources.borrow().clone();
             self.inner.calls.on_connection_status(
@@ -390,4 +406,4 @@ pub enum SessionEventError {
 
 #[cfg(test)]
 #[path = "session_tests.rs"]
-mod tests;
+pub(crate) mod tests;

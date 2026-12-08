@@ -117,15 +117,14 @@ pub(crate) enum Classification {
 }
 
 /// Classifies held immutable message evidence without fetching parents or reconstructing permissions.
-/// `parent_author` must belong to this message's held parent; absent/deleted/malformed parents stay unknown.
+/// `parent_is_own` must belong to this message's held parent; absent/deleted/malformed parents stay unknown.
 pub(crate) fn classify(
     message: &crate::Message,
     account: Uuid,
     dm: bool,
-    parent_author: Option<Uuid>,
+    parent_is_own: Option<bool>,
 ) -> Classification {
-    let author = message.author_id.as_deref().and_then(|id| id.parse().ok());
-    if author == Some(account) {
+    if !crate::authored_by_other(message, account) {
         return Classification::KnownNonTrigger;
     }
     let content = message.content.as_deref();
@@ -138,7 +137,7 @@ pub(crate) fn classify(
         .reply_to
         .as_deref()
         .and_then(|id| id.parse::<Uuid>().ok());
-    if parent.is_some() && parent_author == Some(account) {
+    if parent.is_some() && parent_is_own == Some(true) {
         return Classification::KnownTrigger(Provenance::ReplyToAccount);
     }
     let webhook = message
@@ -146,6 +145,10 @@ pub(crate) fn classify(
         .as_deref()
         .and_then(|id| id.parse::<Uuid>().ok())
         .is_some();
+    let author = message
+        .author_id
+        .as_deref()
+        .and_then(|id| id.parse::<Uuid>().ok());
     if dm && (author.is_some() || message.author_id.is_none() || webhook) {
         return Classification::KnownTrigger(Provenance::DirectMessage);
     }
@@ -157,7 +160,7 @@ pub(crate) fn classify(
         && content.is_some_and(crate::mentions::contains_everyone_mention);
     if content.is_none()
         || (dm && author.is_none() && !webhook)
-        || (message.reply_to.is_some() && (parent.is_none() || parent_author.is_none()))
+        || (message.reply_to.is_some() && (parent.is_none() || parent_is_own.is_none()))
         || everyone_unknown
     {
         Classification::Unknown
@@ -257,8 +260,9 @@ impl ChannelPolicy {
 pub(crate) struct Candidate {
     pub channel: Uuid,
     pub message: Uuid,
+    /// The person who wrote the message, absent for webhook and bridged messages.
     pub author: Option<Uuid>,
-    /// The webhook that posted it; its `author` names no person.
+    /// The webhook that posted it.
     pub webhook: Option<Uuid>,
     /// The bridged or webhook identity the message speaks as.
     pub external: Option<papo_api::wire::ExternalAuthor>,

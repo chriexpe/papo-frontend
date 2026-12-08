@@ -2,6 +2,9 @@
 //! unrelated history. This worker never pins history, hydrates evidence or owns read/access facts.
 
 #[cfg(test)]
+#[path = "reply_benchmark.rs"]
+mod reply_benchmark;
+#[cfg(test)]
 #[path = "recount_tests.rs"]
 mod tests;
 
@@ -312,12 +315,14 @@ async fn evaluate(
         && let Ok(read) = evidence::channel_read_evidence(session, generation, id).await
     {
         result.mention_count = counts::mentions(
+            session,
+            id,
             snapshot,
             read,
             input.policy,
-            session.account().user(),
             input.direct_message,
         )
+        .await
         .unwrap_or(UnreadCount::AtLeast(0));
     }
     result

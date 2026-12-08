@@ -158,7 +158,7 @@ fn failure_after_revision_switch_blocks_partial_writes_and_preserves_the_disk_im
             let stale = crate::session::SessionInner::new(
                 session.account(),
                 session.inner.address.clone(),
-                session.inner.key,
+                session.inner.credentials.key(),
                 Arc::clone(&session.client.inner.pool.next),
                 session.client.inner.pool.root.child_token(),
                 crate::AuthState::Ready,
@@ -356,6 +356,57 @@ fn cancellation_waiting_for_admission_cannot_drop_an_interim_resource_seal() {
                     .await
                     .channel(Uuid::from_u128(2)),
                 Some(access::ChannelAdmission::Quarantined)
+            );
+        })
+        .unwrap();
+    client.shutdown().unwrap();
+}
+
+#[test]
+fn a_detached_pin_fault_defers_discard_until_the_resource_writer_has_settled() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut client, session) = fixture(directory.path());
+    client
+        .block_on(async {
+            let connection = connection(&session).await;
+            submit(&session, &connection, complete(&session))
+                .await
+                .unwrap();
+            let generation = session.generation();
+            let writer = reserve(&session.inner).await;
+            let fault = ClientError::Cache(crate::CacheError::Storage(
+                crate::storage_worker::WorkerError::DatabaseClosed,
+            ));
+            let discard = crate::connection_driver::discard_failed_cache(
+                &session.inner,
+                &session.client,
+                &connection.cache,
+                generation,
+                &fault,
+            );
+            tokio::pin!(discard);
+            tokio::select! {
+                biased;
+                result = &mut discard => panic!("discard finished before the writer: {result:?}"),
+                () = std::future::ready(()) => {}
+            }
+            // A failing cleanup reports DatabaseClosed to readers before the writer
+            // finishes installing the successfully switched image.
+            session
+                .inner
+                .resource_recovery
+                .send_replace(Some(generation));
+            drop(writer);
+            discard.await.unwrap();
+            assert_eq!(
+                connection
+                    .cache
+                    .load(generation)
+                    .await
+                    .unwrap()
+                    .channels
+                    .len(),
+                1
             );
         })
         .unwrap();

@@ -15,7 +15,7 @@ use std::sync::{Arc, atomic::AtomicU64};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-fn session() -> Arc<SessionInner> {
+pub(crate) fn session() -> Arc<SessionInner> {
     let address = ServerAddress::parse("https://example.invalid").unwrap();
     let account = AccountId::new(address.id(), papo_api::Uuid::nil());
     SessionInner::new(
@@ -76,7 +76,7 @@ async fn session_stop_waits_for_credential_user_and_preserves_uncertainty() {
         Duration::from_secs(60),
     ));
     secrets
-        .activate(inner.account, inner.key.generation())
+        .activate(inner.account, inner.credentials.key().generation())
         .unwrap();
     store.push(
         Operation::Write,
@@ -88,7 +88,11 @@ async fn session_stop_waits_for_credential_user_and_preserves_uncertainty() {
     let task = tokio::spawn(async move {
         let _token = token;
         task_secrets
-            .write(task_inner.key, SecretValue::new(vec![]), &task_inner.root)
+            .write(
+                task_inner.credentials.key(),
+                SecretValue::new(vec![]),
+                &task_inner.root,
+            )
             .await
     });
     while store.calls(Operation::Write) == 0 {
@@ -97,18 +101,21 @@ async fn session_stop_waits_for_credential_user_and_preserves_uncertainty() {
     inner.stop().await;
     assert!(task.await.unwrap().is_err());
     assert_eq!(
-        secrets.state(inner.key).unwrap(),
+        secrets.state(inner.credentials.key()).unwrap(),
         CredentialState::Uncertain
     );
     let cleanup = CancellationToken::new();
     assert!(matches!(
-        secrets.delete(inner.key, &cleanup).await,
+        secrets.delete(inner.credentials.key(), &cleanup).await,
         Err(SecretError::Uncertain(_))
     ));
     tokio::time::advance(Duration::from_secs(10)).await;
     tokio::task::yield_now().await;
-    secrets.delete(inner.key, &cleanup).await.unwrap();
-    assert!(store.snapshot(inner.key).is_none());
+    secrets
+        .delete(inner.credentials.key(), &cleanup)
+        .await
+        .unwrap();
+    assert!(store.snapshot(inner.credentials.key()).is_none());
 }
 #[tokio::test(start_paused = true)]
 async fn account_and_server_retirement_reject_late_login_without_blocking_other_accounts() {
@@ -240,43 +247,4 @@ async fn auth_registration_after_shutdown_cannot_leave_a_subscription_open() {
     subscription.borrow_and_update();
     pool.register_auth(session().account.server(), &state);
     assert!(subscription.changed().await.is_err());
-}
-
-#[tokio::test(start_paused = true)]
-async fn session_secret_serialization_avoids_busy_races_across_readers_and_logout_delete() {
-    let inner = session();
-    let store = Arc::new(ScriptedSecretStore::default());
-    let secrets = Arc::new(SecretStoreBoundary::new(
-        store.clone(),
-        Duration::from_secs(60),
-    ));
-    secrets
-        .activate(inner.account, inner.key.generation())
-        .unwrap();
-    inner
-        .write_secret(&secrets, SecretValue::new(b"token".to_vec()), &inner.root)
-        .await
-        .unwrap();
-    store.push(Operation::Read, Behavior::Delay(Duration::from_secs(1)));
-    let reader_inner = Arc::clone(&inner);
-    let reader_secrets = Arc::clone(&secrets);
-    let epoch = inner.epochs.current();
-    let reader = tokio::spawn(async move {
-        reader_inner
-            .read_secret(&reader_secrets, &epoch.cancel)
-            .await
-    });
-    tokio::task::yield_now().await;
-    let deleter_inner = Arc::clone(&inner);
-    let deleter_secrets = Arc::clone(&secrets);
-    let deleter = tokio::spawn(async move {
-        deleter_inner
-            .delete_secret(&deleter_secrets, &deleter_inner.root)
-            .await
-    });
-    tokio::task::yield_now().await;
-    tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(reader.await.unwrap().unwrap().is_some());
-    deleter.await.unwrap().unwrap();
-    assert!(store.snapshot(inner.key).is_none());
 }

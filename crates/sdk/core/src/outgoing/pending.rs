@@ -18,12 +18,14 @@ use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
 #[non_exhaustive]
 pub enum StagingFailure {
     /// The source passed the 100 MiB attachment limit (1 GiB for a video kept to be trimmed or
-    /// fitted, or the profile's 2 GiB of such sources).
+    /// fitted).
     TooLarge,
     /// The source could not be read (the file went away, permission, I/O).
     Unreadable(ErrorKind),
     /// Every handle was dropped, or the account or client closed, before the copy finished.
     Cancelled,
+    /// The profile has no room in its independent outgoing allowance.
+    Budget,
     /// Staging storage failed.
     Storage,
     /// A preparation's edit cannot be applied to this file: one the SDK cannot trim or clean,
@@ -129,6 +131,7 @@ fn failure(error: &OutgoingError, abandoned: bool) -> StagingFailure {
     }
     match error {
         OutgoingError::InvalidInput => StagingFailure::TooLarge,
+        OutgoingError::Budget => StagingFailure::Budget,
         OutgoingError::Source(kind)
         | OutgoingError::Media(crate::AvError::Source(kind))
         | OutgoingError::Image(crate::ImageError::Source(kind)) => {

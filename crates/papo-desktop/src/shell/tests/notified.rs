@@ -96,6 +96,24 @@ fn a_click_for_another_account_waits_for_the_switch_then_opens() {
 }
 
 #[test]
+fn a_direct_click_waits_for_its_rows_after_the_rail_switches() {
+    let mut rt = app_on(lumen(ana("Lumen")));
+    let mut target = notified(bia().id, MEDIA);
+    target.direct = true;
+    rt.update(move |shell, tx| {
+        assert!(!shell.open_notified(target, tx));
+        shell.servers_changed(lumen(bia()), tx);
+        assert!(shell.waiting_notified.is_some());
+        let mut row = (*direct::dm(MEDIA.as_u128(), Uuid::from_u128(5), "Lia", "Lumen")).clone();
+        row.id.account = bia().id;
+        shell.direct_posted([std::sync::Arc::new(row)].into_iter().collect(), tx);
+    });
+    assert_eq!(rt.state.nav.picked_dm().unwrap().id.account, bia().id);
+    assert_eq!(rt.state.nav.picked_dm().unwrap().id.channel, MEDIA);
+    assert!(rt.state.waiting_notified.is_none());
+}
+
+#[test]
 fn a_waiting_click_is_dropped_when_the_person_goes_somewhere() {
     let mut rt = app_on(lumen(ana("Lumen")));
     let target = notified(bia().id, MEDIA);
@@ -110,3 +128,33 @@ fn a_waiting_click_is_dropped_when_the_person_goes_somewhere() {
         "Bia showing later opens nothing"
     );
 }
+
+#[test]
+fn a_click_preserves_the_open_attachment_edit_until_the_person_settles_it() {
+    use rune::{Key, Mods};
+
+    let mut rt = tray::with_three();
+    rt.poll = Some(Shell::poll);
+    tray::shift_tab(&mut rt);
+    tray::key_with(&mut rt, Key::Enter, Mods::default());
+    rt.update(|shell, tx| {
+        let original = composer::shown(shell);
+        shell
+            .editor
+            .as_mut()
+            .unwrap()
+            .editor
+            .name
+            .replace_text("unfinished");
+        let target = notified(original.account, Uuid::from_u128(2));
+        assert!(!shell.open_notified(target, tx));
+        assert_eq!(composer::shown(shell), original);
+        assert!(shell.editor.is_some());
+    });
+    tray::key_with(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.state.editor.is_none());
+    assert_eq!(composer::shown(&rt.state).channel, Uuid::from_u128(2));
+    assert!(rt.state.waiting_notified.is_none());
+}
+
+mod selection;

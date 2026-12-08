@@ -50,6 +50,26 @@ pub(crate) fn settings_cache() -> &'static str {
     text!("settings.cache")
 }
 
+/// The complete profile and its ordinary pressure bucket.
+pub(crate) fn settings_profile_storage() -> &'static str {
+    text!("settings.profile_storage")
+}
+
+/// The profile total includes both ordinary and protected allocation.
+pub(crate) fn settings_profile_usage(total: &str, ordinary: &str) -> String {
+    template!("settings.profile_usage", "total" => total, "ordinary" => ordinary)
+}
+
+/// Space used by all outgoing files.
+pub(crate) fn settings_attachment_staging() -> &'static str {
+    text!("settings.attachment_staging")
+}
+
+/// Total outgoing allocation, its configured allowance and the temporary subset.
+pub(crate) fn settings_staging_usage(used: &str, budget: &str, staging: &str) -> String {
+    template!("settings.staging_usage", "used" => used, "budget" => budget, "staging" => staging)
+}
+
 /// "Clear media cache".
 pub(crate) fn settings_clear_cache() -> &'static str {
     text!("settings.clear_cache")
@@ -93,6 +113,14 @@ pub(crate) fn settings_connected_to(server: &str) -> String {
 /// Media cache's summary: "12.4 MB used".
 pub(crate) fn settings_cache_sub(size: &str) -> String {
     template!("settings.cache_sub", "size" => size)
+}
+
+pub(crate) fn settings_provider_storage() -> &'static str {
+    text!("settings.provider_storage")
+}
+
+pub(crate) fn settings_provider_storage_sub(cache: &str, data: &str, target: &str) -> String {
+    template!("settings.provider_storage_sub", "cache" => cache, "data" => data, "target" => target)
 }
 
 /// Under Clear media cache when the clear failed.

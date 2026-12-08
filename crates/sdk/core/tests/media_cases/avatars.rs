@@ -116,8 +116,15 @@ fn a_launch_shows_the_held_avatar_then_adopts_the_new_one() -> Result {
 
 #[test]
 fn a_failed_refetch_keeps_the_held_avatar_and_the_next_connection_tries_again() -> Result {
+    for status in [401, 500] {
+        assert_refetch_keeps_avatar(status)?;
+    }
+    Ok(())
+}
+
+fn assert_refetch_keeps_avatar(status: u16) -> Result {
     let f = Fixture::new(Config::default())?;
-    let (f, session, user) = relaunch(f, |user| avatar_answer(user, b"", 500))?;
+    let (f, session, user) = relaunch(f, |user| avatar_answer(user, b"", status))?;
     f.run(async {
         let media = session.media();
         let avatar = MediaSource::UserAvatar { user };

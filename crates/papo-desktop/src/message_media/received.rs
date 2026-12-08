@@ -122,7 +122,7 @@ pub(crate) struct MediaStyle {
     pub(crate) view: MediaView,
     pub(crate) bounds: MediaBounds,
     /// Sizes of attachments this device sent, read from the files.
-    pub(crate) own_sizes: Arc<HashMap<Uuid, MediaSize>>,
+    pub(crate) own_sizes: Arc<HashMap<MediaKey, MediaSize>>,
     /// File cards' saves.
     pub(crate) saves: Arc<HashMap<MediaKey, SaveView>>,
     /// The system asks for reduced motion (Animate GIFs follows it unless set).
@@ -225,9 +225,13 @@ impl MediaStyle {
 
     /// What `attachment` is drawn at: its size as this device read it, else as the server
     /// says.
-    pub(crate) fn size_of(&self, attachment: &Attachment) -> MediaSize {
+    pub(crate) fn size_of(&self, account: AccountId, attachment: &Attachment) -> MediaSize {
         attachment_id(attachment)
-            .and_then(|id| self.own_sizes.get(&id).copied())
+            .and_then(|id| {
+                self.own_sizes
+                    .get(&MediaKey::attachment(account, id))
+                    .copied()
+            })
             .unwrap_or_else(|| MediaSize::of(attachment))
     }
 }
@@ -263,14 +267,14 @@ pub(crate) fn attachments<S: MediaHost>(
         [one] => {
             let attachment = &attachments[*one];
             let cell = if let Some(video) = video_cell(picture_at(*one), attachment, None, style) {
-                let boxed = media_box(style.size_of(attachment), style.video_bounds);
+                let boxed = media_box(style.size_of(at.account, attachment), style.video_bounds);
                 let video = VideoCell {
                     fit: boxed.fit,
                     ..video
                 };
                 video::single::<S>(single_box(boxed, look), boxed.width_pt, &video, style, look)
             } else {
-                let boxed = media_box(style.size_of(attachment), style.bounds);
+                let boxed = media_box(style.size_of(at.account, attachment), style.bounds);
                 let base = single_box(boxed, look);
                 picture::<S>(
                     base,

@@ -51,6 +51,19 @@ impl FetchStamp {
             && self.base.version == session.resources.borrow().version
     }
 
+    /// Called under the reservation after the batch has revalidated every requested person.
+    /// Keep the original denial evidence when merging over unrelated observations.
+    pub(crate) fn rebase_profiles(&mut self, session: &SessionInner) -> Result<(), ClientError> {
+        session.epochs.validate(self.generation)?;
+        let now = session.resources.borrow().clone();
+        if now.generation != self.generation {
+            return Err(ClientError::Superseded);
+        }
+        self.base = now;
+        self.observation = session.resource_observation.load(Ordering::Acquire);
+        Ok(())
+    }
+
     fn advance(&self, session: &SessionInner) -> Result<(), ClientError> {
         let next = self.observation.checked_add(1).ok_or(ClientError::Closed)?;
         session.resource_observation.store(next, Ordering::Release);
@@ -336,9 +349,6 @@ async fn install(
             .any(|group| matches!(group, CacheResource::Channels | CacheResource::Dms))
     {
         crate::reading::reconcile::resources(session, connection, &snapshot).await?;
-    }
-    if complete {
-        crate::history::reconnect::refresh(session, connection, snapshot.generation).await?;
     }
     if visibility_changed || !changed.is_empty() {
         session.publish_resources(snapshot)?;

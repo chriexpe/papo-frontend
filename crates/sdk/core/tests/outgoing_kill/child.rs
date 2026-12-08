@@ -123,7 +123,7 @@ fn outgoing_child() {
 }
 
 async fn run_child_scenario(client: &Client, account: AccountId, mode: &str) {
-    let session = client.handle().session(account).unwrap();
+    let session = client.handle().wait_for_session(account).await.unwrap();
     fixture::online(&session).await.unwrap();
     let queue = session.outgoing();
     if mode == "staging" {
@@ -140,6 +140,26 @@ async fn run_child_scenario(client: &Client, account: AccountId, mode: &str) {
         .unwrap()
         .parse()
         .unwrap();
+    if mode == "composer_preparing" {
+        // Keep the producer open until SIGKILL so the copy cannot resolve before admission.
+        let (_producer, reader) = std::os::unix::net::UnixStream::pair().unwrap();
+        let composer = queue.composer(a);
+        composer.save(1, draft(), UnixMicros(1)).await.unwrap();
+        let attachment =
+            OutgoingAttachment::from_pending("copy.bin", queue.begin_staging(reader).unwrap());
+        let message = OutgoingMessage {
+            content: "live text".into(),
+            attachments: vec![attachment],
+            ..Default::default()
+        };
+        composer
+            .send(2, local(1), message, UnixMicros(2))
+            .await
+            .unwrap();
+        println!("PAPO_ENQUEUED");
+        std::io::stdout().flush().unwrap();
+        pending::<()>().await;
+    }
     let draft_body = if mode == "upload_mid" {
         let staged = queue
             .stage_attachment(PatternReader::new(super::UPLOAD_MID_BYTES, 0x6b))

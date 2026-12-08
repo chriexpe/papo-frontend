@@ -20,7 +20,6 @@ use crate::{
     pipeline::{Branch, MediaResult, element, filter, pad},
     recording_source,
     send_level::{SendLevel, level_writer},
-    test_session::OwnCaptureHeld,
 };
 use gst::prelude::*;
 use gstreamer as gst;
@@ -71,7 +70,7 @@ pub(crate) struct RecordingGraph {
     /// The device; `None` once released.
     capture: Option<Capture>,
     /// Counted as a capture of the microphone outside calls while the device is open.
-    held: Option<OwnCaptureHeld>,
+    held: Option<tokio::sync::OwnedSemaphorePermit>,
     _line: Branch,
 }
 
@@ -81,7 +80,7 @@ impl RecordingGraph {
     pub fn open(
         devices: &dyn MediaDevices,
         settings: RecorderSettings,
-        held: OwnCaptureHeld,
+        held: tokio::sync::OwnedSemaphorePermit,
     ) -> Option<Self> {
         let graph = gst::Pipeline::new();
         let format = filter(&pcm_caps()).ok()?;

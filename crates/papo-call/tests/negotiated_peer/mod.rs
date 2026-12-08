@@ -208,14 +208,29 @@ impl RemotePeer {
         pipeline.set_state(gst::State::Ready).unwrap();
         let offer_msg = sdp::SDPMessage::parse_buffer(offer_sdp.as_bytes()).unwrap();
         let offer = rtc::WebRTCSessionDescription::new(rtc::WebRTCSDPType::Offer, offer_msg);
+        // The negotiated fixture receives the call's microphone on m-line 0 and
+        // sends its tone on m-line 1. Configure both before installing the offer so
+        // neither depends on when the installed webrtcbin creates remote transceivers.
+        let opus = gst::Caps::builder("application/x-rtp")
+            .field("media", "audio")
+            .field("encoding-name", "OPUS")
+            .field("payload", 111_i32)
+            .field("clock-rate", 48_000_i32)
+            .build();
+        webrtc.emit_by_name::<rtc::WebRTCRTPTransceiver>(
+            "add-transceiver",
+            &[&rtc::WebRTCRTPTransceiverDirection::Recvonly, &opus],
+        );
+        let sink_pad = webrtc
+            .request_pad_simple("sink_1")
+            .expect("sender on m-line 1");
+        let transceiver = sink_pad.property::<rtc::WebRTCRTPTransceiver>("transceiver");
+        transceiver.set_codec_preferences(Some(&opus));
+        transceiver.set_direction(rtc::WebRTCRTPTransceiverDirection::Sendonly);
         run_promise(|promise| {
             webrtc.emit_by_name::<()>("set-remote-description", &[&offer, promise]);
         })
         .await;
-
-        let transceiver =
-            webrtc.emit_by_name::<rtc::WebRTCRTPTransceiver>("get-transceiver", &[&1i32]);
-        transceiver.set_direction(rtc::WebRTCRTPTransceiverDirection::Sendonly);
 
         let src = gst::ElementFactory::make("audiotestsrc")
             .property("is-live", true)
@@ -234,21 +249,14 @@ impl RemotePeer {
             .property("pt", 111_u32)
             .build()
             .unwrap();
-        let rtp_caps = gst::Caps::builder("application/x-rtp")
-            .field("media", "audio")
-            .field("encoding-name", "OPUS")
-            .field("payload", 111_i32)
-            .field("clock-rate", 48_000_i32)
-            .build();
         let capsfilter = gst::ElementFactory::make("capsfilter")
-            .property("caps", &rtp_caps)
+            .property("caps", &opus)
             .build()
             .unwrap();
         pipeline
             .add_many([&src, &conv, &resamp, &enc, &pay, &capsfilter])
             .unwrap();
         gst::Element::link_many([&src, &conv, &resamp, &enc, &pay, &capsfilter]).unwrap();
-        let sink_pad = webrtc.request_pad_simple("sink_1").unwrap();
         capsfilter
             .static_pad("src")
             .unwrap()
@@ -363,7 +371,6 @@ impl NegotiatedCall {
             },
         )
         .with_local_playback(local.clone());
-        let (sink, mut reports) = MediaReportSink::channel(256);
         let settings = InitialMediaSettings {
             // The level these proofs were measured at.
             processing: AudioProcessing {
@@ -372,6 +379,25 @@ impl NegotiatedCall {
             },
             ..InitialMediaSettings::default()
         };
+        let call = Self::start_with_factory(&factory, settings).await;
+        for _ in 0..200 {
+            if local.route().through_call() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            local.route().through_call(),
+            "negotiated call offered LocalPlayback"
+        );
+        call
+    }
+
+    pub(crate) async fn start_with_factory(
+        factory: &GstreamerMediaFactory,
+        settings: InitialMediaSettings,
+    ) -> Self {
+        let (sink, mut reports) = MediaReportSink::channel(256);
         let lease = factory
             .start(CallAttemptId::from_raw(1), vec![], settings, sink)
             .await
@@ -444,16 +470,6 @@ impl NegotiatedCall {
                 }],
             })
             .unwrap();
-        for _ in 0..200 {
-            if local.route().through_call() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(
-            local.route().through_call(),
-            "negotiated call offered LocalPlayback"
-        );
         Self {
             lease,
             reports,
@@ -464,7 +480,12 @@ impl NegotiatedCall {
     pub(crate) async fn end(mut self) {
         self.lease.stop();
         tokio::time::timeout(Duration::from_secs(10), async {
-            while let Some(report) = self.reports.recv().await {
+            loop {
+                let report = self
+                    .reports
+                    .recv()
+                    .await
+                    .expect("call closed before Drained");
                 if matches!(report.kind, MediaReportKind::Drained) {
                     return;
                 }

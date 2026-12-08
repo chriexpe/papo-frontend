@@ -4,7 +4,6 @@
 //! [`WaveformBuilder`], which owns the reduction. Its length is read first: audio longer than the
 //! read allows stops there. Blocking: the caller runs it off the UI thread.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,7 +35,7 @@ pub(super) fn read_audio(
     bytes: Arc<[u8]>,
     ahead_max_ms: Option<u64>,
     progress: &(dyn Fn(Waveform) + Send + Sync),
-    stop: &AtomicBool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<AudioRead, PlaybackFailure> {
     init()?;
     let graph = pipeline::build(super::in_memory(bytes), Mode::Peaks, None, None, None)?;
@@ -51,7 +50,7 @@ fn read(
     graph: &pipeline::Graph,
     ahead_max_ms: Option<u64>,
     progress: &(dyn Fn(Waveform) + Send + Sync),
-    stop: &AtomicBool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<AudioRead, PlaybackFailure> {
     preroll(graph)?;
     let samples = graph
@@ -72,7 +71,7 @@ fn read(
     let too_long = ahead_max_ms
         .zip(duration_ms)
         .is_some_and(|(max_ms, duration_ms)| duration_ms > max_ms);
-    if too_long || stop.load(Ordering::Relaxed) {
+    if too_long || stop() {
         return Ok(unread);
     }
     let bus = graph.pipeline.bus().ok_or(PlaybackFailure::Unavailable)?;
@@ -84,7 +83,7 @@ fn read(
     let mut progressed_at = Instant::now();
     let mut buffer_at = Instant::now();
     loop {
-        if stop.load(Ordering::Relaxed) {
+        if stop() {
             return Ok(unread);
         }
         if let Some(failure) = bus_failure(&bus) {

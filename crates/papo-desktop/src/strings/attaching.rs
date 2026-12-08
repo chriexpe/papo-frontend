@@ -120,6 +120,7 @@ pub(crate) fn attach_refused(refused: &Refused) -> String {
             template!("attach.too_much_together", "size" => size(MAX_MESSAGE_ATTACHMENT_BYTES))
         }
         Refused::Folder => text!("attach.folder").to_owned(),
+        Refused::StorageBudget => text!("attach.storage_budget").to_owned(),
         Refused::Unreadable { name } => template!("attach.unreadable", "name" => name),
         Refused::CannotAnonymize { name } => super::attach_cannot_anonymize(name),
     }

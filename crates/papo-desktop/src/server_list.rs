@@ -8,17 +8,19 @@
 //! its account's badge image, each server's from the SDK's aggregate for the
 //! same account.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::session_tasks::{AccountWatches, wake_on_change};
 use futures_util::StreamExt;
 use papo_sdk::{
     AccountId, BackendMode, BadgesSnapshot, ChannelKind, ChannelRecord, ClientHandle,
     MAX_ICON_BYTES, MediaSource, RegistrySnapshot, ResourceSnapshot, SavedAccount, ServerId,
     Session, Uuid,
 };
-use papo_sdk_ui::{ServerBadgesSnapshot, ServerListService};
-use tokio::sync::watch;
+use papo_sdk_ui::shown_account;
+use papo_sdk_ui::{ServerBadgesSnapshot, ServerCapabilities, ServerListService};
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
 
 use crate::badges::Badge;
@@ -63,6 +65,8 @@ impl std::fmt::Debug for ServerList {
 /// One server in the rail.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ServerEntry {
+    /// Server settings available to the shown account, independent of channel selection.
+    pub(crate) capabilities: Option<ServerCapabilities>,
     pub(crate) id: ServerId,
     /// The name its resource gives once an account is signed in, else its
     /// address as shown.
@@ -183,6 +187,8 @@ pub(crate) struct BlockedPerson {
 /// What one account session's resources say about its server.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct ServerResources {
+    /// Server settings available to the shown account, independent of channel selection.
+    pub(crate) capabilities: Option<ServerCapabilities>,
     pub(crate) name: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) icon: Option<Arc<[u8]>>,
@@ -214,6 +220,7 @@ pub(crate) fn project(
             let found = account.and_then(|account| resources.get(&account.id));
             let address = shown_address(saved.address.as_str()).to_owned();
             ServerEntry {
+                capabilities: found.and_then(|found| found.capabilities),
                 id,
                 name: found
                     .and_then(|found| found.name.clone())
@@ -272,14 +279,6 @@ pub(crate) fn project(
     }
 }
 
-/// The account the channel list shows for server `id`: the active one, else
-/// the first saved.
-pub(crate) fn shown_account(accounts: &[SavedAccount], id: ServerId) -> Option<&SavedAccount> {
-    let mut on_server = accounts.iter().filter(|account| account.id.server() == id);
-    let first = on_server.clone().next();
-    on_server.find(|account| account.active).or(first)
-}
-
 /// The named text and call channels in the server's (backend) order, each with its badge from
 /// `badges` (none without an image). Call channels sit among the others: there is no "Text
 /// channels / Voice channels" split, as a call channel holds text too (§17.1).
@@ -329,21 +328,13 @@ pub(crate) async fn run<S: 'static>(
     let badges = ServerListService::new(client.clone()).subscribe_badges();
     let mut server_badges = badges.snapshot;
     let mut badge_changes = badges.stream;
-    let mut icons = Icons::default();
+    let (mut watches, mut wake) = AccountWatches::new();
     let mut posted = None;
     loop {
         let snapshot = Arc::clone(&registry.borrow_and_update());
         sessions.borrow_and_update();
-        // Rebuilt on every pass; dropping the old set stops its waits.
-        let mut resource_changes = JoinSet::new();
-        let mut icon_changes = JoinSet::new();
-        let resources = read_resources(
-            &client,
-            &snapshot,
-            &mut icons,
-            &mut resource_changes,
-            &mut icon_changes,
-        );
+        wake.borrow_and_update();
+        let resources = read_resources(&client, &snapshot, &mut watches);
         let list = project(&snapshot, &resources, &server_badges);
         if posted.as_ref() != Some(&list) {
             posted = Some(list.clone());
@@ -360,130 +351,100 @@ pub(crate) async fn run<S: 'static>(
                 // The client closed: the subscription ends with it.
                 None => return,
             },
-            Some(_) = resource_changes.join_next(), if !resource_changes.is_empty() => {}
-            Some(Ok(account)) = icon_changes.join_next(), if !icon_changes.is_empty() => {
-                icons.changed(account);
-            }
-            Some(read) = icons.reads.join_next(), if !icons.reads.is_empty() => {
-                if let Ok(read) = read {
-                    icons.read_ended(read);
-                }
-            }
+            changed = wake.changed() => if changed.is_err() { return },
         }
     }
 }
 
-/// Each shown account's server icon as the SDK holds it (the connection's server read keeps
-/// it): read once, then again each time the SDK says one of the account's changing pictures
-/// changed, so a new or removed icon shows at once.
-#[derive(Default)]
-struct Icons {
-    /// Accounts whose held icon was read, or is being read.
-    read: HashSet<AccountId>,
-    held: HashMap<AccountId, Arc<[u8]>>,
-    /// Reads still running; kept across passes.
-    reads: JoinSet<IconRead>,
+struct ShownWatches {
+    owner: Session,
+    resources: watch::Receiver<Arc<ResourceSnapshot>>,
+    badges: watch::Receiver<Arc<BadgesSnapshot>>,
+    icon: watch::Receiver<Option<Arc<[u8]>>>,
 }
 
-/// One read's outcome: the icon, or none when the SDK holds none.
-struct IconRead {
-    account: AccountId,
-    bytes: Option<Arc<[u8]>>,
-}
-
-impl Icons {
-    fn read_ended(&mut self, read: IconRead) {
-        match read.bytes {
-            Some(bytes) => self.held.insert(read.account, bytes),
-            None => self.held.remove(&read.account),
-        };
-    }
-
-    /// `account`'s pictures changed: its icon is read again.
-    fn changed(&mut self, account: AccountId) {
-        self.read.remove(&account);
-    }
-
-    /// The icon held for `account`, reading it the first time and after a change; a wait for
-    /// the account's next picture change is queued in `changes`.
-    fn for_account(
-        &mut self,
-        account: AccountId,
-        session: &Session,
-        changes: &mut JoinSet<AccountId>,
-    ) -> Option<Arc<[u8]>> {
-        let media = session.media();
-        let mut pictures = media.changes();
-        pictures.borrow_and_update();
-        changes.spawn(async move {
-            if pictures.changed().await.is_err() {
-                // A closed session never changes again; the session change wakes the loop.
-                std::future::pending::<()>().await;
-            }
-            account
-        });
-        if self.read.insert(account) {
-            self.reads.spawn(async move {
+impl ShownWatches {
+    fn new(owner: &Session, tasks: &mut JoinSet<()>, wake: &watch::Sender<()>) -> Self {
+        let resources = wake_on_change(owner.subscribe_resources(), tasks, wake);
+        let badges = wake_on_change(owner.subscribe_badges(), tasks, wake);
+        let media = owner.media();
+        // Subscribe before the first read: a concurrent replacement is either reflected
+        // in that read or still pending. A retired worker only owns its old icon channel.
+        let mut sources = media.changed_sources();
+        let (write, icon) = watch::channel(None);
+        let wake = wake.clone();
+        tasks.spawn(async move {
+            loop {
                 let bytes = media
                     .fetch(MediaSource::ServerIcon)
                     .await
                     .ok()
                     .map(|data| data.value.bytes)
-                    .filter(|bytes| !bytes.is_empty() && bytes.len() <= MAX_ICON_BYTES);
-                IconRead { account, bytes }
-            });
+                    .filter(|b| !b.is_empty() && b.len() <= MAX_ICON_BYTES);
+                if write.send_if_modified(|last| {
+                    if *last == bytes {
+                        return false;
+                    }
+                    *last = bytes;
+                    true
+                }) {
+                    wake.send_replace(());
+                }
+                if !icon_changed(&mut sources).await {
+                    break;
+                }
+            }
+        });
+        Self {
+            owner: owner.clone(),
+            resources,
+            badges,
+            icon,
         }
-        self.held.get(&account).cloned()
     }
 }
 
-/// Reads the resources of each server's shown account, and queues a wait for
-/// their next change in `changes` (their pictures' in `icon_changes`).
+async fn icon_changed(sources: &mut broadcast::Receiver<MediaSource>) -> bool {
+    loop {
+        match sources.recv().await {
+            Ok(MediaSource::ServerIcon) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                return true;
+            }
+            Err(broadcast::error::RecvError::Closed) => return false,
+            Ok(_) => {}
+        }
+    }
+}
+
 fn read_resources(
     client: &ClientHandle,
     registry: &RegistrySnapshot,
-    icons: &mut Icons,
-    changes: &mut JoinSet<()>,
-    icon_changes: &mut JoinSet<AccountId>,
+    watches: &mut AccountWatches<ShownWatches>,
 ) -> HashMap<AccountId, ServerResources> {
     let mut found = HashMap::new();
     for saved in &registry.servers {
         let Some(account) = shown_account(&registry.accounts, saved.address.id()) else {
             continue;
         };
-        // A session not restored yet arrives with a session change.
         let Ok(session) = client.session(account.id) else {
             continue;
         };
-        let snapshot = Arc::clone(&wait_for_change(session.subscribe_resources(), changes));
-        let badges = Arc::clone(&wait_for_change(session.subscribe_badges(), changes));
-        // An image from an earlier connection is stale until the SDK
-        // recounts for this one, as the aggregate already treats it.
-        let current = (badges.version != 0 && badges.generation == session.generation())
+        let current = watches.get(
+            account.id,
+            |old| !old.owner.is_closed(),
+            |tasks, wake| ShownWatches::new(&session, tasks, wake),
+        );
+        let snapshot = Arc::clone(&current.resources.borrow());
+        let badges = Arc::clone(&current.badges.borrow());
+        let badges = (!session.is_closed() && badges.is_available_at(session.generation()))
             .then_some(badges.as_ref());
-        let icon = icons.for_account(account.id, &session, icon_changes);
-        let mut read = resources(&snapshot, current, icon);
+        let mut read = resources(&snapshot, badges, current.icon.borrow().clone());
+        read.capabilities = ServerCapabilities::for_account(&snapshot, account.id.user()).ok();
         read.own = OwnProfile::of(&snapshot, account.id.user());
         found.insert(account.id, read);
     }
+    watches.retain(|account| found.contains_key(&account));
     found
-}
-
-/// The watch's current value, with a wait for its next change queued in
-/// `changes`.
-fn wait_for_change<T: Clone + Send + Sync + 'static>(
-    mut watch: watch::Receiver<T>,
-    changes: &mut JoinSet<()>,
-) -> T {
-    let current = watch.borrow_and_update().clone();
-    changes.spawn(async move {
-        if watch.changed().await.is_err() {
-            // A closed session never changes again; the session change that
-            // closed it wakes the loop instead.
-            std::future::pending::<()>().await;
-        }
-    });
-    current
 }
 
 fn resources(
@@ -502,6 +463,7 @@ fn resources(
         })
         .collect();
     ServerResources {
+        capabilities: None,
         name: server
             .and_then(|server| server.name.clone())
             .filter(|name| !name.trim().is_empty()),

@@ -1,13 +1,23 @@
 //! Bounded resumable full-message hydration using actual history pages; never installs timeline coverage or read state.
 
 use super::{SearchError, SearchHit, SearchTarget};
-use crate::{Generation, HistoryCursor, HistoryQuery, Message, Session, Uuid};
+use crate::{
+    Generation, HistoryCursor, HistoryError, HistoryHandle, HistoryQuery, Message, Session, Uuid,
+};
 use std::{collections::VecDeque, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
+struct CachedMessage {
+    generation: Generation,
+    channel: Uuid,
+    incarnation: u64,
+    message_id: Uuid,
+    message: Arc<Message>,
+}
+
 pub(crate) struct DetachedStore {
     slots: Arc<tokio::sync::Semaphore>,
-    entries: tokio::sync::Mutex<VecDeque<(Generation, Uuid, Arc<Message>)>>,
+    entries: tokio::sync::Mutex<VecDeque<CachedMessage>>,
 }
 impl Default for DetachedStore {
     fn default() -> Self {
@@ -34,11 +44,88 @@ struct Position {
 /// Resumable original-message lookup. The pinned backend has no message-ID/context endpoint.
 /// At most four real pages/turn, two concurrent hydrations/account and 32 retained messages/account.
 pub struct DetachedMessageRequest {
-    session: Session,
+    source: DetachedMessageSource,
     target: SearchTarget,
     position: tokio::sync::Mutex<Position>,
     cancel: CancellationToken,
 }
+/// The account session and channel incarnation that admitted one detached search result.
+#[derive(Clone)]
+pub struct DetachedMessageSource {
+    session: Session,
+    channel: Uuid,
+    incarnation: u64,
+}
+
+impl DetachedMessageSource {
+    /// Whether the original session and channel incarnation still exist. A temporary
+    /// disconnect keeps the identity valid.
+    #[must_use]
+    pub fn is_current(&self) -> bool {
+        self.check_incarnation().is_ok()
+    }
+
+    /// Opens local observation of the source channel when access is verified. No history
+    /// page is fetched and the detached payload is never admitted as chronological evidence.
+    ///
+    /// # Errors
+    /// Returns a permanent source closure or a local history error.
+    pub async fn history(&self) -> Result<HistoryHandle, HistoryError> {
+        let mut changes = self.session.inner.history.subscribe_changes();
+        // A detached search need not have created a channel cell. A grant of a
+        // previously unopened channel is observable through the resource publisher.
+        let mut resources = self.session.subscribe_resources();
+        loop {
+            changes.borrow_and_update();
+            resources.borrow_and_update();
+            self.check_incarnation()?;
+            let result = self.session.history(self.channel).await;
+            self.check_incarnation()?;
+            match result {
+                Err(HistoryError::Session(crate::ClientError::Superseded)) => {}
+                Err(HistoryError::AccessUnknown | HistoryError::Unverified) => {
+                    tokio::select! {
+                        biased;
+                        () = self.session.inner.root.cancelled() => {
+                            return Err(HistoryError::Closed(crate::HistoryClosedReason::AccountClosed));
+                        }
+                        result = resources.changed() => {
+                            result.map_err(|_| HistoryError::Closed(crate::HistoryClosedReason::AccountClosed))?;
+                        }
+                        result = changes.changed() => {
+                            result.map_err(|_| HistoryError::Closed(crate::HistoryClosedReason::AccountClosed))?;
+                        }
+                    }
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn validate_request(&self, generation: Generation) -> Result<(), SearchError> {
+        self.session.inner.epochs.validate(generation)?;
+        self.check_incarnation().map_err(|_| SearchError::Canceled)
+    }
+
+    fn check_incarnation(&self) -> Result<(), HistoryError> {
+        if self.session.is_closed() {
+            return Err(HistoryError::Closed(
+                crate::HistoryClosedReason::AccountClosed,
+            ));
+        }
+        if let Some(crate::reading::positions::ChannelFence::Closed(reason)) = self
+            .session
+            .inner
+            .reading
+            .positions
+            .check_writable(self.channel, self.session.generation(), self.incarnation)
+        {
+            return Err(HistoryError::Closed(reason));
+        }
+        Ok(())
+    }
+}
+
 impl Session {
     /// Starts detached hydration without opening or changing a timeline window.
     /// # Errors
@@ -49,7 +136,15 @@ impl Session {
     ) -> Result<DetachedMessageRequest, SearchError> {
         let target = self.search_target(hit)?;
         Ok(DetachedMessageRequest {
-            session: self.clone(),
+            source: DetachedMessageSource {
+                session: self.clone(),
+                channel: target.channel,
+                incarnation: self
+                    .inner
+                    .reading
+                    .positions
+                    .revocation_epoch(target.channel),
+            },
             target,
             position: tokio::sync::Mutex::new(Position {
                 cursor: None,
@@ -60,6 +155,12 @@ impl Session {
     }
 }
 impl DetachedMessageRequest {
+    /// Identity of the session and channel that admitted this request.
+    #[must_use]
+    pub fn source(&self) -> DetachedMessageSource {
+        self.source.clone()
+    }
+
     /// Cancels this hydration without canceling its search query or session.
     pub fn cancel(&self) {
         self.cancel.cancel();
@@ -68,7 +169,7 @@ impl DetachedMessageRequest {
     /// # Errors
     /// Returns canceled/stale account or malformed/backend history response.
     pub async fn next_batch(&self) -> Result<DetachedMessageUpdate, SearchError> {
-        let session = self.session.clone();
+        let source = self.source.clone();
         let target = self.target.clone();
         let cancel = self.cancel.clone();
         let mut position = self.position.lock().await;
@@ -79,11 +180,20 @@ impl DetachedMessageRequest {
         }
         let guard = CancelOnDrop(CancellationToken::new());
         let dropped = guard.0.clone();
-        let (update,cursor)=self.session.client.dispatch(async move {
-            let work=fetch(&session,&target,initial,&cancel);
-            Ok(tokio::select!{biased;()=dropped.cancelled()=>Err(SearchError::Canceled),result=work=>result})
-        }).await??;
-        self.session.inner.epochs.validate(self.target.generation)?;
+        let (update, cursor) = self
+            .source
+            .session
+            .client
+            .dispatch(async move {
+                let work = fetch(&source, &target, initial, &cancel);
+                Ok(tokio::select! {
+                    biased;
+                    () = dropped.cancelled() => Err(SearchError::Canceled),
+                    result = work => result,
+                })
+            })
+            .await??;
+        self.source.validate_request(self.target.generation)?;
         position.cursor = cursor;
         position.finished = !matches!(update, DetachedMessageUpdate::Pending);
         Ok(update)
@@ -101,24 +211,29 @@ impl Drop for DetachedMessageRequest {
     }
 }
 async fn fetch(
-    session: &Session,
+    source: &DetachedMessageSource,
     target: &SearchTarget,
     mut cursor: Option<HistoryCursor>,
     cancel: &CancellationToken,
 ) -> Result<(DetachedMessageUpdate, Option<HistoryCursor>), SearchError> {
+    let session = &source.session;
     let work = async {
         let store = &session.inner.detached;
         let _slot = Arc::clone(&store.slots)
             .acquire_owned()
             .await
             .map_err(|_| crate::ClientError::Closed)?;
-        session.inner.epochs.validate(target.generation)?;
+        source.validate_request(target.generation)?;
         {
             let mut entries = store.entries.lock().await;
-            entries.retain(|(generation, _, _)| *generation == target.generation);
-            if let Some(index) = entries.iter().position(|(_, id, _)| *id == target.message) {
+            entries.retain(|entry| entry.generation == target.generation);
+            if let Some(index) = entries.iter().position(|entry| {
+                entry.message_id == target.message
+                    && entry.channel == target.channel
+                    && entry.incarnation == source.incarnation
+            }) {
                 let entry = entries.remove(index).ok_or(SearchError::InvalidData)?;
-                let message = Arc::clone(&entry.2);
+                let message = Arc::clone(&entry.message);
                 entries.push_back(entry);
                 return Ok((DetachedMessageUpdate::Ready(message), cursor));
             }
@@ -138,7 +253,7 @@ async fn fetch(
                     },
                 ))
                 .await?;
-            session.inner.epochs.validate(target.generation)?;
+            source.validate_request(target.generation)?;
             if page.channel_id.as_deref().and_then(|id| id.parse().ok()) != Some(target.channel) {
                 return Err(SearchError::InvalidData);
             }
@@ -152,9 +267,17 @@ async fn fetch(
             }) {
                 let message = Arc::new(message.clone());
                 let mut entries = store.entries.lock().await;
-                session.inner.epochs.validate(target.generation)?;
-                entries.retain(|(_, id, _)| *id != target.message);
-                entries.push_back((target.generation, target.message, Arc::clone(&message)));
+                source.validate_request(target.generation)?;
+                entries.retain(|entry| {
+                    entry.message_id != target.message || entry.channel != target.channel
+                });
+                entries.push_back(CachedMessage {
+                    generation: target.generation,
+                    channel: target.channel,
+                    incarnation: source.incarnation,
+                    message_id: target.message,
+                    message: Arc::clone(&message),
+                });
                 if entries.len() > 32 {
                     entries.pop_front();
                 }

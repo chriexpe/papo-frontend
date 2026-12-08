@@ -93,18 +93,13 @@ impl Shell {
         let Some(address) = self.player_viewer_page() else {
             return;
         };
-        let Some(at) = self
-            .players
-            .store
-            .viewer()
-            .and_then(|key| self.players.ats.get(&key).copied())
-        else {
+        let Some(key) = self.players.store.viewer() else {
             return;
         };
         self.close_player_viewer(tx);
         let timeline = TimelineKey {
-            account: at.account,
-            channel: at.channel,
+            account: key.account,
+            channel: key.channel,
         };
         self.link_pressed(timeline, address, tx);
     }
@@ -118,25 +113,37 @@ impl Shell {
 
     fn player_viewer_page(&self) -> Option<String> {
         let key = self.players.store.viewer()?;
-        let at = *self.players.ats.get(&key)?;
-        Some(self.preview_at(at)?.page()?.address.clone())
+        let page = self.players.store.page(key)?;
+        Some(
+            self.players
+                .sources
+                .get(&page)?
+                .preview
+                .page()?
+                .address
+                .clone(),
+        )
     }
 }
 
 /// The provider viewer, while open; dark in every theme as the image viewer's pills are.
 pub(super) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> Option<El> {
     let key = shell.players.store.viewer()?;
-    let at = *shell.players.ats.get(&key)?;
     let surface = shell.players.surface(key)?;
-    let preview = shell.preview_at(at)?;
-    let (_, descriptor) = player_of(at, &preview)?;
-    let papo_sdk_ui::LinkPreview::Card(card) = &preview else {
+    let source = shell.players.sources.get(&shell.players.store.page(key)?)?;
+    let at = source.at;
+    let (_, descriptor) = player_of(at, &source.preview)?;
+    let papo_sdk_ui::LinkPreview::Card(card) = &source.preview else {
         return None;
     };
-    let message = shell.message_at(at)?;
-    let resources = shell.tabs.shown().and_then(|open| open.resources.clone());
-    let sender = author_name(&message, resources.as_deref());
-    let when = created_us(&message).map_or_else(String::new, |at_us| {
+    let message = &source.message;
+    let resources = shell
+        .tabs
+        .shown()
+        .filter(|open| open.key.account == key.account)
+        .and_then(|open| open.resources.clone());
+    let sender = author_name(message, resources.as_deref());
+    let when = created_us(message).map_or_else(String::new, |at_us| {
         let day = shell.local_time.day_of(at_us);
         crate::strings::date_time(
             &day_label(day, shell.today),

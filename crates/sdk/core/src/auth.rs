@@ -1,6 +1,9 @@
 //! Account authentication policy; typed wire calls belong to papo-api and secrets to `SecretStore`.
 
 mod account;
+pub(crate) mod admission;
+mod credentials;
+pub(crate) use credentials::Credentials;
 mod deadline;
 mod failure;
 pub(crate) mod renewal;
@@ -20,6 +23,8 @@ use tokio::sync::{Mutex, watch};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthState {
+    /// A saved account is checking its stored credential and identity at startup.
+    Restoring,
     /// A private server requires its shared password before user authentication.
     NeedsServerPassword,
     /// No usable signed-in credentials are available.
@@ -105,8 +110,10 @@ impl AuthService {
                     let _account_serial = session.inner.auth_serial.lock().await;
                     let epoch = session.inner.epochs.current();
                     session.inner.epochs.validate(epoch.generation)?;
-                    this.presented
-                        .store(session.inner.renewal.rotations(), Ordering::Release);
+                    this.presented.store(
+                        session.inner.credentials.renewal.rotations(),
+                        Ordering::Release,
+                    );
                     let result = tokio::select! {
                         biased;
                         () = session.inner.root.cancelled() => Err(ClientError::Closed),
@@ -162,10 +169,10 @@ impl AuthService {
         state: AuthState,
     ) -> Result<(), ClientError> {
         if let (Some(session), Some(epoch)) = (&self.session, epoch) {
-            session
-                .inner
-                .epochs
-                .apply(epoch.generation, || self.state.send_replace(state))?;
+            session.inner.epochs.apply(epoch.generation, || {
+                self.state
+                    .send_replace(session.inner.admitted_auth_state(state))
+            })?;
         } else {
             self.validate(epoch)?;
             self.state.send_replace(state);
@@ -231,38 +238,23 @@ impl AuthService {
             let current = session.inner.epochs.current();
             let rest =
                 crate::scoped_request::authenticated(session, epoch.unwrap_or(&current)).await?;
-            self.presented
-                .store(session.inner.renewal.rotations(), Ordering::Release);
+            self.presented.store(
+                session.inner.credentials.renewal.rotations(),
+                Ordering::Release,
+            );
             Ok(rest)
         } else {
-            let mut temporary = self.temporary.lock().await;
-            if let Some(rest) = temporary.take() {
-                Ok(rest)
-            } else {
-                self.client.inner.transport(&self.address, None)
-            }
+            self.entry_transport().await
         }
     }
-    /// For operations that establish credentials (register, server password, login, reset):
-    /// they go to public routes, so they never need, and must never wait for, a cookie the
-    /// server accepts; a refused account signs in again through here. With a session, its
-    /// stored cookie rides along so a server-password grant is stored beside it.
-    pub(crate) async fn entry_transport(
-        &self,
-        epoch: Option<&Epoch>,
-    ) -> Result<papo_api::RestClient, ClientError> {
-        let Some(session) = &self.session else {
-            return self.transport(epoch).await;
-        };
-        let secret = session
-            .inner
-            .read_secret(&self.client.inner.secrets, &session.inner.root)
-            .await?
-            .ok_or(ClientError::SignedOut)?;
-        self.validate(epoch)?;
-        self.client
-            .inner
-            .transport(&self.address, Some(secret.expose()))
+    /// Public sign-in routes share only this attempt's ephemeral server-password grant.
+    /// The backend uses the same cookie name for that grant and an account credential.
+    async fn entry_transport(&self) -> Result<papo_api::RestClient, ClientError> {
+        if let Some(rest) = self.temporary.lock().await.take() {
+            Ok(rest)
+        } else {
+            self.client.inner.transport(&self.address, None)
+        }
     }
     pub(crate) fn generated<T>(
         &self,
@@ -275,4 +267,41 @@ impl AuthService {
             value,
         })
     }
+}
+
+/// Imports the account's durably fenced cookie for the first consumer of a generation.
+async fn stored_transport(
+    session: &Session,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<papo_api::RestClient, ClientError> {
+    let secret = session
+        .inner
+        .credentials
+        .read_secret(&session.client.inner.secrets, cancel)
+        .await?
+        .ok_or(ClientError::SignedOut)?;
+    session
+        .client
+        .inner
+        .transport(&session.inner.address, Some(secret.expose()))
+}
+
+/// Erases a terminal session under the same gate that admits credential rotations. The
+/// driver has stopped accepting new rotations, and acquiring the gate joins any in-flight
+/// write. The caller holds the registry mutation lock and checked the session incarnation.
+async fn forget_credential(session: &Session) -> Result<(), ClientError> {
+    let mut slot = session.inner.credentials.jar.lock().await;
+    session
+        .inner
+        .credentials
+        .delete_secret(&session.client.inner.secrets, &session.inner.root)
+        .await?;
+    *slot = None;
+    session
+        .client
+        .inner
+        .registry
+        .set_rotation_pending(session.account(), false)
+        .await?;
+    Ok(())
 }

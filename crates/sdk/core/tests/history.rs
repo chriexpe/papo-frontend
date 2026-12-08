@@ -24,6 +24,8 @@ mod live_pins;
 mod permission;
 #[path = "history_cases/permission_lifecycle.rs"]
 mod permission_lifecycle;
+#[path = "history_cases/read_upload.rs"]
+mod read_upload;
 #[path = "history_cases/reconnect.rs"]
 mod reconnect;
 #[path = "history_cases/routing.rs"]
@@ -81,8 +83,9 @@ async fn signed_in(fixture: &Fixture, username: &str) -> Result<Session> {
     let auth = handle.auth(server)?;
     register(&auth, username).await?;
     let session = login(&auth, username).await?;
-    fixture::online(&session).await?;
-    online(&session).await?;
+    let generation = online(&session).await?;
+    // These history fixtures start with their seeded snapshots and no background REST in flight.
+    fixture::caught_up(&session, generation).await?;
     Ok(session)
 }
 

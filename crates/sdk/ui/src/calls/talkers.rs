@@ -288,4 +288,4 @@ impl Talkers {
 
 #[cfg(test)]
 #[path = "talkers/tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -108,6 +108,34 @@ impl super::HistoryHandle {
         })?
     }
 
+    /// Subscribes to this existing channel incarnation once its access is known.
+    /// Temporary quarantine waits for fresh evidence, and a reconnect retries local
+    /// admission. A terminal channel or account close never follows a replacement.
+    ///
+    /// # Errors
+    /// Returns permanent closure or a failure to publish canonical history.
+    pub async fn subscribe_when_readable(&self) -> Result<HistorySubscription, HistoryError> {
+        let mut changes = self.channel.changes.subscribe();
+        loop {
+            changes.borrow_and_update();
+            match self.subscribe().await {
+                Err(HistoryError::Session(crate::ClientError::Superseded)) => {}
+                Err(HistoryError::AccessUnknown | HistoryError::Unverified) => {
+                    tokio::select! {
+                        biased;
+                        () = self.session.inner.root.cancelled() => {
+                            return Err(HistoryError::Closed(super::HistoryClosedReason::AccountClosed));
+                        }
+                        result = changes.changed() => {
+                            result.map_err(|_| HistoryError::Closed(super::HistoryClosedReason::AccountClosed))?;
+                        }
+                    }
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// Resolve only reported chronological IDs under the canonical lock and exact publication
     /// fence. Detached pins and placeholders never qualify as actually visible messages.
     pub(crate) async fn visible_snapshot(
@@ -219,6 +247,16 @@ impl super::channel::HistoryStore {
     /// Coalesced wakeups; consumers subscribe before enumerating complete accepted snapshots.
     pub(crate) fn subscribe_changes(&self) -> watch::Receiver<()> {
         self.changes.subscribe()
+    }
+
+    /// A published resident image. A reading rebuild must not open cold conversations
+    /// or update their LRU position while holding the resource writer.
+    pub(crate) async fn resident_snapshot(&self, id: Uuid) -> Option<Arc<HistorySnapshot>> {
+        self.existing(id)
+            .await?
+            .subscribe()
+            .ok()
+            .map(|sub| sub.snapshot)
     }
 
     pub(crate) async fn snapshots(&self) -> Vec<(Uuid, Arc<HistorySnapshot>)> {

@@ -8,7 +8,7 @@
 //! Anywhere else a replaced token is accepted for one grace minute; after that it counts
 //! as a stolen cookie and every session of the user is revoked. So:
 //!
-//! - one cookie jar per connection generation (`SessionInner::verified_rest`), shared by
+//! - one cookie jar per connection generation, held by the credential owner and shared by
 //!   every authenticated consumer, is rotated in place, so its clones send the new cookie;
 //! - that slot's lock is the credential gate: a rotation holds it from the refresh until
 //!   the new cookie is stored, so no consumer builds a jar from the replaced cookie;
@@ -237,7 +237,7 @@ pub(crate) fn report_refusals(session: &Session, rest: &papo_api::RestClient) {
         if inner.driver_cancel.is_cancelled() {
             return;
         }
-        let seen = inner.renewal.rotations();
+        let seen = inner.credentials.renewal.rotations();
         let task = inner.tasks.token();
         let runtime = client.runtime.clone();
         let session = Session {

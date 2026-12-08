@@ -44,10 +44,15 @@ pub(crate) trait Connector: Send + Sync {
     }
 }
 pub(crate) fn start(client: ClientHandle, session: Arc<SessionInner>) {
-    crate::outgoing::dispatch::start(crate::Session {
-        inner: Arc::clone(&session),
-        client: client.clone(),
-    });
+    if session
+        .private_ready
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        crate::outgoing::dispatch::start(crate::Session {
+            inner: Arc::clone(&session),
+            client: client.clone(),
+        });
+    }
     if session
         .driver_running
         .swap(true, std::sync::atomic::Ordering::AcqRel)
@@ -113,7 +118,7 @@ pub(crate) async fn drive(
         let mut admitted_at = None;
         let failure = match connected {
             Ok(mut socket) => {
-                admitted_at = Some(session.renewal.rotations());
+                admitted_at = Some(session.credentials.renewal.rotations());
                 let reconciles = socket.resources().is_some();
                 if !reconciles
                     && session
@@ -157,7 +162,8 @@ pub(crate) async fn drive(
             }
             continue;
         };
-        let auth_state = crate::AuthService::failure_state(&error, true);
+        let auth_state =
+            session.admitted_auth_state(crate::AuthService::failure_state(&error, true));
         if session
             .epochs
             .apply(epoch.generation, || session.auth.send_replace(auth_state))
@@ -273,6 +279,26 @@ fn invalidates_account_cache(
     )
 }
 
+/// A pin callback and the socket share one discard decision. Wait for any admitted
+/// writer to finish: a failed cleanup can stop SQLite before the writer marks its
+/// switched revision recoverable. A newer cache instance must survive a late callback.
+pub(crate) async fn discard_failed_cache(
+    session: &SessionInner,
+    client: &crate::ClientHandle,
+    cache: &Arc<crate::AccountCache>,
+    generation: crate::Generation,
+    error: &ClientError,
+) -> Result<(), ClientError> {
+    if invalidates_account_cache(session, generation, error) {
+        let _guard = crate::resource_commit::reserve(session).await;
+        session.epochs.validate(generation)?;
+        if invalidates_account_cache(session, generation, error) {
+            client.inner.caches.invalidate_current(cache).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Serves exactly one socket; returning a failure never reconnects inside the API layer.
 async fn pump(
     session: &Arc<SessionInner>,
@@ -281,18 +307,17 @@ async fn pump(
 ) -> Option<ClientError> {
     if let Some(resources) = socket.resources() {
         let result = crate::reconcile::run(session, epoch, socket, &resources).await;
-        if result
-            .as_ref()
-            .is_err_and(|error| invalidates_account_cache(session, epoch.generation, error))
-            && session.epochs.validate(epoch.generation).is_ok()
-            && let Err(error) = resources
-                .client
-                .inner
-                .caches
-                .invalidate(session.account)
-                .await
+        if let Err(error) = &result
+            && let Err(failure) = discard_failed_cache(
+                session,
+                &resources.client,
+                &resources.cache,
+                epoch.generation,
+                error,
+            )
+            .await
         {
-            return Some(error.into());
+            return Some(failure);
         }
         return result.err();
     }

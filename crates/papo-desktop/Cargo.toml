@@ -27,7 +27,7 @@ synthetic-camera = []
 # under review).
 # Rune's default features without `embedded-fonts`: the app registers its own
 # fonts (src/fonts.rs), so Rune's copy of Inter would be dead weight.
-rune = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f", default-features = false, features = [
+rune = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f", default-features = false, features = [
     "accessibility",
     "dbus",
     "metal-backend",
@@ -37,10 +37,10 @@ rune = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642
     "ogg-audio",
     "svg",
 ] }
-rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
 # System notifications (`docs/design.md` §8): the Notification portal in
 # Flatpak, org.freedesktop.Notifications outside it (R-010).
-rune-notify = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+rune-notify = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
 papo-sdk = { path = "../sdk/core" }
 # The rail's per-server badge aggregates (ServerListService::subscribe_badges).
 papo-sdk-ui = { path = "../sdk/ui" }
@@ -49,6 +49,8 @@ futures-util = "0.3"
 # Drives the SDK client's own runtime from the bridge thread, and the lifecycle
 # thread's runtime (SIGTERM and SIGINT, the handoff's deadlines); the locked version.
 tokio = { version = "1", features = ["rt", "sync", "macros", "signal", "time"] }
+# Child cancellation interrupts one GStreamer consumer without revoking its SDK stream.
+tokio-util = { version = "0.7", features = ["rt"] }
 # The session and system buses: the single-instance name and handoff, logind's
 # sleep signal and the network monitor. zbus 6, which Rune and oo7 already lock.
 zbus = { version = "6.3", default-features = false, features = ["tokio", "proxy", "service"] }
@@ -68,10 +70,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 unicode-segmentation = "1.13"
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # Code blocks' syntax colours: Rune's highlighter, at Rune's revision.
-rune-highlights = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+rune-highlights = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
 # Liquid glass on the floating surfaces (`docs/design.md` §5): `Fx::lens` bends
 # what is behind a pill at its rim. Rune's own effect layers, at Rune's pin.
-rune-fx = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f" }
+rune-fx = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
 # The texture format of Rune's isolated layers, which the glass compositor
 # names to rune-fx; the version Rune locks.
 wgpu = { version = "30.0.1", default-features = false }
@@ -103,6 +105,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # change is one atomic write (`appearance/stored.rs`); the version Rune's
 # prefs already lock.
 serde_json = "1"
+# Atomic settings replacement and private WPE filter storage.
+tempfile = "3"
 env_logger = "0.11"
 
 # Provider players in WPE WebKit (`docs/design.md` §15.3), found when the app runs: the
@@ -110,18 +114,22 @@ env_logger = "0.11"
 # the same binary with players off (§15.7), and its display, view and toplevel are subclassed
 # through GObject. All three are the versions Cargo.lock already holds (ash and GStreamer use
 # them); Linux only, where WPE is the WebView.
+[target.'cfg(unix)'.dependencies]
+# File-size limits for the child encoder's pass logs and output.
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8.9"
 glib-sys = "0.21.5"
 gobject-sys = "0.21.5"
 
 [build-dependencies]
-rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "f5b4c84c0024537198d642f448d63c8578163e5f", features = ["codegen"] }
+rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f", features = ["codegen"] }
 
 [dev-dependencies]
+papo-test-server = { path = "../sdk/test-server" }
 papo-call = { path = "../papo-call", features = ["test-support"] }
 papo-sdk = { path = "../sdk/core", features = ["test-support"] }
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "deny"

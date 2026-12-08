@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
+use futures_util::{StreamExt, TryStreamExt, stream};
 use papo_api::{HistoryOrder, Uuid};
 
 use crate::{
@@ -18,6 +19,8 @@ use super::{
     merge::Ticket,
 };
 
+const CONCURRENT_CHANNELS: usize = 4;
+
 pub(crate) async fn refresh(
     session: &SessionInner,
     connection: &ResourceConnection,
@@ -29,41 +32,65 @@ pub(crate) async fn refresh(
     }
     let unread = unread_channels(&session.reading).await;
     let allowed = session.history.admission.read().await.allowed();
-    let mut selected = unread
+    let mut waiting = unread
         .intersection(&allowed)
         .copied()
         .collect::<BTreeSet<_>>();
+    let mut selected = Vec::new();
     {
         let channels = session.history.channels.lock().await;
-        selected.extend(
-            channels
-                .iter()
-                .filter(|(_, channel)| channel.is_open() && channel.check().is_ok())
-                .map(|(id, _)| *id),
-        );
+        // An open conversation gets its first page before background unread channels.
+        for (id, channel) in channels.iter() {
+            if channel.is_open() && allowed.contains(id) && channel.check().is_ok() {
+                selected.push(*id);
+                waiting.remove(id);
+            }
+        }
     }
+    selected.extend(waiting);
     let cache_connection = CacheConnection {
         cache: Arc::clone(&connection.cache),
         rest: connection.rest.clone(),
         generation,
     };
-    for id in selected {
-        let channel = {
-            let mut channels = session.history.channels.lock().await;
-            Arc::clone(channels.entry(id).or_insert_with(|| {
-                Arc::new(Channel::new(
-                    id,
-                    session.history.changes.clone(),
-                    Arc::clone(&session.history.counters),
-                ))
-            }))
-        };
-        match refresh_channel(&session_handle, channel, &cache_connection, generation).await {
-            Err(error) if !error.is_sealed() => return Err(error.into()),
-            _ => {}
-        }
-    }
-    Ok(())
+    let queued: Vec<_> = selected
+        .into_iter()
+        .map(|id| (id, session.reading.positions.revocation_epoch(id)))
+        .collect();
+    stream::iter(queued)
+        .map(async |(id, incarnation)| {
+            let channel = match session.history.verified_channel(id).await {
+                Ok(channel) => channel,
+                Err(error) if error.is_sealed() || matches!(error, HistoryError::Unverified) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if incarnation != session.reading.positions.revocation_epoch(id) {
+                return Ok(());
+            }
+            let result = refresh_channel(
+                &session_handle,
+                Arc::clone(&channel),
+                &cache_connection,
+                generation,
+            )
+            .await;
+            // A live removal can retire the SQLite set after admission but before a
+            // page finishes. Its stale-cache error belongs only to that old incarnation.
+            if channel.check().is_err()
+                || incarnation != session.reading.positions.revocation_epoch(id)
+            {
+                return Ok(());
+            }
+            match result {
+                Err(error) if !error.is_sealed() => Err(error.into()),
+                _ => Ok(()),
+            }
+        })
+        .buffer_unordered(CONCURRENT_CHANNELS)
+        .try_collect::<()>()
+        .await
 }
 
 async fn refresh_channel(
@@ -72,18 +99,26 @@ async fn refresh_channel(
     connection: &CacheConnection,
     generation: Generation,
 ) -> Result<(), HistoryError> {
+    channel.opens.fetch_add(1, Ordering::Relaxed);
+    let handle = HistoryHandle {
+        session: session.clone(),
+        channel,
+    };
+    let channel = &handle.channel;
     let old_newest = {
         let mut state = channel.state.lock().await;
+        handle.check(generation)?;
         state
             .ensure(&connection.cache, *channel.id.as_bytes(), generation)
             .await?;
-        // The newest run holding messages; an anchor-only proof holds none to overlap with.
+        // Overlap with a run from before the reconnect. Replayed live arrivals and a
+        // foreground newest-page read can already have made a separate run in this epoch.
         state
             .model
             .chunks
             .iter()
             .rev()
-            .find(|chunk| !chunk.is_anchor_only())
+            .find(|chunk| !chunk.is_anchor_only() && chunk.generation != generation.get())
             .map(|chunk| {
                 let first = chunk.first.key()?;
                 let last = chunk.last.key()?;
@@ -98,11 +133,6 @@ async fn refresh_channel(
             })
             .transpose()?
             .unwrap_or_default()
-    };
-    channel.opens.fetch_add(1, Ordering::Relaxed);
-    let handle = HistoryHandle {
-        session: session.clone(),
-        channel,
     };
     let mut cursor = None;
     for attempt in 0..=3 {

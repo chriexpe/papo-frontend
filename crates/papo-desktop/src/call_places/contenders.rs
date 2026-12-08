@@ -126,19 +126,25 @@ pub(super) fn everyone_in_order(people: &[Person], talkers: &Talkers) -> Vec<Til
 
 /// The videos that contend for a tile: shares, then cameras on.
 pub(super) fn video_contenders(people: &[Person]) -> impl Iterator<Item = Contender<TileKey>> + '_ {
+    videos_and_people(people).map(|(tile, person)| Contender {
+        key: tile,
+        user: person.user,
+        kind: match tile.kind {
+            VideoKind::Screen => SlotKind::Share,
+            VideoKind::Camera => SlotKind::Camera,
+        },
+        yours: person.you,
+    })
+}
+
+fn videos_and_people(people: &[Person]) -> impl Iterator<Item = (TileKey, &Person)> {
     people.iter().flat_map(|person| {
-        let share = person.sharing.then(|| Contender {
-            key: TileKey::screen(person.user),
-            user: person.user,
-            kind: SlotKind::Share,
-            yours: person.you,
-        });
-        let camera = person.camera.then(|| Contender {
-            key: TileKey::camera(person.user),
-            user: person.user,
-            kind: SlotKind::Camera,
-            yours: person.you,
-        });
+        let share = person
+            .sharing
+            .then(|| (TileKey::screen(person.user), person));
+        let camera = person
+            .camera
+            .then(|| (TileKey::camera(person.user), person));
         share.into_iter().chain(camera)
     })
 }
@@ -158,13 +164,12 @@ pub(super) fn voice_contenders(people: &[Person]) -> impl Iterator<Item = Conten
 
 /// Every video that could take a tile, and whether it is yours: yours, then others' (shares
 /// first, as the slot rule ranks them). What a stage grows for.
-pub(crate) fn videos_of(people: &[Person]) -> Vec<(TileKey, bool)> {
-    let mut videos: Vec<Contender<TileKey>> = video_contenders(people).collect();
-    videos.sort_by_key(|contender| std::cmp::Reverse((contender.yours, contender.kind)));
+pub(crate) fn videos_of(people: &[Person]) -> Vec<(TileKey, &Person)> {
+    let mut videos: Vec<_> = videos_and_people(people).collect();
+    videos.sort_by_key(|(tile, person)| {
+        std::cmp::Reverse((person.you, tile.kind == VideoKind::Screen))
+    });
     videos
-        .iter()
-        .map(|contender| (contender.key, contender.yours))
-        .collect()
 }
 
 /// Whether `tile` is a video the call receives: someone else's camera or share, on.

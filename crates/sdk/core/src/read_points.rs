@@ -60,7 +60,7 @@ pub(crate) struct StoredPoints {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum ReadWriteError {
+pub(crate) enum ReadWriteError {
     #[error(transparent)]
     Session(#[from] ClientError),
     #[error(transparent)]
@@ -122,13 +122,12 @@ impl Registry {
 
     /// Loads durable read points for one channel after verifying account visibility.
     /// # Errors
-    /// Returns `ReadingError::Session(ClientError::Closed)` when the account is absent/removed,
-    /// or `ReadingError::Storage` on storage corruption.
+    /// The account must still be visible and its stored points must decode.
     pub(crate) async fn load_channel_read_points(
         &self,
         account: AccountId,
         channel: Uuid,
-    ) -> Result<Option<StoredPoints>, crate::ReadingError> {
+    ) -> Result<Option<StoredPoints>, ReadWriteError> {
         let lease = Arc::clone(&self.lease);
         let row = self
             .readers
@@ -140,7 +139,7 @@ impl Registry {
             .map_err(StorageError::from)??;
         row.map(|(local, uploaded)| decode_stored_points(local, uploaded))
             .transpose()
-            .map_err(crate::ReadingError::from)
+            .map_err(ReadWriteError::from)
     }
 
     #[cfg(test)]
@@ -163,6 +162,7 @@ impl Registry {
             .map_err(ClientError::from)
     }
 
+    #[cfg(test)]
     pub(crate) async fn save_uploaded_read(
         &self,
         session: Arc<SessionInner>,
@@ -201,7 +201,7 @@ impl Registry {
         let bytes = serde_json::to_vec(&uploaded).map_err(|_| StorageError::InvalidState)?;
         self.writer.write(move |tx| {
             session.epochs.apply(generation, || {
-                if expected_epoch != session.reading.positions.revocation_epoch(channel) {
+                if !session.reading.positions.admits_server_mark(channel, expected_epoch) {
                     return Ok(false);
                 }
                 let account = session.account;

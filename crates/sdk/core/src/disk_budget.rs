@@ -12,8 +12,10 @@ use std::{sync::Arc, time::Duration};
 /// Profile-wide physical disk allocation ceiling, never multiplied by account count.
 #[derive(Clone, Copy, Debug)]
 pub struct DiskBudget {
-    /// All SDK database/sidecar, encoded media and protected outgoing allocated bytes.
+    /// Ordinary allocation for databases, sidecars, shared media and profile infrastructure.
     pub bytes: u64,
+    /// Independent profile allowance for all outgoing blobs, transient copies and export scratch.
+    pub staging_bytes: u64,
     /// Minimum interval between automatic pressure checks; explicit trim calls are immediate.
     pub maintenance_interval: Duration,
 }
@@ -25,7 +27,8 @@ impl Default for DiskBudget {
             } else {
                 1024 * 1024 * 1024
             },
-            maintenance_interval: Duration::from_secs(5),
+            staging_bytes: 2 * 1024 * 1024 * 1024,
+            maintenance_interval: Duration::from_secs(30),
         }
     }
 }
@@ -33,16 +36,23 @@ impl Default for DiskBudget {
 /// Actual allocated filesystem bytes and work counters; no message/URL/account identifiers.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct DiskReport {
-    /// Configured global ceiling.
+    /// Configured ceiling for ordinary allocation.
     pub budget_bytes: u64,
     /// Physical allocation for databases, sidecars and encoded files, counted once.
     pub allocated_bytes: u64,
+    /// Physical allocation charged to ordinary media/history pressure. Excludes all outgoing files.
+    pub ordinary_bytes: u64,
     /// Database files plus exact WAL/SHM/journal sidecars, including state.sqlite.
     pub database_bytes: u64,
     /// Shared encoded media files, including staging/orphans.
     pub media_bytes: u64,
-    /// Durable outgoing blobs, protected from cache eviction.
+    /// All physical outgoing allocation, including temporary copies and export scratch.
     pub outgoing_bytes: u64,
+    /// Physical bytes of the outgoing bucket used by in-progress copies, oversized originals
+    /// and export work directories. Included in both `outgoing_bytes` and `allocated_bytes`.
+    pub staging_bytes: u64,
+    /// Configured profile-wide allowance for the complete outgoing bucket.
+    pub staging_budget_bytes: u64,
     /// Protected profile lock and filesystem-security migration marker allocation.
     pub profile_bytes: u64,
     /// Actual allocation difference after maintenance, saturating at zero.
@@ -55,8 +65,25 @@ pub struct DiskReport {
     pub max_history_rows_per_turn: usize,
     /// True if a reader blocked a truncating checkpoint during this maintenance burst.
     pub reclaim_blocked: bool,
-    /// True when the measured profile remains above the budget; never reported as success below budget.
+    /// True when ordinary allocation remains above its configured ceiling.
     pub pressure: bool,
+}
+
+impl DiskReport {
+    fn update_pressure(&mut self) -> Result<(), DiskError> {
+        self.allocated_bytes = self
+            .database_bytes
+            .checked_add(self.media_bytes)
+            .and_then(|n| n.checked_add(self.outgoing_bytes))
+            .and_then(|n| n.checked_add(self.profile_bytes))
+            .ok_or(DiskError::Measurement)?;
+        self.ordinary_bytes = self
+            .allocated_bytes
+            .checked_sub(self.outgoing_bytes)
+            .ok_or(DiskError::Measurement)?;
+        self.pressure = self.ordinary_bytes > self.budget_bytes;
+        Ok(())
+    }
 }
 
 /// Sanitized last maintenance failure, observable independently of timeline admission.
@@ -131,7 +158,7 @@ impl ClientHandle {
 
 async fn measure(client: &ClientHandle) -> Result<DiskReport, DiskError> {
     let root = client.inner.media.root.clone();
-    let budget = client.inner.config.disk.bytes;
+    let budget = client.inner.config.disk;
     let lease = Arc::clone(&client.inner.registry.lease);
     tokio::task::spawn_blocking(move || {
         let _lease = lease;
@@ -151,12 +178,15 @@ async fn trim_at(
 ) -> Result<DiskReport, DiskError> {
     let _serial = client.inner.disk_serial.lock().await;
     let initial = measure(client).await?;
-    client
+    let collection = client
         .inner
         .media
         .collect_step(Duration::from_hours(24), now)
         .await?;
     if !initial.pressure {
+        if !collection.reclaimed {
+            return Ok(initial);
+        }
         let mut report = measure(client).await?;
         report.reclaimed_bytes = initial
             .allocated_bytes
@@ -191,13 +221,7 @@ async fn trim_at(
                 .checked_add(after_index)
                 .ok_or(DiskError::Measurement)?;
             report.media_bytes = report.media_bytes.saturating_sub(removed_bytes);
-            report.allocated_bytes = report
-                .database_bytes
-                .checked_add(report.media_bytes)
-                .and_then(|bytes| bytes.checked_add(report.outgoing_bytes))
-                .and_then(|bytes| bytes.checked_add(report.profile_bytes))
-                .ok_or(DiskError::Measurement)?;
-            report.pressure = report.allocated_bytes > report.budget_bytes;
+            report.update_pressure()?;
         }
     }
     // Concurrent writers can add allocation during a burst; the next tier uses a fresh scan.

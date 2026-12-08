@@ -96,7 +96,24 @@ impl Fixture {
         Ok(())
     }
 
+    /// Reopens the profile and waits for each account's initial auth verdict. Restart tests
+    /// use this when asserting settled durable state. Startup tests call `reopen_local`.
     pub fn reopen(&mut self) -> Result {
+        self.reopen_local()?;
+        self.run(async {
+            let client = self.client().handle();
+            let accounts = client.subscribe_registry().borrow().accounts.clone();
+            for account in &accounts {
+                let mut auth = client.account_auth(account.id)?.subscribe();
+                auth.wait_for(|state| *state != papo_sdk::AuthState::Restoring)
+                    .await?;
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })??;
+        Ok(())
+    }
+
+    pub fn reopen_local(&mut self) -> Result {
         self.close_client()?;
         self.client = Some(Client::open(
             DataRoot::new(self.profile.path()),
@@ -181,6 +198,19 @@ pub async fn wait_for(
         }
         status.changed().await?;
     }
+}
+
+/// Wait for the initial remote history overlap and read-mark work observed by a test.
+#[allow(dead_code)]
+pub async fn caught_up(session: &Session, generation: Generation) -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while session.history_diagnostics().await?.work.catchup_generation < generation.get() {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    Ok(())
 }
 
 pub async fn online(session: &Session) -> Result<Generation> {

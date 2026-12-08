@@ -3,6 +3,8 @@
 pub(crate) mod access;
 mod authorship;
 #[cfg(test)]
+pub(crate) mod benchmark_fixture;
+#[cfg(test)]
 mod cache_fixture;
 mod channel;
 mod chunk_id;
@@ -22,8 +24,11 @@ pub(crate) mod live;
 mod live_edge;
 mod merge;
 mod message_key;
+mod message_source;
+pub use message_source::HistoryMessageObserver;
 mod model;
 mod mutations;
+mod open;
 pub(crate) mod operation_receipts;
 mod ordering;
 pub(crate) mod own_reactions;
@@ -33,6 +38,8 @@ mod pins;
 mod publication;
 #[cfg(test)]
 mod reaction_pin_tests;
+#[cfg(test)]
+mod read_mark_benchmark;
 mod receipt;
 pub(crate) mod reconnect;
 #[cfg(test)]
@@ -54,6 +61,7 @@ use papo_api::{HistoryCursor, HistoryOrder, wire::Message};
 use std::sync::Arc;
 
 pub use authorship::authored_by_other;
+pub(crate) use authorship::person_author;
 pub use channel::HistoryHandle;
 pub(crate) use channel::HistoryStore;
 pub use diagnostics::{HistoryBudget, HistoryDiagnostics, HistoryWork};

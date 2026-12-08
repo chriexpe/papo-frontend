@@ -159,7 +159,7 @@ fn the_pinned_backend_rotates_in_place_and_never_sees_the_replaced_cookie() -> R
     let mut client = open(directory.path(), &store)?;
     client.block_on(async {
         tokio::time::timeout(Duration::from_secs(30), async {
-            let session = client.handle().session(account)?;
+            let session = client.handle().wait_for_session(account).await?;
             online(&session).await?;
             assert_eq!(session.auth().state(), AuthState::Ready);
             let restored = CredentialSnapshot::import(&stored(&client, &store, &session)?)?;

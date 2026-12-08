@@ -103,3 +103,53 @@ fn retained_rosters_and_five_hundred_restricted_channels() {
         );
     }
 }
+
+mod workload {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/roster/workload.rs"
+    ));
+}
+
+#[test]
+#[ignore = "large-roster workload"]
+fn scaling_member_join() {
+    let log = Diagnostics::default();
+    let own = Uuid::from_u128(1);
+    let admit = Admission::for_test(own, &log);
+    // Oldest-first wire order; a new recent account arrives at the end of this roster.
+    let member = |n: usize| wire::UserSummary {
+        id: Some(Uuid::from_u128(n as u128).to_string()),
+        username: Some(format!("person{n}")),
+        roles: Some(Vec::new()),
+        created_at: Some(format!(
+            "2026-11-{:02}T{:02}:{:02}:{:02}.123456Z",
+            1 + n / 86400,
+            n / 3600 % 24,
+            n / 60 % 60,
+            n % 60
+        )),
+        ..wire::UserSummary::default()
+    };
+    let size = workload::size();
+    let mut old = AdmittedMutation {
+        roster: Some(admit.roster((1..=size).map(member).collect()).unwrap()),
+        ..AdmittedMutation::default()
+    }
+    .apply(&ResourceSnapshot::empty(Generation(1)), own)
+    .unwrap();
+    workload::measure(|tick| {
+        let fresh = size + 1 + tick;
+        let id = Uuid::from_u128(fresh as u128);
+        let batch = admit.summaries(&[id], vec![member(fresh)]).unwrap();
+        let updated = AdmittedMutation {
+            summaries: vec![batch],
+            ..AdmittedMutation::default()
+        }
+        .apply(&old, own)
+        .unwrap();
+        assert_eq!(updated.members.len(), size + tick + 1);
+        assert_eq!(updated.members.order().back(), Some(&id));
+        old = updated;
+    });
+}

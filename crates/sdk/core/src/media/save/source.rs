@@ -60,6 +60,12 @@ pub(super) async fn open_source(
     if let Some((_, data)) = cached {
         return Ok(Source::Cached(data.bytes));
     }
+    // Streaming a save has its own destination and can proceed alongside a player paused
+    // on this source. Observe the same flight as other readers until the answer arrives.
+    let joined = store
+        .flights
+        .join(session.account(), epoch.generation, &source)
+        .map_err(|error| failure_of(&error))?;
     let opened = match saving {
         Saving::Attachment(attachment) => {
             let rest = crate::scoped_request::authenticated(session, epoch)
@@ -83,8 +89,7 @@ pub(super) async fn open_source(
         Ok(opened) => Ok(opened),
         Err(error) => {
             if crate::media::download::denied(&error) {
-                let _ = store
-                    .revoke_denied(session, epoch.generation, &source)
+                crate::media::service::deny_save(session, epoch, &source, joined, error.clone())
                     .await;
             }
             Err(failure_of(&error))

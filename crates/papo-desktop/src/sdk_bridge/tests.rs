@@ -1,5 +1,5 @@
 //! The bridge against a real SDK client on a temporary profile, with the
-//! SDK's scripted credential store and no network. Callbacks go to a mailbox
+//! SDK's scripted credential store and, for cold restoration, a loopback server. Callbacks go to a mailbox
 //! instead of Rune's app handle, and the test applies them to a headless
 //! `Runtime` with `update_if`, which is what the app handle does on the UI
 //! thread.
@@ -80,8 +80,12 @@ fn profile(root: &tempfile::TempDir) -> Profile {
 }
 
 fn start(root: &tempfile::TempDir) -> Harness {
+    start_profile(profile(root))
+}
+
+fn start_profile(profile: Profile) -> Harness {
     let (outbox, inbox) = mpsc::channel();
-    let bridge = Bridge::start(profile(root), Arc::new(Mailbox(outbox))).unwrap();
+    let bridge = Bridge::start(profile, Arc::new(Mailbox(outbox))).unwrap();
     let env = Env {
         system_dark: true,
         scale: 1.0,
@@ -203,6 +207,73 @@ fn the_exit_fence_releases_the_profile() {
     )
     .expect("the fence shut the first client down and released its lock");
     reopened.shutdown().unwrap();
+}
+
+#[test]
+fn the_bridge_opens_and_releases_its_profile_while_account_verification_is_held()
+-> Result<(), Box<dyn std::error::Error>> {
+    use papo_sdk::{LoginRequest, RegisterRequest, UnixMicros};
+    use papo_test_server::{Config, TestServer};
+
+    let root = tempfile::tempdir()?;
+    let saved = profile(&root);
+    let config = ClientConfig {
+        insecure_loopback: true,
+        request_timeout: Duration::from_secs(45),
+        ..ClientConfig::default()
+    };
+    let server_runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let server = server_runtime.block_on(TestServer::start(Config::default()))?;
+    let mut client = Client::open(saved.root.clone(), saved.secrets.clone(), config.clone())?;
+    client.block_on(async {
+        let handle = client.handle();
+        let id = handle
+            .add_server(&server.base_url(), UnixMicros(0))
+            .await?
+            .id;
+        let auth = handle.auth(id)?;
+        let username = "bridge".to_string();
+        let password = "A".repeat(20) + "a1!";
+        auth.register(RegisterRequest {
+            username: username.clone(),
+            password: password.clone(),
+        })
+        .await?;
+        auth.login(LoginRequest { username, password }, UnixMicros(0))
+            .await?;
+        Ok::<_, papo_sdk::ClientError>(())
+    })??;
+    client.shutdown()?;
+    drop(client);
+    let mut held = server_runtime.block_on(server.hold_next_rest("GET", "/auth/whoami"))?;
+    let mut harness = start_profile(Profile {
+        config: config.clone(),
+        ..saved
+    });
+    harness.deliver_next();
+    assert!(
+        harness.rt.state.sdk.is_some(),
+        "{:?}",
+        harness.rt.state.failure
+    );
+    server_runtime
+        .block_on(async { tokio::time::timeout(HANG_GUARD, held.wait_started()).await })??;
+    let closing = std::time::Instant::now();
+    harness.bridge.shutdown();
+    assert!(closing.elapsed() < super::FENCE_DEADLINE);
+    // A timed-out bridge leaves its runtime, and therefore the profile lock, behind.
+    let mut reopened = Client::open(
+        DataRoot::new(root.path()),
+        Arc::new(ScriptedSecretStore::default()),
+        config,
+    )?;
+    reopened.shutdown()?;
+    held.release();
+    server_runtime.block_on(server.shutdown())?;
+    Ok(())
 }
 
 #[test]
