@@ -23,10 +23,13 @@ papo-sdk-ui = { path = "../ui" }
 uniffi = "=0.32.2"
 thiserror = "2"
 eyeball-im = "=0.9.1"
+imbl = "=7.0.2"
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+jiff = { version = "=0.2.37", default-features = false, features = ["std", "tzdb-concatenated", "tzdb-zoneinfo", "tzdb-bundle-always"] }
 
 [dev-dependencies]
 papo-test-server = { path = "../test-server" }
