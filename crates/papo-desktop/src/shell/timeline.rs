@@ -184,7 +184,7 @@ impl Shell {
     }
 
     /// A timeline's watch posted. Returns whether the view changed.
-    fn timeline_posted(
+    pub(super) fn timeline_posted(
         &mut self,
         key: TimelineKey,
         ticket: u64,
