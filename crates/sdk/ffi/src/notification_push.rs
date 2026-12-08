@@ -1,7 +1,9 @@
 //! Typed push registration capabilities only; the production Android app remains behind the R5 gate.
 
-use crate::{notification_error::FfiNotificationError, notifications::FfiNotifications, secret::SecretBytes};
-use papo_sdk_ui::sdk as sdk;
+use crate::{
+    notification_error::FfiNotificationError, notifications::FfiNotifications, secret::SecretBytes,
+};
+use papo_sdk_ui::sdk;
 
 /// Host-provided provider identity. Tokens use the redacted foreign custom type.
 #[derive(Clone, uniffi::Record)]
@@ -23,7 +25,8 @@ impl TryFrom<FfiPushDevice> for sdk::PushDevice {
 
     fn try_from(value: FfiPushDevice) -> Result<Self, Self::Error> {
         Ok(Self {
-            token: String::from_utf8(value.token.0).map_err(|_| FfiNotificationError::InvalidData)?,
+            token: String::from_utf8(value.token.0)
+                .map_err(|_| FfiNotificationError::InvalidData)?,
             platform: value.platform,
             device_name: value.device_name,
             provider: value.provider,
@@ -62,8 +65,15 @@ impl From<sdk::PushRegistration> for FfiPushRegistration {
 #[uniffi::export]
 impl FfiNotifications {
     /// SDK-owned token rotation. Availability of this binding does not enable shipping SDK push.
-    pub async fn register_push(&self, device: FfiPushDevice) -> Result<FfiPushRegistration, FfiNotificationError> {
-        Ok(self.service()?.register_push(device.try_into()?).await?.into())
+    pub async fn register_push(
+        &self,
+        device: FfiPushDevice,
+    ) -> Result<FfiPushRegistration, FfiNotificationError> {
+        Ok(self
+            .service()?
+            .register_push(device.try_into()?)
+            .await?
+            .into())
     }
 
     /// Removes the SDK's current owner registration before disabling delivery or rotating a token.
@@ -72,7 +82,14 @@ impl FfiNotifications {
     }
 
     /// Resolves owner-scoped removal with a host token after restart/uncertainty.
-    pub async fn unregister_push_device(&self, device: FfiPushDevice) -> Result<FfiPushRegistration, FfiNotificationError> {
-        Ok(self.service()?.unregister_push_device(device.try_into()?).await?.into())
+    pub async fn unregister_push_device(
+        &self,
+        device: FfiPushDevice,
+    ) -> Result<FfiPushRegistration, FfiNotificationError> {
+        Ok(self
+            .service()?
+            .unregister_push_device(device.try_into()?)
+            .await?
+            .into())
     }
 }

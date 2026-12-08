@@ -4,29 +4,54 @@ use std::sync::Arc;
 use papo_sdk_ui::sdk::operations::profile as sdk;
 use crate::{attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, identity::{parse_uuid,FfiAccountId}, operation_result::*, operation_wire::*, operations::FfiOperations, secret::SecretBytes};
 
+/// Fields to change after the SDK fetches authoritative profile values for all untouched fields.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiProfileChange {
-    pub nickname: Option<String>, pub status_message: Option<String>,
-    pub description: Option<String>, pub typing: Option<String>,
+    /// Replacement nickname; none preserves the backend value.
+    pub nickname: Option<String>,
+    /// Replacement status message; none preserves the backend value.
+    pub status_message: Option<String>,
+    /// Replacement profile description; none preserves the backend value.
+    pub description: Option<String>,
+    /// Replacement typing phrase; none leaves the field absent from the update.
+    pub typing: Option<String>,
 }
 impl From<FfiProfileChange> for sdk::ProfileChange {
     fn from(value: FfiProfileChange) -> Self { Self { nickname: value.nickname, status_message: value.status_message, description: value.description, typing: value.typing } }
 }
+/// Caller-owned secret reset URL with the original issuing account and target identity.
 #[derive(uniffi::Object)]
-pub struct FfiPasswordResetLink { inner: sdk::PasswordResetLink }
+pub struct FfiPasswordResetLink {
+    inner: sdk::PasswordResetLink,
+}
 #[uniffi::export]
 impl FfiPasswordResetLink {
     /// The verified account/server that issued this link.
+    #[must_use]
     pub fn account(&self) -> FfiAccountId { self.inner.account().into() }
     /// The intended backend user, never a webhook external author.
+    #[must_use]
     pub fn target(&self) -> String { self.inner.target().to_string() }
     /// The verbatim backend expiry timestamp.
+    #[must_use]
     pub fn expires_at(&self) -> String { self.inner.expires_at().to_owned() }
     /// Explicit secret exposure for the host's approved copy/navigation action.
+    #[must_use]
     pub fn expose_url(&self) -> SecretBytes { SecretBytes(self.inner.expose_url().as_bytes().to_vec()) }
 }
+/// Acknowledged backend reset preparation, distinct from consuming a reset token.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiPasswordResetPreparation { Prepared, Link { link: Arc<FfiPasswordResetLink> }, Unsupported }
+pub enum FfiPasswordResetPreparation {
+    /// The account's self-reset policy was prepared without a link response.
+    Prepared,
+    /// The owner-only endpoint issued an explicit reset link for its target user.
+    Link {
+        /// Secret capability; expose its URL only for the requested copy/navigation action.
+        link: Arc<FfiPasswordResetLink>,
+    },
+    /// The SDK supplied a preparation state this binding does not yet represent.
+    Unsupported,
+}
 impl From<sdk::PasswordResetPreparation> for FfiPasswordResetPreparation {
     fn from(value: sdk::PasswordResetPreparation) -> Self { match value {
         sdk::PasswordResetPreparation::Prepared => Self::Prepared,

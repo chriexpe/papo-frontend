@@ -1,16 +1,26 @@
 //! Shared search grammar, locale dates and completion, with UTF-16 presentation coordinates.
-use std::sync::Arc;
+use crate::{
+    error::FfiError,
+    identity::parse_uuid,
+    text_range::{FfiTextRange, byte_caret},
+};
 use chrono::Datelike;
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
-use crate::{error::FfiError, identity::parse_uuid, text_range::{FfiTextRange, byte_caret}};
+use papo_sdk_ui::sdk;
+use std::sync::Arc;
 
 /// Native date-entry order used by the shared grammar.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiDateOrder { DayFirst, MonthFirst }
+pub enum FfiDateOrder {
+    DayFirst,
+    MonthFirst,
+}
 /// Relative date vocabulary understood by the shared grammar.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiDateWords { English, Portuguese }
+pub enum FfiDateWords {
+    English,
+    Portuguese,
+}
 /// Native calendar inputs for the shared search date grammar.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiSearchCalendar {
@@ -24,41 +34,147 @@ pub struct FfiSearchCalendar {
 impl TryFrom<FfiSearchCalendar> for sdk::SearchCalendar {
     type Error = FfiError;
     fn try_from(value: FfiSearchCalendar) -> Result<Self, Self::Error> {
-        let today = chrono::NaiveDate::parse_from_str(&value.today, "%Y-%m-%d").map_err(|_| FfiError::InvalidInput)?;
-        if !(1..=9999).contains(&today.year()) { return Err(FfiError::InvalidInput); }
-        Ok(Self { today, order: match value.order { FfiDateOrder::DayFirst => sdk::DateOrder::DayFirst, FfiDateOrder::MonthFirst => sdk::DateOrder::MonthFirst }, words: match value.words { FfiDateWords::English => sdk::DateWords::English, FfiDateWords::Portuguese => sdk::DateWords::Portuguese } })
+        let today = chrono::NaiveDate::parse_from_str(&value.today, "%Y-%m-%d")
+            .map_err(|_| FfiError::InvalidInput)?;
+        if !(1..=9999).contains(&today.year()) {
+            return Err(FfiError::InvalidInput);
+        }
+        Ok(Self {
+            today,
+            order: match value.order {
+                FfiDateOrder::DayFirst => sdk::DateOrder::DayFirst,
+                FfiDateOrder::MonthFirst => sdk::DateOrder::MonthFirst,
+            },
+            words: match value.words {
+                FfiDateWords::English => sdk::DateWords::English,
+                FfiDateWords::Portuguese => sdk::DateWords::Portuguese,
+            },
+        })
     }
 }
 /// Explicit search context; direct scopes bind the current account user.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiSearchScope { Server, Channel { channel_id: String }, Direct { channel_id: String } }
+pub enum FfiSearchScope {
+    Server,
+    Channel { channel_id: String },
+    Direct { channel_id: String },
+}
 impl FfiSearchScope {
-    pub(crate) fn scope(self, account_user: sdk::Uuid) -> Result<sdk::SearchScope, FfiError> { Ok(match self {
-        Self::Server => sdk::SearchScope::Server,
-        Self::Channel { channel_id } => sdk::SearchScope::Channel(parse_uuid(&channel_id)?),
-        Self::Direct { channel_id } => sdk::SearchScope::Direct { channel: parse_uuid(&channel_id)?, account_user },
-    }) }
+    pub(crate) fn scope(self, account_user: sdk::Uuid) -> Result<sdk::SearchScope, FfiError> {
+        Ok(match self {
+            Self::Server => sdk::SearchScope::Server,
+            Self::Channel { channel_id } => sdk::SearchScope::Channel(parse_uuid(&channel_id)?),
+            Self::Direct { channel_id } => sdk::SearchScope::Direct {
+                channel: parse_uuid(&channel_id)?,
+                account_user,
+            },
+        })
+    }
 }
 /// Canonical shared search filter keyword.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiSearchKeyword { From, In, Has, Mentions, Before, After, During }
-impl From<sdk::SearchKeyword> for FfiSearchKeyword { fn from(value: sdk::SearchKeyword) -> Self { match value { sdk::SearchKeyword::From => Self::From, sdk::SearchKeyword::In => Self::In, sdk::SearchKeyword::Has => Self::Has, sdk::SearchKeyword::Mentions => Self::Mentions, sdk::SearchKeyword::Before => Self::Before, sdk::SearchKeyword::After => Self::After, sdk::SearchKeyword::During => Self::During } } }
+pub enum FfiSearchKeyword {
+    From,
+    In,
+    Has,
+    Mentions,
+    Before,
+    After,
+    During,
+}
+impl From<sdk::SearchKeyword> for FfiSearchKeyword {
+    fn from(value: sdk::SearchKeyword) -> Self {
+        match value {
+            sdk::SearchKeyword::From => Self::From,
+            sdk::SearchKeyword::In => Self::In,
+            sdk::SearchKeyword::Has => Self::Has,
+            sdk::SearchKeyword::Mentions => Self::Mentions,
+            sdk::SearchKeyword::Before => Self::Before,
+            sdk::SearchKeyword::After => Self::After,
+            sdk::SearchKeyword::During => Self::During,
+        }
+    }
+}
 /// Resolved shared calendar day, month or year.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiSearchDate { Day { day: String }, Month { year: i32, month: u32 }, Year { year: i32 } }
-impl From<sdk::SearchDate> for FfiSearchDate { fn from(value: sdk::SearchDate) -> Self { match value { sdk::SearchDate::Day(day) => Self::Day { day: day.to_string() }, sdk::SearchDate::Month { year, month } => Self::Month { year, month }, sdk::SearchDate::Year(year) => Self::Year { year } } } }
+pub enum FfiSearchDate {
+    Day { day: String },
+    Month { year: i32, month: u32 },
+    Year { year: i32 },
+}
+impl From<sdk::SearchDate> for FfiSearchDate {
+    fn from(value: sdk::SearchDate) -> Self {
+        match value {
+            sdk::SearchDate::Day(day) => Self::Day {
+                day: day.to_string(),
+            },
+            sdk::SearchDate::Month { year, month } => Self::Month { year, month },
+            sdk::SearchDate::Year(year) => Self::Year { year },
+        }
+    }
+}
 /// Typed filter resolution, retaining incomplete and ambiguous evidence.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiSearchValue { Empty, Person { user_id: String }, Channel { channel_id: String }, Link, File, Date { date: FfiSearchDate }, Ambiguous { ids: Vec<String> }, Unknown, Unavailable }
-impl From<&sdk::FilterValue> for FfiSearchValue { fn from(value: &sdk::FilterValue) -> Self { match value {
-    sdk::FilterValue::Empty => Self::Empty, sdk::FilterValue::Person(id) => Self::Person { user_id: id.to_string() }, sdk::FilterValue::Channel(id) => Self::Channel { channel_id: id.to_string() },
-    sdk::FilterValue::Has(sdk::HasKind::Link) => Self::Link, sdk::FilterValue::Has(sdk::HasKind::File) => Self::File,
-    sdk::FilterValue::Date(date) => Self::Date { date: (*date).into() }, sdk::FilterValue::Ambiguous(ids) => Self::Ambiguous { ids: ids.iter().map(ToString::to_string).collect() }, sdk::FilterValue::Unknown => Self::Unknown, sdk::FilterValue::Unavailable => Self::Unavailable,
-} } }
+pub enum FfiSearchValue {
+    Empty,
+    Person { user_id: String },
+    Channel { channel_id: String },
+    Link,
+    File,
+    Date { date: FfiSearchDate },
+    Ambiguous { ids: Vec<String> },
+    Unknown,
+    Unavailable,
+}
+impl From<&sdk::FilterValue> for FfiSearchValue {
+    fn from(value: &sdk::FilterValue) -> Self {
+        match value {
+            sdk::FilterValue::Empty => Self::Empty,
+            sdk::FilterValue::Person(id) => Self::Person {
+                user_id: id.to_string(),
+            },
+            sdk::FilterValue::Channel(id) => Self::Channel {
+                channel_id: id.to_string(),
+            },
+            sdk::FilterValue::Has(sdk::HasKind::Link) => Self::Link,
+            sdk::FilterValue::Has(sdk::HasKind::File) => Self::File,
+            sdk::FilterValue::Date(date) => Self::Date {
+                date: (*date).into(),
+            },
+            sdk::FilterValue::Ambiguous(ids) => Self::Ambiguous {
+                ids: ids.iter().map(ToString::to_string).collect(),
+            },
+            sdk::FilterValue::Unknown => Self::Unknown,
+            sdk::FilterValue::Unavailable => Self::Unavailable,
+        }
+    }
+}
 /// Shared draft problem that prevents request admission.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiSearchProblem { Empty, UnclosedQuote, Unresolved { index: u64 }, Repeated { index: u64 }, TooLong, NoDays }
-impl From<&sdk::SearchProblem> for FfiSearchProblem { fn from(value: &sdk::SearchProblem) -> Self { match value { sdk::SearchProblem::Empty => Self::Empty, sdk::SearchProblem::UnclosedQuote => Self::UnclosedQuote, sdk::SearchProblem::Unresolved(index) => Self::Unresolved { index: *index as u64 }, sdk::SearchProblem::Repeated(index) => Self::Repeated { index: *index as u64 }, sdk::SearchProblem::TooLong => Self::TooLong, sdk::SearchProblem::NoDays => Self::NoDays } } }
+pub enum FfiSearchProblem {
+    Empty,
+    UnclosedQuote,
+    Unresolved { index: u64 },
+    Repeated { index: u64 },
+    TooLong,
+    NoDays,
+}
+impl From<&sdk::SearchProblem> for FfiSearchProblem {
+    fn from(value: &sdk::SearchProblem) -> Self {
+        match value {
+            sdk::SearchProblem::Empty => Self::Empty,
+            sdk::SearchProblem::UnclosedQuote => Self::UnclosedQuote,
+            sdk::SearchProblem::Unresolved(index) => Self::Unresolved {
+                index: *index as u64,
+            },
+            sdk::SearchProblem::Repeated(index) => Self::Repeated {
+                index: *index as u64,
+            },
+            sdk::SearchProblem::TooLong => Self::TooLong,
+            sdk::SearchProblem::NoDays => Self::NoDays,
+        }
+    }
+}
 /// One shared parsed filter with native UTF-16 coordinates.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiSearchFilter {
@@ -95,7 +211,25 @@ pub struct FfiSearchSuggestion {
     /// Shared canonical replacement text; native code does not recreate grammar.
     pub binding: String,
 }
-impl From<ui::SearchSuggestion> for FfiSearchSuggestion { fn from(value: ui::SearchSuggestion) -> Self { Self { value: match value.value { ui::SuggestedValue::Person(id) => FfiSearchValue::Person { user_id: id.to_string() }, ui::SuggestedValue::Channel(id) => FfiSearchValue::Channel { channel_id: id.to_string() }, ui::SuggestedValue::Has(sdk::HasKind::Link) => FfiSearchValue::Link, ui::SuggestedValue::Has(sdk::HasKind::File) => FfiSearchValue::File }, name: value.name, username: value.username, binding: value.binding } } }
+impl From<ui::SearchSuggestion> for FfiSearchSuggestion {
+    fn from(value: ui::SearchSuggestion) -> Self {
+        Self {
+            value: match value.value {
+                ui::SuggestedValue::Person(id) => FfiSearchValue::Person {
+                    user_id: id.to_string(),
+                },
+                ui::SuggestedValue::Channel(id) => FfiSearchValue::Channel {
+                    channel_id: id.to_string(),
+                },
+                ui::SuggestedValue::Has(sdk::HasKind::Link) => FfiSearchValue::Link,
+                ui::SuggestedValue::Has(sdk::HasKind::File) => FfiSearchValue::File,
+            },
+            name: value.name,
+            username: value.username,
+            binding: value.binding,
+        }
+    }
+}
 /// A shared relative or calendar-date suggestion.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiSearchDateSuggestion {
@@ -108,28 +242,68 @@ pub struct FfiSearchDateSuggestion {
 /// Parsed text belongs to its exact search surface; it cannot be forged from foreign resolved IDs.
 #[derive(uniffi::Object)]
 pub struct FfiSearchDraft {
-    pub(crate) owner: Arc<()>, pub(crate) raw: String, pub(crate) inner: sdk::SearchDraft,
-    pub(crate) resources: Arc<sdk::ResourceSnapshot>, pub(crate) scope: sdk::SearchScope,
+    pub(crate) owner: Arc<()>,
+    pub(crate) raw: String,
+    pub(crate) inner: sdk::SearchDraft,
+    pub(crate) resources: Arc<sdk::ResourceSnapshot>,
+    pub(crate) scope: sdk::SearchScope,
     pub(crate) calendar: sdk::SearchCalendar,
 }
 #[uniffi::export]
 impl FfiSearchDraft {
     /// Returns one coherent image of this shared projection.
     pub fn snapshot(&self) -> FfiSearchDraftView {
-        FfiSearchDraftView { filters: self.inner.filters.iter().map(|value| FfiSearchFilter { keyword: value.keyword.into(), keyword_range: FfiTextRange::from_bytes(&self.raw, &value.keyword_range), value_range: FfiTextRange::from_bytes(&self.raw, &value.value_range), value: value.value.clone(), resolved: (&value.resolved).into() }).collect(), words: self.inner.words.iter().map(|range| FfiTextRange::from_bytes(&self.raw, range)).collect(), problem: self.inner.query().err().map(Into::into) }
+        FfiSearchDraftView {
+            filters: self
+                .inner
+                .filters
+                .iter()
+                .map(|value| FfiSearchFilter {
+                    keyword: value.keyword.into(),
+                    keyword_range: FfiTextRange::from_bytes(&self.raw, &value.keyword_range),
+                    value_range: FfiTextRange::from_bytes(&self.raw, &value.value_range),
+                    value: value.value.clone(),
+                    resolved: (&value.resolved).into(),
+                })
+                .collect(),
+            words: self
+                .inner
+                .words
+                .iter()
+                .map(|range| FfiTextRange::from_bytes(&self.raw, range))
+                .collect(),
+            problem: self.inner.query().err().map(Into::into),
+        }
     }
     /// Returns shared candidates for the filter at this native UTF-16 caret.
     pub fn suggestions(&self, caret_utf16: u64) -> Result<Vec<FfiSearchSuggestion>, FfiError> {
-        let Some(filter) = self.inner.filter_at(byte_caret(&self.raw, caret_utf16)?) else { return Ok(Vec::new()); };
+        let Some(filter) = self.inner.filter_at(byte_caret(&self.raw, caret_utf16)?) else {
+            return Ok(Vec::new());
+        };
         let values = if let sdk::FilterValue::Ambiguous(ids) = &filter.resolved {
             ui::search_candidates(&self.resources, filter.keyword, ids, self.scope)
-        } else { ui::search_suggestions(&self.resources, filter.keyword, &filter.value, self.scope) };
+        } else {
+            ui::search_suggestions(&self.resources, filter.keyword, &filter.value, self.scope)
+        };
         Ok(values.into_iter().map(Into::into).collect())
     }
     /// Returns shared calendar suggestions for the date filter at this caret.
-    pub fn date_suggestions(&self, caret_utf16: u64) -> Result<Vec<FfiSearchDateSuggestion>, FfiError> {
-        let Some(filter) = self.inner.filter_at(byte_caret(&self.raw, caret_utf16)?) else { return Ok(Vec::new()); };
-        if !filter.keyword.takes_date() { return Ok(Vec::new()); }
-        Ok(ui::search_date_suggestions(&filter.value, self.calendar).into_iter().map(|value| FfiSearchDateSuggestion { date: value.date.into(), binding: value.binding }).collect())
+    pub fn date_suggestions(
+        &self,
+        caret_utf16: u64,
+    ) -> Result<Vec<FfiSearchDateSuggestion>, FfiError> {
+        let Some(filter) = self.inner.filter_at(byte_caret(&self.raw, caret_utf16)?) else {
+            return Ok(Vec::new());
+        };
+        if !filter.keyword.takes_date() {
+            return Ok(Vec::new());
+        }
+        Ok(ui::search_date_suggestions(&filter.value, self.calendar)
+            .into_iter()
+            .map(|value| FfiSearchDateSuggestion {
+                date: value.date.into(),
+                binding: value.binding,
+            })
+            .collect())
     }
 }

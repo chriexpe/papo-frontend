@@ -1,5 +1,6 @@
 //! Durable account-owned operations and drafts; transport is API work, timeline projection belongs to UI.
 
+mod attachment_capture;
 mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod attachment_edit;

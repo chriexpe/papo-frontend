@@ -102,7 +102,9 @@ pub struct FfiRoleListResponse {
 impl From<wire::RoleListResponse> for FfiRoleListResponse {
     fn from(value: wire::RoleListResponse) -> Self {
         Self {
-            r#roles: value.r#roles.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#roles: value
+                .r#roles
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -110,7 +112,9 @@ impl From<wire::RoleListResponse> for FfiRoleListResponse {
 impl From<FfiRoleListResponse> for wire::RoleListResponse {
     fn from(value: FfiRoleListResponse) -> Self {
         Self {
-            r#roles: value.r#roles.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#roles: value
+                .r#roles
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }

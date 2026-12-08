@@ -37,16 +37,21 @@ fun FfiTimeline.deliveries(): Flow<TimelineDelivery> =
  * Immutable leaf handles remain valid for native snapshots still being displayed. Active window and
  * subscription resources are explicitly released by their owners; replacing a leaf must not destroy
  * a stamp already captured for an in-flight visible-row report.
+ * Create a fresh State per exact window. Closing this native projection clears its image and
+ * ignores late deliveries; release the original SDK window separately.
  */
-class TimelineState {
+class TimelineState : AutoCloseable {
     val rows = SdkList<FfiTimelineItem>()
     var stamp: FfiTimelineStamp? by mutableStateOf(null)
         private set
 
     var closedReason: FfiHistoryClosedReason? by mutableStateOf(null)
         private set
+    var isClosed: Boolean by mutableStateOf(false)
+        private set
 
     fun apply(delivery: TimelineDelivery) {
+        if (isClosed) return
         Snapshot.withMutableSnapshot {
             when (delivery) {
                 is TimelineDelivery.Initial -> {
@@ -67,6 +72,16 @@ class TimelineState {
                         }
                     }
             }
+        }
+    }
+
+    /** Main-owner retirement does not invent an SDK terminal reason or invalidate old read stamps. */
+    override fun close() {
+        if (isClosed) return
+        Snapshot.withMutableSnapshot {
+            rows.resetInSnapshot(emptyList())
+            stamp = null
+            isClosed = true
         }
     }
 }

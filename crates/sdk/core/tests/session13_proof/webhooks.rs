@@ -6,7 +6,10 @@ use papo_api::wire::{
     CreateEmojiRequest, CreateWebhookRequest, EmbedInput, EmbedMediaInput, ExternalAuthor,
     UpdateWebhookIdentityRequest,
 };
-use papo_sdk::{AttachmentEdit, OutgoingAttachment, OutgoingMessage, Session, Uuid, operations::webhooks::WebhookMessage};
+use papo_sdk::{
+    AttachmentEdit, OutgoingAttachment, OutgoingMessage, Session, Uuid,
+    operations::webhooks::WebhookMessage,
+};
 
 pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
     let operations = owner.operations();
@@ -20,8 +23,11 @@ pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
     let webhook = id(created.webhook.id.as_deref())?;
     let outgoing = owner.outgoing();
     let before = outgoing.subscribe().await?.borrow().operations.len();
-    let staged = outgoing.stage_attachment(std::io::Cursor::new(BASE64.decode(PNG)?)).await?;
-    let pending = outgoing.begin_staging(std::io::Cursor::new(b"synthetic spoiler file".to_vec()))?;
+    let staged = outgoing
+        .stage_attachment(std::io::Cursor::new(BASE64.decode(PNG)?))
+        .await?;
+    let pending =
+        outgoing.begin_staging(std::io::Cursor::new(b"synthetic spoiler file".to_vec()))?;
     let foreign = operations
         .execute_webhook(
             webhook,
@@ -38,8 +44,12 @@ pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
                         ..Default::default()
                     }],
                     attachments: vec![
-                        OutgoingAttachment::from_staged("original.png", staged)
-                            .with_edit(AttachmentEdit { random_name: true, ..Default::default() }),
+                        OutgoingAttachment::from_staged("original.png", staged).with_edit(
+                            AttachmentEdit {
+                                random_name: true,
+                                ..Default::default()
+                            },
+                        ),
                         OutgoingAttachment::from_pending("spoiler.txt", pending).with_spoiler(true),
                     ],
                     ..Default::default()
@@ -66,17 +76,36 @@ pub async fn prove(owner: &Session, member: &Session, channel: Uuid) -> Result {
             .iter()
             .any(|embed| embed.title.as_deref() == Some("synthetic confirmed embed"))
     }));
-    assert!(foreign.embeds.as_ref().is_some_and(|embeds| embeds.iter().any(|embed| {
-        embed.image.as_ref().is_some_and(|image| image.url.is_some())
-    })), "the renamed staged image still resolves its authored embed reference");
-    let attachments = foreign.attachments.as_ref().ok_or("uploaded attachment metadata")?;
+    assert!(
+        foreign
+            .embeds
+            .as_ref()
+            .is_some_and(|embeds| embeds.iter().any(|embed| {
+                embed
+                    .image
+                    .as_ref()
+                    .is_some_and(|image| image.url.is_some())
+            })),
+        "the renamed staged image still resolves its authored embed reference"
+    );
+    let attachments = foreign
+        .attachments
+        .as_ref()
+        .ok_or("uploaded attachment metadata")?;
     assert!(attachments.iter().any(|attachment| {
         attachment.original_file_name.as_deref() == Some("spoiler.txt")
             && attachment.spoiler == Some(true)
     }));
-    assert!(attachments.iter().all(|attachment| attachment.original_file_name.as_deref() != Some("original.png")));
-    assert_eq!(outgoing.subscribe().await?.borrow().operations.len(), before,
-        "scoped uploads do not create ordinary outgoing operations");
+    assert!(
+        attachments
+            .iter()
+            .all(|attachment| attachment.original_file_name.as_deref() != Some("original.png"))
+    );
+    assert_eq!(
+        outgoing.subscribe().await?.borrow().operations.len(),
+        before,
+        "scoped uploads do not create ordinary outgoing operations"
+    );
     let message = id(foreign.id.as_deref())?;
     operations
         .update_webhook(

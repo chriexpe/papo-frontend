@@ -7,20 +7,33 @@ use crate::{attachment_edit::FfiCropRect, attachments::FfiStagedAttachment, iden
     operation_result::*, operation_wire::*, operations::FfiOperations,
     outgoing_embed::FfiEmbedInput, outgoing_payload::FfiOutgoingAttachment, secret::SecretBytes};
 
+/// Acknowledged webhook creation with a one-time caller-owned credential.
 #[derive(Clone, uniffi::Record)]
-pub struct FfiCreatedWebhook { pub webhook: FfiWebhook, pub token: SecretBytes }
+pub struct FfiCreatedWebhook {
+    /// Non-secret webhook identity and ownership metadata.
+    pub webhook: FfiWebhook,
+    /// Scoped credential; it must not be logged or stored as ordinary metadata.
+    pub token: SecretBytes,
+}
 impl From<sdk::operations::webhooks::CreatedWebhook> for FfiCreatedWebhook {
     fn from(value: sdk::operations::webhooks::CreatedWebhook) -> Self {
         Self { webhook: value.webhook.into(), token: SecretBytes(value.token.into_bytes()) }
     }
 }
+/// Typed scoped-webhook message; original attachment capabilities retain staging/account evidence.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiWebhookMessage {
+    /// Authored message text.
     pub content: String,
+    /// Backend message UUID to reply to; local outgoing operation IDs are not accepted.
     pub reply_to: Option<String>,
+    /// Authored rich embeds, preserving exact attachment references.
     pub embeds: Vec<FfiEmbedInput>,
+    /// Pending, staged or prepared SDK attachment handles with their explicit edit intent.
     pub attachments: Vec<FfiOutgoingAttachment>,
+    /// Foreign source identity, independent of Papo account/member identity.
     pub external_author: Option<FfiExternalAuthor>,
+    /// Verbatim external message identity, with no client-side deduplication inference.
     pub external_message_id: Option<String>,
 }
 impl From<FfiExternalAuthor> for sdk::ExternalAuthor {
@@ -64,6 +77,9 @@ impl FfiOperations {
     pub async fn update_webhook(&self, webhook_id: String, request: FfiUpdateWebhookIdentityRequest) -> Result<FfiOperationResult, FfiOperationError> {
         Ok(self.ack(self.inner.update_webhook(parse_uuid(&webhook_id)?, request.into()).await?, |value| FfiOperationValue::Webhook { value: value.into() }))
     }
+    /// Prepares a staged image through the SDK avatar path and updates this webhook's identity.
+    /// # Errors
+    /// Returns source/preparation failure before dispatch, or typed backend/uncertain outcome.
     pub async fn update_webhook_image(&self, webhook_id: String, source: Arc<FfiStagedAttachment>, quarter_turns: u8, crop: Option<FfiCropRect>) -> Result<FfiOperationResult, FfiOperationError> {
         let source = source.capture()?;
         Ok(self.ack(self.inner.update_webhook_image_from_image(parse_uuid(&webhook_id)?, &source, quarter_turns, crop.map(Into::into)).await?, |value| FfiOperationValue::Webhook { value: value.into() }))

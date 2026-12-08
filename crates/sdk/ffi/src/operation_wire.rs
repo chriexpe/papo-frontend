@@ -11,8 +11,19 @@ pub use crate::operation_emoji_records::*;
 pub use crate::operation_webhook_records::*;
 pub use crate::operation_reactor_records::*;
 
+/// Three-state backend text evidence; missing and explicit null must not be conflated.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiNullableText { Missing, Null, Value { text: String } }
+pub enum FfiNullableText {
+    /// The backend omitted the field from this response.
+    Missing,
+    /// The backend explicitly supplied null.
+    Null,
+    /// The backend supplied text, including an explicitly empty string.
+    Value {
+        /// Verbatim field contents.
+        text: String,
+    },
+}
 impl From<papo_sdk_ui::sdk::operations::records::NullableText> for FfiNullableText {
     fn from(value: papo_sdk_ui::sdk::operations::records::NullableText) -> Self {
         use papo_sdk_ui::sdk::operations::records::NullableText as T;

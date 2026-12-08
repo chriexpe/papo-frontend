@@ -1,7 +1,7 @@
 //! Direct SDK outbox consumption; queue ordering, FULL admission and ambiguity stay in the SDK.
 
 use crate::{identity::parse_uuid,session::FfiSession,subscription::Watch,error::FfiError,
-    outgoing_errors::FfiOutgoingError,outgoing_payload::{FfiOperationKind,FfiDraft,FfiDraftBody},outgoing_records::FfiOutgoingSnapshot};
+    outgoing_errors::FfiOutgoingError,outgoing_payload::{FfiOperationKind,FfiDraft,FfiDraftBody,FfiOutgoingAttachment},outgoing_records::FfiOutgoingSnapshot};
 use papo_sdk_ui::sdk as sdk;
 use std::sync::Arc;
 
@@ -29,6 +29,25 @@ impl FfiOutgoing {
     pub async fn observe(&self)->Result<Arc<FfiOutgoingSubscription>,FfiOutgoingError> {
         Ok(Arc::new(FfiOutgoingSubscription{inner:Watch::new(self.inner.subscribe().await?)}))
     }
+
+    /// Acquires one original attachment for an explicit preview or editing action, using the
+    /// current account's current operation snapshot. `index` is zero-based in message attachment order.
+    /// The returned snapshot owns its source and preparation provenance until explicitly released.
+    /// Previously observed metadata never proves that the source remains available now.
+    /// # Errors
+    /// Returns `NotFound` for an absent operation, non-message intent, absent index or released source;
+    /// malformed IDs and revoked account admission retain their typed boundary/SDK failures.
+    pub async fn capture_attachment(
+        &self,
+        local_id: String,
+        index: u32,
+    ) -> Result<FfiOutgoingAttachment, FfiOutgoingError> {
+        let local_id = parse_uuid(&local_id)?;
+        let index = usize::try_from(index).map_err(|_| FfiOutgoingError::NotFound)?;
+        let attachment = self.inner.capture_attachment(local_id, index).await?;
+        Ok((&attachment).into())
+    }
+
     pub async fn draft(&self,channel_id:String)->Result<Option<FfiDraft>,FfiOutgoingError> {
         Ok(self.inner.draft(parse_uuid(&channel_id)?).await?.map(Into::into))
     }

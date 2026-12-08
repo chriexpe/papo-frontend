@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
-use crate::{error::FfiError, history_records::FfiChronologicalPoint, identity::parse_uuid, session::FfiSession};
+use crate::{
+    error::FfiError, history_records::FfiChronologicalPoint, identity::parse_uuid,
+    session::FfiSession,
+};
 
 /// Unread evidence preserves exact totals separately from lower bounds.
 #[derive(Clone, uniffi::Enum)]
@@ -41,8 +44,10 @@ pub struct FfiReadState {
 impl From<&sdk::ReadState> for FfiReadState {
     fn from(value: &sdk::ReadState) -> Self {
         Self {
-            local_point: value.local_point.map(Into::into), uploaded_point: value.uploaded_point.map(Into::into),
-            unread_count: value.unread_count.into(), first_unread_id: value.first_unread.map(|id| id.to_string()),
+            local_point: value.local_point.map(Into::into),
+            uploaded_point: value.uploaded_point.map(Into::into),
+            unread_count: value.unread_count.into(),
+            first_unread_id: value.first_unread.map(|id| id.to_string()),
         }
     }
 }
@@ -60,7 +65,11 @@ pub struct FfiChannelBadges {
 
 impl From<&sdk::ChannelBadges> for FfiChannelBadges {
     fn from(value: &sdk::ChannelBadges) -> Self {
-        Self { has_unread: value.has_unread, mention_count: value.mention_count.into(), direct_message: value.direct_message }
+        Self {
+            has_unread: value.has_unread,
+            mention_count: value.mention_count.into(),
+            direct_message: value.direct_message,
+        }
     }
 }
 
@@ -104,39 +113,75 @@ impl FfiReadingSubscription {
     /// Returns the atomic initial image once, followed by coalesced changes; ends on session closure.
     pub async fn next(&self) -> Result<Option<FfiReadingSnapshot>, FfiError> {
         Ok(self.updates.next().await?.map(|value| FfiReadingSnapshot {
-            version: value.version, generation: value.generation.get(),
-            channels: value.channels.iter().map(|(id, state)| FfiChannelReading { channel_id: id.to_string(), state: state.into() }).collect(),
+            version: value.version,
+            generation: value.generation.get(),
+            channels: value
+                .channels
+                .iter()
+                .map(|(id, state)| FfiChannelReading {
+                    channel_id: id.to_string(),
+                    state: state.into(),
+                })
+                .collect(),
         }))
     }
     /// Cancels native observation immediately.
-    pub fn cancel(&self) { self.updates.close(); }
+    pub fn cancel(&self) {
+        self.updates.close();
+    }
 }
 
 #[uniffi::export]
 impl FfiSession {
     /// Observes shared read evidence; selected-channel identity never advances it.
     pub fn observe_reading(&self) -> Arc<FfiReadingSubscription> {
-        Arc::new(FfiReadingSubscription { updates: crate::subscription::Watch::new(self.inner.subscribe_reading()) })
+        Arc::new(FfiReadingSubscription {
+            updates: crate::subscription::Watch::new(self.inner.subscribe_reading()),
+        })
     }
 
     /// Reads a durable saved anchor for this account and channel.
-    pub fn reading_position(&self, channel_id: String) -> Result<Option<FfiReadingPosition>, FfiError> {
-        if self.inner.is_closed() { return Err(FfiError::Closed); }
+    pub fn reading_position(
+        &self,
+        channel_id: String,
+    ) -> Result<Option<FfiReadingPosition>, FfiError> {
+        if self.inner.is_closed() {
+            return Err(FfiError::Closed);
+        }
         let value = self.inner.reading_position(parse_uuid(&channel_id)?);
-        Ok(value.map(|position| FfiReadingPosition { message_id: position.message_id.to_string(), offset_units: position.offset_units }))
+        Ok(value.map(|position| FfiReadingPosition {
+            message_id: position.message_id.to_string(),
+            offset_units: position.offset_units,
+        }))
     }
 
     /// Saves or clears the SDK-owned position. A cancelled await does not undo an admitted commit.
-    pub async fn save_reading_position(&self, channel_id: String, position: Option<FfiReadingPosition>) -> Result<(), FfiReadingError> {
-        let position = position.map(|position| Ok::<_, FfiError>(sdk::ReadingPosition {
-            message_id: parse_uuid(&position.message_id)?, offset_units: position.offset_units,
-        })).transpose()?;
-        self.inner.save_reading_position(parse_uuid(&channel_id)?, position).await.map_err(Into::into)
+    pub async fn save_reading_position(
+        &self,
+        channel_id: String,
+        position: Option<FfiReadingPosition>,
+    ) -> Result<(), FfiReadingError> {
+        let position = position
+            .map(|position| {
+                Ok::<_, FfiError>(sdk::ReadingPosition {
+                    message_id: parse_uuid(&position.message_id)?,
+                    offset_units: position.offset_units,
+                })
+            })
+            .transpose()?;
+        self.inner
+            .save_reading_position(parse_uuid(&channel_id)?, position)
+            .await
+            .map_err(Into::into)
     }
 
     /// Deliberately marks known server-channel heads read; the SDK excludes direct conversations.
     pub async fn mark_all_read(&self) -> Result<u64, FfiReadingError> {
-        self.inner.mark_all_read().await.map(|count| count as u64).map_err(Into::into)
+        self.inner
+            .mark_all_read()
+            .await
+            .map(|count| count as u64)
+            .map_err(Into::into)
     }
 }
 
@@ -151,14 +196,18 @@ pub enum FfiReadingError {
     InvalidReport,
     /// History ownership or access failure.
     #[error("reading history unavailable")]
-    History { reason: crate::history_records::FfiHistoryFailure },
+    History {
+        reason: crate::history_records::FfiHistoryFailure,
+    },
     /// Storage, session or boundary failure.
     #[error("reading operation failed")]
     Failure { reason: FfiError },
 }
 
 impl From<FfiError> for FfiReadingError {
-    fn from(reason: FfiError) -> Self { Self::Failure { reason } }
+    fn from(reason: FfiError) -> Self {
+        Self::Failure { reason }
+    }
 }
 
 impl From<sdk::ReadingError> for FfiReadingError {
@@ -166,10 +215,18 @@ impl From<sdk::ReadingError> for FfiReadingError {
         match value {
             sdk::ReadingError::InvalidPoint => Self::InvalidPoint,
             sdk::ReadingError::InvalidReport => Self::InvalidReport,
-            sdk::ReadingError::History(reason) => Self::History { reason: reason.into() },
-            sdk::ReadingError::Storage(reason) => Self::Failure { reason: reason.into() },
-            sdk::ReadingError::Session(reason) => Self::Failure { reason: reason.into() },
-            _ => Self::Failure { reason: FfiError::Unsupported },
+            sdk::ReadingError::History(reason) => Self::History {
+                reason: reason.into(),
+            },
+            sdk::ReadingError::Storage(reason) => Self::Failure {
+                reason: reason.into(),
+            },
+            sdk::ReadingError::Session(reason) => Self::Failure {
+                reason: reason.into(),
+            },
+            _ => Self::Failure {
+                reason: FfiError::Unsupported,
+            },
         }
     }
 }

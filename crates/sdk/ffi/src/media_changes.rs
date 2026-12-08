@@ -1,27 +1,41 @@
 //! Typed, bounded media invalidations. Lag asks the consumer to reread its visible references.
+use crate::{
+    error::FfiError, media_source::FfiMediaSource, session::FfiSession, subscription::PullStream,
+};
 use std::sync::Arc;
-use crate::{error::FfiError,media_source::FfiMediaSource,session::FfiSession,subscription::PullStream};
 
 /// Invalidation only; fetching still goes through the captured session's authority.
 #[derive(Clone, Debug, uniffi::Enum)]
-pub enum FfiMediaChange { Source { source:FfiMediaSource }, Reset }
+pub enum FfiMediaChange {
+    Source { source: FfiMediaSource },
+    Reset,
+}
 #[derive(uniffi::Object)]
-pub struct FfiMediaChanges { stream:PullStream<FfiMediaChange> }
+pub struct FfiMediaChanges {
+    stream: PullStream<FfiMediaChange>,
+}
 #[uniffi::export]
 impl FfiMediaChanges {
-    pub async fn next(&self)->Result<Option<FfiMediaChange>,FfiError> { self.stream.next().await }
-    pub fn cancel(&self) { self.stream.close(); }
+    pub async fn next(&self) -> Result<Option<FfiMediaChange>, FfiError> {
+        self.stream.next().await
+    }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 #[uniffi::export]
 impl FfiSession {
     /// Installs the bounded SDK observer before returning its initial Reset.
-    pub fn subscribe_media_changes(&self)->Result<Arc<FfiMediaChanges>,FfiError> {
+    pub fn subscribe_media_changes(&self) -> Result<Arc<FfiMediaChanges>, FfiError> {
         self.ensure_open()?;
-        let changes=self.inner.media().changed_sources();
-        let resources=self.inner.subscribe_resources();
-        let stream=futures_util::stream::unfold((changes,resources,true),
-            |(mut changes,mut resources,initial)| async move {
-                if initial { return Some((FfiMediaChange::Reset,(changes,resources,false))); }
+        let changes = self.inner.media().changed_sources();
+        let resources = self.inner.subscribe_resources();
+        let stream = futures_util::stream::unfold(
+            (changes, resources, true),
+            |(mut changes, mut resources, initial)| async move {
+                if initial {
+                    return Some((FfiMediaChange::Reset, (changes, resources, false)));
+                }
                 loop {
                     tokio::select! { biased;
                         ended=resources.changed()=>if ended.is_err() { return None; },
@@ -35,7 +49,10 @@ impl FfiSession {
                         }
                     }
                 }
-            });
-        Ok(Arc::new(FfiMediaChanges { stream:PullStream::new(stream) }))
+            },
+        );
+        Ok(Arc::new(FfiMediaChanges {
+            stream: PullStream::new(stream),
+        }))
     }
 }

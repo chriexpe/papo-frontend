@@ -199,7 +199,10 @@ impl Operations {
     ) -> Result<OperationReceipt<Message>, OperationError> {
         request.fields()?;
         let epoch = self.session.inner.epochs.current();
-        if self.expected_generation.is_some_and(|expected| expected != epoch.generation) {
+        if self
+            .expected_generation
+            .is_some_and(|expected| expected != epoch.generation)
+        {
             return Err(crate::ClientError::Superseded.into());
         }
         let operations = Self {
@@ -212,47 +215,66 @@ impl Operations {
         let work_stop = stop.clone();
         let task = session.inner.tasks.token();
         let mut request = request;
-        let prepared = self.session.client.dispatch(async move {
-            let _task = task;
-            session.inner.epochs.validate(epoch.generation)?;
-            let work = crate::outgoing::transient_upload::prepare(&session, request.message, &work_stop);
-            let prepared = tokio::select! {
-                biased;
-                () = session.inner.root.cancelled() => return Err(crate::ClientError::Closed),
-                () = work_stop.cancelled() => return Err(crate::ClientError::Superseded),
-                result = work => result,
-            };
-            session.inner.epochs.validate(epoch.generation)?;
-            let prepared = match prepared {
-                Ok(prepared) => prepared,
-                Err(crate::outgoing::transient_upload::TransientUploadError::Attachment(error)) => return Ok(Err(OperationError::Attachment(error))),
-                Err(crate::outgoing::transient_upload::TransientUploadError::Staging(error)) => return Ok(Err(OperationError::Staging(error))),
-            };
-            request.message = prepared.message;
-            Ok(Ok((request, prepared.attachments)))
-        }).await??;
+        let prepared = self
+            .session
+            .client
+            .dispatch(async move {
+                let _task = task;
+                session.inner.epochs.validate(epoch.generation)?;
+                let work = crate::outgoing::transient_upload::prepare(
+                    &session,
+                    request.message,
+                    &work_stop,
+                );
+                let prepared = tokio::select! {
+                    biased;
+                    () = session.inner.root.cancelled() => return Err(crate::ClientError::Closed),
+                    () = work_stop.cancelled() => return Err(crate::ClientError::Superseded),
+                    result = work => result,
+                };
+                session.inner.epochs.validate(epoch.generation)?;
+                let prepared = match prepared {
+                    Ok(prepared) => prepared,
+                    Err(crate::outgoing::transient_upload::TransientUploadError::Attachment(
+                        error,
+                    )) => return Ok(Err(OperationError::Attachment(error))),
+                    Err(crate::outgoing::transient_upload::TransientUploadError::Staging(
+                        error,
+                    )) => return Ok(Err(OperationError::Staging(error))),
+                };
+                request.message = prepared.message;
+                Ok(Ok((request, prepared.attachments)))
+            })
+            .await??;
         let (request, attachments) = prepared;
         let fields = request.fields()?;
-        operations.mutate(
-            move |rest| async move {
-                if stop.is_cancelled() {
-                    return Err(papo_api::Error::NotDispatched);
-                }
-                // Keep the final staged blobs pinned for the whole upload, even if their
-                // original native tray/draft handles are released concurrently.
-                let _held = request;
-                rest.execute_webhook_streamed(webhook, &token, StreamedWebhookMessageRequest {
-                    content: fields.content.as_deref(),
-                    external_message_id: fields.external_message_id.as_deref(),
-                    external_author: fields.external_author.as_deref(),
-                    reply_to: fields.reply_to.as_deref(),
-                    embeds: fields.embeds.as_deref(),
-                    spoiler_attachments: fields.spoiler_attachments.as_deref(),
-                    attachments,
-                }).await
-            },
-            Refresh::None,
-        ).await
+        operations
+            .mutate(
+                move |rest| async move {
+                    if stop.is_cancelled() {
+                        return Err(papo_api::Error::NotDispatched);
+                    }
+                    // Keep the final staged blobs pinned for the whole upload, even if their
+                    // original native tray/draft handles are released concurrently.
+                    let _held = request;
+                    rest.execute_webhook_streamed(
+                        webhook,
+                        &token,
+                        StreamedWebhookMessageRequest {
+                            content: fields.content.as_deref(),
+                            external_message_id: fields.external_message_id.as_deref(),
+                            external_author: fields.external_author.as_deref(),
+                            reply_to: fields.reply_to.as_deref(),
+                            embeds: fields.embeds.as_deref(),
+                            spoiler_attachments: fields.spoiler_attachments.as_deref(),
+                            attachments,
+                        },
+                    )
+                    .await
+                },
+                Refresh::None,
+            )
+            .await
     }
 
     /// Replaces webhook-owned message text/custom embeds with its scoped credential.
@@ -304,7 +326,9 @@ impl Operations {
 
 struct PreparationStop(tokio_util::sync::CancellationToken);
 impl Drop for PreparationStop {
-    fn drop(&mut self) { self.0.cancel(); }
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 #[cfg(test)]
@@ -315,11 +339,23 @@ mod tests {
     #[test]
     fn webhook_does_not_silently_drop_ordinary_message_bookkeeping() {
         for message in [
-            OutgoingMessage { emoji: vec!["🙂".into()], ..Default::default() },
-            OutgoingMessage { gif: Some(crate::Gif::default()), ..Default::default() },
+            OutgoingMessage {
+                emoji: vec!["🙂".into()],
+                ..Default::default()
+            },
+            OutgoingMessage {
+                gif: Some(crate::Gif::default()),
+                ..Default::default()
+            },
         ] {
-            let request = WebhookMessage { message, ..Default::default() };
-            assert!(matches!(request.fields(), Err(OperationError::InvalidInput)));
+            let request = WebhookMessage {
+                message,
+                ..Default::default()
+            };
+            assert!(matches!(
+                request.fields(),
+                Err(OperationError::InvalidInput)
+            ));
         }
     }
 
@@ -332,7 +368,10 @@ mod tests {
             },
             ..WebhookMessage::default()
         };
-        assert!(matches!(request.fields(), Err(OperationError::InvalidInput)));
+        assert!(matches!(
+            request.fields(),
+            Err(OperationError::InvalidInput)
+        ));
     }
 
     #[test]
@@ -350,7 +389,10 @@ mod tests {
         };
         let request = message(true).fields().unwrap();
         assert_eq!(request.spoiler_attachments.as_deref(), Some("[1]"));
-        assert!(request.attachments.is_empty(), "metadata never copies file bytes");
+        assert!(
+            request.attachments.is_empty(),
+            "metadata never copies file bytes"
+        );
         assert_eq!(message(false).fields().unwrap().spoiler_attachments, None);
     }
 
@@ -377,6 +419,9 @@ mod tests {
             },
             ..WebhookMessage::default()
         };
-        assert!(matches!(request.fields(), Err(OperationError::InvalidInput)));
+        assert!(matches!(
+            request.fields(),
+            Err(OperationError::InvalidInput)
+        ));
     }
 }

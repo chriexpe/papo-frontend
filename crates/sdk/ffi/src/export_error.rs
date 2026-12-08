@@ -1,6 +1,6 @@
 //! Structured export refusals and failures, including consent for reduced resolution.
-use papo_sdk_ui::sdk as sdk;
 use crate::io_error::FfiIoFailure;
+use papo_sdk_ui::sdk;
 
 /// A refusal by the SDK's pure export planner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -59,7 +59,8 @@ pub enum FfiExportFailure {
     TimedOut,
     Stopped,
     Failed,
-    Io { kind: FfiIoFailure }, Unrecognized,
+    Io { kind: FfiIoFailure },
+    Unrecognized,
 }
 impl From<sdk::ExportFailure> for FfiExportFailure {
     fn from(value: sdk::ExportFailure) -> Self {
@@ -92,8 +93,12 @@ impl From<sdk::ExportError> for FfiExportError {
     fn from(value: sdk::ExportError) -> Self {
         match value {
             sdk::ExportError::Unavailable => Self::Unavailable,
-            sdk::ExportError::Refused(reason) => Self::Refused { reason: reason.into() },
-            sdk::ExportError::Failed(reason) => Self::Failed { reason: reason.into() },
+            sdk::ExportError::Refused(reason) => Self::Refused {
+                reason: reason.into(),
+            },
+            sdk::ExportError::Failed(reason) => Self::Failed {
+                reason: reason.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

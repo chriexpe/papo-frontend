@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
+use papo_sdk_ui::sdk;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -14,7 +14,10 @@ use crate::{
     session::FfiSession,
     subscription::PullStream,
     timeline_config::FfiTimelineConfig,
-    timeline_records::{FfiHistoryGap, FfiReplyOriginal, FfiTimelineDiff, FfiTimelineDirection, FfiTimelineEvent, FfiTimelineItem, FfiTimelinePage, FfiTimelineSnapshot, FfiTimelineStamp},
+    timeline_records::{
+        FfiHistoryGap, FfiReplyOriginal, FfiTimelineDiff, FfiTimelineDirection, FfiTimelineEvent,
+        FfiTimelineItem, FfiTimelinePage, FfiTimelineSnapshot, FfiTimelineStamp,
+    },
 };
 
 pub(crate) struct TimelineOwner {
@@ -33,18 +36,26 @@ pub struct FfiTimeline {
 impl FfiTimeline {
     pub(crate) fn wrap(timeline: ui::Timeline) -> Arc<Self> {
         Arc::new(Self {
-            state: Mutex::new(TimelineOwner { timeline: Some(timeline), observations: Observations::default() }),
+            state: Mutex::new(TimelineOwner {
+                timeline: Some(timeline),
+                observations: Observations::default(),
+            }),
             identity: Arc::new(()),
             cancel: CancellationToken::new(),
         })
     }
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, TimelineOwner> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn inner(&self) -> Result<ui::Timeline, FfiTimelineError> {
-        self.lock().timeline.clone().ok_or(FfiTimelineError::Released)
+        self.lock()
+            .timeline
+            .clone()
+            .ok_or(FfiTimelineError::Released)
     }
 }
 
@@ -68,22 +79,40 @@ pub struct FfiTimelineSubscription {
 #[uniffi::export]
 impl FfiTimelineSubscription {
     /// Atomic initial rows and evidence captured with stream registration.
-    pub fn snapshot(&self) -> FfiTimelineSnapshot { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiTimelineSnapshot {
+        self.initial.clone()
+    }
 
     /// Waits for one SDK batch or typed terminal event. Cancellation of this await consumes no later batch.
     pub async fn next(&self) -> Result<Option<FfiTimelineEvent>, FfiError> {
         Ok(self.stream.next().await?.map(|event| match event {
             ui::TimelineEvent::Update(update) => FfiTimelineEvent::Update {
-                stamp: Arc::new(FfiTimelineStamp { owner: Arc::clone(&self.identity), version: update.version, generation: update.generation }),
-                diffs: update.diffs.into_iter().map(|diff| FfiTimelineDiff::map(diff, |item| FfiTimelineItem::from(item.as_ref()))).collect(),
+                stamp: Arc::new(FfiTimelineStamp {
+                    owner: Arc::clone(&self.identity),
+                    version: update.version,
+                    generation: update.generation,
+                }),
+                diffs: update
+                    .diffs
+                    .into_iter()
+                    .map(|diff| {
+                        FfiTimelineDiff::map(diff, |item| FfiTimelineItem::from(item.as_ref()))
+                    })
+                    .collect(),
             },
-            ui::TimelineEvent::Closed(reason) => FfiTimelineEvent::Closed { reason: reason.into() },
-            _ => FfiTimelineEvent::Closed { reason: FfiHistoryClosedReason::Other },
+            ui::TimelineEvent::Closed(reason) => FfiTimelineEvent::Closed {
+                reason: reason.into(),
+            },
+            _ => FfiTimelineEvent::Closed {
+                reason: FfiHistoryClosedReason::Other,
+            },
         }))
     }
 
     /// Deterministically drops the Rust subscription and wakes a pending `next`.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 #[uniffi::export]
@@ -94,16 +123,31 @@ impl FfiTimeline {
         let timeline = owner.timeline.as_ref().ok_or(FfiTimelineError::Released)?;
         let subscription = timeline.subscribe()?;
         let initial = FfiTimelineSnapshot {
-            stamp: Arc::new(FfiTimelineStamp { owner: Arc::clone(&self.identity), version: subscription.version, generation: subscription.generation }),
-            items: subscription.items.iter().map(|item| item.as_ref().into()).collect(),
+            stamp: Arc::new(FfiTimelineStamp {
+                owner: Arc::clone(&self.identity),
+                version: subscription.version,
+                generation: subscription.generation,
+            }),
+            items: subscription
+                .items
+                .iter()
+                .map(|item| item.as_ref().into())
+                .collect(),
         };
         let stream = Arc::new(PullStream::new(subscription.stream));
         owner.observations.register(&stream);
-        Ok(Arc::new(FfiTimelineSubscription { initial, identity: Arc::clone(&self.identity), stream }))
+        Ok(Arc::new(FfiTimelineSubscription {
+            initial,
+            identity: Arc::clone(&self.identity),
+            stream,
+        }))
     }
 
     /// Extends this window only. Loading rows and final messages arrive through its observation.
-    pub async fn paginate(&self, direction: FfiTimelineDirection) -> Result<FfiTimelinePage, FfiTimelineError> {
+    pub async fn paginate(
+        &self,
+        direction: FfiTimelineDirection,
+    ) -> Result<FfiTimelinePage, FfiTimelineError> {
         let timeline = self.inner()?;
         tokio::select! {
             biased;
@@ -117,7 +161,10 @@ impl FfiTimeline {
         let timeline = self.inner()?;
         let gap = sdk::HistoryGap {
             cursor: gap.cursor.into(),
-            order: match gap.direction { FfiTimelineDirection::Older => sdk::HistoryOrder::Desc, FfiTimelineDirection::Newer => sdk::HistoryOrder::Asc },
+            order: match gap.direction {
+                FfiTimelineDirection::Older => sdk::HistoryOrder::Desc,
+                FfiTimelineDirection::Newer => sdk::HistoryOrder::Asc,
+            },
         };
         tokio::select! {
             biased;
@@ -131,11 +178,19 @@ impl FfiTimeline {
     /// Evidence must be the stamp applied with these rows, not a freshly fetched stamp. Stale
     /// publications and another window's stamp are rejected. A cancelled await does not undo
     /// a durable commit already admitted by the SDK.
-    pub async fn report_visible(&self, stamp: Arc<FfiTimelineStamp>, message_ids: Vec<String>, continuity: FfiVisibilityContinuity) -> Result<(), FfiTimelineError> {
+    pub async fn report_visible(
+        &self,
+        stamp: Arc<FfiTimelineStamp>,
+        message_ids: Vec<String>,
+        continuity: FfiVisibilityContinuity,
+    ) -> Result<(), FfiTimelineError> {
         if !Arc::ptr_eq(&stamp.owner, &self.identity) {
             return Err(FfiTimelineError::StaleSnapshot);
         }
-        let ids = message_ids.iter().map(|id| parse_uuid(id)).collect::<Result<Vec<_>, _>>()
+        let ids = message_ids
+            .iter()
+            .map(|id| parse_uuid(id))
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|_| FfiTimelineError::InvalidInput)?;
         let timeline = self.inner()?;
         let continuity = match continuity {
@@ -152,7 +207,10 @@ impl FfiTimeline {
     /// Looks up an original in this account's canonical history without fetching or inferring deletion.
     pub fn original(&self, message_id: String) -> Result<FfiReplyOriginal, FfiTimelineError> {
         let id = parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?;
-        self.inner()?.original(id).map(Into::into).map_err(Into::into)
+        self.inner()?
+            .original(id)
+            .map(Into::into)
+            .map_err(Into::into)
     }
 
     /// Releases this window, its observation queues and in-flight navigation. Idempotent.
@@ -165,7 +223,9 @@ impl FfiTimeline {
 }
 
 impl Drop for FfiTimeline {
-    fn drop(&mut self) { self.cancel.cancel(); }
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 /// Explicit opening mode. Cached anchors and detached exact cursors retain different guarantees.
@@ -184,15 +244,38 @@ pub enum FfiTimelineOpen {
 #[uniffi::export]
 impl FfiSession {
     /// Opens against this exact session capability, never a subsequently restored replacement.
-    pub async fn open_timeline(&self, channel_id: String, opening: FfiTimelineOpen, config: FfiTimelineConfig) -> Result<Arc<FfiTimeline>, FfiTimelineError> {
+    pub async fn open_timeline(
+        &self,
+        channel_id: String,
+        opening: FfiTimelineOpen,
+        config: FfiTimelineConfig,
+    ) -> Result<Arc<FfiTimeline>, FfiTimelineError> {
         let channel = parse_uuid(&channel_id).map_err(|_| FfiTimelineError::InvalidInput)?;
         let config: ui::TimelineConfig = config.try_into()?;
         let session = self.inner.clone();
         let timeline = match opening {
             FfiTimelineOpen::Live => ui::Timeline::live(session, channel, config).await?,
-            FfiTimelineOpen::LiveAt { message_id } => ui::Timeline::live_at(session, channel, parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?, config).await?,
-            FfiTimelineOpen::FocusedAt { message_id } => ui::Timeline::focused_at(session, channel, parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?, config).await?,
-            FfiTimelineOpen::Focused { cursor } => ui::Timeline::focused(session, channel, cursor.into(), config).await?,
+            FfiTimelineOpen::LiveAt { message_id } => {
+                ui::Timeline::live_at(
+                    session,
+                    channel,
+                    parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?,
+                    config,
+                )
+                .await?
+            }
+            FfiTimelineOpen::FocusedAt { message_id } => {
+                ui::Timeline::focused_at(
+                    session,
+                    channel,
+                    parse_uuid(&message_id).map_err(|_| FfiTimelineError::InvalidInput)?,
+                    config,
+                )
+                .await?
+            }
+            FfiTimelineOpen::Focused { cursor } => {
+                ui::Timeline::focused(session, channel, cursor.into(), config).await?
+            }
         };
         Ok(FfiTimeline::wrap(timeline))
     }

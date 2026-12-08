@@ -1,7 +1,7 @@
 //! Exact chronological identities and typed history failures; ordering and coverage stay in SDK.
 
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
+use papo_sdk_ui::sdk;
 
 /// Exact server cursor, with the timestamp preserved rather than rounded through a foreign date.
 #[derive(Clone, uniffi::Record)]
@@ -14,13 +14,19 @@ pub struct FfiHistoryCursor {
 
 impl From<&sdk::HistoryCursor> for FfiHistoryCursor {
     fn from(value: &sdk::HistoryCursor) -> Self {
-        Self { created_at: value.created_at.clone(), id: value.id.clone() }
+        Self {
+            created_at: value.created_at.clone(),
+            id: value.id.clone(),
+        }
     }
 }
 
 impl From<FfiHistoryCursor> for sdk::HistoryCursor {
     fn from(value: FfiHistoryCursor) -> Self {
-        Self { created_at: value.created_at, id: value.id }
+        Self {
+            created_at: value.created_at,
+            id: value.id,
+        }
     }
 }
 
@@ -35,7 +41,10 @@ pub struct FfiChronologicalPoint {
 
 impl From<sdk::MessageKey> for FfiChronologicalPoint {
     fn from(value: sdk::MessageKey) -> Self {
-        Self { created_at_us: value.created_at_us, message_id: value.message_id.to_string() }
+        Self {
+            created_at_us: value.created_at_us,
+            message_id: value.message_id.to_string(),
+        }
     }
 }
 
@@ -98,14 +107,18 @@ pub enum FfiHistoryFailure {
 impl From<sdk::HistoryError> for FfiHistoryFailure {
     fn from(value: sdk::HistoryError) -> Self {
         match value {
-            sdk::HistoryError::Closed(reason) => Self::Closed { reason: reason.into() },
+            sdk::HistoryError::Closed(reason) => Self::Closed {
+                reason: reason.into(),
+            },
             sdk::HistoryError::Unverified => Self::Unverified,
             sdk::HistoryError::AccessUnknown => Self::AccessUnknown,
             sdk::HistoryError::InvalidPage => Self::InvalidPage,
             sdk::HistoryError::StaleSnapshot => Self::StaleSnapshot,
             sdk::HistoryError::Layout => Self::Layout,
             sdk::HistoryError::Cache(_) => Self::Cache,
-            sdk::HistoryError::Session(error) => Self::Session { error: error.into() },
+            sdk::HistoryError::Session(error) => Self::Session {
+                error: error.into(),
+            },
             _ => Self::Other,
         }
     }
@@ -119,10 +132,14 @@ pub enum FfiTimelineError {
     History { reason: FfiHistoryFailure },
     /// Durable read failure.
     #[error("reading operation failed")]
-    Reading { reason: crate::reading::FfiReadingError },
+    Reading {
+        reason: crate::reading::FfiReadingError,
+    },
     /// Outgoing observation could not be opened.
     #[error("outgoing observation failed")]
-    Outgoing { reason: crate::outgoing_errors::FfiOutgoingError },
+    Outgoing {
+        reason: crate::outgoing_errors::FfiOutgoingError,
+    },
     /// Invalid foreign input, configuration or offset table.
     #[error("invalid timeline input")]
     InvalidInput,
@@ -167,9 +184,15 @@ pub enum FfiTimelineError {
 impl From<ui::TimelineError> for FfiTimelineError {
     fn from(value: ui::TimelineError) -> Self {
         match value {
-            ui::TimelineError::History(error) => Self::History { reason: error.into() },
-            ui::TimelineError::Reading(reason) => Self::Reading { reason: reason.into() },
-            ui::TimelineError::Outgoing(reason) => Self::Outgoing { reason: reason.into() },
+            ui::TimelineError::History(error) => Self::History {
+                reason: error.into(),
+            },
+            ui::TimelineError::Reading(reason) => Self::Reading {
+                reason: reason.into(),
+            },
+            ui::TimelineError::Outgoing(reason) => Self::Outgoing {
+                reason: reason.into(),
+            },
             ui::TimelineError::InvalidCursor => Self::InvalidCursor,
             ui::TimelineError::InvalidConfig => Self::InvalidInput,
             ui::TimelineError::TimeZoneRange => Self::TimeZoneRange,
@@ -177,7 +200,9 @@ impl From<ui::TimelineError> for FfiTimelineError {
             ui::TimelineError::FocusMissing => Self::FocusMissing,
             ui::TimelineError::AnchorDeleted => Self::AnchorDeleted,
             ui::TimelineError::AnchorTooFar => Self::AnchorTooFar,
-            ui::TimelineError::Closed(reason) => Self::Closed { reason: reason.into() },
+            ui::TimelineError::Closed(reason) => Self::Closed {
+                reason: reason.into(),
+            },
             ui::TimelineError::VersionExhausted => Self::VersionExhausted,
             ui::TimelineError::Busy => Self::Busy,
             ui::TimelineError::Cancelled => Self::Cancelled,
@@ -188,6 +213,8 @@ impl From<ui::TimelineError> for FfiTimelineError {
 
 impl From<sdk::HistoryError> for FfiTimelineError {
     fn from(value: sdk::HistoryError) -> Self {
-        Self::History { reason: value.into() }
+        Self::History {
+            reason: value.into(),
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Typed call settings and their lossless boundary conversion; policy and clamping remain SDK-owned.
 
-use papo_sdk_ui::sdk as sdk;
 use crate::error::FfiError;
+use papo_sdk_ui::sdk;
 
 /// Foreign representation of the SDK `NoiseSuppressionLevel` contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -147,16 +147,24 @@ pub struct FfiInputSettings {
 
 impl From<sdk::InputSettings> for FfiInputSettings {
     fn from(value: sdk::InputSettings) -> Self {
-        Self { mode: value.mode.into(), automatic_sensitivity: value.automatic_sensitivity,
-            sensitivity_dbov: value.sensitivity_dbov, release_delay_ms: value.release_delay_ms }
+        Self {
+            mode: value.mode.into(),
+            automatic_sensitivity: value.automatic_sensitivity,
+            sensitivity_dbov: value.sensitivity_dbov,
+            release_delay_ms: value.release_delay_ms,
+        }
     }
 }
 
 impl TryFrom<FfiInputSettings> for sdk::InputSettings {
     type Error = FfiError;
     fn try_from(value: FfiInputSettings) -> Result<Self, Self::Error> {
-        Ok(Self { mode: value.mode.try_into()?, automatic_sensitivity: value.automatic_sensitivity,
-            sensitivity_dbov: value.sensitivity_dbov, release_delay_ms: value.release_delay_ms })
+        Ok(Self {
+            mode: value.mode.try_into()?,
+            automatic_sensitivity: value.automatic_sensitivity,
+            sensitivity_dbov: value.sensitivity_dbov,
+            release_delay_ms: value.release_delay_ms,
+        })
     }
 }
 
@@ -185,25 +193,43 @@ pub struct FfiCallSettings {
 
 impl From<sdk::CallSettings> for FfiCallSettings {
     fn from(value: sdk::CallSettings) -> Self {
-        Self { audio: value.audio.into(), camera_on: value.camera_on,
-            camera_facing: value.camera_facing.into(), input_volume_percent: value.volumes.input_percent,
-            output_volume_percent: value.volumes.output_percent, echo_cancellation: value.processing.echo_cancellation,
+        Self {
+            audio: value.audio.into(),
+            camera_on: value.camera_on,
+            camera_facing: value.camera_facing.into(),
+            input_volume_percent: value.volumes.input_percent,
+            output_volume_percent: value.volumes.output_percent,
+            echo_cancellation: value.processing.echo_cancellation,
             noise_suppression: value.processing.noise_suppression,
-            noise_suppression_level: value.processing.noise_suppression_level.into(), input: value.input.into() }
+            noise_suppression_level: value.processing.noise_suppression_level.into(),
+            input: value.input.into(),
+        }
     }
 }
 
 impl TryFrom<FfiCallSettings> for sdk::CallSettings {
     type Error = FfiError;
     fn try_from(value: FfiCallSettings) -> Result<Self, Self::Error> {
-        Ok(Self { audio: value.audio.into(), camera_on: value.camera_on, camera_facing: value.camera_facing.into(),
-            volumes: sdk::LocalVolumes::new(value.input_volume_percent, value.output_volume_percent),
-            processing: sdk::AudioProcessing { echo_cancellation: value.echo_cancellation,
-                noise_suppression: value.noise_suppression, noise_suppression_level: value.noise_suppression_level.into() },
-            input: value.input.try_into()? })
+        Ok(Self {
+            audio: value.audio.into(),
+            camera_on: value.camera_on,
+            camera_facing: value.camera_facing.into(),
+            volumes: sdk::LocalVolumes::new(
+                value.input_volume_percent,
+                value.output_volume_percent,
+            ),
+            processing: sdk::AudioProcessing {
+                echo_cancellation: value.echo_cancellation,
+                noise_suppression: value.noise_suppression,
+                noise_suppression_level: value.noise_suppression_level.into(),
+            },
+            input: value.input.try_into()?,
+        })
     }
 }
 
 /// The SDK's current arrival defaults.
 #[uniffi::export]
-pub fn default_call_settings() -> FfiCallSettings { sdk::CallSettings::default().into() }
+pub fn default_call_settings() -> FfiCallSettings {
+    sdk::CallSettings::default().into()
+}

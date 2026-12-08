@@ -58,7 +58,7 @@ pub enum FfiAuthError {
 pub enum FfiAuthFailure {
     /// Private-server access must be established before user sign-in.
     ServerAccessRequired,
-    /// The backend rejected the supplied account credentials.
+    /// The backend rejected the supplied account or shared-server password.
     InvalidCredentials,
     /// The backend reports that this account is banned.
     Banned,
@@ -155,7 +155,9 @@ impl FfiAuth {
     pub async fn server_login(&self, password: String) -> Result<(), FfiAuthError> {
         Ok(self
             .inner
-            .server_login(sdk::LoginServerRequest { password })
+            .server_login(sdk::LoginServerRequest {
+                server_password: password,
+            })
             .await?)
     }
 

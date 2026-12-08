@@ -5,7 +5,10 @@ use std::sync::Arc;
 use papo_sdk_ui as ui;
 
 use crate::{
-    error::FfiError, media_source::FfiMediaSource, message::FfiMessage, people_records::FfiRgb,
+    error::FfiError,
+    media_source::FfiMediaSource,
+    message::FfiMessage,
+    people_records::FfiRgb,
     presentation_media::{FfiAttachmentKind, FfiMediaBounds, FfiMediaBox, FfiMediaSize},
 };
 
@@ -60,9 +63,13 @@ pub struct FfiProviderPlayerView {
 
 /// Original validated provider identity; foreign code cannot fabricate a permitted navigation.
 #[derive(uniffi::Object)]
-pub struct FfiProviderPlayer { inner: ui::ProviderPlayer }
+pub struct FfiProviderPlayer {
+    inner: ui::ProviderPlayer,
+}
 impl From<ui::ProviderPlayer> for FfiProviderPlayer {
-    fn from(inner: ui::ProviderPlayer) -> Self { Self { inner } }
+    fn from(inner: ui::ProviderPlayer) -> Self {
+        Self { inner }
+    }
 }
 #[uniffi::export]
 impl FfiProviderPlayer {
@@ -70,15 +77,24 @@ impl FfiProviderPlayer {
     pub fn snapshot(&self) -> FfiProviderPlayerView {
         FfiProviderPlayerView {
             provider: self.inner.provider.into(),
-            kind: match self.inner.kind() { ui::PlayerKind::Video => FfiPlayerKind::Video, ui::PlayerKind::Audio => FfiPlayerKind::Audio },
-            name: self.inner.provider.name().to_owned(), host: self.inner.provider.host().to_owned(),
-            key: self.inner.provider.key().to_owned(), aspect: self.inner.aspect,
+            kind: match self.inner.kind() {
+                ui::PlayerKind::Video => FfiPlayerKind::Video,
+                ui::PlayerKind::Audio => FfiPlayerKind::Audio,
+            },
+            name: self.inner.provider.name().to_owned(),
+            host: self.inner.provider.host().to_owned(),
+            key: self.inner.provider.key().to_owned(),
+            aspect: self.inner.aspect,
         }
     }
     /// Native playback calls this only after the user's play or allowed-site choice.
-    pub fn address(&self) -> String { self.inner.address() }
+    pub fn address(&self) -> String {
+        self.inner.address()
+    }
     /// Validates a navigation against this original player, without broadening its provider policy.
-    pub fn keeps(&self, address: String) -> bool { self.inner.keeps(&address) }
+    pub fn keeps(&self, address: String) -> bool {
+        self.inner.keeps(&address)
+    }
 }
 
 /// A safe page link already present in the original message's embed.
@@ -90,7 +106,12 @@ pub struct FfiPageLink {
     pub host: String,
 }
 impl From<ui::PageLink> for FfiPageLink {
-    fn from(value: ui::PageLink) -> Self { Self { address: value.address, host: value.host } }
+    fn from(value: ui::PageLink) -> Self {
+        Self {
+            address: value.address,
+            host: value.host,
+        }
+    }
 }
 
 /// One nonempty authored card field, subject to the shared six-field limit.
@@ -116,7 +137,12 @@ pub struct FfiCardPicture {
 }
 impl From<ui::CardPicture> for FfiCardPicture {
     fn from(value: ui::CardPicture) -> Self {
-        Self { source: value.source.into(), size: value.size.into(), kind: value.kind.into(), mime: value.mime }
+        Self {
+            source: value.source.into(),
+            size: value.size.into(),
+            kind: value.kind.into(),
+            mime: value.mime,
+        }
     }
 }
 
@@ -124,15 +150,27 @@ impl From<ui::CardPicture> for FfiCardPicture {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiCardVideo {
     /// None means the provider cannot be embedded; the poster may still open the page.
-    Provider { player: Option<Arc<FfiProviderPlayer>> },
+    Provider {
+        player: Option<Arc<FfiProviderPlayer>>,
+    },
     /// A clip fetched through the owning account's shared media store.
-    Clip { source: FfiMediaSource, size: FfiMediaSize, mime: String },
+    Clip {
+        source: FfiMediaSource,
+        size: FfiMediaSize,
+        mime: String,
+    },
 }
 impl From<ui::CardVideo> for FfiCardVideo {
     fn from(value: ui::CardVideo) -> Self {
         match value {
-            ui::CardVideo::Provider(player) => Self::Provider { player: player.map(|inner| Arc::new(inner.into())) },
-            ui::CardVideo::Clip { source, size, mime } => Self::Clip { source: source.into(), size: size.into(), mime },
+            ui::CardVideo::Provider(player) => Self::Provider {
+                player: player.map(|inner| Arc::new(inner.into())),
+            },
+            ui::CardVideo::Clip { source, size, mime } => Self::Clip {
+                source: source.into(),
+                size: size.into(),
+                mime,
+            },
         }
     }
 }
@@ -168,19 +206,34 @@ pub struct FfiLinkCardView {
 
 /// Immutable original card, retained so later layout uses exactly the same shared anatomy.
 #[derive(uniffi::Object)]
-pub struct FfiLinkCard { inner: ui::LinkCard }
+pub struct FfiLinkCard {
+    inner: ui::LinkCard,
+}
 #[uniffi::export]
 impl FfiLinkCard {
     /// Transfers all card parts together; images and provider pages are never loaded here.
     pub fn snapshot(&self) -> FfiLinkCardView {
         let value = &self.inner;
         FfiLinkCardView {
-            embed_id: value.embed.to_string(), page: value.page.clone().map(Into::into),
-            colour: value.colour.map(Into::into), provider: value.provider.clone(), author: value.author.clone(),
-            title: value.title.clone(), description: value.description.clone(),
-            fields: value.fields.iter().map(|value| FfiCardField { label: value.label.clone(), value: value.value.clone() }).collect(),
-            picture: value.picture.clone().map(Into::into), video: value.video.clone().map(Into::into),
-            track: value.track.clone().map(|inner| Arc::new(inner.into())), footer: value.footer.clone(),
+            embed_id: value.embed.to_string(),
+            page: value.page.clone().map(Into::into),
+            colour: value.colour.map(Into::into),
+            provider: value.provider.clone(),
+            author: value.author.clone(),
+            title: value.title.clone(),
+            description: value.description.clone(),
+            fields: value
+                .fields
+                .iter()
+                .map(|value| FfiCardField {
+                    label: value.label.clone(),
+                    value: value.value.clone(),
+                })
+                .collect(),
+            picture: value.picture.clone().map(Into::into),
+            video: value.video.clone().map(Into::into),
+            track: value.track.clone().map(|inner| Arc::new(inner.into())),
+            footer: value.footer.clone(),
         }
     }
 
@@ -196,13 +249,25 @@ pub enum FfiLinkPreview {
     /// Full original card anatomy and layout capability.
     Card { card: Arc<FfiLinkCard> },
     /// Bare media using Image size and the account-mediated relay source.
-    Media { embed_id: String, page: Option<FfiPageLink>, title: Option<String>, picture: FfiCardPicture },
+    Media {
+        embed_id: String,
+        page: Option<FfiPageLink>,
+        title: Option<String>,
+        picture: FfiCardPicture,
+    },
 }
 impl From<ui::LinkPreview> for FfiLinkPreview {
     fn from(value: ui::LinkPreview) -> Self {
         match value {
-            ui::LinkPreview::Card(value) => Self::Card { card: Arc::new(FfiLinkCard { inner: *value }) },
-            ui::LinkPreview::Media(value) => Self::Media { embed_id: value.embed.to_string(), page: value.page.map(Into::into), title: value.title, picture: value.picture.into() },
+            ui::LinkPreview::Card(value) => Self::Card {
+                card: Arc::new(FfiLinkCard { inner: *value }),
+            },
+            ui::LinkPreview::Media(value) => Self::Media {
+                embed_id: value.embed.to_string(),
+                page: value.page.map(Into::into),
+                title: value.title,
+                picture: value.picture.into(),
+            },
         }
     }
 }
@@ -210,6 +275,9 @@ impl From<ui::LinkPreview> for FfiLinkPreview {
 impl FfiMessage {
     /// Produces the shared capped preview list in original link order, without fetching any source.
     pub fn link_previews(&self) -> Vec<FfiLinkPreview> {
-        ui::link_previews(&self.inner).into_iter().map(Into::into).collect()
+        ui::link_previews(&self.inner)
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 }

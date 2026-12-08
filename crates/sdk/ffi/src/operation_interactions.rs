@@ -4,15 +4,31 @@ use std::sync::Arc;
 use papo_sdk_ui::sdk as sdk;
 use crate::{identity::parse_uuid, operation_result::*, operation_wire::FfiMessageReactionGroup, operations::FfiOperations};
 
+/// Backend chronological tuple order for a reactor query and all its continuation pages.
 #[derive(Clone, Copy, uniffi::Enum)]
-pub enum FfiHistoryOrder { Ascending, Descending }
+pub enum FfiHistoryOrder {
+    /// Oldest reaction tuple first.
+    Ascending,
+    /// Newest reaction tuple first.
+    Descending,
+}
 impl From<FfiHistoryOrder> for sdk::HistoryOrder {
     fn from(value: FfiHistoryOrder) -> Self { match value { FfiHistoryOrder::Ascending => Self::Asc, FfiHistoryOrder::Descending => Self::Desc } }
 }
+/// Opaque original SDK cursor retaining account, message, order and source-generation evidence.
 #[derive(uniffi::Object)]
-pub struct FfiReactorCursor { inner: sdk::operations::interactions::ReactorCursor }
+pub struct FfiReactorCursor {
+    inner: sdk::operations::interactions::ReactorCursor,
+}
+
+/// One bounded backend reaction-user page, grouped after raw tuple pagination.
 #[derive(Clone, uniffi::Record)]
-pub struct FfiReactorPage { pub groups: Vec<FfiMessageReactionGroup>, pub next: Option<Arc<FfiReactorCursor>> }
+pub struct FfiReactorPage {
+    /// Typed reaction groups in this page.
+    pub groups: Vec<FfiMessageReactionGroup>,
+    /// Original SDK continuation, absent when no next page was proven.
+    pub next: Option<Arc<FfiReactorCursor>>,
+}
 impl From<sdk::operations::interactions::ReactorPage> for FfiReactorPage {
     fn from(value: sdk::operations::interactions::ReactorPage) -> Self {
         Self { groups: value.groups.into_iter().map(Into::into).collect(), next: value.next.map(|inner| Arc::new(FfiReactorCursor { inner })) }

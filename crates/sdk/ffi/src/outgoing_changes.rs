@@ -1,13 +1,17 @@
 //! Incremental committed outbox delivery: progress does not repeatedly serialize unchanged messages.
 
-use std::sync::{Arc, Mutex};
-use papo_sdk_ui as ui;
 use crate::{
-    error::FfiError, identity::FfiAccountId, outgoing::FfiOutgoing,
+    error::FfiError,
+    identity::FfiAccountId,
+    outgoing::FfiOutgoing,
     outgoing_errors::FfiOutgoingError,
-    outgoing_records::{FfiOperation, FfiOutgoingFault, FfiOutgoingSnapshot, FfiUploadProgress, upload_progress},
+    outgoing_records::{
+        FfiOperation, FfiOutgoingFault, FfiOutgoingSnapshot, FfiUploadProgress, upload_progress,
+    },
     subscription::PullStream,
 };
+use papo_sdk_ui as ui;
+use std::sync::{Arc, Mutex};
 
 crate::list_diff::define_list_diff!(FfiOutgoingDiff, FfiOperation);
 
@@ -37,23 +41,36 @@ pub struct FfiOutgoingChanges {
 impl FfiOutgoingChanges {
     /// Reads the initial committed image captured atomically with source registration.
     pub fn snapshot(&self) -> Result<FfiOutgoingSnapshot, FfiError> {
-        self.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref().cloned().ok_or(FfiError::Closed)
+        self.initial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .cloned()
+            .ok_or(FfiError::Closed)
     }
 
     /// Awaits shared sequential changes; state coalescing remains the core watch's contract.
     pub async fn next(&self) -> Result<Option<FfiOutgoingUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|value| FfiOutgoingUpdate {
-            account: value.snapshot.account.map(Into::into), version: value.snapshot.version,
-            diffs: value.diffs.into_iter().map(|diff| FfiOutgoingDiff::map(diff, |operation| operation.as_ref().into())).collect(),
-            upload_progress: upload_progress(&value.snapshot), fault: value.snapshot.fault.map(Into::into),
+            account: value.snapshot.account.map(Into::into),
+            version: value.snapshot.version,
+            diffs: value
+                .diffs
+                .into_iter()
+                .map(|diff| FfiOutgoingDiff::map(diff, |operation| operation.as_ref().into()))
+                .collect(),
+            upload_progress: upload_progress(&value.snapshot),
+            fault: value.snapshot.fault.map(Into::into),
         }))
     }
 
     /// Immediately drops the source, including a parked foreign await that never repolls.
     pub fn cancel(&self) {
         self.stream.close();
-        self.initial.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        self.initial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -61,9 +78,12 @@ impl FfiOutgoingChanges {
 impl FfiOutgoing {
     /// Native list UIs should use incremental delivery to keep progress independent of payload size.
     pub async fn observe_changes(&self) -> Result<Arc<FfiOutgoingChanges>, FfiOutgoingError> {
-        let source = ui::OutgoingListService::new(self.inner.clone()).subscribe().await?;
+        let source = ui::OutgoingListService::new(self.inner.clone())
+            .subscribe()
+            .await?;
         Ok(Arc::new(FfiOutgoingChanges {
-            initial: Mutex::new(Some(source.snapshot.as_ref().into())), stream: PullStream::new(source.stream),
+            initial: Mutex::new(Some(source.snapshot.as_ref().into())),
+            stream: PullStream::new(source.stream),
         }))
     }
 }

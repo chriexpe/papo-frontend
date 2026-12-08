@@ -1,9 +1,12 @@
 //! Channel-independent observable account affordances, including servers with no readable channel.
 
-use std::pin::Pin;
-use futures_util::{Stream, StreamExt, stream};
-use papo_sdk::{Generation, permissions::{GlobalPermissions, PermissionDataError}};
 use crate::{CapabilityService, ServerCapabilities};
+use futures_util::{Stream, StreamExt, stream};
+use papo_sdk::{
+    Generation,
+    permissions::{GlobalPermissions, PermissionDataError},
+};
+use std::pin::Pin;
 
 /// Fresh account permissions and derived administrative actions, from one resource image.
 #[derive(Clone, Debug)]
@@ -33,24 +36,38 @@ impl CapabilityService {
         resources.borrow_and_update();
         connection.borrow_and_update();
         let snapshot = self.account_view();
-        let stream = stream::unfold((resources, connection, self.clone()), |(mut resources, mut connection, service)| async move {
-            tokio::select! {
-                result = resources.changed() => result.ok()?,
-                result = connection.changed() => result.ok()?,
-            }
-            if service.session.is_closed() { return None; }
-            resources.borrow_and_update();
-            connection.borrow_and_update();
-            Some((service.account_view(), (resources, connection, service)))
-        });
-        AccountCapabilitySubscription { snapshot, stream: Box::pin(stream.fuse()) }
+        let stream = stream::unfold(
+            (resources, connection, self.clone()),
+            |(mut resources, mut connection, service)| async move {
+                tokio::select! {
+                    result = resources.changed() => result.ok()?,
+                    result = connection.changed() => result.ok()?,
+                }
+                if service.session.is_closed() {
+                    return None;
+                }
+                resources.borrow_and_update();
+                connection.borrow_and_update();
+                Some((service.account_view(), (resources, connection, service)))
+            },
+        );
+        AccountCapabilitySubscription {
+            snapshot,
+            stream: Box::pin(stream.fuse()),
+        }
     }
 
     fn account_view(&self) -> AccountCapabilityView {
         let evaluated = self.global();
-        let generation = evaluated.as_ref().map_or_else(|_| self.session.generation(), |value| value.generation);
+        let generation = evaluated
+            .as_ref()
+            .map_or_else(|_| self.session.generation(), |value| value.generation);
         let global = evaluated.map(|value| value.value);
         let server = global.map(ServerCapabilities::from_grants);
-        AccountCapabilityView { generation, global, server }
+        AccountCapabilityView {
+            generation,
+            global,
+            server,
+        }
     }
 }

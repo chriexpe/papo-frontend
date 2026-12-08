@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{client::FfiClient, client_config::FfiClientConfig, error::FfiError, secret::FfiSecretStore};
+use crate::{
+    client::FfiClient, client_config::FfiClientConfig, error::FfiError, secret::FfiSecretStore,
+};
 
 /// Native SDK ports prepared by the final linked host image.
 ///

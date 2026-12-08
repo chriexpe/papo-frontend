@@ -59,7 +59,9 @@ pub struct FfiWebhookListResponse {
 impl From<wire::WebhookListResponse> for FfiWebhookListResponse {
     fn from(value: wire::WebhookListResponse) -> Self {
         Self {
-            r#webhooks: value.r#webhooks.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#webhooks: value
+                .r#webhooks
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -67,7 +69,9 @@ impl From<wire::WebhookListResponse> for FfiWebhookListResponse {
 impl From<FfiWebhookListResponse> for wire::WebhookListResponse {
     fn from(value: FfiWebhookListResponse) -> Self {
         Self {
-            r#webhooks: value.r#webhooks.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#webhooks: value
+                .r#webhooks
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }

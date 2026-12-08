@@ -109,6 +109,7 @@ pub mod operation_webhooks;
 pub mod operation_wire;
 pub mod operations;
 pub mod outgoing;
+pub mod outgoing_attachment_records;
 pub mod outgoing_changes;
 pub mod outgoing_embed;
 pub mod outgoing_errors;

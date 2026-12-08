@@ -1,7 +1,7 @@
 //! Typed notification boundary errors and status; shared policy failures stay distinguishable.
 
 use crate::error::FfiError;
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Notification failures never include backend bodies, credentials or platform diagnostic text.
 #[derive(Clone, Debug, thiserror::Error, uniffi::Error)]
@@ -34,7 +34,9 @@ impl From<sdk::NotificationError> for FfiNotificationError {
         match value {
             sdk::NotificationError::InvalidData => Self::InvalidData,
             sdk::NotificationError::Overflow => Self::Overflow,
-            sdk::NotificationError::Session(cause) => Self::Session { cause: cause.into() },
+            sdk::NotificationError::Session(cause) => Self::Session {
+                cause: cause.into(),
+            },
             _ => Self::Unsupported,
         }
     }

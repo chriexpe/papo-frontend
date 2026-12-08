@@ -17,29 +17,34 @@ pub struct FfiProofHold {
 
 impl FfiProofHold {
     pub(super) fn new(
-        mut hold: RestHold, runtime: &tokio::runtime::Handle,
-        tracker: &TaskTracker, shutdown: CancellationToken,
+        mut hold: RestHold,
+        runtime: &tokio::runtime::Handle,
+        tracker: &TaskTracker,
+        shutdown: CancellationToken,
     ) -> Arc<Self> {
         let (published, started) = watch::channel(Ok(false));
         let release = CancellationToken::new();
         let released = release.clone();
-        tracker.spawn_on(async move {
-            let result = tokio::select! {
-                biased;
-                () = shutdown.cancelled() => Err(FfiError::Closed),
-                () = released.cancelled() => Err(FfiError::Cancelled),
-                result = hold.wait_started() => result.map_err(|_| FfiError::Unavailable),
-            };
-            let reached = result.is_ok();
-            published.send_replace(result.map(|()| true));
-            if reached {
-                tokio::select! {
-                    () = shutdown.cancelled() => (),
-                    () = released.cancelled() => (),
+        tracker.spawn_on(
+            async move {
+                let result = tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => Err(FfiError::Closed),
+                    () = released.cancelled() => Err(FfiError::Cancelled),
+                    result = hold.wait_started() => result.map_err(|_| FfiError::Unavailable),
+                };
+                let reached = result.is_ok();
+                published.send_replace(result.map(|()| true));
+                if reached {
+                    tokio::select! {
+                        () = shutdown.cancelled() => (),
+                        () = released.cancelled() => (),
+                    }
                 }
-            }
-            hold.release();
-        }, runtime);
+                hold.release();
+            },
+            runtime,
+        );
         Arc::new(Self { started, release })
     }
 }
@@ -50,15 +55,21 @@ impl FfiProofHold {
     pub async fn wait_started(&self) -> Result<(), FfiError> {
         let mut state = self.started.clone();
         loop {
-            if state.borrow_and_update().clone()? { return Ok(()); }
+            if state.borrow_and_update().clone()? {
+                return Ok(());
+            }
             state.changed().await.map_err(|_| FfiError::Closed)?;
         }
     }
 
     /// Releases exactly the request owned by this barrier.
-    pub fn release(&self) { self.release.cancel(); }
+    pub fn release(&self) {
+        self.release.cancel();
+    }
 }
 
 impl Drop for FfiProofHold {
-    fn drop(&mut self) { self.release.cancel(); }
+    fn drop(&mut self) {
+        self.release.cancel();
+    }
 }

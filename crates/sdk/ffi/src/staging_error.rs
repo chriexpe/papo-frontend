@@ -1,6 +1,6 @@
 //! Structured failures for pending copies and prepared edits.
-use papo_sdk_ui::sdk as sdk;
 use crate::{error::FfiError, export_error::FfiExportError, io_error::FfiIoFailure};
+use papo_sdk_ui::sdk;
 
 /// Why staging or preparation produced no usable file.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -25,7 +25,9 @@ pub enum FfiStagingError {
     Unrecognized,
 }
 impl From<FfiError> for FfiStagingError {
-    fn from(cause: FfiError) -> Self { Self::Boundary { cause } }
+    fn from(cause: FfiError) -> Self {
+        Self::Boundary { cause }
+    }
 }
 impl From<sdk::StagingFailure> for FfiStagingError {
     fn from(value: sdk::StagingFailure) -> Self {
@@ -36,7 +38,9 @@ impl From<sdk::StagingFailure> for FfiStagingError {
             sdk::StagingFailure::Budget => Self::Budget,
             sdk::StagingFailure::Storage => Self::Storage,
             sdk::StagingFailure::Refused => Self::Refused,
-            sdk::StagingFailure::Export(reason) => Self::Export { reason: reason.into() },
+            sdk::StagingFailure::Export(reason) => Self::Export {
+                reason: reason.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

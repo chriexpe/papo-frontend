@@ -11,11 +11,7 @@ pub(crate) enum PostOutcome {
 }
 
 pub(crate) trait PresentWindow: Send {
-    fn present_rgba(
-        &mut self,
-        bgra: &PackedBgra,
-        still_current: &dyn Fn() -> bool,
-    ) -> PostOutcome;
+    fn present_rgba(&mut self, bgra: &PackedBgra, still_current: &dyn Fn() -> bool) -> PostOutcome;
 }
 
 #[cfg(target_os = "android")]
@@ -67,7 +63,7 @@ mod android {
             &mut self,
             bgra: &PackedBgra,
             still_current: &dyn Fn() -> bool,
-            ) -> PostOutcome {
+        ) -> PostOutcome {
             if !still_current() {
                 return PostOutcome::DiscardedStale;
             }

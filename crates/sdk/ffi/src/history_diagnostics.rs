@@ -1,7 +1,10 @@
 //! Typed measurements from the shared SDK; estimates and physical allocation remain distinct.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
+use crate::{error::FfiError, session::FfiSession};
+
+/// Cumulative SDK history work, independent of renderer work and physical file allocation.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiHistoryWork {
     /// Entries examined to build or update raw publications.
@@ -26,20 +29,23 @@ pub struct FfiHistoryWork {
     pub reconnect_overflows: u64,
 }
 impl From<sdk::HistoryWork> for FfiHistoryWork {
-    fn from(value: sdk::HistoryWork) -> Self { Self {
-        publication_entries: value.publication_entries,
-        publication_encodes: value.publication_encodes,
-        publications: value.publications,
-        persisted_rows: value.persisted_rows,
-        persisted_bytes: value.persisted_bytes,
-        cache_loads: value.cache_loads,
-        evictions: value.evictions,
-        catchup_generation: value.catchup_generation,
-        reconnect_journal_peak: value.reconnect_journal_peak,
-        reconnect_overflows: value.reconnect_overflows,
-    } }
+    fn from(value: sdk::HistoryWork) -> Self {
+        Self {
+            publication_entries: value.publication_entries,
+            publication_encodes: value.publication_encodes,
+            publications: value.publications,
+            persisted_rows: value.persisted_rows,
+            persisted_bytes: value.persisted_bytes,
+            cache_loads: value.cache_loads,
+            evictions: value.evictions,
+            catchup_generation: value.catchup_generation,
+            reconnect_journal_peak: value.reconnect_journal_peak,
+            reconnect_overflows: value.reconnect_overflows,
+        }
+    }
 }
 
+/// Current warm/pinned history memory estimates and the session's cumulative history work.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiHistoryDiagnostics {
     /// Models protected by a handle, watch receiver, or in-flight channel reference.
@@ -54,23 +60,29 @@ pub struct FfiHistoryDiagnostics {
     pub work: FfiHistoryWork,
 }
 impl From<sdk::HistoryDiagnostics> for FfiHistoryDiagnostics {
-    fn from(value: sdk::HistoryDiagnostics) -> Self { Self {
-        pinned_channels: value.pinned_channels as u64,
-        idle_channels: value.idle_channels as u64,
-        pinned_bytes: value.pinned_bytes as u64,
-        idle_bytes: value.idle_bytes as u64,
-        work: value.work.into(),
-    } }
+    fn from(value: sdk::HistoryDiagnostics) -> Self {
+        Self {
+            pinned_channels: value.pinned_channels as u64,
+            idle_channels: value.idle_channels as u64,
+            pinned_bytes: value.pinned_bytes as u64,
+            idle_bytes: value.idle_bytes as u64,
+            work: value.work.into(),
+        }
+    }
 }
 
 #[uniffi::export]
-impl crate::session::FfiSession {
+impl FfiSession {
     /// Snapshot accounting without hydrating any cold history.
-    pub async fn history_diagnostics(&self) -> Result<FfiHistoryDiagnostics, crate::error::FfiError> {
+    /// # Errors
+    /// Returns the original account's closed or SDK executor failure.
+    pub async fn history_diagnostics(&self) -> Result<FfiHistoryDiagnostics, FfiError> {
         Ok(self.inner.history_diagnostics().await?.into())
     }
     /// Explicit memory-pressure maintenance; active capabilities remain protected by the SDK.
-    pub async fn trim_history(&self) -> Result<FfiHistoryDiagnostics, crate::error::FfiError> {
+    /// # Errors
+    /// Returns the original account's closed or SDK executor failure.
+    pub async fn trim_history(&self) -> Result<FfiHistoryDiagnostics, FfiError> {
         Ok(self.inner.trim_history().await?.into())
     }
 }

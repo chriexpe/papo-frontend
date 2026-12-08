@@ -94,19 +94,29 @@ pub struct FfiTimelineReadingSubscription {
 #[uniffi::export]
 impl FfiTimelineReadingSubscription {
     /// Returns the atomic baseline captured with the stream.
-    pub fn snapshot(&self) -> FfiTimelineReadingState { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiTimelineReadingState {
+        self.initial.clone()
+    }
 
     /// Waits for a coalesced overlay update without touching the message list.
     pub async fn next(&self) -> Result<Option<FfiTimelineReadingEvent>, FfiError> {
         Ok(self.stream.next().await?.map(|event| match event {
-            ui::TimelineReadingEvent::Update(state) => FfiTimelineReadingEvent::Update { state: state.into() },
-            ui::TimelineReadingEvent::Closed(reason) => FfiTimelineReadingEvent::Closed { reason: reason.into() },
-            _ => FfiTimelineReadingEvent::Closed { reason: FfiHistoryClosedReason::Other },
+            ui::TimelineReadingEvent::Update(state) => FfiTimelineReadingEvent::Update {
+                state: state.into(),
+            },
+            ui::TimelineReadingEvent::Closed(reason) => FfiTimelineReadingEvent::Closed {
+                reason: reason.into(),
+            },
+            _ => FfiTimelineReadingEvent::Closed {
+                reason: FfiHistoryClosedReason::Other,
+            },
         }))
     }
 
     /// Drops observation immediately, including an unpolled queue.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 /// One cancel-on-release catch-up seek. The underlying SDK seek is consumed exactly once.
@@ -117,16 +127,24 @@ pub struct FfiCatchUpSeek {
 }
 
 impl CancelObservation for FfiCatchUpSeek {
-    fn cancel_observation(&self) { self.cancel(); }
+    fn cancel_observation(&self) {
+        self.cancel();
+    }
 }
 
 #[uniffi::export]
 impl FfiCatchUpSeek {
     /// Resolves the missing prefix and opens the SDK's focused window at its proven start.
     pub async fn finish(&self) -> Result<Arc<FfiTimeline>, FfiTimelineError> {
-        if self.cancel.is_cancelled() { return Err(FfiTimelineError::Cancelled); }
-        let seek = self.seek.try_lock().map_err(|_| FfiTimelineError::Busy)?
-            .take().ok_or(FfiTimelineError::Cancelled)?;
+        if self.cancel.is_cancelled() {
+            return Err(FfiTimelineError::Cancelled);
+        }
+        let seek = self
+            .seek
+            .try_lock()
+            .map_err(|_| FfiTimelineError::Busy)?
+            .take()
+            .ok_or(FfiTimelineError::Cancelled)?;
         tokio::select! {
             biased;
             () = self.cancel.cancelled() => Err(FfiTimelineError::Cancelled),
@@ -137,31 +155,54 @@ impl FfiCatchUpSeek {
     /// Stops pagination and drops retained native state; never clears the durable interval.
     pub fn cancel(&self) {
         self.cancel.cancel();
-        if let Ok(mut seek) = self.seek.try_lock() { *seek = None; }
+        if let Ok(mut seek) = self.seek.try_lock() {
+            *seek = None;
+        }
     }
 }
 
 impl Drop for FfiCatchUpSeek {
-    fn drop(&mut self) { self.cancel.cancel(); }
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 #[uniffi::export]
 impl FfiTimeline {
     /// Observes catch-up and arrivals independently of message item diffs.
-    pub fn subscribe_reading(&self) -> Result<Arc<FfiTimelineReadingSubscription>, FfiTimelineError> {
+    pub fn subscribe_reading(
+        &self,
+    ) -> Result<Arc<FfiTimelineReadingSubscription>, FfiTimelineError> {
         let mut owner = self.lock();
-        let subscription = owner.timeline.as_ref().ok_or(FfiTimelineError::Released)?.subscribe_reading()?;
+        let subscription = owner
+            .timeline
+            .as_ref()
+            .ok_or(FfiTimelineError::Released)?
+            .subscribe_reading()?;
         let stream = Arc::new(PullStream::new(subscription.stream));
         owner.observations.register(&stream);
-        Ok(Arc::new(FfiTimelineReadingSubscription { initial: subscription.state.into(), stream }))
+        Ok(Arc::new(FfiTimelineReadingSubscription {
+            initial: subscription.state.into(),
+            stream,
+        }))
     }
 
     /// Starts a cancellable hourglass operation using the SDK's existing coverage algorithm.
-    pub fn seek_catch_up(&self, config: FfiTimelineConfig) -> Result<Arc<FfiCatchUpSeek>, FfiTimelineError> {
+    pub fn seek_catch_up(
+        &self,
+        config: FfiTimelineConfig,
+    ) -> Result<Arc<FfiCatchUpSeek>, FfiTimelineError> {
         let config = config.try_into()?;
         let mut owner = self.lock();
-        let seek = owner.timeline.as_ref().ok_or(FfiTimelineError::Released)?.seek_catch_up(config)?;
-        let handle = Arc::new(FfiCatchUpSeek { seek: Mutex::new(Some(seek)), cancel: CancellationToken::new() });
+        let seek = owner
+            .timeline
+            .as_ref()
+            .ok_or(FfiTimelineError::Released)?
+            .seek_catch_up(config)?;
+        let handle = Arc::new(FfiCatchUpSeek {
+            seek: Mutex::new(Some(seek)),
+            cancel: CancellationToken::new(),
+        });
         owner.observations.register_owner(&handle);
         Ok(handle)
     }

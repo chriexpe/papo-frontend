@@ -1,33 +1,52 @@
 //! SDK-owned bounded background catch-up and interactive preemption; native scheduling stays Android-owned.
 
-use crate::{client::FfiClient, error::FfiError, identity::FfiAccountId, notification_records::FfiNotificationDelivery};
-use papo_sdk_ui::sdk as sdk;
-use std::{sync::{Arc, Mutex}, time::Duration};
+use crate::{
+    client::FfiClient, error::FfiError, identity::FfiAccountId,
+    notification_records::FfiNotificationDelivery,
+};
+use papo_sdk_ui::sdk;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 /// Native scheduler cancellation, distinct from account removal and client shutdown.
 #[derive(uniffi::Object)]
-pub struct FfiBackgroundCancellation { cancel: CancellationToken }
+pub struct FfiBackgroundCancellation {
+    cancel: CancellationToken,
+}
 
 #[uniffi::export]
 impl FfiBackgroundCancellation {
     /// Creates an independent scheduler cancellation capability.
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> { Arc::new(Self { cancel: CancellationToken::new() }) }
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            cancel: CancellationToken::new(),
+        })
+    }
 
     /// Requests cancellation; actual SDK/native completion remains observable in the await.
-    pub fn cancel(&self) { self.cancel.cancel(); }
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
 }
 
 /// Interactive ownership preempts background work until explicitly released or dropped.
 #[derive(uniffi::Object)]
-pub struct FfiInteractiveSync { inner: Mutex<Option<sdk::InteractiveSyncGuard>> }
+pub struct FfiInteractiveSync {
+    inner: Mutex<Option<sdk::InteractiveSyncGuard>>,
+}
 
 #[uniffi::export]
 impl FfiInteractiveSync {
     /// Releases only this guard. Other interactive owners still prevent background admission.
     pub fn release(&self) {
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -82,10 +101,19 @@ pub struct FfiBackgroundReport {
 impl From<sdk::BackgroundReport> for FfiBackgroundReport {
     fn from(value: sdk::BackgroundReport) -> Self {
         Self {
-            accounts: value.accounts.into_iter().map(|row| FfiBackgroundAccount {
-                account: row.account.into(), outcome: row.outcome.into(),
-            }).collect(),
-            deliveries: value.deliveries.into_iter().map(|inner| Arc::new(FfiNotificationDelivery { inner })).collect(),
+            accounts: value
+                .accounts
+                .into_iter()
+                .map(|row| FfiBackgroundAccount {
+                    account: row.account.into(),
+                    outcome: row.outcome.into(),
+                })
+                .collect(),
+            deliveries: value
+                .deliveries
+                .into_iter()
+                .map(|inner| Arc::new(FfiNotificationDelivery { inner }))
+                .collect(),
         }
     }
 }
@@ -94,22 +122,41 @@ impl From<sdk::BackgroundReport> for FfiBackgroundReport {
 impl FfiClient {
     /// Holds the SDK's existing interactive preemption capability; does not open another transport.
     pub fn interactive_sync(&self) -> Result<Arc<FfiInteractiveSync>, FfiError> {
-        if self.handle.is_closed() { return Err(FfiError::Closed); }
-        Ok(Arc::new(FfiInteractiveSync { inner: Mutex::new(Some(self.handle.interactive_sync())) }))
+        if self.handle.is_closed() {
+            return Err(FfiError::Closed);
+        }
+        Ok(Arc::new(FfiInteractiveSync {
+            inner: Mutex::new(Some(self.handle.interactive_sync())),
+        }))
     }
 
     /// Bounded catch-up using the original client runtime. Cancellation of the foreign await also
     /// cancels the SDK's independently dispatched work through its existing cancel-on-drop guard.
-    pub async fn background_sync(&self, timeout_ms: u64, cancellation: Arc<FfiBackgroundCancellation>) -> Result<FfiBackgroundReport, FfiError> {
-        let deadline = tokio::time::Instant::now().checked_add(Duration::from_millis(timeout_ms))
+    pub async fn background_sync(
+        &self,
+        timeout_ms: u64,
+        cancellation: Arc<FfiBackgroundCancellation>,
+    ) -> Result<FfiBackgroundReport, FfiError> {
+        let deadline = tokio::time::Instant::now()
+            .checked_add(Duration::from_millis(timeout_ms))
             .ok_or(FfiError::InvalidInput)?;
-        Ok(self.handle.background_sync_cancelable(deadline, cancellation.cancel.clone()).await?.into())
+        Ok(self
+            .handle
+            .background_sync_cancelable(deadline, cancellation.cancel.clone())
+            .await?
+            .into())
     }
 
     /// Uses a push payload only as an account wake hint, then fetches authoritative SDK records.
-    pub async fn push_wake(&self, account: FfiAccountId, timeout_ms: u64, cancellation: Arc<FfiBackgroundCancellation>) -> Result<FfiBackgroundReport, FfiError> {
+    pub async fn push_wake(
+        &self,
+        account: FfiAccountId,
+        timeout_ms: u64,
+        cancellation: Arc<FfiBackgroundCancellation>,
+    ) -> Result<FfiBackgroundReport, FfiError> {
         let account = account.try_into()?;
-        let deadline = tokio::time::Instant::now().checked_add(Duration::from_millis(timeout_ms))
+        let deadline = tokio::time::Instant::now()
+            .checked_add(Duration::from_millis(timeout_ms))
             .ok_or(FfiError::InvalidInput)?;
         tokio::select! {
             biased;

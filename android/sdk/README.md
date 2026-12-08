@@ -74,10 +74,23 @@ Timeline content and its opaque reading stamp are committed together. Reading ov
 observed separately from content rows. Native scroll anchors remain item identities, rather than
 indices reconstructed from a refreshed list.
 
+Each State belongs to its original client/session/window and must be created afresh when that owner
+changes. Capture the concrete State in the collector; an old collector must never look up a mutable
+"current State". Call `close()` on the main dispatcher when its UI owner retires. Close clears the
+projection and makes later `apply` calls no-ops; it does not replace cancellation/joining of the
+original collector or release of the SDK capability. Exposed row lists are read-only views.
+
 `OutgoingState` uses `observeChanges()`. Progress-only publications carry no unchanged operation
 payloads. SDK UI compares immutable SDK operation identities and encodes list edits through the
 same shared list-diff algorithm used by other projections. The original full-snapshot observer is
 available for explicit snapshot consumers; list UIs should use incremental delivery.
+
+Operation rows in both the outbox and timeline expose attachment metadata without retaining staging
+or preparation pins. An explicit `outgoing.captureAttachment(localId, index)` acquires an independent
+SDK attachment capability for an editor or preview. Acquire it before the operation is retired and
+release its owned handle when that use ends. Draft and composer capture results deliberately retain
+their SDK pins; immutable list delivery can therefore be discarded without keeping a native staging
+operation alive.
 
 Only report messages that the resumed, uncovered UI actually exposed, using the exact timeline
 stamp applied with those rows. `reportVisible` rejects another window's stamp and stale publication
@@ -128,6 +141,17 @@ local operation ID through the SDK outbox before deciding what to show. Do not a
 or submit again. After successful admission, Failed/Unknown and explicit duplicate-risk retry belong
 to the outbox, rather than the old composer submission.
 
+An uncertain/canceled ticket retains its original SDK attachment pins until the caller reconciles
+and explicitly closes it. A definite rejection that preserves newer typing likewise keeps its
+recovery ticket. `snapshot()` returns fresh owned payload handles to combine with `original` native
+editor facts after that decision. Successful admission or successful automatic restoration closes
+the ticket; a bare cancellation never discards the only captured payload.
+
+The restoration mapper adopts the fresh payload's owned sources into the returned immutable editor
+value. Release unused or abandoned snapshot sources with `releaseAttachmentSources()`. If that
+mapper fails before returning a value, the adapter releases its unadopted fresh wrappers and leaves
+the original ticket available for explicit recovery.
+
 `stageContent` opens a granted `content://` source with `ContentResolver`, reads on the IO dispatcher
 and admits chunks of at most 64 KiB to SDK staging. It does not create another Android staging file.
 The native input has a bounded two-chunk queue; finish is explicit successful EOF and cancellation
@@ -160,6 +184,9 @@ bash scripts/papo-sdk-emulator-test.sh
 The runner requires all selected instrumentation cases and a newly generated measurement report.
 It removes stale reports before running. `sdk-boundary-metrics.json` contains actual elapsed times,
 projection row counts, encoded payload bytes and sampled process/JVM/native heap/thread counts.
+Workloads include large snapshots, incremental timeline/member/channel changes, independent reading
+overlays, repeated account observations, SDK call controls through the fixture media port, and
+bounded encoded streaming/staging. Call measurements do not claim physical media latency.
 The report identifies measurements it does not make; empty discovery and incomplete reports fail
 the gate. Timing values are recorded rather than compared with invented device-independent limits.
 

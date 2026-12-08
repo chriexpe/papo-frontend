@@ -24,8 +24,8 @@ impl FfiTimeZone {
                 Ok(Arc::new(move |_| offset))
             }
             Self::Iana { name } => {
-                let zone = jiff::tz::TimeZone::get(&name)
-                    .map_err(|_| FfiTimelineError::InvalidInput)?;
+                let zone =
+                    jiff::tz::TimeZone::get(&name).map_err(|_| FfiTimelineError::InvalidInput)?;
                 if zone.is_unknown() {
                     return Err(FfiTimelineError::InvalidInput);
                 }
@@ -61,8 +61,7 @@ impl TryFrom<FfiTimelineConfig> for TimelineConfig {
     type Error = FfiTimelineError;
 
     fn try_from(value: FfiTimelineConfig) -> Result<Self, Self::Error> {
-        if !(1..=100).contains(&value.page_size)
-            || !(1..=1024).contains(&value.subscriber_capacity)
+        if !(1..=100).contains(&value.page_size) || !(1..=1024).contains(&value.subscriber_capacity)
         {
             return Err(FfiTimelineError::InvalidInput);
         }
@@ -80,14 +79,23 @@ mod tests {
 
     #[test]
     fn historical_and_recurring_rules_are_not_a_finite_transition_table() {
-        let zone = FfiTimeZone::Iana { name: "America/New_York".into() }.into_provider().unwrap();
+        let zone = FfiTimeZone::Iana {
+            name: "America/New_York".into(),
+        }
+        .into_provider()
+        .unwrap();
         for (instant, seconds) in [
             ("2026-01-15T12:00:00Z", -18_000),
             ("2026-07-15T12:00:00Z", -14_400),
             ("2400-07-15T12:00:00Z", -14_400),
         ] {
             let timestamp: jiff::Timestamp = instant.parse().unwrap();
-            assert_eq!(zone.checked_offset_at(timestamp.as_microsecond()).unwrap().seconds_east(), seconds);
+            assert_eq!(
+                zone.checked_offset_at(timestamp.as_microsecond())
+                    .unwrap()
+                    .seconds_east(),
+                seconds
+            );
         }
         assert!(zone.checked_offset_at(i64::MAX).is_none());
     }

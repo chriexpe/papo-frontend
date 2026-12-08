@@ -26,8 +26,8 @@ import sys
 
 result = Path(sys.argv[1]).read_text()
 passed = re.search(r"OK \((\d+) tests?\)", result)
-if int(sys.argv[3]) or not passed or int(passed[1]) != 18 or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
-    raise SystemExit("SDK instrumentation did not pass all eighteen required proof tests")
+if int(sys.argv[3]) or not passed or int(passed[1]) != 20 or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
+    raise SystemExit("SDK instrumentation did not pass all twenty required proof tests")
 metrics_path = Path(sys.argv[2])
 if not metrics_path.is_file():
     raise SystemExit("SDK instrumentation produced no boundary measurements")

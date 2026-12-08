@@ -3,12 +3,12 @@
 //! The existing member-group projection owns order, presence and Arc reuse. This adapter only
 //! translates consecutive observed listings through the shared identity-aware diff algorithm.
 
-use std::{pin::Pin, sync::Arc};
+use crate::{ListedMember, MemberGroups, MemberGroupsSubscription, MemberListing};
 use eyeball_im::VectorDiff;
 use futures_util::{Stream, StreamExt};
 use imbl::Vector;
 use papo_sdk::Generation;
-use crate::{ListedMember, MemberGroups, MemberGroupsSubscription, MemberListing};
+use std::{pin::Pin, sync::Arc};
 
 /// Which presentation the roster currently supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,13 +77,17 @@ impl MemberGroupsSubscription {
             let reset = last.generation != next.generation || last.kind != next.kind;
             let diffs = |before: &Vector<Arc<ListedMember>>, after: &Vector<Arc<ListedMember>>| {
                 if reset {
-                    vec![VectorDiff::Reset { values: after.clone() }]
+                    vec![VectorDiff::Reset {
+                        values: after.clone(),
+                    }]
                 } else {
                     crate::list_diff::between(before, after, |row| row.member.id)
                 }
             };
             let update = MemberGroupUpdate {
-                version, generation: next.generation, kind: next.kind,
+                version,
+                generation: next.generation,
+                kind: next.kind,
                 unsorted: diffs(&last.unsorted, &next.unsorted),
                 online: diffs(&last.online, &next.online),
                 offline: diffs(&last.offline, &next.offline),
@@ -91,14 +95,21 @@ impl MemberGroupsSubscription {
             *last = next;
             std::future::ready(Some(update))
         });
-        MemberGroupChanges { snapshot, stream: Box::pin(stream) }
+        MemberGroupChanges {
+            snapshot,
+            stream: Box::pin(stream),
+        }
     }
 }
 
 fn project(value: &MemberGroups, version: u64) -> MemberGroupSnapshot {
     let mut snapshot = MemberGroupSnapshot {
-        version, generation: value.generation, kind: MemberGroupKind::Loading,
-        unsorted: Vector::new(), online: Vector::new(), offline: Vector::new(),
+        version,
+        generation: value.generation,
+        kind: MemberGroupKind::Loading,
+        unsorted: Vector::new(),
+        online: Vector::new(),
+        offline: Vector::new(),
     };
     match &value.listing {
         MemberListing::Loading => {}

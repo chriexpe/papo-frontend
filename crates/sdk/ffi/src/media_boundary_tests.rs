@@ -241,3 +241,110 @@ fn composer_captures_own_their_files_before_tile_disposal_and_admit_only_once()-
     })??;
     Ok(())
 }
+
+#[test]
+fn projected_operations_carry_metadata_and_preview_ownership_is_explicit()->TestResult {
+    use crate::{attachment_edit::default_attachment_edit,outgoing_errors::FfiOutgoingError,
+        outgoing_attachment_records::FfiAttachmentAvailability,
+        outgoing_payload::{FfiAttachmentPayload,FfiOperationKind,FfiOutgoingAttachment,FfiOutgoingMessage}};
+    let h=Harness::open(sdk::ClientConfig::default())?;
+    let session=h.login("ffi-projection-owner")?;
+    h.run(async {
+        let channel=h.server().create_channel("ffi-projection-owner").await?.id.ok_or("channel")?;
+        let channel_id:sdk::Uuid=channel.parse()?;
+        let mut resources=session.inner.subscribe_resources();
+        while resources.borrow_and_update().channels.get(channel_id).is_none() { resources.changed().await?; }
+        let input=session.begin_attachment_input()?;
+        let pending=input.pending();
+        input.write(b"explicit preview owner".to_vec()).await?;
+        input.finish().await?;
+        let source=pending.wait().await?;
+        let payload=FfiOutgoingMessage {
+            content:"presentation has no file ownership".into(),reply_to:None,embeds:Vec::new(),gif:None,emoji:Vec::new(),
+            attachments:vec![FfiOutgoingAttachment {
+                filename:"preview.bin".into(),payload:FfiAttachmentPayload::Staged { file:source.clone() },
+                edit:default_attachment_edit(),spoiler:false,
+            }],
+        };
+        let outgoing=session.outgoing();
+        let local=sdk::Uuid::from_u128(301);
+        let mut held=h.server().hold_next_request("POST","/messages").await?;
+        outgoing.enqueue(channel.clone(),local.to_string(),FfiOperationKind::Message { message:payload },0).await?;
+        held.wait_started().await?;
+        source.release();pending.release();drop(input);
+        let observation=outgoing.observe_changes().await?;
+        let snapshot=observation.snapshot()?;
+        let operation=snapshot.operations.iter().find(|item|item.id==local.to_string()).ok_or("operation missing")?;
+        let FfiOperationKind::Message { message }=&operation.kind else { return Err("message kind missing".into()); };
+        let FfiAttachmentPayload::Observed { metadata }=&message.attachments[0].payload else {
+            return Err("operation presentation retained an attachment capability".into());
+        };
+        assert_eq!(metadata.availability,FfiAttachmentAvailability::Staged);
+        assert_eq!(metadata.size_bytes,Some(22));
+        let rejected=outgoing.enqueue(channel,sdk::Uuid::from_u128(302).to_string(),operation.kind.clone(),0).await;
+        assert!(matches!(rejected,Err(FfiOutgoingError::Boundary { cause:FfiError::InvalidInput|FfiError::Unsupported })));
+        let captured=outgoing.capture_attachment(local.to_string(),0).await?;
+        let captured:sdk::OutgoingAttachment=captured.try_into()?;
+        let held_source=captured.staged().ok_or("explicit source unavailable")?;
+        observation.cancel();
+        held.release();
+        operation_state(&session.inner.outgoing(),local,sdk::OperationState::Sent).await?;
+        // This enters the same SDK serial lane after Sent and runs orphan collection before
+        // returning. Readability below must come from capture ownership, not delayed deletion.
+        session.inner.outgoing().save_draft(channel_id,sdk::DraftBody::default(),sdk::UnixMicros(1),None).await?;
+        let mut file=session.inner.outgoing().open_staged(held_source).await?;
+        let mut bytes=Vec::new();file.read_to_end(&mut bytes)?;
+        assert_eq!(bytes,b"explicit preview owner");
+        assert_eq!(h.server().outgoing_request_counts().await.accepted,1);
+        Ok::<_,Box<dyn std::error::Error>>(())
+    })??;
+    Ok(())
+}
+
+#[test]
+fn loaded_draft_source_survives_a_newer_autosave_and_orphan_collection()->TestResult {
+    use crate::{attachment_edit::default_attachment_edit,
+        outgoing_payload::{FfiAttachmentPayload,FfiDraftBody,FfiOperationKind,FfiOutgoingAttachment,FfiOutgoingMessage}};
+    let h=Harness::open(sdk::ClientConfig::default())?;
+    let session=h.login("ffi-draft-owner")?;
+    h.run(async {
+        let channel=h.server().create_channel("ffi-draft-owner").await?.id.ok_or("channel")?;
+        let channel_id:sdk::Uuid=channel.parse()?;
+        let mut resources=session.inner.subscribe_resources();
+        while resources.borrow_and_update().channels.get(channel_id).is_none() { resources.changed().await?; }
+        let input=session.begin_attachment_input()?;
+        let pending=input.pending();
+        input.write(b"loaded composition source".to_vec()).await?;
+        input.finish().await?;
+        let tile=pending.wait().await?;
+        let outgoing=session.outgoing();
+        outgoing.save_draft(channel.clone(),FfiDraftBody {
+            message:FfiOutgoingMessage {
+                content:"old draft captured for editing".into(),reply_to:None,embeds:Vec::new(),gif:None,emoji:Vec::new(),
+                attachments:vec![FfiOutgoingAttachment {
+                    filename:"loaded.bin".into(),payload:FfiAttachmentPayload::Staged { file:tile.clone() },
+                    edit:default_attachment_edit(),spoiler:false,
+                }],
+            },mentions:Vec::new(),
+        },0,None).await?;
+        tile.release();pending.release();drop(input);
+        let loaded=outgoing.draft(channel.clone()).await?.ok_or("loaded draft missing")?;
+        let FfiAttachmentPayload::Snapshot { file }=&loaded.body.message.attachments[0].payload else {
+            return Err("loaded draft did not retain original SDK capability".into());
+        };
+        let staged=file.staged()?.ok_or("loaded draft source missing")?;
+        // Replacing the durable draft also collects files. Only the returned draft capability
+        // can protect this source while a newer composition no longer references its bytes.
+        session.inner.outgoing().save_draft(channel_id,sdk::DraftBody::default(),sdk::UnixMicros(1),None).await?;
+        let reader=session.open_staged(staged).await?;
+        assert_eq!(reader.read(0,64)?,b"loaded composition source");
+        reader.release();
+        let local=sdk::Uuid::from_u128(401);
+        outgoing.enqueue(channel,local.to_string(),FfiOperationKind::Message { message:loaded.body.message },2).await?;
+        operation_state(&session.inner.outgoing(),local,sdk::OperationState::Sent).await?;
+        let upload=h.server().take_received_upload().await.ok_or("loaded draft upload missing")?;
+        assert_eq!(upload.files[0].size_bytes,25);
+        Ok::<_,Box<dyn std::error::Error>>(())
+    })??;
+    Ok(())
+}

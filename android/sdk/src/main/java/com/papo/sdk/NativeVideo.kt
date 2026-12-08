@@ -40,7 +40,9 @@ object NativeVideo {
                 FfiClient.openWithNative(settings, store, checkNotNull(services))
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { services?.close() }
+            // This wrapper only holds unopened configuration ports. Closing it is synchronous;
+            // suspending here could discard an already returned client on prompt cancellation.
+            services?.close()
         }
     }
 

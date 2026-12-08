@@ -64,22 +64,40 @@ impl From<sdk::ShutdownReport> for FfiWriterShutdown {
         Self {
             finished: value.finished,
             deadline_reached: value.deadline_reached,
-            unpersisted: value.unpersisted.into_iter().map(|write| FfiUnpersistedWrite {
-                database_id: write.database_id, command_id: write.command_id,
-                disposition: match write.disposition {
-                    sdk::WriteDisposition::NotStarted => FfiWriteDisposition::NotStarted,
-                    sdk::WriteDisposition::OutcomeUnknown => FfiWriteDisposition::OutcomeUnknown,
-                    sdk::WriteDisposition::Failed => FfiWriteDisposition::Failed,
-                    _ => FfiWriteDisposition::Unsupported,
-                },
-            }).collect(),
-            failures: value.failures.into_iter().map(|failure| FfiDatabaseFailure { database_id: failure.database_id, reason: (&failure.error).into() }).collect(),
+            unpersisted: value
+                .unpersisted
+                .into_iter()
+                .map(|write| FfiUnpersistedWrite {
+                    database_id: write.database_id,
+                    command_id: write.command_id,
+                    disposition: match write.disposition {
+                        sdk::WriteDisposition::NotStarted => FfiWriteDisposition::NotStarted,
+                        sdk::WriteDisposition::OutcomeUnknown => {
+                            FfiWriteDisposition::OutcomeUnknown
+                        }
+                        sdk::WriteDisposition::Failed => FfiWriteDisposition::Failed,
+                        _ => FfiWriteDisposition::Unsupported,
+                    },
+                })
+                .collect(),
+            failures: value
+                .failures
+                .into_iter()
+                .map(|failure| FfiDatabaseFailure {
+                    database_id: failure.database_id,
+                    reason: (&failure.error).into(),
+                })
+                .collect(),
         }
     }
 }
 
 impl From<StorageShutdown> for FfiShutdownReport {
     fn from(value: StorageShutdown) -> Self {
-        Self { reads_drained: value.reads_drained, state: value.state.into(), shared: value.shared.into() }
+        Self {
+            reads_drained: value.reads_drained,
+            state: value.state.into(),
+            shared: value.shared.into(),
+        }
     }
 }

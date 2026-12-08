@@ -1,6 +1,6 @@
 //! Immutable message metadata translation; SDK owns admission and media authorization.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Typed `Embed` metadata. Absent fields remain absent; timestamps retain their exact spelling.
 #[derive(Clone, uniffi::Record)]
@@ -60,7 +60,10 @@ impl From<&sdk::Embed> for FfiEmbed {
             image: value.image.as_ref().map(Into::into),
             video: value.video.as_ref().map(Into::into),
             footer: value.footer.as_ref().map(Into::into),
-            fields: value.fields.as_ref().map(|items| items.iter().map(Into::into).collect()),
+            fields: value
+                .fields
+                .as_ref()
+                .map(|items| items.iter().map(Into::into).collect()),
             embed_url: value.embed_url.clone(),
             created_at: value.created_at.clone(),
             fetched_at: value.fetched_at.clone(),

@@ -21,7 +21,9 @@ impl From<wire::MessageReactionGroup> for FfiMessageReactionGroup {
             r#emoji_id: value.r#emoji_id,
             r#unicode: value.r#unicode,
             r#count: value.r#count,
-            r#users: value.r#users.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#users: value
+                .r#users
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -32,7 +34,9 @@ impl From<FfiMessageReactionGroup> for wire::MessageReactionGroup {
             r#emoji_id: value.r#emoji_id,
             r#unicode: value.r#unicode,
             r#count: value.r#count,
-            r#users: value.r#users.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#users: value
+                .r#users
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }

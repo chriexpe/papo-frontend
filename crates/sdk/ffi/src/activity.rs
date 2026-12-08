@@ -1,7 +1,7 @@
 //! Current shared presence and typing, preserving unknown evidence and account generation.
-use std::sync::Arc;
-use papo_sdk_ui as ui;
 use crate::{error::FfiError, identity::parse_uuid, session::FfiSession, subscription::PullStream};
+use papo_sdk_ui as ui;
+use std::sync::Arc;
 
 /// Known shared presence state; absence is represented separately.
 #[derive(Clone, uniffi::Enum)]
@@ -18,7 +18,15 @@ pub enum FfiPresenceMark {
     Unknown,
 }
 impl From<ui::PresenceMark> for FfiPresenceMark {
-    fn from(value: ui::PresenceMark) -> Self { match value { ui::PresenceMark::Available => Self::Available, ui::PresenceMark::Away => Self::Away, ui::PresenceMark::Busy => Self::Busy, ui::PresenceMark::Offline => Self::Offline, _ => Self::Unknown } }
+    fn from(value: ui::PresenceMark) -> Self {
+        match value {
+            ui::PresenceMark::Available => Self::Available,
+            ui::PresenceMark::Away => Self::Away,
+            ui::PresenceMark::Busy => Self::Busy,
+            ui::PresenceMark::Offline => Self::Offline,
+            _ => Self::Unknown,
+        }
+    }
 }
 /// Known live activity for one explicitly requested person.
 #[derive(Clone, uniffi::Record)]
@@ -62,38 +70,88 @@ pub struct FfiActivityView {
 }
 /// Immutable activity image. Native virtualized views request only people they display.
 #[derive(uniffi::Object)]
-pub struct FfiActivitySnapshot { inner: ui::AccountActivity }
+pub struct FfiActivitySnapshot {
+    inner: ui::AccountActivity,
+}
 #[uniffi::export]
 impl FfiActivitySnapshot {
     /// Reads one coherent view, using SDK rules for absent people and known offline status.
     pub fn view(&self, user_ids: Vec<String>) -> Result<FfiActivityView, FfiError> {
-        let people = user_ids.into_iter().map(|user_id| {
-            let id = parse_uuid(&user_id)?;
-            Ok(FfiPersonActivity { user_id, presence: self.inner.presence_mark(id).map(Into::into), status_phrase: self.inner.status_phrase(id).map(str::to_owned) })
-        }).collect::<Result<_, FfiError>>()?;
-        Ok(FfiActivityView { generation: self.inner.generation.get(), live: self.inner.live, presence_known: self.inner.presence_known, people,
-            typing: self.inner.typing.iter().map(|(channel, people)| FfiChannelTyping { channel_id: channel.to_string(), people: people.iter().map(|person| FfiTypingItem { user_id: person.user.to_string(), phrase: person.phrase.clone() }).collect() }).collect() })
+        let people = user_ids
+            .into_iter()
+            .map(|user_id| {
+                let id = parse_uuid(&user_id)?;
+                Ok(FfiPersonActivity {
+                    user_id,
+                    presence: self.inner.presence_mark(id).map(Into::into),
+                    status_phrase: self.inner.status_phrase(id).map(str::to_owned),
+                })
+            })
+            .collect::<Result<_, FfiError>>()?;
+        Ok(FfiActivityView {
+            generation: self.inner.generation.get(),
+            live: self.inner.live,
+            presence_known: self.inner.presence_known,
+            people,
+            typing: self
+                .inner
+                .typing
+                .iter()
+                .map(|(channel, people)| FfiChannelTyping {
+                    channel_id: channel.to_string(),
+                    people: people
+                        .iter()
+                        .map(|person| FfiTypingItem {
+                            user_id: person.user.to_string(),
+                            phrase: person.phrase.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
     }
 }
 /// Pull observation over one atomic shared activity image and its changes.
 #[derive(uniffi::Object)]
-pub struct FfiActivitySubscription { initial: Arc<FfiActivitySnapshot>, stream: PullStream<ui::AccountActivity> }
+pub struct FfiActivitySubscription {
+    initial: Arc<FfiActivitySnapshot>,
+    stream: PullStream<ui::AccountActivity>,
+}
 #[uniffi::export]
 impl FfiActivitySubscription {
     /// Returns one coherent image of this shared projection.
-    pub fn snapshot(&self) -> Arc<FfiActivitySnapshot> { Arc::clone(&self.initial) }
+    pub fn snapshot(&self) -> Arc<FfiActivitySnapshot> {
+        Arc::clone(&self.initial)
+    }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
-    pub async fn next(&self) -> Result<Option<Arc<FfiActivitySnapshot>>, FfiError> { Ok(self.stream.next().await?.map(|inner| Arc::new(FfiActivitySnapshot { inner }))) }
+    pub async fn next(&self) -> Result<Option<Arc<FfiActivitySnapshot>>, FfiError> {
+        Ok(self
+            .stream
+            .next()
+            .await?
+            .map(|inner| Arc::new(FfiActivitySnapshot { inner })))
+    }
     /// Cancels this observation or active query without clearing durable account state.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 #[uniffi::export]
 impl FfiSession {
     /// Observes this account's shared live presence and typing evidence.
     pub fn observe_activity(&self) -> Arc<FfiActivitySubscription> {
         let value = ui::ActivityService::new(self.inner.clone()).subscribe();
-        Arc::new(FfiActivitySubscription { initial: Arc::new(FfiActivitySnapshot { inner: value.snapshot }), stream: PullStream::new(value.stream) })
+        Arc::new(FfiActivitySubscription {
+            initial: Arc::new(FfiActivitySnapshot {
+                inner: value.snapshot,
+            }),
+            stream: PullStream::new(value.stream),
+        })
     }
     /// Reports typing through the shared channel capability and throttling rules.
-    pub fn report_typing(&self, channel_id: String) -> Result<(), FfiError> { ui::ActivityService::new(self.inner.clone()).report_typing(parse_uuid(&channel_id)?).map_err(Into::into) }
+    pub fn report_typing(&self, channel_id: String) -> Result<(), FfiError> {
+        ui::ActivityService::new(self.inner.clone())
+            .report_typing(parse_uuid(&channel_id)?)
+            .map_err(Into::into)
+    }
 }

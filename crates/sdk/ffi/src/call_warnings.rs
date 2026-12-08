@@ -1,6 +1,6 @@
 //! Nonterminal call warnings and explicit device fallback reasons.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Foreign representation of the SDK `FallbackReason` contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -70,8 +70,12 @@ impl From<sdk::CallWarning> for FfiCallWarning {
             sdk::CallWarning::IceDisconnected => Self::IceDisconnected,
             sdk::CallWarning::VideoSlotsFull => Self::VideoSlotsFull,
             sdk::CallWarning::RateLimited => Self::RateLimited,
-            sdk::CallWarning::MicrophoneFellBack(reason) => Self::MicrophoneFellBack { reason: reason.into() },
-            sdk::CallWarning::SpeakerFellBack(reason) => Self::SpeakerFellBack { reason: reason.into() },
+            sdk::CallWarning::MicrophoneFellBack(reason) => Self::MicrophoneFellBack {
+                reason: reason.into(),
+            },
+            sdk::CallWarning::SpeakerFellBack(reason) => Self::SpeakerFellBack {
+                reason: reason.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

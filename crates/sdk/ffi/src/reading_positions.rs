@@ -41,17 +41,24 @@ impl FfiReadingPositionsSubscription {
         Ok(self.updates.next().await?.map(|value| FfiReadingPositions {
             generation: value.generation.get(),
             version: value.version,
-            channels: value.channels.iter().map(|(id, value)| FfiChannelPosition {
-                channel_id: id.to_string(),
-                position: FfiReadingPosition {
-                    message_id: value.message_id.to_string(), offset_units: value.offset_units,
-                },
-            }).collect(),
+            channels: value
+                .channels
+                .iter()
+                .map(|(id, value)| FfiChannelPosition {
+                    channel_id: id.to_string(),
+                    position: FfiReadingPosition {
+                        message_id: value.message_id.to_string(),
+                        offset_units: value.offset_units,
+                    },
+                })
+                .collect(),
         }))
     }
 
     /// Wakes a pending pull and immediately releases the source watch.
-    pub fn cancel(&self) { self.updates.close(); }
+    pub fn cancel(&self) {
+        self.updates.close();
+    }
 }
 
 #[uniffi::export]

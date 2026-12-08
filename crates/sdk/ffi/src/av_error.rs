@@ -1,9 +1,17 @@
 //! Container cleaning failures, retaining distinctions needed by attachment controls.
-use papo_sdk_ui::sdk as sdk;
 use crate::io_error::FfiIoFailure;
+use papo_sdk_ui::sdk;
 /// UnsupportedMedia reported by the SDK.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiUnsupportedMedia { Container, Codec, Multiplexed, Rf64, Fragmented, Trim, Unrecognized }
+pub enum FfiUnsupportedMedia {
+    Container,
+    Codec,
+    Multiplexed,
+    Rf64,
+    Fragmented,
+    Trim,
+    Unrecognized,
+}
 impl From<sdk::UnsupportedMedia> for FfiUnsupportedMedia {
     fn from(value: sdk::UnsupportedMedia) -> Self {
         match value {
@@ -37,7 +45,9 @@ pub enum FfiAvError {
 impl From<sdk::AvError> for FfiAvError {
     fn from(value: sdk::AvError) -> Self {
         match value {
-            sdk::AvError::Unsupported(reason) => Self::Unsupported { reason: reason.into() },
+            sdk::AvError::Unsupported(reason) => Self::Unsupported {
+                reason: reason.into(),
+            },
             sdk::AvError::Source(kind) => Self::Source { kind: kind.into() },
             sdk::AvError::Malformed => Self::Malformed,
             sdk::AvError::Empty => Self::Empty,

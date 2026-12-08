@@ -25,16 +25,22 @@ fun FfiSession.channelDeliveries(): Flow<ChannelDelivery> =
         cancel = { it.cancel() },
     )
 
-/** SDK order and badge evidence are transferred unchanged; no Kotlin permission/read calculation. */
-class ChannelState {
+/**
+ * SDK order and badge evidence are transferred unchanged; no Kotlin permission/read calculation.
+ * This main-owner State belongs to one exact session and is never rebound to its replacement.
+ */
+class ChannelState : AutoCloseable {
     val rows = SdkList<FfiChannelItem>()
     var version: ULong by mutableStateOf(0uL)
         private set
 
     var generation: ULong by mutableStateOf(0uL)
         private set
+    var isClosed: Boolean by mutableStateOf(false)
+        private set
 
     fun apply(delivery: ChannelDelivery) {
+        if (isClosed) return
         Snapshot.withMutableSnapshot {
             when (delivery) {
                 is ChannelDelivery.Initial -> {
@@ -48,6 +54,14 @@ class ChannelState {
                     generation = delivery.update.generation
                 }
             }
+        }
+    }
+
+    override fun close() {
+        if (isClosed) return
+        Snapshot.withMutableSnapshot {
+            rows.resetInSnapshot(emptyList())
+            isClosed = true
         }
     }
 }

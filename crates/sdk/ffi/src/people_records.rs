@@ -14,7 +14,11 @@ pub struct FfiRgb {
 }
 impl From<[u8; 3]> for FfiRgb {
     fn from(value: [u8; 3]) -> Self {
-        Self { red: value[0], green: value[1], blue: value[2] }
+        Self {
+            red: value[0],
+            green: value[1],
+            blue: value[2],
+        }
     }
 }
 
@@ -33,7 +37,9 @@ pub struct FfiRoleLabel {
 impl From<&ui::RoleLabel> for FfiRoleLabel {
     fn from(value: &ui::RoleLabel) -> Self {
         Self {
-            id: value.id.to_string(), name: value.name.clone(), color: value.color.clone(),
+            id: value.id.to_string(),
+            name: value.name.clone(),
+            color: value.color.clone(),
             rgb: value.rgb().map(Into::into),
         }
     }
@@ -58,8 +64,11 @@ pub struct FfiMemberItem {
 impl From<&ui::MemberItem> for FfiMemberItem {
     fn from(value: &ui::MemberItem) -> Self {
         Self {
-            id: value.id.to_string(), username: value.username.clone(), nickname: value.nickname.clone(),
-            roles: value.roles.iter().map(Into::into).collect(), banned: value.banned,
+            id: value.id.to_string(),
+            username: value.username.clone(),
+            nickname: value.nickname.clone(),
+            roles: value.roles.iter().map(Into::into).collect(),
+            banned: value.banned,
             name_colour: value.name_colour().map(Into::into),
         }
     }
@@ -82,8 +91,10 @@ pub struct FfiProfileItem {
 impl From<&ui::ProfileItem> for FfiProfileItem {
     fn from(value: &ui::ProfileItem) -> Self {
         Self {
-            member: (&value.member).into(), description: value.description.clone(),
-            typing_phrase: value.typing_phrase.clone(), status_message: value.status_message.clone(),
+            member: (&value.member).into(),
+            description: value.description.clone(),
+            typing_phrase: value.typing_phrase.clone(),
+            status_message: value.status_message.clone(),
             member_since: value.member_since.clone(),
         }
     }

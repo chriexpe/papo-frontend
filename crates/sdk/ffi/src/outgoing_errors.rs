@@ -1,7 +1,9 @@
 //! Typed durable outgoing admission failures; no debug strings cross the boundary.
-use papo_sdk_ui::sdk as sdk;
-use crate::{av_error::FfiAvError, error::FfiError, export_error::FfiExportError,
-    image_error::FfiImageError, io_error::FfiIoFailure};
+use crate::{
+    av_error::FfiAvError, error::FfiError, export_error::FfiExportError,
+    image_error::FfiImageError, io_error::FfiIoFailure,
+};
+use papo_sdk_ui::sdk;
 
 /// Why outgoing work could not be admitted or changed.
 #[derive(Clone, Debug, thiserror::Error, uniffi::Error)]
@@ -40,10 +42,14 @@ pub enum FfiOutgoingError {
     Unrecognized,
 }
 impl From<FfiError> for FfiOutgoingError {
-    fn from(cause: FfiError) -> Self { Self::Boundary { cause } }
+    fn from(cause: FfiError) -> Self {
+        Self::Boundary { cause }
+    }
 }
 impl From<sdk::OutgoingError> for FfiOutgoingError {
-    fn from(value: sdk::OutgoingError) -> Self { (&value).into() }
+    fn from(value: sdk::OutgoingError) -> Self {
+        (&value).into()
+    }
 }
 impl From<&sdk::OutgoingError> for FfiOutgoingError {
     fn from(value: &sdk::OutgoingError) -> Self {
@@ -56,12 +62,24 @@ impl From<&sdk::OutgoingError> for FfiOutgoingError {
             sdk::OutgoingError::StaleDraft => Self::StaleDraft,
             sdk::OutgoingError::Budget => Self::Budget,
             sdk::OutgoingError::InvalidData => Self::InvalidData,
-            sdk::OutgoingError::Source(kind) => Self::Source { kind: (*kind).into() },
-            sdk::OutgoingError::Image(reason) => Self::Image { reason: reason.clone().into() },
-            sdk::OutgoingError::Media(reason) => Self::Media { reason: reason.clone().into() },
-            sdk::OutgoingError::Export(reason) => Self::Export { reason: (*reason).into() },
-            sdk::OutgoingError::Storage(cause) => Self::Storage { cause: cause.into() },
-            sdk::OutgoingError::Session(cause) => Self::Session { cause: cause.into() },
+            sdk::OutgoingError::Source(kind) => Self::Source {
+                kind: (*kind).into(),
+            },
+            sdk::OutgoingError::Image(reason) => Self::Image {
+                reason: reason.clone().into(),
+            },
+            sdk::OutgoingError::Media(reason) => Self::Media {
+                reason: reason.clone().into(),
+            },
+            sdk::OutgoingError::Export(reason) => Self::Export {
+                reason: (*reason).into(),
+            },
+            sdk::OutgoingError::Storage(cause) => Self::Storage {
+                cause: cause.into(),
+            },
+            sdk::OutgoingError::Session(cause) => Self::Session {
+                cause: cause.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

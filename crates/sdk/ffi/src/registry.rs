@@ -1,7 +1,7 @@
 //! Saved identity and recoverable removal translation; SDK UI owns observable registry lists.
 
 use crate::identity::FfiAccountId;
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Non-secret saved server identity in the SDK's durable display order.
 #[derive(Clone, uniffi::Record)]
@@ -134,8 +134,12 @@ impl From<&sdk::removal::RemovalJob> for FfiRemovalJob {
         Self {
             id: value.id,
             target: match value.target {
-                T::Account(account) => FfiRemovalTarget::Account { account: account.into() },
-                T::Server(server) => FfiRemovalTarget::Server { server_id: server.to_string() },
+                T::Account(account) => FfiRemovalTarget::Account {
+                    account: account.into(),
+                },
+                T::Server(server) => FfiRemovalTarget::Server {
+                    server_id: server.to_string(),
+                },
                 _ => FfiRemovalTarget::Unsupported,
             },
             step: match value.step {

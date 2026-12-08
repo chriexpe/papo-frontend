@@ -139,6 +139,7 @@ jobs:
       - uses: ./.github/actions/install-cargo-ndk
       - name: Install project Android SDK
         run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
       - name: Check production adapters, JVM tests and build generated-binding instrumentation
         run: |
@@ -166,10 +167,12 @@ jobs:
             android/sdk-proof/build/reports/instrumentation.txt
             android/sdk-proof/build/reports/sdk-boundary-metrics.json
             android/sdk-proof/build/reports/tests/**
+            android/sdk-proof/build/test-results/**
+            android/sdk-proof/build/generated/uniffi/**
           if-no-files-found: warn
 
   android:
-    name: SDK (Android arm64)
+    name: SDK (Android arm64 headless bindings)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -185,6 +188,7 @@ jobs:
       - uses: ./.github/actions/install-cargo-ndk
       - name: Install project NDK
         run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"
       - name: Build all SDK crates and arm64 binding library
         run: |

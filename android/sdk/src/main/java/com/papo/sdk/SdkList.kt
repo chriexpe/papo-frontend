@@ -2,7 +2,6 @@ package com.papo.sdk
 
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.runtime.snapshots.SnapshotStateList
 
 /** Mechanical list edits shared by concrete generated diff adapters; no sorting or policy lives here. */
 sealed interface SdkListEdit<out Item> {
@@ -43,7 +42,9 @@ sealed class SdkListException : Exception() {
  * instances; a batch publishes once. The native scroll anchor remains a message/item identity.
  */
 class SdkList<Item> {
-    val items: SnapshotStateList<Item> = mutableStateListOf()
+    private val storage = mutableStateListOf<Item>()
+    val items: List<Item>
+        get() = storage
 
     fun reset(values: List<Item>) {
         Snapshot.withMutableSnapshot { resetInSnapshot(values) }
@@ -54,8 +55,8 @@ class SdkList<Item> {
     }
 
     internal fun resetInSnapshot(values: List<Item>) {
-        items.clear()
-        items.addAll(values)
+        storage.clear()
+        storage.addAll(values)
     }
 
     internal fun <Diff> applyInSnapshot(diffs: List<Diff>, decode: (Diff) -> SdkListEdit<Item>) {
@@ -66,32 +67,32 @@ class SdkList<Item> {
         when (edit) {
             is SdkListEdit.Append -> {
                 checkGrowth(edit.values.size)
-                items.addAll(edit.values)
+                storage.addAll(edit.values)
             }
-            SdkListEdit.Clear -> items.clear()
+            SdkListEdit.Clear -> storage.clear()
             is SdkListEdit.PushFront -> {
                 checkGrowth(1)
-                items.add(0, edit.value)
+                storage.add(0, edit.value)
             }
             is SdkListEdit.PushBack -> {
                 checkGrowth(1)
-                items.add(edit.value)
+                storage.add(edit.value)
             }
-            SdkListEdit.PopFront -> items.removeAt(0uL.listIndex(items.size, insertion = false))
+            SdkListEdit.PopFront -> storage.removeAt(0uL.listIndex(items.size, insertion = false))
             SdkListEdit.PopBack -> {
                 if (items.isEmpty()) throw SdkListException.IndexOutOfBounds()
-                items.removeAt(items.lastIndex)
+                storage.removeAt(items.lastIndex)
             }
             is SdkListEdit.Insert -> {
                 val index = edit.index.listIndex(items.size, insertion = true)
                 checkGrowth(1)
-                items.add(index, edit.value)
+                storage.add(index, edit.value)
             }
-            is SdkListEdit.Set -> items[edit.index.listIndex(items.size, insertion = false)] = edit.value
-            is SdkListEdit.Remove -> items.removeAt(edit.index.listIndex(items.size, insertion = false))
+            is SdkListEdit.Set -> storage[edit.index.listIndex(items.size, insertion = false)] = edit.value
+            is SdkListEdit.Remove -> storage.removeAt(edit.index.listIndex(items.size, insertion = false))
             is SdkListEdit.Truncate -> {
                 val length = edit.length.listIndex(items.size, insertion = true)
-                items.removeRange(length, items.size)
+                storage.removeRange(length, items.size)
             }
             is SdkListEdit.Reset -> resetInSnapshot(edit.values)
         }

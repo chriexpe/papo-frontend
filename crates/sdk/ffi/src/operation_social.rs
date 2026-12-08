@@ -50,8 +50,20 @@ impl FfiOperations {
     }
 }
 
+/// Shared SDK direct-conversation access evidence; reverse-block reasons are not guessed.
 #[derive(Clone, uniffi::Enum)]
-pub enum FfiDirectAccess { Open, YouBlocked, Refused, Gone, Unsupported }
+pub enum FfiDirectAccess {
+    /// The conversation is currently open to this account's messages.
+    Open,
+    /// This account's own block prevents messaging.
+    YouBlocked,
+    /// The backend refuses access without disclosing whether another participant blocked it.
+    Refused,
+    /// The account is not a participant or the conversation no longer exists.
+    Gone,
+    /// The SDK supplied an access state this binding does not yet represent.
+    Unsupported,
+}
 impl From<papo_sdk_ui::sdk::operations::social::DirectAccess> for FfiDirectAccess {
     fn from(value: papo_sdk_ui::sdk::operations::social::DirectAccess) -> Self {
         use papo_sdk_ui::sdk::operations::social::DirectAccess as D;

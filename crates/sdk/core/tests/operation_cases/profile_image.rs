@@ -2,6 +2,12 @@
 
 use image::{ExtendedColorType, ImageEncoder};
 use papo_sdk::{ImageError, OperationError, RefreshStatus};
+use std::{
+    future::Future,
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+    thread::{self, Thread},
+};
 
 use super::{Fixture, Result, setup};
 
@@ -16,30 +22,46 @@ fn photo() -> Vec<u8> {
     file
 }
 
+/// Polls the public future like a foreign host, without entering any Tokio runtime.
+fn on_host_thread<F: Future>(future: F) -> F::Output {
+    struct HostWake(Thread);
+    impl Wake for HostWake {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Waker::from(Arc::new(HostWake(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(value) => return value,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
 #[test]
-fn a_staged_picture_becomes_the_profile_photo_and_banner() -> Result {
+fn a_host_without_a_runtime_can_prepare_and_upload_profile_images() -> Result {
     let f = Fixture::new(papo_test_server::Config::default())?;
-    f.run(async {
+    let (first, staged) = f.run(async {
         let (first, _, _) = setup(&f).await?;
         let staged = first
             .outgoing()
             .stage_attachment(std::io::Cursor::new(photo()))
             .await?;
-        let receipt = first
-            .operations()
-            .update_avatar_from_image(&staged, 1, None)
-            .await?;
-        assert_eq!(receipt.refresh, RefreshStatus::Updated);
-        let user = first.account().user();
-        let resources = first.subscribe_resources().borrow().clone();
-        let profile = resources.profiles.get(user).ok_or("missing profile")?;
-        assert_eq!(profile.avatar_format.as_deref(), Some("jpeg"));
-        first
-            .operations()
-            .update_banner_from_image(&staged, 0, None)
-            .await?;
-        Ok::<_, Box<dyn std::error::Error>>(())
+        Ok::<_, Box<dyn std::error::Error>>((first, staged))
     })??;
+    assert!(tokio::runtime::Handle::try_current().is_err());
+    let operations = first.operations();
+    let receipt = on_host_thread(operations.update_avatar_from_image(&staged, 1, None))?;
+    assert_eq!(receipt.refresh, RefreshStatus::Updated);
+    let user = first.account().user();
+    let resources = first.subscribe_resources().borrow().clone();
+    let profile = resources.profiles.get(user).ok_or("missing profile")?;
+    assert_eq!(profile.avatar_format.as_deref(), Some("jpeg"));
+    on_host_thread(operations.update_banner_from_image(&staged, 0, None))?;
+    drop((operations, first, staged));
     f.finish()
 }
 

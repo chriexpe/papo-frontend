@@ -1,8 +1,8 @@
 //! Atomic people lists followed by ordered shared SDK edits, without eager profile hydration.
-use std::sync::Arc;
-use papo_sdk_ui as ui;
-use crate::{error::FfiError, identity::parse_uuid, session::FfiSession, subscription::PullStream};
 use crate::people_records::{FfiMemberItem, FfiProfileItem, FfiRoleLabel};
+use crate::{error::FfiError, identity::parse_uuid, session::FfiSession, subscription::PullStream};
+use papo_sdk_ui as ui;
+use std::sync::Arc;
 
 crate::list_diff::define_list_diff!(FfiMemberDiff, FfiMemberItem);
 /// Atomic baseline for this people list.
@@ -27,23 +27,48 @@ pub struct FfiMemberUpdate {
 }
 /// Single-consumer list observation, bound to the creating account incarnation.
 #[derive(uniffi::Object)]
-pub struct FfiMemberSubscription { initial: FfiMemberSnapshot, stream: PullStream<ui::PeopleListUpdate<ui::MemberItem>> }
+pub struct FfiMemberSubscription {
+    initial: FfiMemberSnapshot,
+    stream: PullStream<ui::PeopleListUpdate<ui::MemberItem>>,
+}
 impl FfiMemberSubscription {
-    fn new(value: ui::PeopleListSubscription<ui::MemberItem>) -> Arc<Self> { Arc::new(Self {
-        initial: FfiMemberSnapshot { version: value.version, generation: value.generation.get(), items: value.snapshot.iter().map(|item| item.as_ref().into()).collect() },
-        stream: PullStream::new(value.stream),
-    }) }
+    fn new(value: ui::PeopleListSubscription<ui::MemberItem>) -> Arc<Self> {
+        Arc::new(Self {
+            initial: FfiMemberSnapshot {
+                version: value.version,
+                generation: value.generation.get(),
+                items: value
+                    .snapshot
+                    .iter()
+                    .map(|item| item.as_ref().into())
+                    .collect(),
+            },
+            stream: PullStream::new(value.stream),
+        })
+    }
 }
 #[uniffi::export]
 impl FfiMemberSubscription {
     /// Returns one coherent image of this shared projection.
-    pub fn snapshot(&self) -> FfiMemberSnapshot { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiMemberSnapshot {
+        self.initial.clone()
+    }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
     pub async fn next(&self) -> Result<Option<FfiMemberUpdate>, FfiError> {
-        Ok(self.stream.next().await?.map(|value| FfiMemberUpdate { version: value.version, generation: value.generation.get(), diffs: value.diffs.into_iter().map(|diff| FfiMemberDiff::map(diff, |item| item.as_ref().into())).collect() }))
+        Ok(self.stream.next().await?.map(|value| FfiMemberUpdate {
+            version: value.version,
+            generation: value.generation.get(),
+            diffs: value
+                .diffs
+                .into_iter()
+                .map(|diff| FfiMemberDiff::map(diff, |item| item.as_ref().into()))
+                .collect(),
+        }))
     }
     /// Cancels this observation or active query without clearing durable account state.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 crate::list_diff::define_list_diff!(FfiProfileDiff, FfiProfileItem);
@@ -69,23 +94,48 @@ pub struct FfiProfileUpdate {
 }
 /// Single-consumer list observation, bound to the creating account incarnation.
 #[derive(uniffi::Object)]
-pub struct FfiProfileSubscription { initial: FfiProfileSnapshot, stream: PullStream<ui::PeopleListUpdate<ui::ProfileItem>> }
+pub struct FfiProfileSubscription {
+    initial: FfiProfileSnapshot,
+    stream: PullStream<ui::PeopleListUpdate<ui::ProfileItem>>,
+}
 impl FfiProfileSubscription {
-    fn new(value: ui::PeopleListSubscription<ui::ProfileItem>) -> Arc<Self> { Arc::new(Self {
-        initial: FfiProfileSnapshot { version: value.version, generation: value.generation.get(), items: value.snapshot.iter().map(|item| item.as_ref().into()).collect() },
-        stream: PullStream::new(value.stream),
-    }) }
+    fn new(value: ui::PeopleListSubscription<ui::ProfileItem>) -> Arc<Self> {
+        Arc::new(Self {
+            initial: FfiProfileSnapshot {
+                version: value.version,
+                generation: value.generation.get(),
+                items: value
+                    .snapshot
+                    .iter()
+                    .map(|item| item.as_ref().into())
+                    .collect(),
+            },
+            stream: PullStream::new(value.stream),
+        })
+    }
 }
 #[uniffi::export]
 impl FfiProfileSubscription {
     /// Returns one coherent image of this shared projection.
-    pub fn snapshot(&self) -> FfiProfileSnapshot { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiProfileSnapshot {
+        self.initial.clone()
+    }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
     pub async fn next(&self) -> Result<Option<FfiProfileUpdate>, FfiError> {
-        Ok(self.stream.next().await?.map(|value| FfiProfileUpdate { version: value.version, generation: value.generation.get(), diffs: value.diffs.into_iter().map(|diff| FfiProfileDiff::map(diff, |item| item.as_ref().into())).collect() }))
+        Ok(self.stream.next().await?.map(|value| FfiProfileUpdate {
+            version: value.version,
+            generation: value.generation.get(),
+            diffs: value
+                .diffs
+                .into_iter()
+                .map(|diff| FfiProfileDiff::map(diff, |item| item.as_ref().into()))
+                .collect(),
+        }))
     }
     /// Cancels this observation or active query without clearing durable account state.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 crate::list_diff::define_list_diff!(FfiRoleDiff, FfiRoleLabel);
@@ -111,38 +161,78 @@ pub struct FfiRoleUpdate {
 }
 /// Single-consumer list observation, bound to the creating account incarnation.
 #[derive(uniffi::Object)]
-pub struct FfiRoleSubscription { initial: FfiRoleSnapshot, stream: PullStream<ui::PeopleListUpdate<ui::RoleLabel>> }
+pub struct FfiRoleSubscription {
+    initial: FfiRoleSnapshot,
+    stream: PullStream<ui::PeopleListUpdate<ui::RoleLabel>>,
+}
 impl FfiRoleSubscription {
-    fn new(value: ui::PeopleListSubscription<ui::RoleLabel>) -> Arc<Self> { Arc::new(Self {
-        initial: FfiRoleSnapshot { version: value.version, generation: value.generation.get(), items: value.snapshot.iter().map(|item| item.as_ref().into()).collect() },
-        stream: PullStream::new(value.stream),
-    }) }
+    fn new(value: ui::PeopleListSubscription<ui::RoleLabel>) -> Arc<Self> {
+        Arc::new(Self {
+            initial: FfiRoleSnapshot {
+                version: value.version,
+                generation: value.generation.get(),
+                items: value
+                    .snapshot
+                    .iter()
+                    .map(|item| item.as_ref().into())
+                    .collect(),
+            },
+            stream: PullStream::new(value.stream),
+        })
+    }
 }
 #[uniffi::export]
 impl FfiRoleSubscription {
     /// Returns one coherent image of this shared projection.
-    pub fn snapshot(&self) -> FfiRoleSnapshot { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiRoleSnapshot {
+        self.initial.clone()
+    }
     /// Awaits the next shared publication; cancellation and source closure end this observer.
     pub async fn next(&self) -> Result<Option<FfiRoleUpdate>, FfiError> {
-        Ok(self.stream.next().await?.map(|value| FfiRoleUpdate { version: value.version, generation: value.generation.get(), diffs: value.diffs.into_iter().map(|diff| FfiRoleDiff::map(diff, |item| item.as_ref().into())).collect() }))
+        Ok(self.stream.next().await?.map(|value| FfiRoleUpdate {
+            version: value.version,
+            generation: value.generation.get(),
+            diffs: value
+                .diffs
+                .into_iter()
+                .map(|diff| FfiRoleDiff::map(diff, |item| item.as_ref().into()))
+                .collect(),
+        }))
     }
     /// Cancels this observation or active query without clearing durable account state.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 #[uniffi::export]
 impl FfiSession {
     /// Observes shared lightweight roster rows; does not fetch full profiles.
-    pub fn observe_members(&self) -> Arc<FfiMemberSubscription> { FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).members()) }
+    pub fn observe_members(&self) -> Arc<FfiMemberSubscription> {
+        FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).members())
+    }
     /// Observes this account's confirmed blocked-person rows.
-    pub fn observe_blocks(&self) -> Arc<FfiMemberSubscription> { FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).blocks()) }
+    pub fn observe_blocks(&self) -> Arc<FfiMemberSubscription> {
+        FfiMemberSubscription::new(ui::PeopleService::new(self.inner.clone()).blocks())
+    }
     /// Observes profiles already admitted by explicit shared profile requests.
-    pub fn observe_profiles(&self) -> Arc<FfiProfileSubscription> { FfiProfileSubscription::new(ui::PeopleService::new(self.inner.clone()).profiles()) }
+    pub fn observe_profiles(&self) -> Arc<FfiProfileSubscription> {
+        FfiProfileSubscription::new(ui::PeopleService::new(self.inner.clone()).profiles())
+    }
     /// Observes confirmed shared role labels in source order.
-    pub fn observe_roles(&self) -> Arc<FfiRoleSubscription> { FfiRoleSubscription::new(ui::PeopleService::new(self.inner.clone()).roles()) }
+    pub fn observe_roles(&self) -> Arc<FfiRoleSubscription> {
+        FfiRoleSubscription::new(ui::PeopleService::new(self.inner.clone()).roles())
+    }
     /// Requests only named people. Profile-list observations deliver the admitted metadata.
     pub async fn load_profiles(&self, user_ids: Vec<String>) -> Result<u64, FfiError> {
-        let ids = user_ids.iter().map(|id| parse_uuid(id)).collect::<Result<Vec<_>, _>>()?;
-        ui::PeopleService::new(self.inner.clone()).load_profiles(&ids).await.map(|value| value.generation.get()).map_err(Into::into)
+        let ids = user_ids
+            .iter()
+            .map(|id| parse_uuid(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        ui::PeopleService::new(self.inner.clone())
+            .load_profiles(&ids)
+            .await
+            .map(|value| value.generation.get())
+            .map_err(Into::into)
     }
 }

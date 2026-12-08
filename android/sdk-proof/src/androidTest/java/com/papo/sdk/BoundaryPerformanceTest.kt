@@ -56,6 +56,7 @@ class BoundaryPerformanceTest {
                             val state = TimelineState()
                             state.apply(TimelineDelivery.Initial(snapshot))
                             assertEquals(snapshot.items.size, state.rows.items.size)
+                            state.close()
                         }
                         metrics.record("large_timeline_main_thread_application", applyStart, rows = count)
                         closeSnapshot(snapshot)
@@ -64,6 +65,7 @@ class BoundaryPerformanceTest {
                         observer.close()
                     }
                 }
+                measureTimelineUpdates(timeline, metrics)
 
                 val memberObserver = own(primary.observeMembers()) { it.cancel() }
                 val members = SdkList<FfiMemberItem>()
@@ -127,6 +129,9 @@ class BoundaryPerformanceTest {
                         observer.close()
                     }
                 }
+                withContext(Dispatchers.Main) { state.close() }
+                measureCallControls(primary, metrics)
+                measureAttachmentAdmission(primary, metrics)
 
                 val source = proof.mediaSource(FfiProofServer.PRIMARY, 4u * 1024u * 1024u)
                 val media = own(primary.mediaStream(source)) { it.release() }

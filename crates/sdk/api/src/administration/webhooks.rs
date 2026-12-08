@@ -118,23 +118,32 @@ impl RestClient {
         token: &str,
         request: &WebhookMessageRequest,
     ) -> Result<Message, Error> {
-        let attachments = request.attachments.iter().map(|attachment| {
-            let bytes = bytes::Bytes::copy_from_slice(&attachment.bytes);
-            StreamedMessageAttachment {
-                filename: attachment.filename.clone(),
-                size_bytes: bytes.len() as u64,
-                stream: Box::pin(futures_util::stream::once(std::future::ready(Ok(bytes)))),
-            }
-        }).collect();
-        self.execute_webhook_streamed(webhook, token, StreamedWebhookMessageRequest {
-            content: request.content.as_deref(),
-            external_message_id: request.external_message_id.as_deref(),
-            external_author: request.external_author.as_deref(),
-            reply_to: request.reply_to.as_deref(),
-            embeds: request.embeds.as_deref(),
-            spoiler_attachments: request.spoiler_attachments.as_deref(),
-            attachments,
-        }).await
+        let attachments = request
+            .attachments
+            .iter()
+            .map(|attachment| {
+                let bytes = bytes::Bytes::copy_from_slice(&attachment.bytes);
+                StreamedMessageAttachment {
+                    filename: attachment.filename.clone(),
+                    size_bytes: bytes.len() as u64,
+                    stream: Box::pin(futures_util::stream::once(std::future::ready(Ok(bytes)))),
+                }
+            })
+            .collect();
+        self.execute_webhook_streamed(
+            webhook,
+            token,
+            StreamedWebhookMessageRequest {
+                content: request.content.as_deref(),
+                external_message_id: request.external_message_id.as_deref(),
+                external_author: request.external_author.as_deref(),
+                reply_to: request.reply_to.as_deref(),
+                embeds: request.embeds.as_deref(),
+                spoiler_attachments: request.spoiler_attachments.as_deref(),
+                attachments,
+            },
+        )
+        .await
     }
 
     /// Sends a single streamed webhook request using only its supplied scoped bearer token.
@@ -166,7 +175,8 @@ impl RestClient {
                 reqwest::multipart::Part::stream_with_length(
                     reqwest::Body::wrap_stream(attachment.stream),
                     attachment.size_bytes,
-                ).file_name(attachment.filename),
+                )
+                .file_name(attachment.filename),
             );
         }
         self.anonymous_json(

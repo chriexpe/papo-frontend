@@ -28,8 +28,13 @@ fun FfiOutgoing.deliveries(): Flow<OutgoingDelivery> =
         cancel = { it.cancel() },
     )
 
-/** One main-owner projection of SDK admission/recovery facts, with no retry or durability policy. */
-class OutgoingState {
+/**
+ * One main-owner projection of SDK admission/recovery facts, with no retry or durability policy.
+ * Create a fresh instance for each exact outgoing service; close it when that UI owner retires.
+ * Row attachment metadata owns no staging/preparation pins. Acquire a command or preview capability
+ * explicitly from the original outgoing service while its operation is still available.
+ */
+class OutgoingState : AutoCloseable {
     val operations = SdkList<FfiOperation>()
     var account: FfiAccountId? by mutableStateOf(null)
         private set
@@ -39,8 +44,11 @@ class OutgoingState {
         private set
     var fault: FfiOutgoingFault? by mutableStateOf(null)
         private set
+    var isClosed: Boolean by mutableStateOf(false)
+        private set
 
     fun apply(delivery: OutgoingDelivery) {
+        if (isClosed) return
         Snapshot.withMutableSnapshot {
             when (delivery) {
                 is OutgoingDelivery.Initial -> {
@@ -58,6 +66,18 @@ class OutgoingState {
                     fault = delivery.update.fault
                 }
             }
+        }
+    }
+
+    /** Main-owner retirement; late deliveries cannot repopulate a replaced screen. */
+    override fun close() {
+        if (isClosed) return
+        Snapshot.withMutableSnapshot {
+            operations.resetInSnapshot(emptyList())
+            account = null
+            uploadProgress = null
+            fault = null
+            isClosed = true
         }
     }
 }

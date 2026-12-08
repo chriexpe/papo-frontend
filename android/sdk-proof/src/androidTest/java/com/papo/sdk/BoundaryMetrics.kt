@@ -42,7 +42,8 @@ internal class BoundaryMetrics {
             .put("samples", samples)
             .put("scope", "real generated production bindings, loopback fixture, same production Kotlin adapters")
             .put("memory_scope", "sampled process/JVM/native heap; includes allocator retention, no forced GC or peak-allocation claim")
-            .put("byte_scope", "exact encoded media payload only; typed record ABI bytes not instrumented")
+            .put("byte_scope", "exact encoded stream and staging payload only; typed record ABI bytes not instrumented")
+            .put("call_scope", "real SDK call controls and loopback signaling with fixture media port; no physical device timing")
             .put("not_measured", JSONArray(listOf(
                 "individual Rust worker thread attribution",
                 "typed record ABI byte and allocation totals",

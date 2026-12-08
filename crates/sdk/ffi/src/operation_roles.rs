@@ -44,7 +44,14 @@ impl FfiOperations {
 
 /// Complete role replacement. Missing permission evidence is rejected by the SDK.
 #[derive(Clone, uniffi::Record)]
-pub struct FfiRoleReplacement { pub name: String, pub color: Option<String>, pub permissions: FfiRolePermissions }
+pub struct FfiRoleReplacement {
+    /// Complete replacement role name.
+    pub name: String,
+    /// Replacement color, or absence of a color.
+    pub color: Option<String>,
+    /// All eight backend permissions must have known values.
+    pub permissions: FfiRolePermissions,
+}
 impl TryFrom<FfiRoleReplacement> for papo_sdk_ui::sdk::operations::roles::RoleUpdate {
     type Error = FfiOperationError;
     fn try_from(value: FfiRoleReplacement) -> Result<Self, Self::Error> {
@@ -53,6 +60,9 @@ impl TryFrom<FfiRoleReplacement> for papo_sdk_ui::sdk::operations::roles::RoleUp
     }
 }
 /// SDK rename preparation retains every known permission, including webhook management.
+/// Fetch the current role before calling; the backend provides no compare-and-swap guard.
+/// # Errors
+/// Returns `InvalidData` if any required permission is absent rather than clearing it implicitly.
 #[uniffi::export]
 pub fn role_rename(current: FfiRoleDefinition, name: String) -> Result<FfiRoleReplacement, FfiOperationError> {
     let update = papo_sdk_ui::sdk::operations::roles::RoleUpdate::rename(&current.into(), name)?;

@@ -29,15 +29,21 @@ fun FfiClient.serverListDeliveries(): Flow<ServerListDelivery> =
         cancel = { it.cancel() },
     )
 
-/** One Compose image of the SDK registry. Account restoration never blocks this local list. */
-class ServerListState {
+/**
+ * One main-owner Compose image of one SDK client's registry. Account restoration never blocks this
+ * local list. A replacement client gets a fresh State after the original collection is retired.
+ */
+class ServerListState : AutoCloseable {
     val servers = SdkList<FfiSavedServer>()
     val accounts = SdkList<FfiSavedAccount>()
     val removals = SdkList<FfiRemovalJob>()
     var version: ULong by mutableStateOf(0uL)
         private set
+    var isClosed: Boolean by mutableStateOf(false)
+        private set
 
     fun apply(delivery: ServerListDelivery) {
+        if (isClosed) return
         Snapshot.withMutableSnapshot {
             when (delivery) {
                 is ServerListDelivery.Initial -> {
@@ -53,6 +59,16 @@ class ServerListState {
                     version = delivery.update.version
                 }
             }
+        }
+    }
+
+    override fun close() {
+        if (isClosed) return
+        Snapshot.withMutableSnapshot {
+            servers.resetInSnapshot(emptyList())
+            accounts.resetInSnapshot(emptyList())
+            removals.resetInSnapshot(emptyList())
+            isClosed = true
         }
     }
 }

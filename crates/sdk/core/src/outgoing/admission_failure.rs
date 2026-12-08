@@ -38,11 +38,19 @@ mod tests {
             OutgoingError::AlreadyExists,
             OutgoingError::Session(crate::ClientError::Closed),
             OutgoingError::Session(crate::ClientError::Executor),
-            OutgoingError::Storage(crate::StorageError::Worker(crate::storage_worker::WorkerError::ShutdownDeadline)),
+            OutgoingError::Storage(crate::StorageError::Worker(
+                crate::storage_worker::WorkerError::ShutdownDeadline,
+            )),
         ] {
             assert_eq!(failure.admission_failure(), AdmissionFailure::Reconcile);
         }
-        assert_eq!(OutgoingError::StaleDraft.admission_failure(), AdmissionFailure::NotAdmitted);
-        assert_eq!(OutgoingError::Budget.admission_failure(), AdmissionFailure::NotAdmitted);
+        assert_eq!(
+            OutgoingError::StaleDraft.admission_failure(),
+            AdmissionFailure::NotAdmitted
+        );
+        assert_eq!(
+            OutgoingError::Budget.admission_failure(),
+            AdmissionFailure::NotAdmitted
+        );
     }
 }

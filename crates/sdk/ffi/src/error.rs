@@ -2,154 +2,149 @@
 
 use papo_sdk_ui::sdk as sdk;
 
+mod credential;
+mod request;
+pub use credential::{FfiCredentialError, FfiCredentialFailure};
+pub use request::{FfiProblemKind, FfiRequestFailure};
+
 /// Translation/lifecycle failures retain distinct actionable SDK causes.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
+    /// Foreign input failed structural or identity validation before admission.
     #[error("invalid input")]
     InvalidInput,
+    /// The original client, account or resource no longer accepts work.
     #[error("capability closed")]
     Closed,
+    /// Explicit cancellation ended this operation before it produced a value.
     #[error("observation cancelled")]
     Cancelled,
+    /// Another operation already occupies this capability's single active request slot.
     #[error("capability already has an active request")]
     Busy,
+    /// The source connection generation or capability was replaced.
     #[error("capability superseded")]
     Superseded,
+    /// The requested exact identity is not available.
     #[error("identity not found")]
     NotFound,
+    /// The saved account has not been freshly verified by this SDK client.
     #[error("account not verified")]
     Unverified,
+    /// The required capability or platform service is unavailable.
     #[error("capability unavailable")]
     Unavailable,
+    /// This binding cannot represent or provide the requested contract.
     #[error("unsupported contract")]
     Unsupported,
+    /// Another live owner retains the requested profile.
     #[error("profile in use")]
     ProfileInUse,
+    /// A blocking lifecycle operation was attempted from inside a Tokio runtime.
     #[error("lifecycle operation requires an external thread")]
     RuntimeContext,
+    /// Runtime creation or an owned task failed.
     #[error("executor failed")]
     Executor,
+    /// The SDK request deadline elapsed; mutation-specific APIs separately classify uncertainty.
     #[error("request timed out")]
     Timeout,
+    /// A typed client, admission or account lifecycle failure.
     #[error("client failure: {reason:?}")]
-    Client { reason: FfiClientFailure },
+    Client {
+        /// Sanitized client failure category.
+        reason: FfiClientFailure,
+    },
+    /// Durable registry/state storage failed.
     #[error("storage failure: {reason:?}")]
-    Storage { reason: FfiStorageFailure },
+    Storage {
+        /// Sanitized durable-storage cause.
+        reason: FfiStorageFailure,
+    },
+    /// Credential access failed, possibly with an unsettled mutation outcome.
     #[error("credential failure: {reason:?}")]
-    Credential { reason: FfiCredentialError },
+    Credential {
+        /// Exact failure-versus-uncertainty classification retained by the SDK.
+        reason: FfiCredentialError,
+    },
+    /// The typed API request failed without exposing backend diagnostic text.
     #[error("request failure: {reason:?}")]
-    Request { reason: FfiRequestFailure },
+    Request {
+        /// Sanitized transport, status or problem category.
+        reason: FfiRequestFailure,
+    },
 }
 
+/// Non-storage SDK client failures, including rejected authoritative resource publications.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiClientFailure {
-    Identity, ResourceData, ResourceRejected { group: crate::admission::FfiResourceGroup, fault: crate::admission::FfiAdmissionFault }, ProfileLimit, ReconcileOverflow,
-    ReconcileRequired, HistoryLayout, Cache { reason: crate::storage_errors::FfiCacheFailure }, InvalidAuth, SignedOut, Configuration, Address, Gateway,
+    /// Authenticated identity did not match the original expected account.
+    Identity,
+    /// An authoritative response lacked required identity or pagination evidence.
+    ResourceData,
+    /// A whole resource replacement was rejected while its last accepted image was retained.
+    ResourceRejected {
+        /// Resource group that refused the replacement.
+        group: crate::admission::FfiResourceGroup,
+        /// Exact admission invariant that failed.
+        fault: crate::admission::FfiAdmissionFault,
+    },
+    /// A profile request exceeded the SDK's bounded identity batch limit.
+    ProfileLimit,
+    /// Reconciliation exceeded its bounded event journal and needs a new generation.
+    ReconcileOverflow,
+    /// Resource installation requires the connection owner to reload and reconcile.
+    ReconcileRequired,
+    /// An in-memory history layout invariant failed without invalidating stored cache data.
+    HistoryLayout,
+    /// Rebuildable account cache access failed.
+    Cache {
+        /// Original typed cache failure.
+        reason: crate::storage_errors::FfiCacheFailure,
+    },
+    /// Required authentication response or stored credential fields were malformed.
+    InvalidAuth,
+    /// Explicit sign-in is required before this operation.
+    SignedOut,
+    /// Worker, deadline or retry-backoff configuration was rejected.
+    Configuration,
+    /// The supplied server address failed canonical validation.
+    Address,
+    /// The SDK gateway connection failed.
+    Gateway,
 }
 
+/// Durable-storage failure categories without paths, SQL or user-controlled diagnostic strings.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiStorageFailure {
-    NewerSchema { found: i64 }, Io { kind: crate::io_error::FfiIoFailure }, Sqlite { code: Option<i32> }, Worker { reason: crate::storage_errors::FfiWorkerFailure }, InvalidState, NotFound, InvalidOrder, AlreadyExists,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiCredentialFailure { Timeout, Canceled, Unavailable, AccessDenied, Failed, Unfenced }
-
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiCredentialError {
-    Failure { reason: FfiCredentialFailure },
-    Uncertain { reason: FfiCredentialFailure },
-    Superseded, Busy, UnknownAccount, Poisoned, Unsupported,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiProblemKind {
-    Unauthorized, InvalidCredentials, Forbidden, Banned, NotFound, InvalidParam,
-    UsernameTaken, ServerAccessRequired, ResetLinkInvalid, ConnectionReused,
-    ServerAlreadyExists, ChannelNameTaken, ChannelLimitReached, DirectMessageBlocked,
-    RateLimited, PushAppUnsupported, Internal, Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiRequestFailure {
-    Address, Credentials, NotDispatched, Transport, Decode,
-    Problem { status: u16, kind: FfiProblemKind },
-    Http { status: u16 },
-    Unsupported,
-}
-
-impl From<sdk::ApiProblemKind> for FfiProblemKind {
-    fn from(value: sdk::ApiProblemKind) -> Self {
-        use sdk::ApiProblemKind as K;
-        match value {
-            K::Unauthorized => Self::Unauthorized,
-            K::InvalidCredentials => Self::InvalidCredentials,
-            K::Forbidden => Self::Forbidden,
-            K::Banned => Self::Banned,
-            K::NotFound => Self::NotFound,
-            K::InvalidParam => Self::InvalidParam,
-            K::UsernameTaken => Self::UsernameTaken,
-            K::ServerAccessRequired => Self::ServerAccessRequired,
-            K::ResetLinkInvalid => Self::ResetLinkInvalid,
-            K::ConnectionReused => Self::ConnectionReused,
-            K::ServerAlreadyExists => Self::ServerAlreadyExists,
-            K::ChannelNameTaken => Self::ChannelNameTaken,
-            K::ChannelLimitReached => Self::ChannelLimitReached,
-            K::DirectMessageBlocked => Self::DirectMessageBlocked,
-            K::RateLimited => Self::RateLimited,
-            K::PushAppUnsupported => Self::PushAppUnsupported,
-            K::Internal => Self::Internal,
-            _ => Self::Unknown,
-        }
-    }
-}
-
-impl From<sdk::ApiError> for FfiRequestFailure {
-    fn from(value: sdk::ApiError) -> Self { Self::from(&value) }
-}
-
-impl From<&sdk::ApiError> for FfiRequestFailure {
-    fn from(value: &sdk::ApiError) -> Self {
-        match value {
-            sdk::ApiError::Address => Self::Address,
-            sdk::ApiError::Credentials => Self::Credentials,
-            sdk::ApiError::NotDispatched => Self::NotDispatched,
-            sdk::ApiError::Transport => Self::Transport,
-            sdk::ApiError::Decode => Self::Decode,
-            sdk::ApiError::Problem { status, problem } => Self::Problem { status: *status, kind: problem.kind().into() },
-            sdk::ApiError::Http { status } => Self::Http { status: *status },
-            _ => Self::Unsupported,
-        }
-    }
-}
-
-impl From<sdk::secret::SecretFailure> for FfiCredentialFailure {
-    fn from(value: sdk::secret::SecretFailure) -> Self {
-        use sdk::secret::{SecretFailure as E, SecretStoreError as S};
-        match value {
-            E::Timeout => Self::Timeout,
-            E::Canceled => Self::Canceled,
-            E::Unfenced => Self::Unfenced,
-            E::Store(S::Unavailable) => Self::Unavailable,
-            E::Store(S::AccessDenied) => Self::AccessDenied,
-            _ => Self::Failed,
-        }
-    }
-}
-
-impl From<sdk::secret::SecretError> for FfiCredentialError {
-    fn from(value: sdk::secret::SecretError) -> Self {
-        use sdk::secret::SecretError as E;
-        match value {
-            E::Failure(reason) => Self::Failure { reason: reason.into() },
-            E::Uncertain(reason) => Self::Uncertain { reason: reason.into() },
-            E::Superseded => Self::Superseded,
-            E::Busy => Self::Busy,
-            E::UnknownAccount => Self::UnknownAccount,
-            E::Poisoned => Self::Poisoned,
-            _ => Self::Unsupported,
-        }
-    }
+    /// The profile's schema is newer than this SDK can open safely.
+    NewerSchema {
+        /// Stored schema version.
+        found: i64,
+    },
+    /// A filesystem operation failed.
+    Io {
+        /// Sanitized OS error category.
+        kind: crate::io_error::FfiIoFailure,
+    },
+    /// SQLite rejected the durable operation.
+    Sqlite {
+        /// Extended numeric SQLite code, when supplied.
+        code: Option<i32>,
+    },
+    /// The dedicated storage worker rejected or could not complete the operation.
+    Worker {
+        /// Exact typed worker failure.
+        reason: crate::storage_errors::FfiWorkerFailure,
+    },
+    /// Stored state violated the durable schema contract.
+    InvalidState,
+    /// The durable identity was absent.
+    NotFound,
+    /// A supplied registry order was incomplete, duplicated or otherwise invalid.
+    InvalidOrder,
+    /// The durable identity already exists.
+    AlreadyExists,
 }
 
 impl From<sdk::StorageError> for FfiError {

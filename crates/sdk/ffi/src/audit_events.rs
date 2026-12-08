@@ -82,7 +82,10 @@ impl From<ui::AccountPart> for FfiAuditAccountPart {
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiAuditDeed {
     /// A message changed; webhook authorship is a shared SDK fact.
-    Message { change: FfiAuditChange, by_webhook: bool },
+    Message {
+        change: FfiAuditChange,
+        by_webhook: bool,
+    },
     /// A message was pinned or unpinned.
     Pin { pinned: bool },
     /// Moderation rejected a message.
@@ -90,13 +93,19 @@ pub enum FfiAuditDeed {
     /// An attachment was uploaded.
     Upload { filename: Option<String> },
     /// A channel changed.
-    Channel { change: FfiAuditChange, name: Option<String> },
+    Channel {
+        change: FfiAuditChange,
+        name: Option<String>,
+    },
     /// A channel's ordering changed.
     ChannelMoved { name: Option<String> },
     /// A role's channel access changed.
     ChannelAccess { role: Option<String>, removed: bool },
     /// A role definition changed.
-    Role { change: FfiAuditChange, name: Option<String> },
+    Role {
+        change: FfiAuditChange,
+        name: Option<String>,
+    },
     /// A member gained or lost a role.
     RoleMember { role: Option<String>, given: bool },
     /// A member was banned or unbanned.
@@ -116,7 +125,10 @@ pub enum FfiAuditDeed {
     /// A server was created or changed.
     Server { created: bool, name: Option<String> },
     /// A webhook was created, changed or revoked.
-    Webhook { change: FfiAuditChange, name: Option<String> },
+    Webhook {
+        change: FfiAuditChange,
+        name: Option<String>,
+    },
     /// An action the current SDK does not interpret; the code is retained.
     Unknown { action: String },
     /// A newer SDK interpretation that this binding does not yet expose.
@@ -126,15 +138,30 @@ pub enum FfiAuditDeed {
 impl From<ui::AuditDeed> for FfiAuditDeed {
     fn from(value: ui::AuditDeed) -> Self {
         match value {
-            ui::AuditDeed::Message { change, by_webhook } => Self::Message { change: change.into(), by_webhook },
+            ui::AuditDeed::Message { change, by_webhook } => Self::Message {
+                change: change.into(),
+                by_webhook,
+            },
             ui::AuditDeed::Pin { pinned } => Self::Pin { pinned },
             ui::AuditDeed::MessageBlocked => Self::MessageBlocked,
             ui::AuditDeed::Upload { filename } => Self::Upload { filename },
-            ui::AuditDeed::Channel { change, name } => Self::Channel { change: change.into(), name },
+            ui::AuditDeed::Channel { change, name } => Self::Channel {
+                change: change.into(),
+                name,
+            },
             ui::AuditDeed::ChannelMoved { name } => Self::ChannelMoved { name },
-            ui::AuditDeed::ChannelAccess { role, removed } => Self::ChannelAccess { role: role.map(|id| id.to_string()), removed },
-            ui::AuditDeed::Role { change, name } => Self::Role { change: change.into(), name },
-            ui::AuditDeed::RoleMember { role, given } => Self::RoleMember { role: role.map(|id| id.to_string()), given },
+            ui::AuditDeed::ChannelAccess { role, removed } => Self::ChannelAccess {
+                role: role.map(|id| id.to_string()),
+                removed,
+            },
+            ui::AuditDeed::Role { change, name } => Self::Role {
+                change: change.into(),
+                name,
+            },
+            ui::AuditDeed::RoleMember { role, given } => Self::RoleMember {
+                role: role.map(|id| id.to_string()),
+                given,
+            },
             ui::AuditDeed::Ban { banned } => Self::Ban { banned },
             ui::AuditDeed::PasswordReset => Self::PasswordReset,
             ui::AuditDeed::PasswordChanged => Self::PasswordChanged,
@@ -143,7 +170,10 @@ impl From<ui::AuditDeed> for FfiAuditDeed {
             ui::AuditDeed::ConnectionsDropped { all } => Self::ConnectionsDropped { all },
             ui::AuditDeed::Emoji { added, name } => Self::Emoji { added, name },
             ui::AuditDeed::Server { created, name } => Self::Server { created, name },
-            ui::AuditDeed::Webhook { change, name } => Self::Webhook { change: change.into(), name },
+            ui::AuditDeed::Webhook { change, name } => Self::Webhook {
+                change: change.into(),
+                name,
+            },
             ui::AuditDeed::Unknown(action) => Self::Unknown { action },
             _ => Self::Unsupported,
         }

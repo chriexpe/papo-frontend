@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use papo_sdk_ui as ui;
 
-use crate::{error::FfiError, identity::{FfiAccountId, parse_uuid}};
+use crate::{
+    error::FfiError,
+    identity::{FfiAccountId, parse_uuid},
+};
 
 // A native decoder batches interleaved samples; a boundary call never carries a whole audio file.
 const MAX_BATCH_SAMPLES: usize = 65_536;
@@ -51,7 +54,9 @@ impl FfiWaveformBuilder {
     /// Creates a reducer; expected length is in frames, each frame containing one sample per channel.
     #[uniffi::constructor]
     pub fn new(channels: u16, expected_frames: Option<u64>) -> Result<Arc<Self>, FfiError> {
-        if channels == 0 { return Err(FfiError::InvalidInput); }
+        if channels == 0 {
+            return Err(FfiError::InvalidInput);
+        }
         Ok(Arc::new(Self {
             channels,
             inner: Mutex::new(Some(ui::WaveformBuilder::new(expected_frames))),
@@ -64,33 +69,57 @@ impl FfiWaveformBuilder {
         if samples.len() > MAX_BATCH_SAMPLES || samples.len() % usize::from(self.channels) != 0 {
             return Err(FfiError::InvalidInput);
         }
-        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.as_mut().ok_or(FfiError::Closed)?.push(&samples, self.channels);
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner
+            .as_mut()
+            .ok_or(FfiError::Closed)?
+            .push(&samples, self.channels);
         Ok(())
     }
 
     /// Returns a cheap immutable partial image; undecoded stretches remain unknown.
     pub fn snapshot(&self) -> Result<Arc<FfiWaveform>, FfiError> {
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(Arc::new(FfiWaveform { inner: inner.as_ref().ok_or(FfiError::Closed)?.snapshot() }))
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(Arc::new(FfiWaveform {
+            inner: inner.as_ref().ok_or(FfiError::Closed)?.snapshot(),
+        }))
     }
 
     /// Ends this reducer exactly once and returns a complete image, using the actual decoded length.
     pub fn finish(&self) -> Result<Arc<FfiWaveform>, FfiError> {
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
             .ok_or(FfiError::Closed)?;
-        Ok(Arc::new(FfiWaveform { inner: inner.finish() }))
+        Ok(Arc::new(FfiWaveform {
+            inner: inner.finish(),
+        }))
     }
 
     /// Abandons a decoder's partial reduction without caching it. Idempotent.
     pub fn release(&self) {
-        drop(self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+        drop(
+            self.inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
     }
 }
 
 /// One immutable shared reduction; it never holds decoded audio samples.
 #[derive(uniffi::Object)]
-pub struct FfiWaveform { inner: ui::Waveform }
+pub struct FfiWaveform {
+    inner: ui::Waveform,
+}
 
 /// Ready-to-draw shared bars; an absent bar is still undecoded, while zero is known silence.
 #[derive(Clone, uniffi::Record)]
@@ -106,33 +135,60 @@ impl FfiWaveform {
     /// Samples the fixed reduction at the native layout's bar count, at most its 1,024 windows.
     pub fn bars(&self, count: u32) -> Result<FfiWaveformBars, FfiError> {
         let count = count as usize;
-        if count > ui::WINDOWS { return Err(FfiError::InvalidInput); }
-        Ok(FfiWaveformBars { complete: self.inner.is_complete(), levels: self.inner.bars(count) })
+        if count > ui::WINDOWS {
+            return Err(FfiError::InvalidInput);
+        }
+        Ok(FfiWaveformBars {
+            complete: self.inner.is_complete(),
+            levels: self.inner.bars(count),
+        })
     }
 }
 
 /// The shared bounded LRU, keyed by exact account and attachment. Only complete images are retained.
 #[derive(uniffi::Object)]
-pub struct FfiWaveformCache { inner: ui::WaveformCache }
+pub struct FfiWaveformCache {
+    inner: ui::WaveformCache,
+}
 
 fn key(account: FfiAccountId, attachment: &str) -> Result<ui::WaveformKey, FfiError> {
-    Ok(ui::WaveformKey { account: account.try_into()?, attachment: parse_uuid(attachment)? })
+    Ok(ui::WaveformKey {
+        account: account.try_into()?,
+        attachment: parse_uuid(attachment)?,
+    })
 }
 
 #[uniffi::export]
 impl FfiWaveformCache {
     /// Creates the SDK default cache, bounded to 128 finished reductions.
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> { Arc::new(Self { inner: ui::WaveformCache::default() }) }
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            inner: ui::WaveformCache::default(),
+        })
+    }
 
     /// Reads and touches only this account's attachment entry.
-    pub fn get(&self, account: FfiAccountId, attachment_id: String) -> Result<Option<Arc<FfiWaveform>>, FfiError> {
-        Ok(self.inner.get(key(account, &attachment_id)?).map(|inner| Arc::new(FfiWaveform { inner })))
+    pub fn get(
+        &self,
+        account: FfiAccountId,
+        attachment_id: String,
+    ) -> Result<Option<Arc<FfiWaveform>>, FfiError> {
+        Ok(self
+            .inner
+            .get(key(account, &attachment_id)?)
+            .map(|inner| Arc::new(FfiWaveform { inner })))
     }
 
     /// Offers a reduction to the existing cache; shared policy ignores incomplete snapshots.
-    pub fn insert(&self, account: FfiAccountId, attachment_id: String, waveform: Arc<FfiWaveform>) -> Result<(), FfiError> {
-        self.inner.insert(key(account, &attachment_id)?, waveform.inner.clone());
+    pub fn insert(
+        &self,
+        account: FfiAccountId,
+        attachment_id: String,
+        waveform: Arc<FfiWaveform>,
+    ) -> Result<(), FfiError> {
+        self.inner
+            .insert(key(account, &attachment_id)?, waveform.inner.clone());
         Ok(())
     }
 
@@ -143,8 +199,12 @@ impl FfiWaveformCache {
     }
 
     /// Returns the current bounded entry count.
-    pub fn len(&self) -> u64 { self.inner.len() as u64 }
+    pub fn len(&self) -> u64 {
+        self.inner.len() as u64
+    }
 
     /// Whether the shared cache currently holds no finished reduction.
-    pub fn is_empty(&self) -> bool { self.inner.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
 }

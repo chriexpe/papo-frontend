@@ -1,7 +1,7 @@
 //! Device/account notification policy translation; evaluation and persistence remain in the SDK.
 
 use crate::{identity::parse_uuid, notification_error::FfiNotificationError};
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Per-channel device override; a backend denial always still wins.
@@ -72,9 +72,14 @@ impl From<sdk::NotificationSettings> for FfiNotificationSettings {
             preview: value.preview,
             sound: value.sound,
             muted_channels: value.muted.iter().map(ToString::to_string).collect(),
-            channels: value.channels.into_iter().map(|(channel, mode)| FfiChannelNotificationSetting {
-                channel_id: channel.to_string(), mode: mode.into(),
-            }).collect(),
+            channels: value
+                .channels
+                .into_iter()
+                .map(|(channel, mode)| FfiChannelNotificationSetting {
+                    channel_id: channel.to_string(),
+                    mode: mode.into(),
+                })
+                .collect(),
         }
     }
 }
@@ -83,13 +88,16 @@ impl TryFrom<FfiNotificationSettings> for sdk::NotificationSettings {
     type Error = FfiNotificationError;
 
     fn try_from(value: FfiNotificationSettings) -> Result<Self, Self::Error> {
-        let muted = value.muted_channels.iter().map(|id| parse_uuid(id))
+        let muted = value
+            .muted_channels
+            .iter()
+            .map(|id| parse_uuid(id))
             .collect::<Result<BTreeSet<_>, _>>()
             .map_err(|_| FfiNotificationError::InvalidData)?;
         let mut channels = BTreeMap::new();
         for setting in value.channels {
-            let channel = parse_uuid(&setting.channel_id)
-                .map_err(|_| FfiNotificationError::InvalidData)?;
+            let channel =
+                parse_uuid(&setting.channel_id).map_err(|_| FfiNotificationError::InvalidData)?;
             if channels.insert(channel, setting.mode.into()).is_some() {
                 return Err(FfiNotificationError::InvalidData);
             }
@@ -122,8 +130,10 @@ pub struct FfiAccountNotifications {
 impl From<sdk::AccountNotifications> for FfiAccountNotifications {
     fn from(value: sdk::AccountNotifications) -> Self {
         Self {
-            enabled: value.enabled, mentions: value.mentions,
-            message_preview: value.message_preview, sound: value.sound,
+            enabled: value.enabled,
+            mentions: value.mentions,
+            message_preview: value.message_preview,
+            sound: value.sound,
         }
     }
 }
@@ -142,6 +152,8 @@ pub enum FfiAccountNotificationEvent {
 
 impl From<Option<sdk::AccountNotifications>> for FfiAccountNotificationEvent {
     fn from(value: Option<sdk::AccountNotifications>) -> Self {
-        value.map_or(Self::Unknown, |settings| Self::Known { settings: settings.into() })
+        value.map_or(Self::Unknown, |settings| Self::Known {
+            settings: settings.into(),
+        })
     }
 }

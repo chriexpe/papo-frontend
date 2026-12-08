@@ -5,7 +5,6 @@ import android.net.Uri
 import com.papo.sdk.generated.FfiAttachmentInput
 import com.papo.sdk.generated.FfiPendingAttachment
 import com.papo.sdk.generated.FfiSession
-import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -45,6 +44,17 @@ suspend fun FfiSession.stageContent(
     var nativeInput: FfiAttachmentInput? = null
     var pending: FfiPendingAttachment? = null
     var source: InputStream? = null
+    suspend fun closeSource() {
+        val held = source ?: return
+        source = null
+        withContext(NonCancellable + Dispatchers.IO) {
+            try {
+                held.close()
+            } catch (_: Exception) {
+                // Provider close has no authority over a completed native staging commit.
+            }
+        }
+    }
     try {
         withContext(Dispatchers.IO) {
             val input = beginAttachmentInput()
@@ -73,6 +83,9 @@ suspend fun FfiSession.stageContent(
                 withContext(NonCancellable) { cancelInput.cancelAndJoin() }
             }
         }
+        // Any cancellation during descriptor closure must still pass through the catch below.
+        // Never suspend in finally after publishing ownership of a successful pending result.
+        closeSource()
         currentCoroutineContext().ensureActive()
         return checkNotNull(pending)
     } catch (failure: Throwable) {
@@ -84,14 +97,7 @@ suspend fun FfiSession.stageContent(
         throw failure
     } finally {
         nativeInput?.close()
-        withContext(NonCancellable + Dispatchers.IO) {
-            try {
-                source?.close()
-            } catch (_: Exception) {
-                // A provider close failure has no authority over a finished SDK staging commit and
-                // must not expose a provider path/detail or discard the returned pending capability.
-            }
-        }
+        closeSource()
     }
 }
 

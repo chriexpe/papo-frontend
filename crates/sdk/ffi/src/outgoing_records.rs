@@ -81,7 +81,8 @@ pub struct FfiOperation {
     pub id: String,
     /// Original channel UUID.
     pub channel_id: String,
-    /// Typed immutable submitted payload.
+    /// Typed immutable submitted payload; attachment observations contain no source ownership.
+    /// Use the owning outgoing service's explicit capture action to acquire a current source.
     pub kind: FfiOperationKind,
     /// Current durable dispatch state.
     pub state: FfiOperationState,

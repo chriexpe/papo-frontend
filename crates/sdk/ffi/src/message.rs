@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
+use papo_sdk_ui::sdk;
 
-pub use crate::embed_fields::{FfiEmbed, FfiEmbedAuthor, FfiEmbedField, FfiEmbedFooter, FfiEmbedMedia};
+pub use crate::embed_fields::{
+    FfiEmbed, FfiEmbedAuthor, FfiEmbedField, FfiEmbedFooter, FfiEmbedMedia,
+};
 pub use crate::message_fields::{FfiAttachment, FfiExternalAuthor};
 
 /// Shared immutable SDK payload. Holding this object does not grant access to its media.
@@ -22,7 +24,9 @@ impl FfiMessage {
 
 impl From<&sdk::Message> for FfiMessage {
     fn from(value: &sdk::Message) -> Self {
-        Self { inner: Arc::new(value.clone()) }
+        Self {
+            inner: Arc::new(value.clone()),
+        }
     }
 }
 
@@ -53,8 +57,12 @@ pub enum FfiAvatarOwner {
 impl From<ui::AvatarOwner> for FfiAvatarOwner {
     fn from(value: ui::AvatarOwner) -> Self {
         match value {
-            ui::AvatarOwner::User(id) => Self::User { user_id: id.to_string() },
-            ui::AvatarOwner::Webhook(id) => Self::Webhook { webhook_id: id.to_string() },
+            ui::AvatarOwner::User(id) => Self::User {
+                user_id: id.to_string(),
+            },
+            ui::AvatarOwner::Webhook(id) => Self::Webhook {
+                webhook_id: id.to_string(),
+            },
             _ => Self::Unavailable,
         }
     }
@@ -123,8 +131,12 @@ impl FfiMessage {
     pub fn snapshot(&self) -> FfiMessageView {
         let value = self.inner.as_ref();
         let author = match ui::AuthorIdentity::for_message(value) {
-            ui::AuthorIdentity::Person(id) => FfiAuthorIdentity::Person { user_id: id.to_string() },
-            ui::AuthorIdentity::External(author) => FfiAuthorIdentity::External { author: (&author).into() },
+            ui::AuthorIdentity::Person(id) => FfiAuthorIdentity::Person {
+                user_id: id.to_string(),
+            },
+            ui::AuthorIdentity::External(author) => FfiAuthorIdentity::External {
+                author: (&author).into(),
+            },
             ui::AuthorIdentity::App => FfiAuthorIdentity::App,
             _ => FfiAuthorIdentity::Unavailable,
         };
@@ -139,18 +151,34 @@ impl FfiMessage {
             webhook_id: value.webhook_id.clone(),
             author,
             avatar: ui::AvatarOwner::of_message(value).map(Into::into),
-            attachments: value.attachments.as_ref().map(|items| items.iter().map(Into::into).collect()),
-            embeds: value.embeds.as_ref().map(|items| items.iter().map(Into::into).collect()),
-            reactions: value.reactions.as_ref().map(|items| items.iter().map(|reaction| FfiReactionTotal {
-                emoji_id: reaction.emoji_id.clone(),
-                unicode: reaction.unicode.clone(),
-                count: reaction.count,
-            }).collect()),
-            own_reactions: value.user_reactions.as_ref().map(|items| items.iter().map(|reaction| FfiOwnReaction {
-                id: reaction.id.clone(),
-                emoji_id: reaction.emoji_id.clone(),
-                unicode: reaction.unicode.clone(),
-            }).collect()),
+            attachments: value
+                .attachments
+                .as_ref()
+                .map(|items| items.iter().map(Into::into).collect()),
+            embeds: value
+                .embeds
+                .as_ref()
+                .map(|items| items.iter().map(Into::into).collect()),
+            reactions: value.reactions.as_ref().map(|items| {
+                items
+                    .iter()
+                    .map(|reaction| FfiReactionTotal {
+                        emoji_id: reaction.emoji_id.clone(),
+                        unicode: reaction.unicode.clone(),
+                        count: reaction.count,
+                    })
+                    .collect()
+            }),
+            own_reactions: value.user_reactions.as_ref().map(|items| {
+                items
+                    .iter()
+                    .map(|reaction| FfiOwnReaction {
+                        id: reaction.id.clone(),
+                        emoji_id: reaction.emoji_id.clone(),
+                        unicode: reaction.unicode.clone(),
+                    })
+                    .collect()
+            }),
             hides_text: ui::hides_text(value),
         }
     }

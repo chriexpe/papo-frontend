@@ -109,7 +109,9 @@ impl From<wire::UserSummary> for FfiUserSummary {
             r#typing: value.r#typing.into(),
             r#status_updated_at: value.r#status_updated_at,
             r#created_at: value.r#created_at,
-            r#roles: value.r#roles.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#roles: value
+                .r#roles
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -126,7 +128,9 @@ impl From<FfiUserSummary> for wire::UserSummary {
             r#typing: value.r#typing.into(),
             r#status_updated_at: value.r#status_updated_at,
             r#created_at: value.r#created_at,
-            r#roles: value.r#roles.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#roles: value
+                .r#roles
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -141,7 +145,11 @@ pub struct FfiBlockListResponse {
 impl From<wire::BlockListResponse> for FfiBlockListResponse {
     fn from(value: wire::BlockListResponse) -> Self {
         Self {
-            r#users: value.r#users.into_iter().map(|value| value.into()).collect(),
+            r#users: value
+                .r#users
+                .into_iter()
+                .map(|value| value.into())
+                .collect(),
         }
     }
 }
@@ -149,7 +157,11 @@ impl From<wire::BlockListResponse> for FfiBlockListResponse {
 impl From<FfiBlockListResponse> for wire::BlockListResponse {
     fn from(value: FfiBlockListResponse) -> Self {
         Self {
-            r#users: value.r#users.into_iter().map(|value| value.into()).collect(),
+            r#users: value
+                .r#users
+                .into_iter()
+                .map(|value| value.into())
+                .collect(),
         }
     }
 }

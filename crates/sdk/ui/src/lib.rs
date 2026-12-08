@@ -99,8 +99,8 @@ pub use expressions::{
     ExpressionId, ExpressionItem, ExpressionLibraryService, ExpressionLibrarySubscription,
     ExpressionLibraryUpdate, ExpressionLibraryView,
 };
-mod capabilities;
 mod account_capabilities;
+mod capabilities;
 pub use account_capabilities::{AccountCapabilitySubscription, AccountCapabilityView};
 pub use capabilities::{
     AuthorIdentity, CapabilityService, CapabilitySubscription, CapabilityView, ChannelCapabilities,
@@ -118,9 +118,11 @@ pub use jump_targets::{JumpKind, JumpTarget, MAX_JUMP_TARGETS, jump_targets};
 mod channel_list;
 mod channel_projection;
 mod channel_reading;
-mod member_groups;
 mod member_group_changes;
-pub use member_group_changes::{MemberGroupChanges, MemberGroupKind, MemberGroupSnapshot, MemberGroupUpdate};
+mod member_groups;
+pub use member_group_changes::{
+    MemberGroupChanges, MemberGroupKind, MemberGroupSnapshot, MemberGroupUpdate,
+};
 mod outgoing_list;
 pub use outgoing_list::{OutgoingListService, OutgoingListSubscription, OutgoingListUpdate};
 mod people;

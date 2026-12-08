@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
+use papo_sdk_ui::sdk;
 
 use crate::{
-    content::FfiContent, error::FfiError, expressions::FfiEmojiUsage,
-    media_source::FfiMediaSource, reaction_records::FfiReactionEmoji,
-    session::FfiSession, subscription::Watch,
+    content::FfiContent, error::FfiError, expressions::FfiEmojiUsage, media_source::FfiMediaSource,
+    reaction_records::FfiReactionEmoji, session::FfiSession, subscription::Watch,
 };
 
 /// One server emoji's lightweight identity and account-scoped media description.
@@ -29,8 +28,10 @@ pub struct FfiCustomEmoji {
 impl From<&sdk::CustomEmoji> for FfiCustomEmoji {
     fn from(value: &sdk::CustomEmoji) -> Self {
         Self {
-            id: value.id.to_string(), name: value.name.clone(),
-            format: value.format.clone(), created_at: value.created_at.clone(),
+            id: value.id.to_string(),
+            name: value.name.clone(),
+            format: value.format.clone(),
+            created_at: value.created_at.clone(),
             source: value.source().into(),
         }
     }
@@ -47,7 +48,11 @@ pub struct FfiEmojiCatalog {
 impl FfiEmojiCatalog {
     fn new(inner: Arc<sdk::EmojiCatalog>, account: sdk::AccountId) -> Arc<Self> {
         let resolved = ui::message_content::CustomEmojis::new(&inner);
-        Arc::new(Self { inner, account, resolved })
+        Arc::new(Self {
+            inner,
+            account,
+            resolved,
+        })
     }
 }
 
@@ -116,7 +121,8 @@ pub struct FfiUnicodeEmoji {
 impl From<&ui::UnicodeEmoji> for FfiUnicodeEmoji {
     fn from(value: &ui::UnicodeEmoji) -> Self {
         Self {
-            glyph: value.glyph.to_owned(), category: value.category.into(),
+            glyph: value.glyph.to_owned(),
+            category: value.category.into(),
             code: value.code.to_owned(),
             name_en: value.name(ui::EmojiLanguage::English).to_owned(),
             name_pt: value.name(ui::EmojiLanguage::Portuguese).to_owned(),
@@ -136,8 +142,12 @@ pub enum FfiEmojiSuggestion {
 impl From<ui::EmojiSuggestion> for FfiEmojiSuggestion {
     fn from(value: ui::EmojiSuggestion) -> Self {
         match value {
-            ui::EmojiSuggestion::Custom(value) => Self::Custom { emoji: (&value).into() },
-            ui::EmojiSuggestion::Unicode(value) => Self::Unicode { emoji: value.into() },
+            ui::EmojiSuggestion::Custom(value) => Self::Custom {
+                emoji: (&value).into(),
+            },
+            ui::EmojiSuggestion::Unicode(value) => Self::Unicode {
+                emoji: value.into(),
+            },
         }
     }
 }
@@ -147,7 +157,8 @@ impl FfiEmojiCatalog {
     /// Returns lightweight metadata once per accepted catalog revision.
     pub fn snapshot(&self) -> FfiEmojiCatalogView {
         FfiEmojiCatalogView {
-            account: self.account.into(), revision: self.inner.revision,
+            account: self.account.into(),
+            revision: self.inner.revision,
             emojis: self.inner.emojis.iter().map(Into::into).collect(),
         }
     }
@@ -160,21 +171,39 @@ impl FfiEmojiCatalog {
     /// Applies shared custom/Unicode ranking, preserving its ordering and result limit.
     pub fn search(&self, query: String, limit: u32) -> Vec<FfiEmojiSuggestion> {
         ui::emoji_search(&query, &self.inner.emojis, limit as usize)
-            .into_iter().map(Into::into).collect()
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 
     /// Resolves confirmed account usage against this catalog; absent custom emojis are omitted.
     pub fn frequent(&self, usage: Vec<FfiEmojiUsage>, count: u32) -> Vec<FfiReactionEmoji> {
-        let usage: Vec<_> = usage.into_iter().map(|value| (value.emoji, value.count)).collect();
+        let usage: Vec<_> = usage
+            .into_iter()
+            .map(|value| (value.emoji, value.count))
+            .collect();
         let count = (count as usize).min(usage.len());
-        ui::frequent_emoji(&usage, Some(&self.inner), count).into_iter().map(Into::into).collect()
+        ui::frequent_emoji(&usage, Some(&self.inner), count)
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 
     /// Applies the SDK's usage/default quick-reaction policy with no native ranking copy.
     pub fn quick_reactions(&self, usage: Vec<FfiEmojiUsage>, count: u32) -> Vec<FfiReactionEmoji> {
-        let usage: Vec<_> = usage.into_iter().map(|value| (value.emoji, value.count)).collect();
-        let count = (count as usize).min(usage.len().saturating_add(ui::DEFAULT_QUICK_REACTIONS.len()));
-        ui::quick_reactions(&usage, Some(&self.inner), count).into_iter().map(Into::into).collect()
+        let usage: Vec<_> = usage
+            .into_iter()
+            .map(|value| (value.emoji, value.count))
+            .collect();
+        let count = (count as usize).min(
+            usage
+                .len()
+                .saturating_add(ui::DEFAULT_QUICK_REACTIONS.len()),
+        );
+        ui::quick_reactions(&usage, Some(&self.inner), count)
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
 }
 
@@ -193,7 +222,10 @@ pub fn unicode_emoji(glyph: String) -> Option<FfiUnicodeEmoji> {
 /// Searches the shared Unicode table without requiring an account catalog.
 #[uniffi::export]
 pub fn search_unicode_emoji(query: String, limit: u32) -> Vec<FfiEmojiSuggestion> {
-    ui::emoji_search(&query, &[], limit as usize).into_iter().map(Into::into).collect()
+    ui::emoji_search(&query, &[], limit as usize)
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }
 
 /// Catalog evidence; a fault does not turn a previously known catalog into an empty one.
@@ -231,7 +263,9 @@ impl FfiEmojiCatalogSubscription {
     }
 
     /// Wakes a pending pull and releases this observer's SDK receiver.
-    pub fn cancel(&self) { self.updates.close(); }
+    pub fn cancel(&self) {
+        self.updates.close();
+    }
 }
 
 /// Typed failure for explicit catalog refresh; diagnostics never carry raw server bodies.
@@ -239,7 +273,9 @@ impl FfiEmojiCatalogSubscription {
 pub enum FfiEmojiCatalogError {
     /// The shared catalog media could not be retrieved.
     #[error("emoji media unavailable")]
-    Media { reason: crate::media_error::FfiMediaError },
+    Media {
+        reason: crate::media_error::FfiMediaError,
+    },
     /// The backend exceeded the SDK catalog limit.
     #[error("emoji catalog too large")]
     TooMany,
@@ -251,11 +287,19 @@ pub enum FfiEmojiCatalogError {
 impl From<sdk::EmojiCatalogError> for FfiEmojiCatalogError {
     fn from(value: sdk::EmojiCatalogError) -> Self {
         match value {
-            sdk::EmojiCatalogError::Media(reason) => Self::Media { reason: reason.into() },
+            sdk::EmojiCatalogError::Media(reason) => Self::Media {
+                reason: reason.into(),
+            },
             sdk::EmojiCatalogError::TooMany => Self::TooMany,
-            sdk::EmojiCatalogError::Storage(reason) => Self::Failure { reason: reason.into() },
-            sdk::EmojiCatalogError::Session(reason) => Self::Failure { reason: reason.into() },
-            _ => Self::Failure { reason: FfiError::Unsupported },
+            sdk::EmojiCatalogError::Storage(reason) => Self::Failure {
+                reason: reason.into(),
+            },
+            sdk::EmojiCatalogError::Session(reason) => Self::Failure {
+                reason: reason.into(),
+            },
+            _ => Self::Failure {
+                reason: FfiError::Unsupported,
+            },
         }
     }
 }
@@ -263,7 +307,9 @@ impl From<sdk::EmojiCatalogError> for FfiEmojiCatalogError {
 #[uniffi::export]
 impl FfiSession {
     /// Observes this exact account's custom emoji catalog and retained initialization state.
-    pub async fn observe_emoji_catalog(&self) -> Result<Arc<FfiEmojiCatalogSubscription>, FfiError> {
+    pub async fn observe_emoji_catalog(
+        &self,
+    ) -> Result<Arc<FfiEmojiCatalogSubscription>, FfiError> {
         Ok(Arc::new(FfiEmojiCatalogSubscription {
             updates: Watch::new(self.inner.emoji_catalog().subscribe().await?),
             account: self.inner.account(),
@@ -272,6 +318,10 @@ impl FfiSession {
 
     /// Requests one shared refresh without creating another cache or media request policy.
     pub async fn refresh_emoji_catalog(&self) -> Result<(), FfiEmojiCatalogError> {
-        self.inner.emoji_catalog().refresh().await.map_err(Into::into)
+        self.inner
+            .emoji_catalog()
+            .refresh()
+            .await
+            .map_err(Into::into)
     }
 }

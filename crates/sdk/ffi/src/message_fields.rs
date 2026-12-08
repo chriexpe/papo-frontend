@@ -1,6 +1,6 @@
 //! Immutable message metadata translation; SDK owns admission and media authorization.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Typed `Attachment` metadata. Absent fields remain absent; timestamps retain their exact spelling.
 #[derive(Clone, uniffi::Record)]

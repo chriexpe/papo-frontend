@@ -5,41 +5,73 @@ mod destination;
 mod plugins;
 mod surface;
 
-use jni::{JNIEnv,objects::{JClass,JObject,JString},sys::{jboolean,jlong}};
-use papo_ffi::{call_native::FfiVideoDestination,calls::FfiCall,FfiNativeServices};
-use papo_sdk::{VideoKind,VideoTarget};
-use std::{panic::{AssertUnwindSafe,catch_unwind},sync::{Arc,OnceLock}};
-use uniffi::{FfiConverterArc,ffi::Handle};
+use jni::{
+    JNIEnv,
+    objects::{JClass, JObject, JString},
+    sys::{jboolean, jlong},
+};
+use papo_ffi::{FfiNativeServices, call_native::FfiVideoDestination, calls::FfiCall};
+use papo_sdk::{VideoKind, VideoTarget};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, OnceLock},
+};
+use uniffi::{FfiConverterArc, ffi::Handle};
 
 // Required by UniFFI when a final cdylib links its component as an rlib. Metadata and every
 // generated entrypoint come from the same linked component as the JNI handle conversions.
 papo_ffi::uniffi_reexport_scaffolding!();
-static INITIALIZED:OnceLock<bool>=OnceLock::new();
+static INITIALIZED: OnceLock<bool> = OnceLock::new();
 
 /// Registers this image's linked plugins. The SDK factory opens devices only on demand.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeInitialize(mut env:JNIEnv<'_>,_:JClass<'_>) {
-    let result=catch_unwind(|| *INITIALIZED.get_or_init(plugins::initialize));
-    if !matches!(result,Ok(true)) { let _=env.throw_new("java/lang/IllegalStateException","native media tools unavailable"); }
+pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeInitialize(
+    mut env: JNIEnv<'_>,
+    _: JClass<'_>,
+) {
+    let result = catch_unwind(|| *INITIALIZED.get_or_init(plugins::initialize));
+    if !matches!(result, Ok(true)) {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            "native media tools unavailable",
+        );
+    }
 }
 
 /// Returns a generated owned native-services handle from this exact final image.
 /// The host initializes linked plugins before opening a client. Export tools stay explicitly
 /// unavailable until a host has a real SDK `MediaExporter` implementation to inject.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(mut env:JNIEnv<'_>,_:JClass<'_>)->jlong {
-    let result=catch_unwind(|| {
-        if !*INITIALIZED.get_or_init(plugins::initialize) { return Err("native media tools unavailable"); }
-        let factory=Arc::new(papo_call::GstreamerMediaFactory::default());
-        let mut config=papo_sdk::ClientConfig::default();
-        config.media_engine=Some(factory.clone());
-        config.voice_recorder=Some(factory);
+pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(
+    mut env: JNIEnv<'_>,
+    _: JClass<'_>,
+) -> jlong {
+    let result = catch_unwind(|| {
+        if !*INITIALIZED.get_or_init(plugins::initialize) {
+            return Err("native media tools unavailable");
+        }
+        let factory = Arc::new(papo_call::GstreamerMediaFactory::default());
+        let mut config = papo_sdk::ClientConfig::default();
+        config.media_engine = Some(factory.clone());
+        config.voice_recorder = Some(factory);
         Ok(FfiNativeServices::from_sdk(config))
     });
     match result {
-        Ok(Ok(services))=><FfiNativeServices as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(services).as_raw() as jlong,
-        Ok(Err(reason))=>{ let _=env.throw_new("java/lang/IllegalStateException",reason);0 }
-        Err(_)=>{ let _=env.throw_new("java/lang/IllegalStateException","native services creation failed");0 }
+        Ok(Ok(services)) => {
+            <FfiNativeServices as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(services).as_raw()
+                as jlong
+        }
+        Ok(Err(reason)) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", reason);
+            0
+        }
+        Err(_) => {
+            let _ = env.throw_new(
+                "java/lang/IllegalStateException",
+                "native services creation failed",
+            );
+            0
+        }
     }
 }
 
@@ -47,30 +79,59 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(mut env:JNIE
 /// destination clone is owned by Kotlin. Domain binding remains the typed FfiCall method.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeCreateDestination(
-    mut env:JNIEnv<'_>,_:JClass<'_>,call:jlong,surface:JObject<'_>,user:JString<'_>,screen:jboolean,
-)->jlong {
+    mut env: JNIEnv<'_>,
+    _: JClass<'_>,
+    call: jlong,
+    surface: JObject<'_>,
+    user: JString<'_>,
+    screen: jboolean,
+) -> jlong {
     if call == 0 || (call as u64 & 1) != 0 {
-        let _=env.throw_new("java/lang/IllegalArgumentException","invalid native call capability");
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "invalid native call capability",
+        );
         return 0;
     }
-    let result=catch_unwind(AssertUnwindSafe(|| {
+    let result = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY contract is established by NativeVideo's private Kotlin method and the pinned
         // generated converter. No caller-generated numeric identity reaches this entrypoint.
-        let handle=Handle::from_raw_unchecked(call as u64);
-        let call=<FfiCall as FfiConverterArc<papo_ffi::UniFfiTag>>::try_lift(handle)
+        let handle = Handle::from_raw_unchecked(call as u64);
+        let call = <FfiCall as FfiConverterArc<papo_ffi::UniFfiTag>>::try_lift(handle)
             .map_err(|_| "invalid native call capability")?;
-        let user:String=env.get_string(&user).map_err(|_| "invalid native video target")?.into();
-        let participant=user.parse().map_err(|_| "invalid native video target")?;
-        let window=surface::Window::from_surface(&env,&surface).ok_or("native Surface unavailable")?;
-        let target=VideoTarget { participant,kind:if screen==0 { VideoKind::Camera } else { VideoKind::Screen } };
-        destination::create(&call,target,window)
+        let user: String = env
+            .get_string(&user)
+            .map_err(|_| "invalid native video target")?
+            .into();
+        let participant = user.parse().map_err(|_| "invalid native video target")?;
+        let window =
+            surface::Window::from_surface(&env, &surface).ok_or("native Surface unavailable")?;
+        let target = VideoTarget {
+            participant,
+            kind: if screen == 0 {
+                VideoKind::Camera
+            } else {
+                VideoKind::Screen
+            },
+        };
+        destination::create(&call, target, window)
     }));
     match result {
-        Ok(Ok(destination))=>lower_destination(destination),
-        Ok(Err(reason))=>{ let _=env.throw_new("java/lang/IllegalStateException",reason);0 }
-        Err(_)=>{ let _=env.throw_new("java/lang/IllegalStateException","native Surface creation failed");0 }
+        Ok(Ok(destination)) => lower_destination(destination),
+        Ok(Err(reason)) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", reason);
+            0
+        }
+        Err(_) => {
+            let _ = env.throw_new(
+                "java/lang/IllegalStateException",
+                "native Surface creation failed",
+            );
+            0
+        }
     }
 }
-fn lower_destination(destination:Arc<FfiVideoDestination>)->jlong {
-    <FfiVideoDestination as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(destination).as_raw() as jlong
+fn lower_destination(destination: Arc<FfiVideoDestination>) -> jlong {
+    <FfiVideoDestination as FfiConverterArc<papo_ffi::UniFfiTag>>::lower(destination).as_raw()
+        as jlong
 }

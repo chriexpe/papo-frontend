@@ -1,7 +1,10 @@
 //! Synchronous foreign editor captures retain original SDK payload ownership before native UI
 //! disposal. SDK composer sequencing, durable admission and recovery remain the sole authority.
 
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use papo_sdk_ui::sdk;
 
@@ -42,7 +45,9 @@ impl FfiComposer {
         at_us: i64,
     ) -> Result<Arc<FfiComposerSubmission>, FfiComposerError> {
         let local = parse_uuid(&local_id).map_err(FfiComposerError::before_admission)?;
-        let message = message.try_into().map_err(FfiComposerError::before_admission)?;
+        let message = message
+            .try_into()
+            .map_err(FfiComposerError::before_admission)?;
         Ok(Arc::new(FfiComposerSubmission {
             inner: Mutex::new(Some(Submission {
                 composer: self.inner.clone(),
@@ -87,8 +92,13 @@ impl FfiComposerSubmission {
             });
         }
         let (composer, sequence, local, message, at) = {
-            let guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let capture = guard.as_ref().ok_or_else(|| FfiComposerError::before_admission(FfiError::Closed))?;
+            let guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let capture = guard
+                .as_ref()
+                .ok_or_else(|| FfiComposerError::before_admission(FfiError::Closed))?;
             (
                 capture.composer.clone(),
                 capture.sequence,
@@ -97,7 +107,10 @@ impl FfiComposerSubmission {
                 capture.at,
             )
         };
-        composer.send(sequence, local, message, at).await.map_err(Into::into)
+        composer
+            .send(sequence, local, message, at)
+            .await
+            .map_err(Into::into)
     }
 
     /// Fresh independent foreign wrappers for restoration after a definite rejection.
@@ -106,14 +119,21 @@ impl FfiComposerSubmission {
     /// # Errors
     /// Returns Closed after this ticket's explicit release.
     pub fn snapshot(&self) -> Result<FfiOutgoingMessage, FfiError> {
-        let guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let capture = guard.as_ref().ok_or(FfiError::Closed)?;
         Ok((&capture.message).into())
     }
 
     /// Drops this ticket's pin. An already-started SDK admission retains its own ownership.
     pub fn release(&self) {
-        let capture = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let capture = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         drop(capture);
     }
 }
@@ -136,14 +156,25 @@ impl FfiComposerSave {
     /// # Errors
     /// Returns Closed after release or use, and preserves SDK draft, storage and session failures.
     pub async fn save(&self, at_us: i64) -> Result<(), FfiOutgoingError> {
-        let capture = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take().ok_or(FfiError::Closed)?;
-        Ok(capture.composer.save(capture.sequence, capture.body, sdk::UnixMicros(at_us)).await?)
+        let capture = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or(FfiError::Closed)?;
+        Ok(capture
+            .composer
+            .save(capture.sequence, capture.body, sdk::UnixMicros(at_us))
+            .await?)
     }
 
     /// Drops an abandoned debounce capture; it never submits or clears a durable draft.
     pub fn release(&self) {
-        let capture = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let capture = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         drop(capture);
     }
 }

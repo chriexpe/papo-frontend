@@ -2,7 +2,7 @@
 
 use crate::error::FfiError;
 use crate::secret::SecretBytes;
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 use std::time::Duration;
 
 /// One SDK profile. Provider keys are input-only and must never be logged.
@@ -43,17 +43,20 @@ pub fn ffi_client_config(data_root: String) -> FfiClientConfig {
 }
 
 impl FfiClientConfig {
-    pub(crate) fn apply(&self, mut config: sdk::ClientConfig) -> Result<sdk::ClientConfig, FfiError> {
+    pub(crate) fn apply(
+        &self,
+        mut config: sdk::ClientConfig,
+    ) -> Result<sdk::ClientConfig, FfiError> {
         if !std::path::Path::new(&self.data_root).is_absolute()
             || self.request_timeout_ms == 0
             || self.credential_timeout_ms == 0
         {
             return Err(FfiError::InvalidInput);
         }
-        config.history.idle_channels = usize::try_from(self.idle_history_channels)
-            .map_err(|_| FfiError::InvalidInput)?;
-        config.history.idle_bytes = usize::try_from(self.idle_history_bytes)
-            .map_err(|_| FfiError::InvalidInput)?;
+        config.history.idle_channels =
+            usize::try_from(self.idle_history_channels).map_err(|_| FfiError::InvalidInput)?;
+        config.history.idle_bytes =
+            usize::try_from(self.idle_history_bytes).map_err(|_| FfiError::InvalidInput)?;
         config.disk.bytes = self.disk_budget_bytes;
         config.disk.staging_bytes = self.outgoing_budget_bytes;
         config.request_timeout = Duration::from_millis(self.request_timeout_ms);
@@ -62,8 +65,7 @@ impl FfiClientConfig {
             .giphy_api_key
             .as_ref()
             .map(|key| {
-                let key = String::from_utf8(key.0.clone())
-                    .map_err(|_| FfiError::InvalidInput)?;
+                let key = String::from_utf8(key.0.clone()).map_err(|_| FfiError::InvalidInput)?;
                 sdk::GiphyConfig::new(key).map_err(|_| FfiError::InvalidInput)
             })
             .transpose()?;

@@ -3,10 +3,28 @@
 /// The operating system's category, without paths or provider text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiIoFailure {
-    NotFound, PermissionDenied, ConnectionRefused, ConnectionReset, ConnectionAborted,
-    NotConnected, AddrInUse, AddrNotAvailable, BrokenPipe, AlreadyExists, WouldBlock,
-    InvalidInput, InvalidData, TimedOut, WriteZero, Interrupted, UnexpectedEof,
-    OutOfMemory, Unsupported, StorageFull, Other, Unrecognized,
+    NotFound,
+    PermissionDenied,
+    ConnectionRefused,
+    ConnectionReset,
+    ConnectionAborted,
+    NotConnected,
+    AddrInUse,
+    AddrNotAvailable,
+    BrokenPipe,
+    AlreadyExists,
+    WouldBlock,
+    InvalidInput,
+    InvalidData,
+    TimedOut,
+    WriteZero,
+    Interrupted,
+    UnexpectedEof,
+    OutOfMemory,
+    Unsupported,
+    StorageFull,
+    Other,
+    Unrecognized,
 }
 impl From<std::io::ErrorKind> for FfiIoFailure {
     fn from(value: std::io::ErrorKind) -> Self {

@@ -112,7 +112,9 @@ impl From<wire::ChannelPermissionsResponse> for FfiChannelPermissionsResponse {
     fn from(value: wire::ChannelPermissionsResponse) -> Self {
         Self {
             r#channel_id: value.r#channel_id,
-            r#permissions: value.r#permissions.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#permissions: value
+                .r#permissions
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }
@@ -121,7 +123,9 @@ impl From<FfiChannelPermissionsResponse> for wire::ChannelPermissionsResponse {
     fn from(value: FfiChannelPermissionsResponse) -> Self {
         Self {
             r#channel_id: value.r#channel_id,
-            r#permissions: value.r#permissions.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#permissions: value
+                .r#permissions
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
         }
     }
 }

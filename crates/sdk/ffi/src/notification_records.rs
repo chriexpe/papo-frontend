@@ -1,7 +1,10 @@
 //! Opaque account/generation provenance for inbox rows and targets; wire data never grants navigation.
 
-use crate::{history_records::FfiChronologicalPoint, identity::FfiAccountId, message_fields::FfiExternalAuthor};
-use papo_sdk_ui::sdk as sdk;
+use crate::{
+    history_records::FfiChronologicalPoint, identity::FfiAccountId,
+    message_fields::FfiExternalAuthor,
+};
+use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
 /// Bounded live-queue pressure without account IDs, message IDs, content or network addresses.
@@ -15,7 +18,10 @@ pub struct FfiNotificationDiagnostics {
 
 impl From<sdk::NotificationDiagnostics> for FfiNotificationDiagnostics {
     fn from(value: sdk::NotificationDiagnostics) -> Self {
-        Self { deferred_evictions: value.deferred_evictions, lookup_evictions: value.lookup_evictions }
+        Self {
+            deferred_evictions: value.deferred_evictions,
+            lookup_evictions: value.lookup_evictions,
+        }
     }
 }
 
@@ -30,13 +36,19 @@ pub struct FfiInboxCursor {
 
 impl From<sdk::InboxCursor> for FfiInboxCursor {
     fn from(value: sdk::InboxCursor) -> Self {
-        Self { created_at: value.created_at, id: value.id }
+        Self {
+            created_at: value.created_at,
+            id: value.id,
+        }
     }
 }
 
 impl From<FfiInboxCursor> for sdk::InboxCursor {
     fn from(value: FfiInboxCursor) -> Self {
-        Self { created_at: value.created_at, id: value.id }
+        Self {
+            created_at: value.created_at,
+            id: value.id,
+        }
     }
 }
 
@@ -141,7 +153,11 @@ pub struct FfiInboxPage {
 impl From<sdk::InboxPage> for FfiInboxPage {
     fn from(value: sdk::InboxPage) -> Self {
         Self {
-            records: value.records.into_iter().map(|inner| Arc::new(FfiNotificationRecord { inner })).collect(),
+            records: value
+                .records
+                .into_iter()
+                .map(|inner| Arc::new(FfiNotificationRecord { inner }))
+                .collect(),
             next: value.next.map(Into::into),
         }
     }
@@ -173,7 +189,9 @@ impl FfiNotificationDelivery {
     /// Reads already-claimed handoff metadata; does not create a new durable claim.
     pub fn snapshot(&self) -> FfiNotificationDeliveryView {
         FfiNotificationDeliveryView {
-            target: Arc::new(FfiNotificationTarget { inner: self.inner.target.clone() }),
+            target: Arc::new(FfiNotificationTarget {
+                inner: self.inner.target.clone(),
+            }),
             at: self.inner.at.map(Into::into),
             direct: self.inner.direct,
             sound: self.inner.sound,

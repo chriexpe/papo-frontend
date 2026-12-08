@@ -1,6 +1,6 @@
 //! Typed measurements from the shared SDK; estimates and physical allocation remain distinct.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiDiskReport {
@@ -37,21 +37,23 @@ pub struct FfiDiskReport {
     pub pressure: bool,
 }
 impl From<sdk::DiskReport> for FfiDiskReport {
-    fn from(value: sdk::DiskReport) -> Self { Self {
-        budget_bytes: value.budget_bytes,
-        allocated_bytes: value.allocated_bytes,
-        ordinary_bytes: value.ordinary_bytes,
-        database_bytes: value.database_bytes,
-        media_bytes: value.media_bytes,
-        outgoing_bytes: value.outgoing_bytes,
-        staging_bytes: value.staging_bytes,
-        staging_budget_bytes: value.staging_budget_bytes,
-        profile_bytes: value.profile_bytes,
-        reclaimed_bytes: value.reclaimed_bytes,
-        media_evictions: value.media_evictions,
-        history_turns: value.history_turns,
-        max_history_rows_per_turn: value.max_history_rows_per_turn as u64,
-        reclaim_blocked: value.reclaim_blocked,
-        pressure: value.pressure,
-    } }
+    fn from(value: sdk::DiskReport) -> Self {
+        Self {
+            budget_bytes: value.budget_bytes,
+            allocated_bytes: value.allocated_bytes,
+            ordinary_bytes: value.ordinary_bytes,
+            database_bytes: value.database_bytes,
+            media_bytes: value.media_bytes,
+            outgoing_bytes: value.outgoing_bytes,
+            staging_bytes: value.staging_bytes,
+            staging_budget_bytes: value.staging_budget_bytes,
+            profile_bytes: value.profile_bytes,
+            reclaimed_bytes: value.reclaimed_bytes,
+            media_evictions: value.media_evictions,
+            history_turns: value.history_turns,
+            max_history_rows_per_turn: value.max_history_rows_per_turn as u64,
+            reclaim_blocked: value.reclaim_blocked,
+            pressure: value.pressure,
+        }
+    }
 }

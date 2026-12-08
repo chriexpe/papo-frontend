@@ -3,11 +3,11 @@
 //! The SDK owns order, immutable operation identities, coalescing and durability. This adapter
 //! remembers only its previous observed image to encode list edits; it has no worker or queue.
 
-use std::{pin::Pin, sync::Arc};
 use eyeball_im::VectorDiff;
 use futures_util::{Stream, stream};
 use imbl::Vector;
 use papo_sdk::{Operation, OutgoingError, OutgoingService, OutgoingSnapshot};
+use std::{pin::Pin, sync::Arc};
 
 /// A batch derived from two consecutive observations of the SDK's coalesced committed image.
 pub struct OutgoingListUpdate {
@@ -34,7 +34,9 @@ pub struct OutgoingListService {
 impl OutgoingListService {
     /// Reuses the exact account-scoped outbox; no new queue or session lookup is created.
     #[must_use]
-    pub const fn new(source: OutgoingService) -> Self { Self { source } }
+    pub const fn new(source: OutgoingService) -> Self {
+        Self { source }
+    }
 
     /// Captures initial state and its continuation without a registration gap.
     /// # Errors
@@ -43,20 +45,39 @@ impl OutgoingListService {
         let mut receiver = self.source.subscribe().await?;
         let snapshot = Arc::clone(&receiver.borrow_and_update());
         let previous = Arc::clone(&snapshot);
-        let stream = stream::unfold((receiver, previous), |(mut receiver, previous)| async move {
-            receiver.changed().await.ok()?;
-            let snapshot = Arc::clone(&receiver.borrow_and_update());
-            let diffs = changes(&previous, &snapshot);
-            Some((OutgoingListUpdate { snapshot: Arc::clone(&snapshot), diffs }, (receiver, snapshot)))
-        });
-        Ok(OutgoingListSubscription { snapshot, stream: Box::pin(stream) })
+        let stream = stream::unfold(
+            (receiver, previous),
+            |(mut receiver, previous)| async move {
+                receiver.changed().await.ok()?;
+                let snapshot = Arc::clone(&receiver.borrow_and_update());
+                let diffs = changes(&previous, &snapshot);
+                Some((
+                    OutgoingListUpdate {
+                        snapshot: Arc::clone(&snapshot),
+                        diffs,
+                    },
+                    (receiver, snapshot),
+                ))
+            },
+        );
+        Ok(OutgoingListSubscription {
+            snapshot,
+            stream: Box::pin(stream),
+        })
     }
 }
 
-fn changes(previous: &OutgoingSnapshot, next: &OutgoingSnapshot) -> Vec<VectorDiff<Arc<Operation>>> {
+fn changes(
+    previous: &OutgoingSnapshot,
+    next: &OutgoingSnapshot,
+) -> Vec<VectorDiff<Arc<Operation>>> {
     if previous.account == next.account
         && previous.operations.len() == next.operations.len()
-        && previous.operations.iter().zip(&next.operations).all(|(left, right)| Arc::ptr_eq(left, right))
+        && previous
+            .operations
+            .iter()
+            .zip(&next.operations)
+            .all(|(left, right)| Arc::ptr_eq(left, right))
     {
         return Vec::new();
     }
@@ -65,23 +86,54 @@ fn changes(previous: &OutgoingSnapshot, next: &OutgoingSnapshot) -> Vec<VectorDi
         return vec![VectorDiff::Reset { values: next_items }];
     }
     let previous_items = previous.operations.iter().cloned().collect();
-    crate::list_diff::between_by(&previous_items, &next_items, |operation| operation.id, Arc::ptr_eq)
+    crate::list_diff::between_by(
+        &previous_items,
+        &next_items,
+        |operation| operation.id,
+        Arc::ptr_eq,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use papo_sdk::{AccountId, OperationKind, OperationState, OutgoingMessage, ServerAddress, UploadProgress, Uuid};
+    use papo_sdk::{
+        AccountId, OperationKind, OperationState, OutgoingMessage, ServerAddress, UploadProgress,
+        Uuid,
+    };
 
     fn snapshot() -> OutgoingSnapshot {
-        let account = AccountId::new(ServerAddress::parse("https://outgoing.invalid").unwrap().id(), Uuid::from_u128(1));
-        let operation = |id| Arc::new(Operation {
-            id: Uuid::from_u128(id), channel_id: Uuid::from_u128(9),
-            kind: Arc::new(OperationKind::Message(OutgoingMessage { content: "bounded fixture".into(), ..Default::default() })),
-            state: OperationState::Sending, attempts: 1, depends_on: None, failure: None,
-            message_id: None, history_projected: false, message: None, created_at_us: 0,
-        });
-        OutgoingSnapshot { account: Some(account), version: 1, operations: vec![operation(2), operation(3)], upload_progress: None, fault: None }
+        let account = AccountId::new(
+            ServerAddress::parse("https://outgoing.invalid")
+                .unwrap()
+                .id(),
+            Uuid::from_u128(1),
+        );
+        let operation = |id| {
+            Arc::new(Operation {
+                id: Uuid::from_u128(id),
+                channel_id: Uuid::from_u128(9),
+                kind: Arc::new(OperationKind::Message(OutgoingMessage {
+                    content: "bounded fixture".into(),
+                    ..Default::default()
+                })),
+                state: OperationState::Sending,
+                attempts: 1,
+                depends_on: None,
+                failure: None,
+                message_id: None,
+                history_projected: false,
+                message: None,
+                created_at_us: 0,
+            })
+        };
+        OutgoingSnapshot {
+            account: Some(account),
+            version: 1,
+            operations: vec![operation(2), operation(3)],
+            upload_progress: None,
+            fault: None,
+        }
     }
 
     #[test]
@@ -89,7 +141,12 @@ mod tests {
         let previous = snapshot();
         let mut next = previous.clone();
         next.version += 1;
-        next.upload_progress = Some(UploadProgress { account: previous.account.unwrap(), operation_id: previous.operations[0].id, bytes_uploaded: 8, total_bytes: 16 });
+        next.upload_progress = Some(UploadProgress {
+            account: previous.account.unwrap(),
+            operation_id: previous.operations[0].id,
+            bytes_uploaded: 8,
+            total_bytes: 16,
+        });
         assert!(changes(&previous, &next).is_empty());
     }
 
@@ -102,9 +159,14 @@ mod tests {
         sent.state = OperationState::Sent;
         next.operations[0] = Arc::new(sent);
         let edits = changes(&previous, &next);
-        assert!(matches!(edits.as_slice(), [VectorDiff::Set { index: 0, .. }]));
+        assert!(matches!(
+            edits.as_slice(),
+            [VectorDiff::Set { index: 0, .. }]
+        ));
         let mut applied: Vector<_> = previous.operations.iter().cloned().collect();
-        for edit in edits { edit.apply(&mut applied); }
+        for edit in edits {
+            edit.apply(&mut applied);
+        }
         assert!(Arc::ptr_eq(&applied[0], &next.operations[0]));
         assert!(Arc::ptr_eq(&applied[1], &previous.operations[1]));
     }
@@ -112,7 +174,15 @@ mod tests {
     #[test]
     fn account_closure_resets_the_list_without_preserving_foreign_rows() {
         let previous = snapshot();
-        let next = OutgoingSnapshot { account: None, version: 2, operations: Vec::new(), upload_progress: None, fault: None };
-        assert!(matches!(changes(&previous, &next).as_slice(), [VectorDiff::Reset { values }] if values.is_empty()));
+        let next = OutgoingSnapshot {
+            account: None,
+            version: 2,
+            operations: Vec::new(),
+            upload_progress: None,
+            fault: None,
+        };
+        assert!(
+            matches!(changes(&previous, &next).as_slice(), [VectorDiff::Reset { values }] if values.is_empty())
+        );
     }
 }

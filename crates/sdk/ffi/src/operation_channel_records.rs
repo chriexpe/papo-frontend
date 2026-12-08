@@ -40,7 +40,9 @@ impl From<wire::Channel> for FfiChannelDetails {
             r#position: value.r#position,
             r#topic: value.r#topic,
             r#parent_id: value.r#parent_id,
-            r#permissions: value.r#permissions.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#permissions: value
+                .r#permissions
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
             r#created_at: value.r#created_at,
             r#last_message: value.r#last_message.map(|value| value.into()),
             r#last_read_message: value.r#last_read_message,
@@ -59,7 +61,9 @@ impl From<FfiChannelDetails> for wire::Channel {
             r#position: value.r#position,
             r#topic: value.r#topic,
             r#parent_id: value.r#parent_id,
-            r#permissions: value.r#permissions.map(|value| value.into_iter().map(|value| value.into()).collect()),
+            r#permissions: value
+                .r#permissions
+                .map(|value| value.into_iter().map(|value| value.into()).collect()),
             r#created_at: value.r#created_at,
             r#last_message: value.r#last_message.map(|value| value.into()),
             r#last_read_message: value.r#last_read_message,

@@ -36,9 +36,29 @@ impl FfiOperations {
     }
 }
 
+/// One server-side account notification switch, merged by the SDK over authoritative settings.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiNotificationSwitch {
-    Enabled { value: bool }, Mentions { value: bool }, MessagePreview { value: bool }, Sound { value: bool },
+    /// Whether server-side account notifications are enabled.
+    Enabled {
+        /// Desired backend switch value.
+        value: bool,
+    },
+    /// Whether the backend notifies mentions and replies.
+    Mentions {
+        /// Desired backend switch value.
+        value: bool,
+    },
+    /// Whether notification previews may include the message.
+    MessagePreview {
+        /// Desired backend switch value.
+        value: bool,
+    },
+    /// Whether account notifications request sound.
+    Sound {
+        /// Desired backend switch value.
+        value: bool,
+    },
 }
 impl From<FfiNotificationSwitch> for papo_sdk_ui::sdk::operations::settings::NotificationSwitch {
     fn from(value: FfiNotificationSwitch) -> Self { match value {

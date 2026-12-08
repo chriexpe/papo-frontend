@@ -14,6 +14,8 @@ import com.papo.sdk.generated.FfiDraftBody
 import com.papo.sdk.generated.FfiOutgoingException
 import com.papo.sdk.generated.FfiOutgoingMessage
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** A captured native edit. Its sequence belongs only to the editor that produced it. */
 class ComposerSave internal constructor(
@@ -33,16 +35,28 @@ class ComposerSave internal constructor(
  * One immutable send identity captured before any suspension. Keep this ticket if admission is
  * canceled or requires reconciliation; inspect the SDK outgoing service with localId. A ticket may
  * start admission only once, so reusing it cannot silently create a second send attempt.
+ * Close it explicitly after reconciliation or when discarding a rejected submission that could not
+ * replace newer typing. Known admission and successful automatic restoration close it themselves.
  */
 class ComposerSubmission<Editor> internal constructor(
     internal val owner: Any,
     val localId: String,
     internal val sequence: ULong,
-    internal val original: Editor,
+    val original: Editor,
     internal val native: FfiComposerSubmission,
 ) : AutoCloseable {
     internal var started = false
     private val released = AtomicBoolean()
+
+    val isClosed: Boolean
+        get() = released.get()
+
+    /**
+     * Fresh owned SDK attachment wrappers paired with the originally captured payload. A canceled
+     * or uncertain submission must first be reconciled with localId; this is never retry permission.
+     * Original preserves native text/selection/IME facts, but its old tile handles may be disposed.
+     */
+    fun snapshot(): FfiOutgoingMessage = native.snapshot()
 
     override fun close() {
         if (released.compareAndSet(false, true)) {
@@ -72,6 +86,8 @@ sealed interface ComposerAdmission {
  * admission. This adapter stores no durable draft revision, queue, retry state or attachment cache.
  * Retain one instance and one generated composer for the editor lifetime. UI calls and resumptions
  * run on the main dispatcher; disposal cancels its caller scope before closing the generated object.
+ * Restore is an immutable-value mapper: adopt each fresh payload source or explicitly release any
+ * unused source. It must not publish side effects before returning its restored native value.
  */
 class ComposerEditor<Editor>(
     private val composer: FfiComposer,
@@ -137,15 +153,18 @@ class ComposerEditor<Editor>(
     /**
      * Restores only the SDK's definite NotAdmitted result, and only if the user has not edited since
      * this clear. CancellationException propagates: cancellation means the caller stopped waiting,
-     * and the SDK may still finish admission. Keep the ticket and reconcile its exact localId.
+     * and the SDK may still finish admission. Keep the ticket and reconcile its exact localId before
+     * explicitly closing it. A rejection preserving newer typing also keeps the original payload.
      */
     @MainThread
     suspend fun admit(submission: ComposerSubmission<Editor>): ComposerAdmission {
         require(submission.owner === owner) { "composer submission belongs to another editor" }
         check(!submission.started) { "composer submission already started" }
+        currentCoroutineContext().ensureActive()
         submission.started = true
         return try {
             submission.native.admit()
+            submission.close()
             ComposerAdmission.Admitted(submission.localId)
         } catch (failure: FfiComposerException.Rejected) {
             if (failure.disposition == FfiAdmissionFailure.NOT_ADMITTED) {
@@ -154,14 +173,23 @@ class ComposerEditor<Editor>(
                     advance()
                     // The original editor retains text/selection/IME facts; the captured SDK
                     // payload supplies fresh attachment wrappers for any tiles disposed on clear.
-                    value = restore(submission.original, submission.native.snapshot())
+                    val payload = submission.snapshot()
+                    value = try {
+                        restore(submission.original, payload)
+                    } catch (failure: Throwable) {
+                        try {
+                            payload.releaseAttachmentSources()
+                        } catch (cleanup: Throwable) {
+                            failure.addSuppressed(cleanup)
+                        }
+                        throw failure
+                    }
+                    submission.close()
                 }
                 ComposerAdmission.Refused(submission.localId, failure.reason, restored)
             } else {
                 ComposerAdmission.Reconcile(submission.localId, failure.reason)
             }
-        } finally {
-            submission.close()
         }
     }
 

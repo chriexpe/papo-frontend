@@ -51,19 +51,30 @@ internal class ProductionProofScope(
 ) {
     var client: FfiClient = proof.client()
         private set
-    private val owned = mutableListOf<() -> Unit>()
+    private data class Owned(val value: AutoCloseable, val retire: () -> Unit)
+    private val owned = mutableListOf<Owned>()
 
     fun <Value : AutoCloseable> own(value: Value, retire: (Value) -> Unit = {}): Value {
         synchronized(owned) {
-            owned.add {
+            owned.add(Owned(value) {
                 try {
                     retire(value)
                 } finally {
                     value.close()
                 }
-            }
+            })
         }
         return value
+    }
+
+    /** Models early UI disposal once, without later calling a generated method on a closed wrapper. */
+    fun retire(value: AutoCloseable) {
+        val action = synchronized(owned) {
+            val index = owned.indexOfFirst { it.value === value }
+            check(index >= 0) { "proof capability is not owned" }
+            owned.removeAt(index)
+        }
+        action.retire()
     }
 
     fun retireChildren() {
@@ -71,7 +82,7 @@ internal class ProductionProofScope(
         var first: Throwable? = null
         for (action in actions) {
             try {
-                action()
+                action.retire()
             } catch (failure: Throwable) {
                 if (first == null) first = failure else first.addSuppressed(failure)
             }

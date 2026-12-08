@@ -84,7 +84,8 @@ pub trait FfiSecretStore: Send + Sync {
     /// Writes only the supplied generation-qualified key; completion must mean OS work settled.
     /// # Errors
     /// Returns a sanitized platform failure. Cancellation alone proves no mutation outcome.
-    async fn write(&self, key: FfiSecretKey, value: SecretBytes) -> Result<(), FfiSecretStoreError>;
+    async fn write(&self, key: FfiSecretKey, value: SecretBytes)
+    -> Result<(), FfiSecretStoreError>;
 
     /// Removes only the supplied key, treating an already absent entry as successful deletion.
     /// # Errors

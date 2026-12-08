@@ -1,9 +1,15 @@
 //! Image cleaning and editing failures, preserving the SDK's refusal reasons.
-use papo_sdk_ui::sdk as sdk;
 use crate::io_error::FfiIoFailure;
+use papo_sdk_ui::sdk;
 /// UnsupportedImage reported by the SDK.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum FfiUnsupportedImage { Heic, Tiff, Raw, Other, Unrecognized }
+pub enum FfiUnsupportedImage {
+    Heic,
+    Tiff,
+    Raw,
+    Other,
+    Unrecognized,
+}
 impl From<sdk::UnsupportedFormat> for FfiUnsupportedImage {
     fn from(value: sdk::UnsupportedFormat) -> Self {
         match value {
@@ -39,7 +45,9 @@ pub enum FfiImageError {
 impl From<sdk::ImageError> for FfiImageError {
     fn from(value: sdk::ImageError) -> Self {
         match value {
-            sdk::ImageError::Unsupported(format) => Self::Unsupported { format: format.into() },
+            sdk::ImageError::Unsupported(format) => Self::Unsupported {
+                format: format.into(),
+            },
             sdk::ImageError::Source(kind) => Self::Source { kind: kind.into() },
             sdk::ImageError::NotAnImage => Self::NotAnImage,
             sdk::ImageError::Malformed => Self::Malformed,

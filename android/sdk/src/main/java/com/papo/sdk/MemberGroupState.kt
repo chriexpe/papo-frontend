@@ -26,8 +26,11 @@ fun FfiSession.memberGroupDeliveries(): Flow<MemberGroupDelivery> =
         cancel = { it.cancel() },
     )
 
-/** Presence transitions apply the SDK's three list deltas together, retaining every unaffected row. */
-class MemberGroupState {
+/**
+ * Presence transitions apply the SDK's three list deltas together, retaining every unaffected row.
+ * Keep one main-owner State per exact session and close it before installing a replacement.
+ */
+class MemberGroupState : AutoCloseable {
     val unsorted = SdkList<FfiListedMember>()
     val online = SdkList<FfiListedMember>()
     val offline = SdkList<FfiListedMember>()
@@ -39,8 +42,11 @@ class MemberGroupState {
 
     var generation: ULong by mutableStateOf(0uL)
         private set
+    var isClosed: Boolean by mutableStateOf(false)
+        private set
 
     fun apply(delivery: MemberGroupDelivery) {
+        if (isClosed) return
         Snapshot.withMutableSnapshot {
             when (delivery) {
                 is MemberGroupDelivery.Initial -> {
@@ -62,6 +68,16 @@ class MemberGroupState {
                     generation = update.generation
                 }
             }
+        }
+    }
+
+    override fun close() {
+        if (isClosed) return
+        Snapshot.withMutableSnapshot {
+            unsorted.resetInSnapshot(emptyList())
+            online.resetInSnapshot(emptyList())
+            offline.resetInSnapshot(emptyList())
+            isClosed = true
         }
     }
 }

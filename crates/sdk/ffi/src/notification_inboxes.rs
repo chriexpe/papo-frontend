@@ -1,9 +1,12 @@
 //! Multi-account inbox consumers delegate to SDK UI; account failure never invents another owner.
 
 use crate::{
-    client::FfiClient, identity::FfiAccountId,
+    client::FfiClient,
+    identity::FfiAccountId,
     notification_error::FfiNotificationError,
-    notification_records::{FfiInboxCursor, FfiInboxPage, FfiNotificationRecord, FfiNotificationTarget},
+    notification_records::{
+        FfiInboxCursor, FfiInboxPage, FfiNotificationRecord, FfiNotificationTarget,
+    },
     session::FfiSession,
 };
 use papo_sdk_ui as ui;
@@ -31,34 +34,63 @@ pub enum FfiAccountInbox {
 #[uniffi::export]
 impl FfiClient {
     /// Fetches one account independently. Use this for incremental global-inbox presentation.
-    pub async fn notification_inbox(&self, account: FfiAccountId, cursor: Option<FfiInboxCursor>) -> Result<FfiInboxPage, FfiNotificationError> {
-        let account = account.try_into().map_err(|_| FfiNotificationError::InvalidData)?;
-        Ok(ui::NotificationClient::new(self.handle.clone()).inbox(account, cursor.map(Into::into)).await?.into())
+    pub async fn notification_inbox(
+        &self,
+        account: FfiAccountId,
+        cursor: Option<FfiInboxCursor>,
+    ) -> Result<FfiInboxPage, FfiNotificationError> {
+        let account = account
+            .try_into()
+            .map_err(|_| FfiNotificationError::InvalidData)?;
+        Ok(ui::NotificationClient::new(self.handle.clone())
+            .inbox(account, cursor.map(Into::into))
+            .await?
+            .into())
     }
 
     /// Explicit aggregate query, not a startup/readiness gate. SDK UI bounds concurrent requests.
     pub async fn notification_inboxes(&self) -> Vec<FfiAccountInbox> {
-        ui::NotificationClient::new(self.handle.clone()).inboxes().await.into_iter().map(|result| match result {
-            ui::AccountInbox::Ready { account, page } => FfiAccountInbox::Ready {
-                account: account.into(), page: page.as_ref().clone().into(),
-            },
-            ui::AccountInbox::Retry(account) => FfiAccountInbox::Retry { account: account.into() },
-            _ => FfiAccountInbox::Unsupported,
-        }).collect()
+        ui::NotificationClient::new(self.handle.clone())
+            .inboxes()
+            .await
+            .into_iter()
+            .map(|result| match result {
+                ui::AccountInbox::Ready { account, page } => FfiAccountInbox::Ready {
+                    account: account.into(),
+                    page: page.as_ref().clone().into(),
+                },
+                ui::AccountInbox::Retry(account) => FfiAccountInbox::Retry {
+                    account: account.into(),
+                },
+                _ => FfiAccountInbox::Unsupported,
+            })
+            .collect()
     }
 
     /// Resolves an original held inbox row using the shared account/generation validation.
-    pub fn notification_target(&self, record: Arc<FfiNotificationRecord>) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
-        let item = ui::NotificationItem { record: record.inner.clone() };
+    pub fn notification_target(
+        &self,
+        record: Arc<FfiNotificationRecord>,
+    ) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
+        let item = ui::NotificationItem {
+            record: record.inner.clone(),
+        };
         Ok(Arc::new(FfiNotificationTarget {
             inner: ui::NotificationClient::new(self.handle.clone()).target(&item)?,
         }))
     }
 
     /// Resolves a push account hint only when explicit or unique. The payload is never display authority.
-    pub fn notification_push_account(&self, account: Option<FfiAccountId>) -> Result<Arc<FfiSession>, FfiNotificationError> {
-        let account = account.map(TryInto::try_into).transpose()
+    pub fn notification_push_account(
+        &self,
+        account: Option<FfiAccountId>,
+    ) -> Result<Arc<FfiSession>, FfiNotificationError> {
+        let account = account
+            .map(TryInto::try_into)
+            .transpose()
             .map_err(|_| FfiNotificationError::InvalidData)?;
-        Ok(FfiSession::from_sdk(ui::NotificationClient::new(self.handle.clone()).push_account(account)?))
+        Ok(FfiSession::from_sdk(
+            ui::NotificationClient::new(self.handle.clone()).push_account(account)?,
+        ))
     }
 }

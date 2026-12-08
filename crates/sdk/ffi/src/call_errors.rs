@@ -1,6 +1,6 @@
 //! Typed call refusals and endings; an ended attempt is never retargeted to its replacement.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Foreign representation of the SDK `CallError` contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Error, thiserror::Error)]
@@ -163,7 +163,9 @@ impl From<sdk::CallEndReason> for FfiCallEndReason {
             sdk::CallEndReason::LoggedOut => Self::LoggedOut,
             sdk::CallEndReason::AccountRemoved => Self::AccountRemoved,
             sdk::CallEndReason::Shutdown => Self::Shutdown,
-            sdk::CallEndReason::MediaCommandFailed(failure) => Self::MediaCommandFailed { failure: failure.into() },
+            sdk::CallEndReason::MediaCommandFailed(failure) => Self::MediaCommandFailed {
+                failure: failure.into(),
+            },
             _ => Self::Unrecognized,
         }
     }
@@ -198,7 +200,9 @@ impl From<sdk::CallPhase> for FfiCallPhase {
             sdk::CallPhase::Joining => Self::Joining,
             sdk::CallPhase::Joined => Self::Joined,
             sdk::CallPhase::Connected => Self::Connected,
-            sdk::CallPhase::Ended(reason) => Self::Ended { reason: reason.into() },
+            sdk::CallPhase::Ended(reason) => Self::Ended {
+                reason: reason.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

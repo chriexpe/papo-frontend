@@ -89,6 +89,14 @@ class TimelineBoundaryProofTest {
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
             val timeline = own(original.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) { it.release() }
             val observer = own(timeline.subscribe()) { it.cancel() }
+            val lateOriginalImage = TimelineDelivery.Initial(observer.snapshot())
+            val retiredState = TimelineState()
+            withContext(Dispatchers.Main) {
+                retiredState.apply(lateOriginalImage)
+                assertTrue(retiredState.rows.items.isNotEmpty())
+                retiredState.close()
+                retiredState.close()
+            }
             val replacement = own(proof.replaceAccount(FfiProofServer.PRIMARY))
             proof.waitOnline(replacement)
             assertTrue(original.isClosed())
@@ -101,7 +109,18 @@ class TimelineBoundaryProofTest {
             assertTrue(closure is FfiTimelineEvent.Closed)
             assertEquals(FfiHistoryClosedReason.ACCOUNT_CLOSED, (closure as FfiTimelineEvent.Closed).reason)
             val fresh = own(replacement.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) { it.release() }
-            assertTrue(own(fresh.subscribe()) { it.cancel() }.snapshot().items.isNotEmpty())
+            val freshImage = own(fresh.subscribe()) { it.cancel() }.snapshot()
+            val replacementState = TimelineState()
+            withContext(Dispatchers.Main) {
+                replacementState.apply(TimelineDelivery.Initial(freshImage))
+                retiredState.apply(lateOriginalImage)
+                retiredState.apply(TimelineDelivery.Change(closure))
+                assertTrue(retiredState.isClosed)
+                assertTrue(retiredState.rows.items.isEmpty())
+                assertNull(retiredState.stamp)
+                assertTrue(replacementState.rows.items.isNotEmpty())
+                replacementState.close()
+            }
         }
     }
 

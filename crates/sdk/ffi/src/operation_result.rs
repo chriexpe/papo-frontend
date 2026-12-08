@@ -1,7 +1,9 @@
 //! Acknowledgment, refresh and exact-source validation are separate foreign facts.
 
-use crate::{error::FfiError, identity::FfiAccountId, image_error::FfiImageError, operation_wire::*};
-use papo_sdk_ui::sdk as sdk;
+use crate::{
+    error::FfiError, identity::FfiAccountId, image_error::FfiImageError, operation_wire::*,
+};
+use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
 /// Operation failure with pre-dispatch preparation separated from ambiguous server outcomes.
@@ -62,11 +64,21 @@ impl From<sdk::OperationError> for FfiOperationError {
             sdk::OperationError::InvalidInput => Self::InvalidInput,
             sdk::OperationError::InvalidData => Self::InvalidData,
             sdk::OperationError::NotFound => Self::NotFound,
-            sdk::OperationError::Image(reason) => Self::Image { reason: reason.into() },
-            sdk::OperationError::Unknown(cause) => Self::Unknown { cause: cause.into() },
-            sdk::OperationError::Session(cause) => Self::Session { cause: cause.into() },
-            sdk::OperationError::Attachment(reason) => Self::Attachment { reason: reason.into() },
-            sdk::OperationError::Staging(reason) => Self::Staging { reason: reason.into() },
+            sdk::OperationError::Image(reason) => Self::Image {
+                reason: reason.into(),
+            },
+            sdk::OperationError::Unknown(cause) => Self::Unknown {
+                cause: cause.into(),
+            },
+            sdk::OperationError::Session(cause) => Self::Session {
+                cause: cause.into(),
+            },
+            sdk::OperationError::Attachment(reason) => Self::Attachment {
+                reason: reason.into(),
+            },
+            sdk::OperationError::Staging(reason) => Self::Staging {
+                reason: reason.into(),
+            },
             _ => Self::Unsupported,
         }
     }
@@ -128,7 +140,9 @@ impl From<sdk::RefreshStatus> for FfiRefreshStatus {
         match value {
             sdk::RefreshStatus::NotRequired => Self::NotRequired,
             sdk::RefreshStatus::Updated => Self::Updated,
-            sdk::RefreshStatus::Warning(reason) => Self::Warning { reason: reason.into() },
+            sdk::RefreshStatus::Warning(reason) => Self::Warning {
+                reason: reason.into(),
+            },
             _ => Self::Unsupported,
         }
     }

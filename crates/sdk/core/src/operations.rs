@@ -2,13 +2,13 @@
 //! Ambiguous dispatch is never retried. Rebuildable refresh failure cannot undo server success.
 
 pub mod administration;
-pub mod records;
 pub mod audit;
 pub mod channels;
 pub mod emojis;
 mod execution;
 pub mod interactions;
 mod metadata;
+pub mod records;
 pub use metadata::MetadataScope;
 pub mod moderation;
 pub mod profile;

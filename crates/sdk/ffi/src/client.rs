@@ -9,7 +9,7 @@ use crate::{
     session::FfiSession,
     shutdown::FfiShutdownReport,
 };
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 use std::sync::{Arc, Mutex};
 
 /// Owner of one SDK profile and runtime. Open/shutdown must run off the Kotlin main thread.
@@ -109,7 +109,10 @@ impl FfiClient {
     /// This wait belongs to the account incarnation captured by the SDK at admission.
     /// # Errors
     /// Returns identity, closure or replacement errors instead of returning another incarnation.
-    pub async fn wait_for_session(&self, account: FfiAccountId) -> Result<Arc<FfiSession>, FfiError> {
+    pub async fn wait_for_session(
+        &self,
+        account: FfiAccountId,
+    ) -> Result<Arc<FfiSession>, FfiError> {
         Ok(FfiSession::from_sdk(
             self.handle.wait_for_session(account.try_into()?).await?,
         ))

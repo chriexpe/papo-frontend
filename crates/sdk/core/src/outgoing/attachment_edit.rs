@@ -406,10 +406,12 @@ impl Registry {
             return Err(ClientError::Closed.into());
         }
         let root = data_root(self)?;
+        // Public operation callers may be polled by a foreign executor with no Tokio context.
+        let runtime = session.client.inner.runtime.clone();
         let session = session.clone();
         let lease = self.lease.clone();
         let account = session.account();
-        tokio::task::spawn_blocking(move || {
+        runtime.spawn_blocking(move || {
             let (_guard, _token, _lease) = (guard, token, lease);
             if session.is_closed() {
                 return Err(OutgoingError::Session(ClientError::Closed));

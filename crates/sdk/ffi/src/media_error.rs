@@ -1,6 +1,6 @@
 //! Sanitized media failures with preserved transport, storage and lifecycle causes.
-use papo_sdk_ui::sdk as sdk;
-use crate::error::{FfiError,FfiRequestFailure};
+use crate::error::{FfiError, FfiRequestFailure};
+use papo_sdk_ui::sdk;
 
 /// Why an account-scoped encoded representation could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -20,35 +20,45 @@ pub enum FfiMediaError {
     #[error("invalid media range")]
     InvalidRange,
     #[error("media request failed")]
-    Request { reason:FfiRequestFailure },
+    Request { reason: FfiRequestFailure },
     #[error("media storage failed")]
-    Storage { cause:FfiError },
+    Storage { cause: FfiError },
     #[error("media session failed")]
-    Session { cause:FfiError },
+    Session { cause: FfiError },
     #[error("media boundary capability unavailable")]
-    Boundary { cause:FfiError },
+    Boundary { cause: FfiError },
     #[error("unrecognized media failure")]
     Unrecognized,
 }
 impl From<FfiError> for FfiMediaError {
-    fn from(cause:FfiError)->Self { Self::Boundary { cause } }
+    fn from(cause: FfiError) -> Self {
+        Self::Boundary { cause }
+    }
 }
 impl From<sdk::MediaError> for FfiMediaError {
-    fn from(value:sdk::MediaError)->Self { match value {
-        sdk::MediaError::Unavailable=>Self::Unavailable,
-        sdk::MediaError::InvalidData=>Self::InvalidData,
-        sdk::MediaError::TooLarge=>Self::TooLarge,
-        sdk::MediaError::Filesystem=>Self::Filesystem,
-        sdk::MediaError::TaskStopped=>Self::TaskStopped,
-        sdk::MediaError::Transport(reason)=>match reason {
-            sdk::ApiMediaError::InvalidMediaId=>Self::InvalidMediaId,
-            sdk::ApiMediaError::InvalidRange=>Self::InvalidRange,
-            sdk::ApiMediaError::TooLarge=>Self::TooLarge,
-            sdk::ApiMediaError::Api(reason)=>Self::Request { reason:reason.into() },
-            _=>Self::Unrecognized,
-        },
-        sdk::MediaError::Storage(cause)=>Self::Storage { cause:sdk::StorageError::from(cause).into() },
-        sdk::MediaError::Session(cause)=>Self::Session { cause:cause.as_ref().into() },
-        _=>Self::Unrecognized,
-    } }
+    fn from(value: sdk::MediaError) -> Self {
+        match value {
+            sdk::MediaError::Unavailable => Self::Unavailable,
+            sdk::MediaError::InvalidData => Self::InvalidData,
+            sdk::MediaError::TooLarge => Self::TooLarge,
+            sdk::MediaError::Filesystem => Self::Filesystem,
+            sdk::MediaError::TaskStopped => Self::TaskStopped,
+            sdk::MediaError::Transport(reason) => match reason {
+                sdk::ApiMediaError::InvalidMediaId => Self::InvalidMediaId,
+                sdk::ApiMediaError::InvalidRange => Self::InvalidRange,
+                sdk::ApiMediaError::TooLarge => Self::TooLarge,
+                sdk::ApiMediaError::Api(reason) => Self::Request {
+                    reason: reason.into(),
+                },
+                _ => Self::Unrecognized,
+            },
+            sdk::MediaError::Storage(cause) => Self::Storage {
+                cause: sdk::StorageError::from(cause).into(),
+            },
+            sdk::MediaError::Session(cause) => Self::Session {
+                cause: cause.as_ref().into(),
+            },
+            _ => Self::Unrecognized,
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! Cohesive message affordances over the exact committed outgoing image.
-use std::sync::Arc;
-use papo_sdk::{Message, Operation, OutgoingSnapshot, Uuid};
 use crate::{ChannelCapabilities, MessageActions, ReactionChip};
+use papo_sdk::{Message, Operation, OutgoingSnapshot, Uuid};
+use std::sync::Arc;
 
 /// Derived row/menu facts; metadata and mutation authority remain with the source SDK services.
 pub struct MessagePresentation {
@@ -22,11 +22,22 @@ pub fn message_presentation(
     account_user: Uuid,
     capabilities: Option<ChannelCapabilities>,
 ) -> MessagePresentation {
-    let pending = message.channel_id.as_deref().and_then(|id| id.parse().ok())
+    let pending = message
+        .channel_id
+        .as_deref()
+        .and_then(|id| id.parse().ok())
         .zip(message.id.as_deref().and_then(|id| id.parse().ok()))
-        .and_then(|(channel, id)| crate::timeline_window::pending_changes::by_message(outgoing, channel).remove(&id));
+        .and_then(|(channel, id)| {
+            crate::timeline_window::pending_changes::by_message(outgoing, channel).remove(&id)
+        });
     MessagePresentation {
-        actions: crate::message_actions(message, pending.as_deref(), pinned, account_user, capabilities),
+        actions: crate::message_actions(
+            message,
+            pending.as_deref(),
+            pinned,
+            account_user,
+            capabilities,
+        ),
         reactions: crate::reaction_chips(message, outgoing),
         pending,
     }

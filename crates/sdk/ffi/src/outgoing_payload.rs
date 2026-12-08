@@ -2,7 +2,8 @@
 
 use crate::{attachments::{FfiStagedAttachment, FfiPendingAttachment, FfiPreparedAttachment},
     attachment_edit::FfiAttachmentEdit, error::FfiError, identity::parse_uuid,
-    expressions::FfiGif, outgoing_embed::FfiEmbedInput};
+    expressions::FfiGif, outgoing_attachment_records::FfiObservedAttachment,
+    outgoing_embed::FfiEmbedInput};
 use papo_sdk_ui::sdk as sdk;
 use std::sync::Arc;
 
@@ -19,24 +20,51 @@ impl From<sdk::MessageTarget> for FfiMessageTarget {
     fn from(v:sdk::MessageTarget)->Self { match v {sdk::MessageTarget::Remote(id)=>Self::Remote{id:id.to_string()},sdk::MessageTarget::Local(id)=>Self::Local{id:id.to_string()}} }
 }
 
-/// Bounded source handles, never a file-sized byte array or a borrowed Android URI.
+/// Explicit source capabilities or metadata-only observations, never file-sized byte arrays or URIs.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiAttachmentPayload {
-    Staged { file: Arc<FfiStagedAttachment> },
-    Pending { file: Arc<FfiPendingAttachment> },
-    Prepared { file: Arc<FfiPreparedAttachment> },
-    /// An SDK-owned attachment returned in a draft or operation. Retains preparation provenance.
-    Snapshot { file: Arc<crate::attachment_snapshot::FfiAttachmentSnapshot> },
+    /// An explicitly owned staged source, captured at admission.
+    Staged {
+        /// Owned immutable SDK staging capability.
+        file: Arc<FfiStagedAttachment>,
+    },
+    /// An explicitly owned unfinished copy or preparation output.
+    Pending {
+        /// Owned SDK copy/preparation handle.
+        file: Arc<FfiPendingAttachment>,
+    },
+    /// An explicitly owned preparation whose original edit provenance must be retained.
+    Prepared {
+        /// Original SDK preparation with its already-applied edit evidence.
+        file: Arc<FfiPreparedAttachment>,
+    },
+    /// An original SDK attachment returned in a draft/composer or explicitly captured for an action.
+    /// Retains source ownership and preparation provenance until the owner releases it.
+    Snapshot {
+        /// Original retained SDK attachment, including private preparation provenance.
+        file: Arc<crate::attachment_snapshot::FfiAttachmentSnapshot>,
+    },
+    /// Presentation facts from an operation, with no source ownership or permission to resend.
+    Observed {
+        /// Availability and size at the observed publication, without an attachment capability.
+        metadata: FfiObservedAttachment,
+    },
+    /// No source remains available in this retained draft or attachment snapshot.
     Released,
     /// A future SDK representation that this binding cannot safely admit again.
     Unsupported,
 }
 
+/// Attachment name, edit intent and spoiler flag with either an owned source or observed metadata.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiOutgoingAttachment {
+    /// Exact multipart filename, including any authored embed reference to this attachment.
     pub filename:String,
+    /// Source capability for an action, or non-owning metadata for a presentation row.
     pub payload:FfiAttachmentPayload,
+    /// Original SDK attachment edit intent; snapshot provenance decides whether it can be applied.
     pub edit:FfiAttachmentEdit,
+    /// Whether the message sends this attachment as a spoiler.
     pub spoiler:bool,
 }
 
@@ -53,7 +81,9 @@ impl TryFrom<FfiOutgoingAttachment> for sdk::OutgoingAttachment {
                 original.filename = value.filename;
                 original
             },
-            FfiAttachmentPayload::Released|FfiAttachmentPayload::Unsupported=>return Err(FfiError::InvalidInput),
+            FfiAttachmentPayload::Observed { .. }
+            | FfiAttachmentPayload::Released
+            | FfiAttachmentPayload::Unsupported => return Err(FfiError::InvalidInput),
         };
         Ok(attachment.with_spoiler(value.spoiler))
     }
@@ -70,13 +100,34 @@ impl From<&sdk::OutgoingAttachment> for FfiOutgoingAttachment {
     }
 }
 
+impl FfiOutgoingAttachment {
+    /// Translates presentation facts without cloning an SDK staging or pending capability.
+    pub(crate) fn observed(value: &sdk::OutgoingAttachment) -> Self {
+        Self {
+            filename: value.filename.clone(),
+            payload: FfiAttachmentPayload::Observed {
+                metadata: value.into(),
+            },
+            edit: (*value.edit()).into(),
+            spoiler: value.spoiler(),
+        }
+    }
+}
+
+/// Typed message data. Draft/composer snapshots retain owned sources; observed operations do not.
 #[derive(Clone, uniffi::Record)]
 pub struct FfiOutgoingMessage {
+    /// Canonical authored message text, including bound mention encoding.
     pub content:String,
+    /// Exact remote message or preceding local operation being replied to.
     pub reply_to:Option<FfiMessageTarget>,
+    /// Authored rich embeds with exact attachment-name references.
     pub embeds:Vec<FfiEmbedInput>,
+    /// Attachment order and metadata; observed attachment records cannot be admitted as send inputs.
     pub attachments:Vec<FfiOutgoingAttachment>,
+    /// Original selected GIF metadata for confirmed-send bookkeeping.
     pub gif:Option<FfiGif>,
+    /// Original custom IDs or Unicode glyph uses for confirmed-send bookkeeping.
     pub emoji:Vec<String>,
 }
 
@@ -93,6 +144,24 @@ impl From<&sdk::OutgoingMessage> for FfiOutgoingMessage {
     fn from(v:&sdk::OutgoingMessage)->Self {Self {content:v.content.clone(),reply_to:v.reply_to.map(Into::into),
         embeds:v.embeds.iter().map(Into::into).collect(),attachments:v.attachments.iter().map(Into::into).collect(),
         gif:v.gif.as_ref().map(Into::into),emoji:v.emoji.clone()}}
+}
+
+impl FfiOutgoingMessage {
+    /// Builds an immutable operation row without retaining attachment sources.
+    pub(crate) fn observed(value: &sdk::OutgoingMessage) -> Self {
+        Self {
+            content: value.content.clone(),
+            reply_to: value.reply_to.map(Into::into),
+            embeds: value.embeds.iter().map(Into::into).collect(),
+            attachments: value
+                .attachments
+                .iter()
+                .map(FfiOutgoingAttachment::observed)
+                .collect(),
+            gif: value.gif.as_ref().map(Into::into),
+            emoji: value.emoji.clone(),
+        }
+    }
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -129,7 +198,7 @@ impl TryFrom<FfiOperationKind> for sdk::OperationKind {
 }
 impl From<&sdk::OperationKind> for FfiOperationKind {
     fn from(v:&sdk::OperationKind)->Self {match v {
-        sdk::OperationKind::Message(message)=>Self::Message{message:message.into()},
+        sdk::OperationKind::Message(message)=>Self::Message{message:FfiOutgoingMessage::observed(message)},
         sdk::OperationKind::Edit{target,content,embeds}=>Self::Edit{target:(*target).into(),content:content.clone(),embeds:embeds.as_ref().map(|items|items.iter().map(Into::into).collect())},
         sdk::OperationKind::Delete{target}=>Self::Delete{target:(*target).into()},
         sdk::OperationKind::Reaction{target,emoji_id,unicode,add}=>Self::Reaction{target:(*target).into(),emoji_id:emoji_id.map(|id|id.to_string()),unicode:unicode.clone(),add:*add},

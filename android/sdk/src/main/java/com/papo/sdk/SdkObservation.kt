@@ -65,6 +65,8 @@ fun FfiSession.connectionStates(): Flow<FfiConnectionStatus> =
  *
  * repeatOnLifecycle cancels and joins the old collection before restarting it. Screens choose their
  * native editor/scroll lifetimes; this adapter never advances reading or retargets an old session.
+ * Capture the concrete State in apply. Never look up a mutable current-account/current-window State
+ * from an old collector; each source replacement installs a fresh State after closing the old one.
  */
 fun <Event> Flow<Event>.collectWhileActive(
     owner: LifecycleOwner,

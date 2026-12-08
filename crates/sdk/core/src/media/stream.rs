@@ -169,15 +169,17 @@ impl MediaStream {
         end: u64,
     ) -> Result<Vec<u8>, MediaError> {
         let shared = Arc::clone(&self.shared);
-        self.shared.executor.spawn_blocking(move || match staging::read_at(&path, offset, end) {
-            Err(MediaError::Unavailable) => {
-                let moved = shared.lock().path.clone();
-                staging::read_at(&moved, offset, end)
-            }
-            read => read,
-        })
-        .await
-        .map_err(|_| MediaError::TaskStopped)?
+        self.shared
+            .executor
+            .spawn_blocking(move || match staging::read_at(&path, offset, end) {
+                Err(MediaError::Unavailable) => {
+                    let moved = shared.lock().path.clone();
+                    staging::read_at(&moved, offset, end)
+                }
+                read => read,
+            })
+            .await
+            .map_err(|_| MediaError::TaskStopped)?
     }
 }
 
@@ -308,10 +310,16 @@ mod tests {
 
     #[test]
     fn a_read_can_be_polled_without_an_ambient_tokio_executor() {
-        use std::{future::Future, pin::pin, task::{Context, Poll, Wake, Waker}};
+        use std::{
+            future::Future,
+            pin::pin,
+            task::{Context, Poll, Wake, Waker},
+        };
         struct ThreadWake(std::thread::Thread);
         impl Wake for ThreadWake {
-            fn wake(self: Arc<Self>) { self.0.unpark(); }
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
         }
         let runtime = tokio::runtime::Runtime::new().expect("SDK executor");
         let directory = tempfile::tempdir().expect("directory");
@@ -323,7 +331,10 @@ mod tests {
             let path = shared.lock().path.clone();
             staging::write_at(&path, 0, b"data").expect("written");
             shared.lock().coverage.insert(0, 4);
-            MediaStream { shared, _stop: None }
+            MediaStream {
+                shared,
+                _stop: None,
+            }
         };
         assert!(tokio::runtime::Handle::try_current().is_err());
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
@@ -331,7 +342,10 @@ mod tests {
         let mut read = pin!(stream.read(0, 4));
         loop {
             match read.as_mut().poll(&mut context) {
-                Poll::Ready(bytes) => { assert_eq!(bytes.expect("read"), b"data"); break; }
+                Poll::Ready(bytes) => {
+                    assert_eq!(bytes.expect("read"), b"data");
+                    break;
+                }
                 Poll::Pending => std::thread::park(),
             }
         }

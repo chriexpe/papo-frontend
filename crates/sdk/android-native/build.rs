@@ -82,7 +82,16 @@ fn main() {
         PathBuf::from(env::var_os("PAPO_ANDROID_BUILTINS").expect("set PAPO_ANDROID_BUILTINS"));
     println!("cargo:rustc-link-arg={}", builtins.display());
     println!("cargo:rustc-link-arg=-Wl,--end-group");
-    for system in ["android", "log", "dl", "z", "m", "atomic", "OpenSLES", "c++_shared"] {
+    for system in [
+        "android",
+        "log",
+        "dl",
+        "z",
+        "m",
+        "atomic",
+        "OpenSLES",
+        "c++_shared",
+    ] {
         println!("cargo:rustc-link-arg=-l{system}");
     }
 }

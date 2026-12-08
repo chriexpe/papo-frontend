@@ -1,6 +1,6 @@
 //! Typed call status values; transmission intent, capture, transport and quality stay distinct.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Foreign representation of the SDK `MediaTransportState` contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

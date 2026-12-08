@@ -144,10 +144,7 @@ impl FfiCredentialProof {
         let cancel = CancellationToken::new();
         *self.current.lock().map_err(|_| FfiError::Executor)? = Some(cancel.clone());
         let result = operation(owner, &cancel);
-        self.current
-            .lock()
-            .map_err(|_| FfiError::Executor)?
-            .take();
+        self.current.lock().map_err(|_| FfiError::Executor)?.take();
         result
     }
 }

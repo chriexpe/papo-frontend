@@ -1,12 +1,17 @@
 //! Attachment preparation for one immediate scoped upload, using the existing staging/edit pipeline.
 //! This module creates no durable operation, draft, retry or outgoing progress publication.
 
-use std::{io::{self, Cursor, Read}, sync::Arc};
-use papo_api::StreamedMessageAttachment;
-use tokio_util::sync::CancellationToken;
+use super::{
+    OutgoingAttachmentContent, OutgoingError, OutgoingMessage, StagingFailure, files::Reference,
+    stream::StagedFileStream,
+};
 use crate::{ClientError, Session, Uuid};
-use super::{OutgoingAttachmentContent, OutgoingError, OutgoingMessage, StagingFailure,
-    files::Reference, stream::StagedFileStream};
+use papo_api::StreamedMessageAttachment;
+use std::{
+    io::{self, Cursor, Read},
+    sync::Arc,
+};
+use tokio_util::sync::CancellationToken;
 
 /// Preparation failed before transport admission; neither category is an ambiguous server outcome.
 pub(crate) enum TransientUploadError {
@@ -17,7 +22,9 @@ pub(crate) enum TransientUploadError {
 }
 
 impl From<OutgoingError> for TransientUploadError {
-    fn from(error: OutgoingError) -> Self { Self::Attachment(error) }
+    fn from(error: OutgoingError) -> Self {
+        Self::Attachment(error)
+    }
 }
 
 /// Fully prepared metadata plus consumed-once file streams. The message retains staging pins.
@@ -43,7 +50,10 @@ pub(crate) async fn prepare(
         }
         let staged = match attachment.take_content() {
             OutgoingAttachmentContent::Bytes(bytes) => {
-                let reader = StoppedReader { inner: Cursor::new(bytes), stop: stop.clone() };
+                let reader = StoppedReader {
+                    inner: Cursor::new(bytes),
+                    stop: stop.clone(),
+                };
                 registry.stage_source(session, reader, Uuid::nil()).await?
             }
             OutgoingAttachmentContent::Staged(staged) => staged,
@@ -63,31 +73,61 @@ pub(crate) async fn prepare(
         let pin = session.inner.outgoing.pin_staged(staged.digest_hex());
         attachment.set_staged(staged.pinned(pin));
     }
-    registry.outgoing_apply_edits(session, &mut message, Uuid::nil(), Some(stop)).await?;
+    registry
+        .outgoing_apply_edits(session, &mut message, Uuid::nil(), Some(stop))
+        .await?;
     message.validate()?;
-    let items = message.attachments.iter().map(|attachment| {
-        let staged = attachment.staged().ok_or(OutgoingError::InvalidData)?;
-        Ok((attachment.filename.clone(), Reference {
-            digest: *staged.digest(), size_bytes: staged.size_bytes(),
-        }))
-    }).collect::<Result<Vec<_>, OutgoingError>>()?;
+    let items = message
+        .attachments
+        .iter()
+        .map(|attachment| {
+            let staged = attachment.staged().ok_or(OutgoingError::InvalidData)?;
+            Ok((
+                attachment.filename.clone(),
+                Reference {
+                    digest: *staged.digest(),
+                    size_bytes: staged.size_bytes(),
+                },
+            ))
+        })
+        .collect::<Result<Vec<_>, OutgoingError>>()?;
     let opened = registry.open_upload_files(session, items).await?;
     let lease = Arc::clone(&registry.lease);
-    let attachments = opened.into_iter().map(|item| {
-        let size_bytes = item.reference.size_bytes;
-        let stream = StagedFileStream::new(
-            session, item.file, item.reference, stop.clone(), Arc::clone(&lease), None,
-        );
-        StreamedMessageAttachment { filename: item.filename, size_bytes, stream: Box::pin(stream) }
-    }).collect();
-    Ok(TransientUpload { message, attachments })
+    let attachments = opened
+        .into_iter()
+        .map(|item| {
+            let size_bytes = item.reference.size_bytes;
+            let stream = StagedFileStream::new(
+                session,
+                item.file,
+                item.reference,
+                stop.clone(),
+                Arc::clone(&lease),
+                None,
+            );
+            StreamedMessageAttachment {
+                filename: item.filename,
+                size_bytes,
+                stream: Box::pin(stream),
+            }
+        })
+        .collect();
+    Ok(TransientUpload {
+        message,
+        attachments,
+    })
 }
 
 /// The bounded inline compatibility path also stops between its shared staging chunks.
-struct StoppedReader<R> { inner: R, stop: CancellationToken }
+struct StoppedReader<R> {
+    inner: R,
+    stop: CancellationToken,
+}
 impl<R: Read> Read for StoppedReader<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.stop.is_cancelled() { return Err(io::Error::other("upload preparation cancelled")); }
+        if self.stop.is_cancelled() {
+            return Err(io::Error::other("upload preparation cancelled"));
+        }
         self.inner.read(buffer)
     }
 }

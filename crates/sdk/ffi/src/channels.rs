@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
-use papo_sdk_ui::sdk as sdk;
 use papo_sdk_ui as ui;
+use papo_sdk_ui::sdk;
 
-use crate::{error::FfiError, reading::{FfiChannelBadges, FfiReadState}, session::FfiSession, subscription::PullStream};
+use crate::{
+    error::FfiError,
+    reading::{FfiChannelBadges, FfiReadState},
+    session::FfiSession,
+    subscription::PullStream,
+};
 
 /// Channel kind admitted by the SDK.
 #[derive(Clone, uniffi::Enum)]
@@ -20,7 +25,11 @@ pub enum FfiChannelKind {
 
 impl From<sdk::ChannelKind> for FfiChannelKind {
     fn from(value: sdk::ChannelKind) -> Self {
-        match value { sdk::ChannelKind::Text => Self::Text, sdk::ChannelKind::Voice => Self::Voice, sdk::ChannelKind::Category => Self::Category }
+        match value {
+            sdk::ChannelKind::Text => Self::Text,
+            sdk::ChannelKind::Voice => Self::Voice,
+            sdk::ChannelKind::Category => Self::Category,
+        }
     }
 }
 
@@ -48,8 +57,13 @@ pub struct FfiChannelItem {
 impl From<&ui::ChannelListItem> for FfiChannelItem {
     fn from(value: &ui::ChannelListItem) -> Self {
         Self {
-            id: value.id.to_string(), name: value.name.clone(), kind: value.kind.into(), position: value.position,
-            topic: value.topic.clone(), created_at: value.created_at.clone(), unread: value.unread.as_ref().map(Into::into),
+            id: value.id.to_string(),
+            name: value.name.clone(),
+            kind: value.kind.into(),
+            position: value.position,
+            topic: value.topic.clone(),
+            created_at: value.created_at.clone(),
+            unread: value.unread.as_ref().map(Into::into),
             badges: value.badges.as_deref().map(Into::into),
         }
     }
@@ -89,16 +103,25 @@ pub struct FfiChannelSubscription {
 #[uniffi::export]
 impl FfiChannelSubscription {
     /// Returns the initial image captured atomically with stream establishment.
-    pub fn snapshot(&self) -> FfiChannelSnapshot { self.initial.clone() }
+    pub fn snapshot(&self) -> FfiChannelSnapshot {
+        self.initial.clone()
+    }
     /// Awaits an ordered SDK batch. No additional callback queue is created.
     pub async fn next(&self) -> Result<Option<FfiChannelUpdate>, FfiError> {
         Ok(self.stream.next().await?.map(|update| FfiChannelUpdate {
-            version: update.version, generation: update.generation.get(),
-            diffs: update.diffs.into_iter().map(|diff| FfiChannelDiff::map(diff, |item| item.as_ref().into())).collect(),
+            version: update.version,
+            generation: update.generation.get(),
+            diffs: update
+                .diffs
+                .into_iter()
+                .map(|diff| FfiChannelDiff::map(diff, |item| item.as_ref().into()))
+                .collect(),
         }))
     }
     /// Drops its source watches, including when no await is active.
-    pub fn cancel(&self) { self.stream.close(); }
+    pub fn cancel(&self) {
+        self.stream.close();
+    }
 }
 
 #[uniffi::export]
@@ -107,7 +130,15 @@ impl FfiSession {
     pub fn observe_channels(&self) -> Arc<FfiChannelSubscription> {
         let subscription = ui::ChannelListService::new(self.inner.clone()).subscribe();
         Arc::new(FfiChannelSubscription {
-            initial: FfiChannelSnapshot { version: subscription.version, generation: subscription.generation.get(), items: subscription.snapshot.iter().map(|item| item.as_ref().into()).collect() },
+            initial: FfiChannelSnapshot {
+                version: subscription.version,
+                generation: subscription.generation.get(),
+                items: subscription
+                    .snapshot
+                    .iter()
+                    .map(|item| item.as_ref().into())
+                    .collect(),
+            },
             stream: PullStream::new(subscription.stream),
         })
     }
