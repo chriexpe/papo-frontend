@@ -9,6 +9,8 @@ if [[ $# != 2 ]]; then
 fi
 jni_directory="$1"
 kotlin_directory="$2"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/Android/Sdk}/ndk/30.0.16248370}"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 cargo ndk -t x86_64 --platform 31 -o "$jni_directory" build --locked \
     -p papo-ffi --features integration-proof --lib
 cargo run --locked -p papo-ffi --features bindgen --bin papo-sdk-bindgen -- \

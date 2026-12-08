@@ -122,4 +122,4 @@ jobs:
             android/sdk-proof/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
-    name: Generated headless Kotlin, JVM and twenty-case emulator proof
+    name: Generated production Kotlin, JVM and complete emulator proof

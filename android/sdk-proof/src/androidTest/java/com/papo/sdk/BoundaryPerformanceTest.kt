@@ -61,7 +61,11 @@ class BoundaryPerformanceTest {
                             val snapshot = observer.snapshot()
                             val count = snapshot.items.count { it is FfiTimelineItem.Message }
                             assertTrue(count >= 900)
-                            metrics.record("large_timeline_snapshot_marshalling", before, rows = count)
+                            metrics.record(
+                                "large_timeline_snapshot_marshalling",
+                                before,
+                                rows = count,
+                            )
                             val applyStart =
                                 metrics.start("large_timeline_main_thread_application", it)
                             withContext(Dispatchers.Main) {
@@ -134,7 +138,11 @@ class BoundaryPerformanceTest {
                         assertTrue(bytes.isNotEmpty() && bytes.size <= 65536)
                         offset += bytes.size.toULong()
                     }
-                    metrics.record("bounded_encoded_media_4mib", mediaStart, bytes = offset.toLong())
+                    metrics.record(
+                        "bounded_encoded_media_4mib",
+                        mediaStart,
+                        bytes = offset.toLong(),
+                    )
                     metrics.foreignCredentialCallbacks =
                         secrets.reads.get() + secrets.writes.get() + secrets.deletes.get()
                     metrics.foreignCredentialThreads = secrets.callbackThreads.size

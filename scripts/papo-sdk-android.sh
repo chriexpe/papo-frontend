@@ -25,6 +25,7 @@ case "$sdk_profile" in
 esac
 
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/Android/Sdk}/ndk/30.0.16248370}"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 sdk_gstreamer="${GSTREAMER_ROOT_ANDROID:-$HOME/Android/gst}"
 export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_ALL_STATIC=1 PKG_CONFIG_PATH=
 sdk_compilers=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/clang)

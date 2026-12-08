@@ -204,8 +204,7 @@ internal suspend fun ProductionProofScope.measureCallControls(
     val started = metrics.start("sdk_call_join_with_fixture_media_port")
     metrics.progress("ready_generation", generation.toLong())
     metrics.progress("current_session_generation", session.generation().toLong())
-    val call =
-        own(session.joinCall(channel, defaultCallSettings())) { it.leave() }
+    val call = own(session.joinCall(channel, defaultCallSettings())) { it.leave() }
     val observer = own(call.subscribe()) { it.cancel() }
     try {
         withTimeout(10000) {

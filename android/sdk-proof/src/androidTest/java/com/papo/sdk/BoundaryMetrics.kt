@@ -37,7 +37,9 @@ internal class BoundaryMetrics {
         pending?.put(name, value)
     }
 
-    /** Coalesced observations on the test coroutine's dispatcher; slot is zero or one, never an ID. */
+    /**
+     * Coalesced observations on the test coroutine's dispatcher; slot is zero or one, never an ID.
+     */
     fun connection(slot: Int, status: FfiConnectionStatus) {
         if (connections.length() == 128) {
             omittedConnections += 1
