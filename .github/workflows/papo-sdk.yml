@@ -7,8 +7,10 @@ on:
   # Only what the SDK checks read. Desktop-, Android-app- and papo-call-only pull requests
   # skip it (papo-call depends on the SDK, not the reverse). main and release tags always run.
   pull_request:
+    branches: [main, "feat/session15-*"]
     paths:
       - "crates/sdk/**"
+      - "android/sdk/**"
       - "android/sdk-proof/**"
       - "android/settings.gradle.kts"
       - "android/build.gradle.kts"
@@ -138,16 +140,16 @@ jobs:
       - name: Install project Android SDK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
-      - name: Check proof formatting and build instrumentation APKs
+      - name: Check production adapters, JVM tests and build generated-binding instrumentation
         run: |
-          ./android/gradlew -p android :sdk-proof:checkSdkProofFormatting \
-            :sdk-proof:assembleDebug :sdk-proof:assembleDebugAndroidTest --console=plain
+          ./android/gradlew -p android :sdk:checkSdkFormatting :sdk-proof:checkSdkProofFormatting \
+            :sdk-proof:testDebugUnitTest :sdk-proof:assembleDebug :sdk-proof:assembleDebugAndroidTest --console=plain
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Prove worker callbacks and main-thread SnapshotStateList on Android
+      - name: Exercise production SDK boundary and capture Android cost measurements
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -157,10 +159,13 @@ jobs:
           disable-animations: true
           script: bash scripts/papo-sdk-emulator-test.sh
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: papo-sdk-instrumentation-results
-          path: android/sdk-proof/build/reports/instrumentation.txt
+          path: |
+            android/sdk-proof/build/reports/instrumentation.txt
+            android/sdk-proof/build/reports/sdk-boundary-metrics.json
+            android/sdk-proof/build/reports/tests/**
           if-no-files-found: warn
 
   android:

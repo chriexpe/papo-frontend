@@ -150,7 +150,7 @@ pub(super) struct StagedFileStream {
     epoch_cancel: CancellationToken,
     tasks: TaskTracker,
     lease: Arc<ProfileLease>,
-    progress: Arc<ProgressReporter>,
+    progress: Option<Arc<ProgressReporter>>,
 }
 
 impl StagedFileStream {
@@ -160,7 +160,7 @@ impl StagedFileStream {
         reference: Reference,
         epoch_cancel: CancellationToken,
         lease: Arc<ProfileLease>,
-        progress: Arc<ProgressReporter>,
+        progress: Option<Arc<ProgressReporter>>,
     ) -> Self {
         let slot = ActiveUploadSlot::new(ReaderState {
             file,
@@ -248,17 +248,17 @@ impl Stream for StagedFileStream {
                         }
                         this.slot.restore(reader);
                         this.state = StreamState::Idle;
-                        this.progress.advance(chunk.len() as u64);
+                        if let Some(progress) = &this.progress { progress.advance(chunk.len() as u64); }
                         return Poll::Ready(Some(Ok(chunk)));
                     }
                     Poll::Ready(Ok(Ok(ReadStep::LastChunk(chunk)))) => {
                         this.state = StreamState::Done;
-                        this.progress.advance(chunk.len() as u64);
+                        if let Some(progress) = &this.progress { progress.advance(chunk.len() as u64); }
                         return Poll::Ready(Some(Ok(chunk)));
                     }
                     Poll::Ready(Ok(Ok(ReadStep::Eof))) => {
                         this.state = StreamState::Done;
-                        this.progress.advance(0);
+                        if let Some(progress) = &this.progress { progress.advance(0); }
                         return Poll::Ready(None);
                     }
                     Poll::Ready(Ok(Err(error))) => {

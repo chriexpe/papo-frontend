@@ -32,9 +32,37 @@ STRING_ERROR = re.compile(
 )
 
 
+def integration_fixture_edge(package, target):
+    """Only the explicit, non-default foreign integration fixture may link its backend.
+
+    Cargo --all-features includes the Android instrumentation image. Its optional
+    loopback server is not a production dependency; default/bindgen feature paths
+    and non-optional or transitive backend dependencies remain forbidden.
+    """
+    if package["name"] != "papo-ffi" or target != "papo-test-server":
+        return False
+    declarations = [dependency for dependency in package.get("dependencies", [])
+                    if dependency["name"] == target and dependency.get("kind") is None]
+    if len(declarations) != 1 or not declarations[0].get("optional", False):
+        return False
+    alias = declarations[0].get("rename") or target
+    activation = f"dep:{alias}"
+    features = package.get("features", {})
+    if activation not in features.get("integration-proof", []):
+        return False
+    for name, values in features.items():
+        if name != "integration-proof" and any(
+            value in {activation, alias, "integration-proof"} or value.startswith(f"{alias}/")
+            for value in values
+        ):
+            return False
+    return True
+
+
 def dependency_violations(metadata):
     """Return violations, resolving package names rather than dependency aliases."""
-    packages = {p["id"]: p["name"] for p in metadata["packages"]}
+    records = {p["id"]: p for p in metadata["packages"]}
+    packages = {package_id: value["name"] for package_id, value in records.items()}
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
     violations = []
     for package_id, name in packages.items():
@@ -46,7 +74,8 @@ def dependency_violations(metadata):
             test_backend = target == "papo-test-server" and all(
                 kind["kind"] == "dev" for kind in dependency["dep_kinds"]
             )
-            if target in SDK_EDGES and target not in SDK_EDGES[name] and not test_backend:
+            fixture = integration_fixture_edge(records[package_id], target)
+            if target in SDK_EDGES and target not in SDK_EDGES[name] and not test_backend and not fixture:
                 violations.append(f"{name}: forbidden direct SDK dependency {target}")
         pending = [package_id]
         visited = set()
@@ -62,7 +91,9 @@ def dependency_violations(metadata):
                     continue
                 target_id = dependency["pkg"]
                 target = packages[target_id]
-                if current == package_id and dev_only and target == "papo-test-server":
+                if current == package_id and target == "papo-test-server" and (
+                    dev_only or integration_fixture_edge(records[package_id], target)
+                ):
                     continue
                 if target in LEGACY or target == "papo-test-server":
                     violations.append(f"{name}: forbidden production dependency {target}")

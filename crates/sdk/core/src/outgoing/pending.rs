@@ -39,6 +39,22 @@ pub enum StagingFailure {
 
 static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
 
+/// Cancellation of one staging copy or its owning account. A blocking source can poll this
+/// while waiting for provider bytes, so abandonment never delays account or client shutdown.
+#[derive(Clone)]
+pub struct StagingStop {
+    copy: CancellationToken,
+    account: CancellationToken,
+}
+
+impl StagingStop {
+    /// Whether the source should stop waiting and return an I/O failure.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.copy.is_cancelled() || self.account.is_cancelled()
+    }
+}
+
 type Outcome = Option<Result<StagedAttachment, StagingFailure>>;
 
 /// Stops the copy once the last handle is gone; nothing else can still want its result.
@@ -159,6 +175,24 @@ impl OutgoingService {
     where
         R: Read + Send + 'static,
     {
+        self.begin_staging_with(move |_| reader)
+    }
+
+    /// Starts the ordinary staging copy with a source that can observe its cancellation.
+    ///
+    /// The factory runs during admission; reading runs on the same SDK blocking worker as
+    /// [`Self::begin_staging`]. A provider-backed reader should wake periodically while blocked
+    /// and inspect [`StagingStop::is_stopped`]. The stop belongs to the copy, so dropping one
+    /// handle never interrupts work still held by an admitted outgoing message.
+    /// # Errors
+    /// Returns a revoked account or closed client.
+    pub fn begin_staging_with<R>(
+        &self,
+        source: impl FnOnce(StagingStop) -> R,
+    ) -> Result<PendingAttachment, OutgoingError>
+    where
+        R: Read + Send + 'static,
+    {
         self.check()?;
         let session = self.session.clone();
         let token = session.inner.tasks.token();
@@ -167,7 +201,10 @@ impl OutgoingService {
         }
         let stop = CancellationToken::new();
         let reader = Cancellable {
-            reader,
+            reader: source(StagingStop {
+                copy: stop.clone(),
+                account: session.inner.root.clone(),
+            }),
             token: stop.clone(),
         };
         let service = self.clone();

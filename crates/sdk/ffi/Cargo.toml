@@ -11,7 +11,7 @@ crate-type = ["lib", "cdylib"]
 
 [features]
 bindgen = ["uniffi/cli"]
-integration-proof = ["dep:eyeball-im"]
+integration-proof = ["dep:papo-test-server", "dep:tempfile", "papo-sdk-ui/test-support", "tokio/rt-multi-thread"]
 
 [[bin]]
 name = "papo-sdk-bindgen"
@@ -20,9 +20,25 @@ required-features = ["bindgen"]
 
 [dependencies]
 papo-sdk-ui = { path = "../ui" }
+papo-test-server = { path = "../test-server", optional = true }
+tempfile = { version = "3", optional = true }
 uniffi = "=0.32.2"
 thiserror = "2"
-eyeball-im = { version = "=0.9.1", optional = true }
+eyeball-im = "=0.9.1"
+imbl = "=7.0.2"
+futures-util = "0.3"
+tokio = { version = "1", features = ["sync", "macros"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+jiff = { version = "=0.2.37", default-features = false, features = ["std", "tzdb-concatenated", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+
+[dev-dependencies]
+papo-test-server = { path = "../test-server" }
+papo-sdk-ui = { path = "../ui", features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "test-util"] }
 
 [lints]
 workspace = true

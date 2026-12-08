@@ -63,6 +63,8 @@ pub enum TimelineError {
     InvalidCursor,
     /// Page size or queue capacity was zero or outside the protocol limit.
     InvalidConfig,
+    /// The configured timezone cannot represent this exact message instant.
+    TimeZoneRange,
     /// The displayed window version or generation is no longer current.
     StaleSnapshot,
     /// The exact focused target was absent, deleted, or outside the server's returned neighborhood;

@@ -2,6 +2,7 @@
 //! Ambiguous dispatch is never retried. Rebuildable refresh failure cannot undo server success.
 
 pub mod administration;
+pub mod records;
 pub mod audit;
 pub mod channels;
 pub mod emojis;
@@ -34,6 +35,12 @@ pub enum OperationError {
     /// A picture could not be prepared for upload; nothing was sent.
     #[error(transparent)]
     Image(#[from] crate::ImageError),
+    /// Attachment staging or transformation failed before any request was dispatched.
+    #[error(transparent)]
+    Attachment(#[from] crate::OutgoingError),
+    /// A caller's pending staging/preparation ended before an upload could be admitted.
+    #[error("attachment staging failed ({0:?})")]
+    Staging(crate::StagingFailure),
     /// Requested resource is absent from the authoritative response.
     #[error("operation resource not found")]
     NotFound,

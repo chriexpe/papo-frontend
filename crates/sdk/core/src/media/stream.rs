@@ -49,6 +49,8 @@ pub struct MediaStream {
 
 /// What the reader and the download share.
 struct Shared {
+    /// The owning SDK executor. Public reads may be polled by a foreign executor.
+    executor: tokio::runtime::Handle,
     /// The file's length, when known: a whole answer without a length leaves it out.
     total_bytes: Option<u64>,
     state: Mutex<State>,
@@ -167,7 +169,7 @@ impl MediaStream {
         end: u64,
     ) -> Result<Vec<u8>, MediaError> {
         let shared = Arc::clone(&self.shared);
-        tokio::task::spawn_blocking(move || match staging::read_at(&path, offset, end) {
+        self.shared.executor.spawn_blocking(move || match staging::read_at(&path, offset, end) {
             Err(MediaError::Unavailable) => {
                 let moved = shared.lock().path.clone();
                 staging::read_at(&moved, offset, end)
@@ -263,6 +265,7 @@ async fn held(
     coverage.insert(0, total);
     Ok(Some(MediaStream {
         shared: Arc::new(Shared {
+            executor: tokio::runtime::Handle::current(),
             total_bytes: Some(total),
             state: Mutex::new(State {
                 coverage,
@@ -282,6 +285,7 @@ async fn held(
 /// A stream's state before its download starts, with a stop that the stream's drop fires.
 fn shared(total_bytes: Option<u64>, partial: staging::Partial) -> (Arc<Shared>, CancellationToken) {
     let shared = Arc::new(Shared {
+        executor: tokio::runtime::Handle::current(),
         total_bytes,
         state: Mutex::new(State {
             coverage: Coverage::default(),
@@ -301,6 +305,37 @@ fn shared(total_bytes: Option<u64>, partial: staging::Partial) -> (Arc<Shared>, 
 mod tests {
     //! How a read meets the end of a file of no stated length.
     use super::*;
+
+    #[test]
+    fn a_read_can_be_polled_without_an_ambient_tokio_executor() {
+        use std::{future::Future, pin::pin, task::{Context, Poll, Wake, Waker}};
+        struct ThreadWake(std::thread::Thread);
+        impl Wake for ThreadWake {
+            fn wake(self: Arc<Self>) { self.0.unpark(); }
+        }
+        let runtime = tokio::runtime::Runtime::new().expect("SDK executor");
+        let directory = tempfile::tempdir().expect("directory");
+        let root = crate::DataRoot::new(directory.path());
+        let stream = {
+            let _entered = runtime.enter();
+            let partial = staging::Partial::create(&root, b"seed").expect("partial file");
+            let (shared, _stop) = shared(Some(4), partial);
+            let path = shared.lock().path.clone();
+            staging::write_at(&path, 0, b"data").expect("written");
+            shared.lock().coverage.insert(0, 4);
+            MediaStream { shared, _stop: None }
+        };
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut read = pin!(stream.read(0, 4));
+        loop {
+            match read.as_mut().poll(&mut context) {
+                Poll::Ready(bytes) => { assert_eq!(bytes.expect("read"), b"data"); break; }
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
 
     #[tokio::test]
     async fn a_read_across_the_end_of_a_file_of_no_stated_length_gets_its_last_bytes() {

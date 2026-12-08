@@ -132,7 +132,7 @@ fn direct_capabilities(
 /// Reads affordances for one account. Offline/cached conclusions never masquerade as fresh grants.
 #[derive(Clone)]
 pub struct CapabilityService {
-    session: Session,
+    pub(crate) session: Session,
 }
 impl CapabilityService {
     /// Binds to the existing account lifecycle; owns no transport or cache.

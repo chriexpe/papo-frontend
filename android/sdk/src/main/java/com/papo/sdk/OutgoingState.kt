@@ -1,0 +1,78 @@
+package com.papo.sdk
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import com.papo.sdk.generated.FfiAccountId
+import com.papo.sdk.generated.FfiOperation
+import com.papo.sdk.generated.FfiOutgoing
+import com.papo.sdk.generated.FfiOutgoingDiff
+import com.papo.sdk.generated.FfiOutgoingFault
+import com.papo.sdk.generated.FfiOutgoingSnapshot
+import com.papo.sdk.generated.FfiOutgoingUpdate
+import com.papo.sdk.generated.FfiUploadProgress
+import kotlinx.coroutines.flow.Flow
+
+sealed interface OutgoingDelivery {
+    data class Initial(val snapshot: FfiOutgoingSnapshot) : OutgoingDelivery
+    data class Change(val update: FfiOutgoingUpdate) : OutgoingDelivery
+}
+
+/** Upload progress crosses as a small overlay; unchanged message/attachment payloads stay in Rust. */
+fun FfiOutgoing.deliveries(): Flow<OutgoingDelivery> =
+    sdkObservation(
+        open = { observeChanges() },
+        initial = { OutgoingDelivery.Initial(it.snapshot()) },
+        next = { it.next()?.let(OutgoingDelivery::Change) },
+        cancel = { it.cancel() },
+    )
+
+/** One main-owner projection of SDK admission/recovery facts, with no retry or durability policy. */
+class OutgoingState {
+    val operations = SdkList<FfiOperation>()
+    var account: FfiAccountId? by mutableStateOf(null)
+        private set
+    var version: ULong by mutableStateOf(0uL)
+        private set
+    var uploadProgress: FfiUploadProgress? by mutableStateOf(null)
+        private set
+    var fault: FfiOutgoingFault? by mutableStateOf(null)
+        private set
+
+    fun apply(delivery: OutgoingDelivery) {
+        Snapshot.withMutableSnapshot {
+            when (delivery) {
+                is OutgoingDelivery.Initial -> {
+                    operations.resetInSnapshot(delivery.snapshot.operations)
+                    account = delivery.snapshot.account
+                    version = delivery.snapshot.version
+                    uploadProgress = delivery.snapshot.uploadProgress
+                    fault = delivery.snapshot.fault
+                }
+                is OutgoingDelivery.Change -> {
+                    operations.applyInSnapshot(delivery.update.diffs, FfiOutgoingDiff::asListEdit)
+                    account = delivery.update.account
+                    version = delivery.update.version
+                    uploadProgress = delivery.update.uploadProgress
+                    fault = delivery.update.fault
+                }
+            }
+        }
+    }
+}
+
+fun FfiOutgoingDiff.asListEdit(): SdkListEdit<FfiOperation> =
+    when (this) {
+        is FfiOutgoingDiff.Append -> SdkListEdit.Append(values)
+        FfiOutgoingDiff.Clear -> SdkListEdit.Clear
+        is FfiOutgoingDiff.PushFront -> SdkListEdit.PushFront(value)
+        is FfiOutgoingDiff.PushBack -> SdkListEdit.PushBack(value)
+        FfiOutgoingDiff.PopFront -> SdkListEdit.PopFront
+        FfiOutgoingDiff.PopBack -> SdkListEdit.PopBack
+        is FfiOutgoingDiff.Insert -> SdkListEdit.Insert(index, value)
+        is FfiOutgoingDiff.Set -> SdkListEdit.Set(index, value)
+        is FfiOutgoingDiff.Remove -> SdkListEdit.Remove(index)
+        is FfiOutgoingDiff.Truncate -> SdkListEdit.Truncate(length)
+        is FfiOutgoingDiff.Reset -> SdkListEdit.Reset(values)
+    }

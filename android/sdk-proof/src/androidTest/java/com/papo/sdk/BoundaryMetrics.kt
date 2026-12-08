@@ -1,0 +1,67 @@
+package com.papo.sdk
+
+import android.os.Build
+import android.os.Debug
+import android.os.SystemClock
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Numeric fixture measurements only. No account IDs, paths, payloads, credentials or raw URLs. */
+internal class BoundaryMetrics {
+    private val samples = JSONArray()
+    private val baseline = resources()
+    var complete = false
+    var foreignCredentialCallbacks = 0L
+    var foreignCredentialThreads = 0
+
+    fun start(): Long = SystemClock.elapsedRealtimeNanos()
+
+    fun record(name: String, started: Long, rows: Int = 0, bytes: Long = 0) {
+        val elapsed = SystemClock.elapsedRealtimeNanos() - started
+        samples.put(
+            JSONObject()
+                .put("scenario", name)
+                .put("elapsed_ns", elapsed)
+                .put("projection_rows_marshaled", rows)
+                .put("encoded_payload_bytes", bytes)
+                .put("resources_after", resources())
+        )
+    }
+
+    fun write() {
+        val report = JSONObject()
+            .put("status", if (complete) "measured" else "incomplete")
+            .put("android_api", Build.VERSION.SDK_INT)
+            .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
+            .put("resource_baseline", baseline)
+            .put("resource_after_close", resources())
+            .put("credential_callback_count", foreignCredentialCallbacks)
+            .put("credential_callback_threads_seen", foreignCredentialThreads)
+            .put("samples", samples)
+            .put("scope", "real generated production bindings, loopback fixture, same production Kotlin adapters")
+            .put("memory_scope", "sampled process/JVM/native heap; includes allocator retention, no forced GC or peak-allocation claim")
+            .put("byte_scope", "exact encoded media payload only; typed record ABI bytes not instrumented")
+            .put("not_measured", JSONArray(listOf(
+                "individual Rust worker thread attribution",
+                "typed record ABI byte and allocation totals",
+                "radio-network throughput and upload-progress load",
+                "held-account startup latency distribution",
+                "physical camera microphone and MediaProjection lifecycle",
+                "final native image JNI Surface completion and device exclusivity",
+                "long-duration thermal and battery cost",
+            )))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        File(context.filesDir, "sdk-boundary-metrics.json").writeText(report.toString(2))
+    }
+
+    private fun resources(): JSONObject {
+        val runtime = Runtime.getRuntime()
+        return JSONObject()
+            .put("process_threads", File("/proc/self/task").list()?.size ?: JSONObject.NULL)
+            .put("jvm_threads", Thread.getAllStackTraces().size)
+            .put("jvm_heap_used_bytes", runtime.totalMemory() - runtime.freeMemory())
+            .put("native_heap_allocated_bytes", Debug.getNativeHeapAllocatedSize())
+    }
+}

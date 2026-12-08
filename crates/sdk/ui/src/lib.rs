@@ -1,6 +1,10 @@
 //! Observable Papo UI services belong here; transport and durable state belong to `papo-sdk`.
 //! Platform widgets, navigation and translated text belong to client applications.
 
+/// Public SDK capabilities used by thin consumers alongside the shared UI projections.
+/// Reexporting the owner avoids a competing facade or direct transport dependency in bindings.
+pub use papo_sdk as sdk;
+
 mod avatar;
 pub use avatar::AvatarOwner;
 mod attachment_kind;
@@ -34,6 +38,8 @@ pub use media_box::{
     media_box, needed_long_px, sharp_enough,
 };
 mod message_actions;
+mod message_presentation;
+pub use message_presentation::{MessagePresentation, message_presentation};
 pub mod message_content;
 pub use message_actions::{
     DeleteAs, EditTarget, MessageActions, PinChange, message_actions, newest_editable, pinned,
@@ -94,6 +100,8 @@ pub use expressions::{
     ExpressionLibraryUpdate, ExpressionLibraryView,
 };
 mod capabilities;
+mod account_capabilities;
+pub use account_capabilities::{AccountCapabilitySubscription, AccountCapabilityView};
 pub use capabilities::{
     AuthorIdentity, CapabilityService, CapabilitySubscription, CapabilityView, ChannelCapabilities,
     ServerCapabilities, capabilities,
@@ -111,6 +119,10 @@ mod channel_list;
 mod channel_projection;
 mod channel_reading;
 mod member_groups;
+mod member_group_changes;
+pub use member_group_changes::{MemberGroupChanges, MemberGroupKind, MemberGroupSnapshot, MemberGroupUpdate};
+mod outgoing_list;
+pub use outgoing_list::{OutgoingListService, OutgoingListSubscription, OutgoingListUpdate};
 mod people;
 mod resource_list;
 pub use member_groups::{ListedMember, MemberGroups, MemberGroupsSubscription, MemberListing};
@@ -155,4 +167,5 @@ pub use channel_list::{
 pub use server_list::{
     AccountListStream, AccountListSubscription, AccountListUpdate, ServerListService,
     ServerListSnapshot, ServerListStream, ServerListSubscription, ServerListUpdate, shown_account,
+    shown_account_by,
 };

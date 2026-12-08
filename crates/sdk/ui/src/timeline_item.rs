@@ -28,6 +28,13 @@ impl UtcOffset {
 pub trait UtcOffsetProvider: Send + Sync {
     /// Offset at an exact Unix timestamp measured in microseconds, not at the current time.
     fn offset_at(&self, created_at_us: i64) -> UtcOffset;
+
+    /// Exact offset, or no value when a bounded timezone implementation cannot represent the
+    /// instant. Timeline and search use this method and reject unsupported dates instead of
+    /// extrapolating an unrelated offset. Existing total providers need no adaptation.
+    fn checked_offset_at(&self, created_at_us: i64) -> Option<UtcOffset> {
+        Some(self.offset_at(created_at_us))
+    }
 }
 
 impl<F: Fn(i64) -> UtcOffset + Send + Sync> UtcOffsetProvider for F {

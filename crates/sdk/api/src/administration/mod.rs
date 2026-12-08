@@ -8,4 +8,4 @@ mod webhooks;
 
 pub use audit::AuditLogQuery;
 pub use moderation::PasswordResetResult;
-pub use webhooks::{CreatedWebhook, WebhookAttachment, WebhookMessageRequest};
+pub use webhooks::{CreatedWebhook, StreamedWebhookMessageRequest, WebhookAttachment, WebhookMessageRequest};

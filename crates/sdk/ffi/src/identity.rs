@@ -1,0 +1,51 @@
+//! Lossless foreign identities; canonicalization and authentication remain SDK responsibilities.
+
+use crate::error::FfiError;
+use papo_sdk_ui::sdk as sdk;
+
+/// Account identity includes the canonical server digest and the backend user UUID.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAccountId {
+    pub server_id: String,
+    pub user_id: String,
+}
+
+impl From<sdk::AccountId> for FfiAccountId {
+    fn from(value: sdk::AccountId) -> Self {
+        Self { server_id: value.server().to_string(), user_id: value.user().to_string() }
+    }
+}
+
+impl TryFrom<&FfiAccountId> for sdk::AccountId {
+    type Error = FfiError;
+    fn try_from(value: &FfiAccountId) -> Result<Self, Self::Error> {
+        Ok(Self::new(parse_server(&value.server_id)?, parse_uuid(&value.user_id)?))
+    }
+}
+
+impl TryFrom<FfiAccountId> for sdk::AccountId {
+    type Error = FfiError;
+    fn try_from(value: FfiAccountId) -> Result<Self, Self::Error> { Self::try_from(&value) }
+}
+
+pub(crate) fn parse_uuid(value: &str) -> Result<sdk::Uuid, FfiError> {
+    sdk::Uuid::parse_str(value).map_err(|_| FfiError::InvalidInput)
+}
+
+pub(crate) fn parse_server(value: &str) -> Result<sdk::ServerId, FfiError> {
+    sdk::ServerId::parse(value).map_err(|_| FfiError::InvalidInput)
+}
+
+/// The canonical address and its frozen v1 identity, produced by the SDK parser.
+#[derive(Clone, uniffi::Record)]
+pub struct FfiServerAddress {
+    pub canonical: String,
+    pub id: String,
+}
+
+/// Validates a server address without making a request.
+#[uniffi::export]
+pub fn canonical_server_address(address: String) -> Result<FfiServerAddress, FfiError> {
+    let parsed = sdk::ServerAddress::parse(&address).map_err(|_| FfiError::InvalidInput)?;
+    Ok(FfiServerAddress { canonical: parsed.as_str().to_owned(), id: parsed.id().to_string() })
+}

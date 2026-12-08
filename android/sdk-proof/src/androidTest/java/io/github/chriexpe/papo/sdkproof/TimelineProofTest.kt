@@ -12,10 +12,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import uniffi.papo_ffi.ProofBatch
-import uniffi.papo_ffi.ProofItem
-import uniffi.papo_ffi.ProofListener
-import uniffi.papo_ffi.runTimelineProof
+import com.papo.sdk.generated.ProofBatch
+import com.papo.sdk.generated.ProofItem
+import com.papo.sdk.generated.ProofListener
+import com.papo.sdk.generated.runTimelineProof
 
 @RunWith(AndroidJUnit4::class)
 class TimelineProofTest {

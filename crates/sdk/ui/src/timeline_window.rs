@@ -136,7 +136,7 @@ pub(crate) fn project_with_cache(
             }
         }
         let day = (i128::from(point.created_at_us)
-            + i128::from(offset.offset_at(point.created_at_us).seconds_east()) * 1_000_000)
+            + i128::from(offset.checked_offset_at(point.created_at_us).ok_or(TimelineError::TimeZoneRange)?.seconds_east()) * 1_000_000)
             .div_euclid(86_400_000_000);
         let day = i64::try_from(day).map_err(|_| TimelineError::InvalidCursor)?;
         if previous_day != Some(day) {

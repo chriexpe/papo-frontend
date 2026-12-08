@@ -4,6 +4,8 @@ mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod attachment_edit;
 mod composer;
+mod admission_failure;
+pub use admission_failure::AdmissionFailure;
 pub use composer::ComposerDraft;
 mod content;
 pub(crate) mod dispatch;
@@ -24,6 +26,7 @@ mod receipt;
 mod request;
 mod service;
 mod stream;
+pub(crate) mod transient_upload;
 #[cfg(test)]
 mod tests;
 mod voice_recording;
@@ -37,7 +40,7 @@ pub use content::{
     MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
     MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
-pub use pending::{PendingAttachment, StagingFailure};
+pub use pending::{PendingAttachment, StagingFailure, StagingStop};
 pub use prepared::{PreparationSteps, PreparedAttachment};
 pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;

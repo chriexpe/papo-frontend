@@ -1,0 +1,205 @@
+//! Exact-session notification services; claims, suppression, read state and retry remain in the SDK.
+
+use crate::{
+    error::FfiError, identity::parse_uuid,
+    notification_error::{FfiNotificationError, FfiNotificationStatus},
+    notification_records::{FfiInboxCursor, FfiInboxPage, FfiNotificationDelivery, FfiNotificationDiagnostics, FfiNotificationRecord, FfiNotificationTarget},
+    notification_settings::{FfiAccountNotificationEvent, FfiNotificationSettings},
+    notification_text::FfiNotificationText,
+    observation::{CancelObservation, Observations}, session::FfiSession, subscription::{PullStream, Watch},
+};
+use futures_util::stream;
+use papo_sdk_ui::sdk as sdk;
+use std::{collections::BTreeSet, sync::{Arc, Mutex}};
+
+struct Owner {
+    session: sdk::Session,
+    service: sdk::NotificationService,
+    observations: Observations,
+}
+
+/// One exact account incarnation and one foreign delivery consumer, never an Android policy engine.
+#[derive(uniffi::Object)]
+pub struct FfiNotifications {
+    owner: Mutex<Option<Owner>>,
+    deliveries: PullStream<Result<sdk::NotificationDelivery, sdk::NotificationError>>,
+}
+
+impl FfiNotifications {
+    pub(crate) fn service(&self) -> Result<sdk::NotificationService, FfiNotificationError> {
+        self.with_owner(|owner| owner.service.clone())
+    }
+
+    fn with_owner<T>(&self, action: impl FnOnce(&mut Owner) -> T) -> Result<T, FfiNotificationError> {
+        let mut owner = self.owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let owner = owner.as_mut().ok_or(FfiNotificationError::Released)?;
+        if owner.session.is_closed() {
+            return Err(FfiNotificationError::Session { cause: FfiError::Closed });
+        }
+        Ok(action(owner))
+    }
+}
+
+#[uniffi::export]
+impl FfiSession {
+    /// Acquires this session's existing policy/inbox/claim capability.
+    pub fn notifications(&self) -> Result<Arc<FfiNotifications>, FfiError> {
+        self.ensure_open()?;
+        let service = self.inner.notifications();
+        let deliveries = stream::unfold(Some(service.clone()), |service| async move {
+            let service = service?;
+            Some(match service.next_delivery().await {
+                Ok(delivery) => (Ok(delivery), Some(service)),
+                Err(error) => (Err(error), None),
+            })
+        });
+        Ok(Arc::new(FfiNotifications {
+            owner: Mutex::new(Some(Owner {
+                session: self.inner.clone(), service,
+                observations: Observations::default(),
+            })),
+            deliveries: PullStream::new(deliveries),
+        }))
+    }
+}
+
+#[uniffi::export]
+impl FfiNotifications {
+    /// Reads the authoritative inbox without claiming alerts or acknowledging messages.
+    pub async fn inbox(&self, cursor: Option<FfiInboxCursor>) -> Result<FfiInboxPage, FfiNotificationError> {
+        Ok(self.service()?.inbox(cursor.map(Into::into)).await?.into())
+    }
+
+    /// Explicit read acknowledgement for original account/generation-qualified rows only.
+    pub async fn mark_read(&self, records: Vec<Arc<FfiNotificationRecord>>) -> Result<(), FfiNotificationError> {
+        let records = records.iter().map(|row| row.inner.clone()).collect::<Vec<_>>();
+        Ok(self.service()?.mark_read(&records).await?)
+    }
+
+    /// Resolves an inbox row without implying that its message has been seen.
+    pub fn target(&self, record: Arc<FfiNotificationRecord>) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
+        Ok(Arc::new(FfiNotificationTarget { inner: self.service()?.target(&record.inner)? }))
+    }
+
+    /// Checks the original admitted account and epoch immediately before OS presentation.
+    pub fn validate_target(&self, target: Arc<FfiNotificationTarget>) -> Result<(), FfiNotificationError> {
+        Ok(self.service()?.validate_target(&target.inner)?)
+    }
+
+    /// Revalidates a tap after reconnect within this exact session; never retargets a replacement account.
+    pub fn current_target(&self, target: Arc<FfiNotificationTarget>) -> Result<Arc<FfiNotificationTarget>, FfiNotificationError> {
+        Ok(Arc::new(FfiNotificationTarget { inner: self.service()?.current_target(&target.inner)? }))
+    }
+
+    /// Reports only foreground-visible channels. The SDK owns suppression and all read policy.
+    pub fn set_visible_channels(&self, channel_ids: Vec<String>) -> Result<(), FfiNotificationError> {
+        let channels = channel_ids.iter().map(|id| parse_uuid(id))
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(|_| FfiNotificationError::InvalidData)?;
+        Ok(self.service()?.set_visible_channels(channels)?)
+    }
+
+    /// Consumes one already FULL-claimed handoff. Multiple service objects compete for one SDK queue.
+    pub async fn next_delivery(&self) -> Result<Arc<FfiNotificationDelivery>, FfiNotificationError> {
+        let delivery = self.deliveries.next().await.map_err(|cause| match cause {
+            FfiError::Busy => FfiNotificationError::Busy,
+            cause => FfiNotificationError::Session { cause },
+        })?.ok_or(FfiNotificationError::Released)??;
+        Ok(Arc::new(FfiNotificationDelivery { inner: delivery }))
+    }
+
+    /// Builds shared sender/place/snippet facts only after validating the handoff's provenance.
+    pub fn delivery_text(&self, delivery: Arc<FfiNotificationDelivery>) -> Result<FfiNotificationText, FfiNotificationError> {
+        let (service, resources) = self.with_owner(|owner| (
+            owner.service.clone(), Arc::clone(&owner.session.subscribe_resources().borrow()),
+        ))?;
+        service.validate_target(&delivery.inner.target)?;
+        if resources.generation != delivery.inner.target.generation {
+            return Err(FfiNotificationError::Session { cause: FfiError::Superseded });
+        }
+        Ok(papo_sdk_ui::notification_text(&delivery.inner, &resources).into())
+    }
+
+    /// Reads the SDK's actual bounded-queue diagnostics without opening a second delivery path.
+    pub fn diagnostics(&self) -> Result<FfiNotificationDiagnostics, FfiNotificationError> {
+        Ok(self.service()?.diagnostics().into())
+    }
+
+    /// Loads this device/account policy; backend policy is applied independently by the SDK.
+    pub async fn settings(&self) -> Result<FfiNotificationSettings, FfiNotificationError> {
+        Ok(self.service()?.settings().await?.into())
+    }
+
+    /// Commits device policy with the SDK's durable acknowledgement semantics.
+    pub async fn set_settings(&self, settings: FfiNotificationSettings) -> Result<(), FfiNotificationError> {
+        Ok(self.service()?.set_settings(settings.try_into()?).await?)
+    }
+
+    /// Follows the existing coalesced producer-status watch.
+    pub fn observe_status(&self) -> Result<Arc<FfiNotificationStatusSubscription>, FfiNotificationError> {
+        self.with_owner(|owner| {
+            let subscription = Arc::new(FfiNotificationStatusSubscription {
+                inner: Watch::new(owner.service.subscribe_status()),
+            });
+            owner.observations.register_owner(&subscription);
+            subscription
+        })
+    }
+
+    /// Follows unknown/confirmed account switches without duplicating renewal or backend settings.
+    pub fn observe_account_settings(&self) -> Result<Arc<FfiAccountNotificationSubscription>, FfiNotificationError> {
+        self.with_owner(|owner| {
+            let subscription = Arc::new(FfiAccountNotificationSubscription {
+                inner: Watch::new(owner.service.subscribe_account_notifications()),
+            });
+            owner.observations.register_owner(&subscription);
+            subscription
+        })
+    }
+
+    /// Stops this consumer and its observations; does not mutate global notification policy.
+    pub fn release(&self) {
+        self.deliveries.close();
+        self.owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+    }
+}
+
+impl Drop for FfiNotifications {
+    fn drop(&mut self) { self.deliveries.close(); }
+}
+
+/// Cancellable producer-health observation.
+#[derive(uniffi::Object)]
+pub struct FfiNotificationStatusSubscription { inner: Watch<sdk::NotificationStatus> }
+
+impl CancelObservation for FfiNotificationStatusSubscription {
+    fn cancel_observation(&self) { self.inner.close(); }
+}
+
+#[uniffi::export]
+impl FfiNotificationStatusSubscription {
+    /// Initial status, followed by coalesced updates; None means observation closure.
+    pub async fn next(&self) -> Result<Option<FfiNotificationStatus>, FfiError> {
+        Ok(self.inner.next().await?.map(Into::into))
+    }
+    /// Drops the SDK watch immediately.
+    pub fn cancel(&self) { self.inner.close(); }
+}
+
+/// Cancellable backend account-policy observation.
+#[derive(uniffi::Object)]
+pub struct FfiAccountNotificationSubscription { inner: Watch<Option<sdk::AccountNotifications>> }
+
+impl CancelObservation for FfiAccountNotificationSubscription {
+    fn cancel_observation(&self) { self.inner.close(); }
+}
+
+#[uniffi::export]
+impl FfiAccountNotificationSubscription {
+    /// Initial unknown/confirmed policy, followed by coalesced updates; None means closure.
+    pub async fn next(&self) -> Result<Option<FfiAccountNotificationEvent>, FfiError> {
+        Ok(self.inner.next().await?.map(Into::into))
+    }
+    /// Drops the SDK watch immediately.
+    pub fn cancel(&self) { self.inner.close(); }
+}

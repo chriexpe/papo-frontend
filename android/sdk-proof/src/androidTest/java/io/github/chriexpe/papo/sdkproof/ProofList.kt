@@ -3,9 +3,9 @@ package io.github.chriexpe.papo.sdkproof
 import android.os.Looper
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
-import uniffi.papo_ffi.ProofBatch
-import uniffi.papo_ffi.ProofDiff
-import uniffi.papo_ffi.ProofItem
+import com.papo.sdk.generated.ProofBatch
+import com.papo.sdk.generated.ProofDiff
+import com.papo.sdk.generated.ProofItem
 
 /** Test-only consumer; list state and the scroll anchor belong to the client. */
 internal class ProofList {
