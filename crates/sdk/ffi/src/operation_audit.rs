@@ -1,7 +1,8 @@
 //! Audit queries retain raw SDK pagination; extensible metadata crosses as a typed immutable tree.
 
 use crate::{
-    identity::parse_uuid, operation_interactions::FfiHistoryOrder,
+    identity::parse_uuid,
+    operation_interactions::FfiHistoryOrder,
     operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
     operations::FfiOperations,
 };

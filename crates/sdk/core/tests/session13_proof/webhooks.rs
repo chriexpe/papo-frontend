@@ -73,12 +73,10 @@ async fn webhook_input(owner: &Session) -> Result<WebhookMessage> {
                 ..Default::default()
             }],
             attachments: vec![
-                OutgoingAttachment::from_staged("original.png", staged).with_edit(
-                    AttachmentEdit {
-                        random_name: true,
-                        ..Default::default()
-                    },
-                ),
+                OutgoingAttachment::from_staged("original.png", staged).with_edit(AttachmentEdit {
+                    random_name: true,
+                    ..Default::default()
+                }),
                 OutgoingAttachment::from_pending("spoiler.txt", pending).with_spoiler(true),
             ],
             ..Default::default()

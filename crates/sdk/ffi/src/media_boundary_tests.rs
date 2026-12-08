@@ -1,5 +1,8 @@
 //! Real-SDK ownership and cancellation regressions for the production media boundary.
-use crate::{session::FfiSession, test_support::{Harness, TestResult}};
+use crate::{
+    session::FfiSession,
+    test_support::{Harness, TestResult},
+};
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
@@ -43,7 +46,12 @@ async fn text_channel(
     session: &FfiSession,
     name: &str,
 ) -> TestResult<(String, sdk::Uuid)> {
-    let channel = harness.server().create_channel(name).await?.id.ok_or("channel")?;
+    let channel = harness
+        .server()
+        .create_channel(name)
+        .await?
+        .id
+        .ok_or("channel")?;
     let id = channel.parse()?;
     let mut resources = session.inner.subscribe_resources();
     loop {
@@ -56,11 +64,10 @@ async fn text_channel(
 
 // Draft replacement runs under the existing outgoing serial guard and completes collection.
 async fn replace_draft_and_collect(session: &FfiSession, channel: sdk::Uuid) -> TestResult {
-    session.inner.outgoing().save_draft(
-        channel,
-        sdk::DraftBody::default(),
-        sdk::UnixMicros(1),
-        None,
-    ).await?;
+    session
+        .inner
+        .outgoing()
+        .save_draft(channel, sdk::DraftBody::default(), sdk::UnixMicros(1), None)
+        .await?;
     Ok(())
 }

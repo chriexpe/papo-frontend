@@ -185,7 +185,8 @@ impl FfiAttachmentInput {
     /// Returns `Busy` during another producer operation, `Cancelled` after source failure,
     /// or `Closed` when the input has already finished.
     #[allow(
-        clippy::unused_async, clippy::unused_async_trait_impl,
+        clippy::unused_async,
+        clippy::unused_async_trait_impl,
         reason = "The ordered foreign producer API remains suspendable for completion, matching write and platform ingestion cleanup."
     )]
     pub async fn finish(&self) -> Result<(), FfiError> {

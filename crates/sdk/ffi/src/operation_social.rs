@@ -1,6 +1,10 @@
 //! Typed account operations; the shared SDK owns dispatch, authorization and refresh semantics.
 
-use crate::{identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue}, operations::FfiOperations};
+use crate::{
+    identity::parse_uuid,
+    operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
+    operations::FfiOperations,
+};
 
 #[uniffi::export]
 impl FfiOperations {

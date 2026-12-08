@@ -51,6 +51,7 @@ impl FfiExportInspection {
         (&self.inner.facts).into()
     }
     /// Return the native exporter capabilities captured by this inspection.
+    #[must_use]
     pub fn capabilities(&self) -> FfiExportCapabilities {
         FfiExportCapabilities {
             remux: self.inner.capabilities.remux,

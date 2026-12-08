@@ -17,7 +17,9 @@ impl FfiOutgoing {
         let source = self.inner.subscribe().await?;
         let operations = {
             let snapshot = source.borrow();
-            papo_sdk_ui::unresolved_reactions(&snapshot).map(Into::into).collect()
+            papo_sdk_ui::unresolved_reactions(&snapshot)
+                .map(Into::into)
+                .collect()
         };
         Ok(operations)
     }

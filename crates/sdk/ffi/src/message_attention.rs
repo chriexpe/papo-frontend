@@ -70,12 +70,7 @@ impl FfiSession {
     ) -> Result<FfiMessageAttention, FfiError> {
         self.ensure_open()?;
         let reply = reply.map(original).transpose()?;
-        Ok(ui::attention(
-            &message.inner,
-            reply.as_ref(),
-            self.inner.account().user(),
-        )
-        .into())
+        Ok(ui::attention(&message.inner, reply.as_ref(), self.inner.account().user()).into())
     }
 }
 

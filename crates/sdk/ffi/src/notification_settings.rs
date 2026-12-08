@@ -46,7 +46,10 @@ pub struct FfiChannelNotificationSetting {
 
 /// Durable account-local device policy, committed by the SDK with FULL durability.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "Independent SDK policy switches preserve their own combinations across the ABI")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent SDK policy switches preserve their own combinations across the ABI"
+)]
 pub struct FfiNotificationSettings {
     /// Device-account master switch.
     pub enabled: bool,
@@ -117,7 +120,10 @@ impl TryFrom<FfiNotificationSettings> for sdk::NotificationSettings {
 
 /// Backend-confirmed account switches, distinct from this device's local preferences.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "These are independent backend-confirmed switches, not mutually exclusive states")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These are independent backend-confirmed switches, not mutually exclusive states"
+)]
 pub struct FfiAccountNotifications {
     /// Backend master switch.
     pub enabled: bool,

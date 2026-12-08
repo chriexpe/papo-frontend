@@ -19,16 +19,19 @@ fn source(session: &FfiSession, message: sdk::Uuid, order: sdk::HistoryOrder) ->
 }
 
 fn page(user: sdk::Uuid, more: bool) -> ReactorPage {
-    ReactorPage::for_test(vec![MessageReactionGroup {
-        emoji_id: None,
-        unicode: Some("👍".to_owned()),
-        count: Some(1),
-        users: Some(vec![MessageReactionUser {
-            id: Some(user.to_string()),
-            user_id: Some(user.to_string()),
-            created_at: Some("2026-12-01T00:00:00Z".to_owned()),
-        }]),
-    }], more)
+    ReactorPage::for_test(
+        vec![MessageReactionGroup {
+            emoji_id: None,
+            unicode: Some("👍".to_owned()),
+            count: Some(1),
+            users: Some(vec![MessageReactionUser {
+                id: Some(user.to_string()),
+                user_id: Some(user.to_string()),
+                created_at: Some("2026-12-01T00:00:00Z".to_owned()),
+            }]),
+        }],
+        more,
+    )
 }
 
 fn message() -> Arc<FfiMessage> {
@@ -44,13 +47,18 @@ fn reactor_pages_preserve_source_chain_and_delegate_self_first_filtering() -> Te
     let harness = Harness::open(sdk::ClientConfig::default())?;
     let session = harness.login("reactors")?;
     let other_session = harness.login("other_reactors")?;
-    let reducer = session.open_reactors(&message(), vec![FfiReactionChip {
-        emoji: FfiReactionEmoji::Unicode { glyph: "👍".to_owned() },
-        count: 3,
-        mine: true,
-        waiting: false,
-        can_toggle: true,
-    }])?;
+    let reducer = session.open_reactors(
+        &message(),
+        vec![FfiReactionChip {
+            emoji: FfiReactionEmoji::Unicode {
+                glyph: "👍".to_owned(),
+            },
+            count: 3,
+            mine: true,
+            waiting: false,
+            can_toggle: true,
+        }],
+    )?;
     let first_user = sdk::Uuid::from_u128(90);
     let first = Arc::new(FfiReactorPage::new(
         page(first_user, true),
@@ -62,14 +70,21 @@ fn reactor_pages_preserve_source_chain_and_delegate_self_first_filtering() -> Te
         source(&session, sdk::Uuid::from_u128(82), sdk::HistoryOrder::Asc),
         source(&session, MESSAGE, sdk::HistoryOrder::Desc),
     ] {
-        let wrong = Arc::new(FfiReactorPage::new(page(first_user, true), wrong_source, None));
+        let wrong = Arc::new(FfiReactorPage::new(
+            page(first_user, true),
+            wrong_source,
+            None,
+        ));
         assert_eq!(reducer.push(&wrong), Err(FfiError::InvalidInput));
     }
     reducer.push(&first)?;
     assert_eq!(reducer.push(&first), Err(FfiError::InvalidInput));
     let initial = reducer.snapshot(None)?;
     assert!(initial.rows[0].you);
-    assert_eq!(initial.rows[0].user_id, session.inner.account().user().to_string());
+    assert_eq!(
+        initial.rows[0].user_id,
+        session.inner.account().user().to_string()
+    );
     assert_eq!(initial.rows[1].user_id, first_user.to_string());
     assert!(initial.wants_more);
     assert!(!initial.exhausted);
@@ -88,7 +103,9 @@ fn reactor_pages_preserve_source_chain_and_delegate_self_first_filtering() -> Te
         Some(next),
     ));
     reducer.push(&second)?;
-    let completed = reducer.snapshot(Some(FfiReactionEmoji::Unicode { glyph: "👍".to_owned() }))?;
+    let completed = reducer.snapshot(Some(FfiReactionEmoji::Unicode {
+        glyph: "👍".to_owned(),
+    }))?;
     assert_eq!(completed.rows.len(), 3);
     assert!(completed.rows[0].you);
     assert_eq!(completed.rows[2].user_id, second_user.to_string());

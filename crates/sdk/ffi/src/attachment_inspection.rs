@@ -96,6 +96,7 @@ impl FfiTrimGrid {
         self.inner.start_us()
     }
     /// Duration of the source interval represented by this grid, in microseconds.
+    #[must_use]
     pub fn duration_us(&self) -> u64 {
         self.inner.duration_us()
     }

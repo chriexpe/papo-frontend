@@ -5,7 +5,10 @@ use crate::{
     attachments::FfiStagedAttachment,
     identity::{FfiAccountId, parse_uuid},
     operation_result::{FfiOperationError, FfiOperationResult, FfiOperationValue},
-    operation_wire::{FfiUpdateAvatarRequest, FfiUpdateBannerRequest, FfiUpdateStatusRequest, FfiUpdateUserRequest},
+    operation_wire::{
+        FfiUpdateAvatarRequest, FfiUpdateBannerRequest, FfiUpdateStatusRequest,
+        FfiUpdateUserRequest,
+    },
     operations::FfiOperations,
     secret::SecretBytes,
 };

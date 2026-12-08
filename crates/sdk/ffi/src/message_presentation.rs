@@ -34,7 +34,10 @@ pub enum FfiDeleteAs {
 }
 /// Shared message-menu affordances from exact payload and current capabilities.
 #[derive(Clone, uniffi::Record)]
-#[expect(clippy::struct_excessive_bools, reason = "These are independent shared capability facts, not exclusive states.")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These are independent shared capability facts, not exclusive states."
+)]
 pub struct FfiMessageActions {
     /// May offer replying to this message.
     pub reply: bool,

@@ -1,6 +1,12 @@
 //! Exact-session administrative operations; SDK owns permission, ordering and ambiguous outcomes.
 
-use crate::{operation_result::{FfiOperationContext, FfiOperationOutcome, FfiOperationResult, FfiOperationResultKind, FfiOperationValue, FfiRefreshStatus}, session::FfiSession};
+use crate::{
+    operation_result::{
+        FfiOperationContext, FfiOperationOutcome, FfiOperationResult, FfiOperationResultKind,
+        FfiOperationValue, FfiRefreshStatus,
+    },
+    session::FfiSession,
+};
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
 

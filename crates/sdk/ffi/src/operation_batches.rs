@@ -1,6 +1,10 @@
 //! SDK-bounded ordered batches retain each individual acknowledgment or unknown outcome.
 
-use crate::{identity::parse_uuid, operation_result::{FfiOperationError, FfiOperationOutcome, FfiOperationValue}, operations::FfiOperations};
+use crate::{
+    identity::parse_uuid,
+    operation_result::{FfiOperationError, FfiOperationOutcome, FfiOperationValue},
+    operations::FfiOperations,
+};
 
 /// One explicit backend user/role pair in an ordered batch.
 #[derive(Clone, uniffi::Record)]

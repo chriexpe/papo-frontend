@@ -9,11 +9,13 @@ permissions:
 
 concurrency:
   group: session15-toolchain-preparation
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  CLIPPY_TOOLCHAIN: 1.99.1
 
 jobs:
   prepare:
@@ -108,3 +110,94 @@ jobs:
             ${{ runner.temp }}/session15-build.log
           if-no-files-found: ignore
           retention-days: 7
+
+  desktop-affected:
+    name: Current Desktop and affected shared contracts
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.CLIPPY_TOOLCHAIN }}
+          components: clippy, rustfmt
+      - name: Dependências de sistema
+        timeout-minutes: 15
+        uses: ./.github/actions/install-linux-deps
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: papo-desktop
+          cache-on-failure: true
+      - name: Check papo-desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/papo-desktop-check.sh --shared 2>&1 | tee "$RUNNER_TEMP/session15-desktop-shared.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-desktop-shared-validation
+          path: ${{ runner.temp }}/session15-desktop-shared.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  postgres-protocol:
+    name: SDK (PostgreSQL protocol)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: papo_protocol
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read reviewed backend revision
+        id: backend-pin
+        shell: bash
+        run: echo "commit=$(cat crates/sdk/api/protocol/backend-commit)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          repository: Papo-Chat/papo-backend
+          ref: ${{ steps.backend-pin.outputs.commit }}
+          path: .papo/backend-protocol
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: .papo/backend-protocol/backend/go.mod
+          cache-dependency-path: .papo/backend-protocol/backend/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sdk-postgres-protocol
+          cache-on-failure: true
+      - name: Check pinned backend protocol drift
+        shell: bash
+        run: |
+          python3 -m pip install PyYAML==6.0.3
+          python3 scripts/papo-api-contract.py --backend .papo/backend-protocol
+          python3 scripts/papo-api-events.py --backend .papo/backend-protocol
+      - name: Generate an ephemeral proof password
+        shell: bash
+        run: |
+          password="A!$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "PAPO_PROOF_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Verify ordering, bidirectional cursors and live example
+        env:
+          DATABASE_URL: postgres://postgres@127.0.0.1:5432/papo_protocol?sslmode=disable
+        run: python3 scripts/papo-backend-proof.py --backend .papo/backend-protocol

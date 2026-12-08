@@ -263,7 +263,10 @@ fn category_relationship_change_replaces_only_that_channel() {
         ],
     ));
     let update = subscription.stream.next().now_or_never().unwrap().unwrap();
-    assert!(matches!(update.diffs.as_slice(), [VectorDiff::Set { index: 0, .. }]));
+    assert!(matches!(
+        update.diffs.as_slice(),
+        [VectorDiff::Set { index: 0, .. }]
+    ));
     for diff in update.diffs {
         diff.apply(&mut subscription.snapshot);
     }
