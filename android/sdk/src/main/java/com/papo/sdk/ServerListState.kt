@@ -39,6 +39,7 @@ class ServerListState : AutoCloseable {
     val removals = SdkList<FfiRemovalJob>()
     var version: ULong by mutableStateOf(0uL)
         private set
+
     var isClosed: Boolean by mutableStateOf(false)
         private set
 

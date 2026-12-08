@@ -20,7 +20,9 @@ class SdkListTest {
                 SdkListEdit.PushFront(Item(10)),
                 SdkListEdit.Set(2uL, Item(30)),
             )
-        ) { it }
+        ) {
+            it
+        }
         assertEquals(listOf(10, 20, 30, 40), list.items.map { it.id })
         assertSame(anchor, list.items[3])
     }
@@ -31,7 +33,9 @@ class SdkListTest {
         val list = SdkList<Item>()
         list.reset(listOf(kept))
         assertThrows(SdkListException.IndexOverflow::class.java) {
-            list.apply(listOf(SdkListEdit.PushBack(Item(2)), SdkListEdit.Remove(ULong.MAX_VALUE))) { it }
+            list.apply(listOf(SdkListEdit.PushBack(Item(2)), SdkListEdit.Remove(ULong.MAX_VALUE))) {
+                it
+            }
         }
         assertEquals(1, list.items.size)
         assertSame(kept, list.items.single())
@@ -48,7 +52,9 @@ class SdkListTest {
                 SdkListEdit.Truncate(2uL),
                 SdkListEdit.PushBack(Item(13)),
             )
-        ) { it }
+        ) {
+            it
+        }
         assertEquals(listOf(10, 11, 13), list.items.map { it.id })
         assertSame(anchor, list.items.first())
     }

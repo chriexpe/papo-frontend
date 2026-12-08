@@ -3,7 +3,10 @@ package com.papo.sdk
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
 
-/** Mechanical list edits shared by concrete generated diff adapters; no sorting or policy lives here. */
+/**
+ * Mechanical list edits shared by concrete generated diff adapters; no sorting or policy lives
+ * here.
+ */
 sealed interface SdkListEdit<out Item> {
     data class Append<Item>(val values: List<Item>) : SdkListEdit<Item>
 
@@ -28,7 +31,9 @@ sealed interface SdkListEdit<out Item> {
     data class Reset<Item>(val values: List<Item>) : SdkListEdit<Item>
 }
 
-/** A malformed or unrepresentable boundary edit. Contents and identities are deliberately omitted. */
+/**
+ * A malformed or unrepresentable boundary edit. Contents and identities are deliberately omitted.
+ */
 sealed class SdkListException : Exception() {
     class IndexOverflow : SdkListException()
 
@@ -88,8 +93,10 @@ class SdkList<Item> {
                 checkGrowth(1)
                 storage.add(index, edit.value)
             }
-            is SdkListEdit.Set -> storage[edit.index.listIndex(items.size, insertion = false)] = edit.value
-            is SdkListEdit.Remove -> storage.removeAt(edit.index.listIndex(items.size, insertion = false))
+            is SdkListEdit.Set ->
+                storage[edit.index.listIndex(items.size, insertion = false)] = edit.value
+            is SdkListEdit.Remove ->
+                storage.removeAt(edit.index.listIndex(items.size, insertion = false))
             is SdkListEdit.Truncate -> {
                 val length = edit.length.listIndex(items.size, insertion = true)
                 storage.removeRange(length, items.size)

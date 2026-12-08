@@ -1,13 +1,13 @@
 package com.papo.sdk
 
-import com.papo.sdk.generated.FfiServerDiff
-import com.papo.sdk.generated.FfiSavedServer
 import com.papo.sdk.generated.FfiAccountDiff
-import com.papo.sdk.generated.FfiSavedAccount
-import com.papo.sdk.generated.FfiRemovalDiff
-import com.papo.sdk.generated.FfiRemovalJob
 import com.papo.sdk.generated.FfiDirectMessageDiff
 import com.papo.sdk.generated.FfiDirectMessageItem
+import com.papo.sdk.generated.FfiRemovalDiff
+import com.papo.sdk.generated.FfiRemovalJob
+import com.papo.sdk.generated.FfiSavedAccount
+import com.papo.sdk.generated.FfiSavedServer
+import com.papo.sdk.generated.FfiServerDiff
 
 /** Applies the SDK-provided FfiSavedServer edit without recomputing order or identity. */
 fun FfiServerDiff.asListEdit(): SdkListEdit<FfiSavedServer> =

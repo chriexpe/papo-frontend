@@ -27,7 +27,9 @@ class AndroidSecretStoreTest {
         val keys = listOf(original, nextGeneration, otherUser, otherServer)
         var store = AndroidSecretStore.open(context, profileId)
         try {
-            keys.forEachIndexed { index, key -> store.write(key, SecretBytes(byteArrayOf(index.toByte()))) }
+            keys.forEachIndexed { index, key ->
+                store.write(key, SecretBytes(byteArrayOf(index.toByte())))
+            }
             keys.forEachIndexed { index, key ->
                 val read = store.read(key)
                 assertTrue(read.settled)

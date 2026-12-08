@@ -2,14 +2,14 @@ package com.papo.sdk
 
 import com.papo.sdk.generated.FfiChannelDiff
 import com.papo.sdk.generated.FfiChannelItem
+import com.papo.sdk.generated.FfiListedMember
+import com.papo.sdk.generated.FfiListedMemberDiff
 import com.papo.sdk.generated.FfiMemberDiff
 import com.papo.sdk.generated.FfiMemberItem
 import com.papo.sdk.generated.FfiProfileDiff
 import com.papo.sdk.generated.FfiProfileItem
 import com.papo.sdk.generated.FfiRoleDiff
 import com.papo.sdk.generated.FfiRoleLabel
-import com.papo.sdk.generated.FfiListedMemberDiff
-import com.papo.sdk.generated.FfiListedMember
 
 /** Applies the SDK-provided FfiChannelItem edit without recomputing order or identity. */
 fun FfiChannelDiff.asListEdit(): SdkListEdit<FfiChannelItem> =

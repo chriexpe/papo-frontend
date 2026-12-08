@@ -4,6 +4,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.papo.sdk.generated.ProofBatch
+import com.papo.sdk.generated.ProofItem
+import com.papo.sdk.generated.ProofListener
+import com.papo.sdk.generated.runTimelineProof
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -12,10 +16,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import com.papo.sdk.generated.ProofBatch
-import com.papo.sdk.generated.ProofItem
-import com.papo.sdk.generated.ProofListener
-import com.papo.sdk.generated.runTimelineProof
 
 @RunWith(AndroidJUnit4::class)
 class TimelineProofTest {

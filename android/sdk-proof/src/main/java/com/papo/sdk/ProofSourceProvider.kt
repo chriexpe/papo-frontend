@@ -15,7 +15,8 @@ class ProofSourceProvider : ContentProvider() {
     override fun getType(uri: Uri) = "application/octet-stream"
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-        if (uri.path != "/fixture" || mode != "r") throw FileNotFoundException("fixture unavailable")
+        if (uri.path != "/fixture" || mode != "r")
+            throw FileNotFoundException("fixture unavailable")
         return ParcelFileDescriptor.open(
             File(checkNotNull(context).cacheDir, "boundary-source.bin"),
             ParcelFileDescriptor.MODE_READ_ONLY,
@@ -36,6 +37,10 @@ class ProofSourceProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
         throw UnsupportedOperationException("read-only fixture")
 
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
-        throw UnsupportedOperationException("read-only fixture")
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = throw UnsupportedOperationException("read-only fixture")
 }

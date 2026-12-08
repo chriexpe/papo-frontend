@@ -66,6 +66,72 @@ fn an_embed_picture_comes_from_the_relay_and_never_from_the_site() -> Result {
 }
 
 #[test]
+fn an_image_only_custom_embed_retains_its_type_and_thumbnail_still_takes_priority() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, _) = accounts(&f).await?;
+        let id = Uuid::from_u128(2805);
+        let path = format!("/embeds/{id}");
+        let users = BTreeSet::from([session.account().user().to_string()]);
+        // Attachment-backed images expose metadata without a remote URL; the authorized
+        // endpoint supplies their bytes as image_data.
+        let mut body = serde_json::json!({
+            "id": id.to_string(),
+            "source_type": "custom",
+            "fetch_method": "manual",
+            "image": {"mime_type": "image/png", "width": 1, "height": 1},
+            "image_data": base64::engine::general_purpose::STANDARD.encode(b"image-only picture"),
+        });
+        for (revision, thumbnail, bytes, mime) in [
+            (
+                "image-only",
+                serde_json::Value::Null,
+                "image-only picture",
+                Some("image/png"),
+            ),
+            (
+                "unstored-thumbnail",
+                serde_json::json!({"width": 640, "height": 480}),
+                "image-only picture",
+                Some("image/png"),
+            ),
+            (
+                "thumbnail-first",
+                serde_json::json!({"mime_type": "image/webp"}),
+                "thumbnail picture",
+                Some("image/webp"),
+            ),
+            (
+                "stored-nonimage-thumbnail",
+                serde_json::json!({"mime_type": "text/plain"}),
+                "not an image",
+                None,
+            ),
+        ] {
+            body["thumbnail"] = thumbnail;
+            body["image_data"] = serde_json::json!(
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            );
+            f.server()
+                .set_encoded_media(answer(&path, users.clone(), &body)?)
+                .await?;
+            let picture = session
+                .media()
+                .fetch(MediaSource::EmbedImage {
+                    embed: id,
+                    revision: revision.into(),
+                })
+                .await?
+                .value;
+            assert_eq!(&*picture.bytes, bytes.as_bytes());
+            assert_eq!(picture.content_type.as_deref(), mime);
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
 fn a_new_revision_fetches_again_and_an_embed_without_a_picture_is_unavailable() -> Result {
     let f = Fixture::new(Config::default())?;
     f.run(async {

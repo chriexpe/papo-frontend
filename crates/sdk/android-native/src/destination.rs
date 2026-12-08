@@ -20,7 +20,7 @@ struct Slot;
 impl Slot {
     fn acquire() -> Result<Self, &'static str> {
         LIVE_DESTINATIONS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |live| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |live| {
                 (live < MAX_DESTINATIONS).then_some(live + 1)
             })
             .map(|_| Self)
@@ -75,7 +75,7 @@ pub(crate) fn create(
 ) -> Result<Arc<FfiVideoDestination>, &'static str> {
     let slot = Slot::acquire()?;
     let raw = NEXT_DESTINATION
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
         .map_err(|_| "native destination identities exhausted")?;
     let native = Arc::new(CpuVideoDestination::new(
         VideoDestinationId::from_raw(raw),

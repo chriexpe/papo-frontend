@@ -419,6 +419,6 @@ impl Drop for FfiProductionProof {
 
 fn auth_error(error: FfiAuthError) -> FfiError {
     match error {
-        FfiAuthError::Failed { cause, .. } => cause,
+        FfiAuthError::Failed { reason, .. } => reason,
     }
 }

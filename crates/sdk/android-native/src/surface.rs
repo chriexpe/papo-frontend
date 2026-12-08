@@ -1,4 +1,4 @@
-//! Owns one strong ANativeWindow reference and writes only checked, current native frames; no Java pixel array is created.
+//! Owns one strong `ANativeWindow` reference and writes only checked, current native frames; no Java pixel array is created.
 
 use papo_call::PackedBgra;
 

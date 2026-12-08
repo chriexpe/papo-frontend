@@ -27,7 +27,7 @@ fn only_explicit_source_finish_can_publish_a_complete_staged_file() -> TestResul
         assert!(matches!(
             reader.read(0, 1),
             Err(crate::outgoing_errors::FfiOutgoingError::Boundary {
-                cause: FfiError::Closed
+                reason: FfiError::Closed
             })
         ));
         let unfinished = session.begin_attachment_input()?;
@@ -61,7 +61,7 @@ fn weak_pending_wait_does_not_prevent_release_and_admitted_capture_keeps_its_pin
         assert!(matches!(
             waiting.await,
             Err(FfiStagingError::Boundary {
-                cause: FfiError::Closed
+                reason: FfiError::Closed
             })
         ));
         input.cancel();

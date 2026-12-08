@@ -50,14 +50,17 @@ class MediaBoundaryProofTest {
         try {
             withContext(Dispatchers.IO) {
                 sourceFile.outputStream().use { output ->
-                    repeat(32) { chunk -> output.write(ByteArray(65536) { ((chunk + it) % 251).toByte() }) }
+                    repeat(32) { chunk ->
+                        output.write(ByteArray(65536) { ((chunk + it) % 251).toByte() })
+                    }
                 }
             }
             withProductionProof {
                 val session = own(proof.login(FfiProofServer.PRIMARY))
                 proof.waitOnline(session)
                 val uri = Uri.parse("content://io.github.chriexpe.papo.sdkproof.source/fixture")
-                val pending = own(session.stageContent(context.contentResolver, uri)) { it.release() }
+                val pending =
+                    own(session.stageContent(context.contentResolver, uri)) { it.release() }
                 val staged = own(withTimeout(10000) { pending.wait() }) { it.release() }
                 assertEquals(2uL * 1024uL * 1024uL, staged.sizeBytes())
                 val reader = own(session.openStaged(staged)) { it.release() }

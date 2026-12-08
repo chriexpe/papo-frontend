@@ -21,11 +21,12 @@ internal class ProofSecrets : FfiSecretStore {
     val deletes = AtomicLong()
     val callbackThreads = ConcurrentHashMap.newKeySet<Long>()
 
-    override suspend fun read(key: FfiSecretKey): FfiSecretRead = synchronized(values) {
-        callbackThreads.add(Thread.currentThread().id)
-        reads.incrementAndGet()
-        FfiSecretRead(values[key]?.let { SecretBytes(it.copyBytes()) }, settled = true)
-    }
+    override suspend fun read(key: FfiSecretKey): FfiSecretRead =
+        synchronized(values) {
+            callbackThreads.add(Thread.currentThread().id)
+            reads.incrementAndGet()
+            FfiSecretRead(values[key]?.let { SecretBytes(it.copyBytes()) }, settled = true)
+        }
 
     override suspend fun write(key: FfiSecretKey, value: SecretBytes) {
         synchronized(values) {
@@ -44,36 +45,45 @@ internal class ProofSecrets : FfiSecretStore {
     }
 }
 
-/** Deterministic native ownership for tests; no object or fake transport replaces production FFI. */
+/**
+ * Deterministic native ownership for tests; no object or fake transport replaces production FFI.
+ */
 internal class ProductionProofScope(
     val proof: FfiProductionProof,
     val secrets: ProofSecrets,
 ) {
     var client: FfiClient = proof.client()
         private set
+
     private data class Owned(val value: AutoCloseable, val retire: () -> Unit)
+
     private val owned = mutableListOf<Owned>()
 
     fun <Value : AutoCloseable> own(value: Value, retire: (Value) -> Unit = {}): Value {
         synchronized(owned) {
-            owned.add(Owned(value) {
-                try {
-                    retire(value)
-                } finally {
-                    value.close()
+            owned.add(
+                Owned(value) {
+                    try {
+                        retire(value)
+                    } finally {
+                        value.close()
+                    }
                 }
-            })
+            )
         }
         return value
     }
 
-    /** Models early UI disposal once, without later calling a generated method on a closed wrapper. */
+    /**
+     * Models early UI disposal once, without later calling a generated method on a closed wrapper.
+     */
     fun retire(value: AutoCloseable) {
-        val action = synchronized(owned) {
-            val index = owned.indexOfFirst { it.value === value }
-            check(index >= 0) { "proof capability is not owned" }
-            owned.removeAt(index)
-        }
+        val action =
+            synchronized(owned) {
+                val index = owned.indexOfFirst { it.value === value }
+                check(index >= 0) { "proof capability is not owned" }
+                owned.removeAt(index)
+            }
         action.retire()
     }
 
@@ -90,26 +100,28 @@ internal class ProductionProofScope(
         first?.let { throw it }
     }
 
-    suspend fun reopenClient(beforeOpen: suspend () -> Unit = {}): FfiClient = withContext(Dispatchers.IO) {
-        retireChildren()
-        client.shutdown()
-        client.close()
-        beforeOpen()
-        proof.reopenClient().also { client = it }
-    }
-
-    suspend fun finish() = withContext(NonCancellable + Dispatchers.IO) {
-        try {
+    suspend fun reopenClient(beforeOpen: suspend () -> Unit = {}): FfiClient =
+        withContext(Dispatchers.IO) {
             retireChildren()
-        } finally {
+            client.shutdown()
             client.close()
+            beforeOpen()
+            proof.reopenClient().also { client = it }
+        }
+
+    suspend fun finish() =
+        withContext(NonCancellable + Dispatchers.IO) {
             try {
-                proof.shutdown()
+                retireChildren()
             } finally {
-                proof.close()
+                client.close()
+                try {
+                    proof.shutdown()
+                } finally {
+                    proof.close()
+                }
             }
         }
-    }
 }
 
 internal suspend fun <Value> withProductionProof(
@@ -119,7 +131,8 @@ internal suspend fun <Value> withProductionProof(
     val secrets = ProofSecrets()
     var opened: FfiProductionProof? = null
     try {
-        val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.absolutePath
+        val directory =
+            InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.absolutePath
         withContext(Dispatchers.IO) { opened = FfiProductionProof.open(directory, config, secrets) }
         val scope = ProductionProofScope(checkNotNull(opened), secrets)
         opened = null

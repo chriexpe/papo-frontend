@@ -1,9 +1,9 @@
-# TEMPORARY candidate-only workflow; publish only to feat/session15-android-validation.
+name: Session 15 native Android validation
 # This is validation preparation, not a proposed change to the production CI contract.
 # Jobs run independently. Formatter/lock patches name their exact checked-out candidate head.
 # GStreamer Android 1.28.7 archive SHA256 was checked against the official release checksum:
 # https://gstreamer.freedesktop.org/data/pkg/android/1.28.7/
-name: Session 15 Android boundary validation
+name: Session 15 native Android validation
 'on':
   push:
     branches:
@@ -18,111 +18,6 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
   CARGO_TERM_COLOR: never
 jobs:
-  android-proof:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Record exact candidate head before preparation
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p validation/android-headless
-          git rev-parse HEAD > validation/android-headless/candidate-head.txt
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
-          targets: x86_64-linux-android
-          components: clippy,rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: session15-android-headless
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/feat/session15-android-validation' }}
-      - uses: ./.github/actions/install-cargo-ndk
-        with:
-          version: 4.1.2
-      - name: Install pinned Android SDK and preserve Cargo dependency pins
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +o pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          set -o pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
-          set -euo pipefail
-          # Resolve newly introduced workspace edges while preserving existing Cargo.lock selections.
-          # Never use generate-lockfile or cargo update; production compile/test commands remain --locked.
-          cargo metadata --format-version 1 > "$RUNNER_TEMP/session15-cargo-metadata.json"
-      - name: Format Kotlin candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./android/gradlew -p android \
-            :sdk:formatSdk :sdk-proof:formatSdkProof :sdk-native-proof:formatSdkNativeProof \
-            --no-parallel --no-daemon --console=plain
-        id: kotlin-format
-      - name: Capture exact Kotlin formatter and minimum lock-resolution patches
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p validation/android-headless
-          git rev-parse HEAD > validation/android-headless/candidate-head.txt
-          git diff --binary -- android/sdk android/sdk-proof android/sdk-native-proof \
-            > validation/android-headless/kotlin-format.patch
-          git diff --binary -- Cargo.lock > validation/android-headless/cargo-lock.patch
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: session15-headless-preparation
-          path: validation/android-headless/**
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Compile generated consumers and run JVM tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./android/gradlew -p android \
-            :sdk:checkSdkFormatting :sdk-proof:checkSdkProofFormatting :sdk-native-proof:checkSdkNativeProofFormatting \
-            :sdk-proof:testDebugUnitTest :sdk-proof:assembleDebug :sdk-proof:assembleDebugAndroidTest \
-            --no-parallel --no-daemon --console=plain \
-            2>&1 | tee validation/android-headless/kotlin-compiler.txt
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: bash scripts/papo-sdk-emulator-test.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: session15-kotlin-diagnostics
-          path: |
-            validation/android-headless/**
-            android/sdk-proof/build/generated/uniffi/**
-            android/sdk-proof/build/reports/**
-            android/sdk-proof/build/test-results/**
-          if-no-files-found: warn
-          retention-days: 7
-    name: Generated headless Kotlin, JVM and twenty-case emulator proof
   android-native-acceptance:
     name: SDK (single Android native image, builds and real Surface proof)
     runs-on: ubuntu-24.04
@@ -269,6 +164,14 @@ jobs:
             if [[ "$sdk_lint_status" != 0 ]]; then sdk_lint_failed=1; fi
           done
           exit "$sdk_lint_failed"
+      - name: Publish native compiler diagnostics before independent builds
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session15-native-compiler-diagnostics
+          path: validation/native/clippy-*.txt
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Compile the actual production bindings, build both profiles, lint and run JVM tests
         shell: bash
         run: |
@@ -322,9 +225,12 @@ jobs:
               aar = Path(f"android/sdk/build/outputs/aar/sdk-{variant}.aar")
               with ZipFile(aar) as package:
                   native = sorted(name for name in package.namelist() if name.endswith(".so"))
-                  for abi in ("arm64-v8a", "x86_64"):
-                      assert f"jni/{abi}/libpapo_sdk_android.so" in native, (variant, abi)
-                  assert not any(name.endswith("/libpapo_ffi.so") for name in native), native
+                  expected = {
+                      f"jni/{abi}/{library}"
+                      for abi in ("arm64-v8a", "x86_64")
+                      for library in ("libpapo_sdk_android.so", "libc++_shared.so")
+                  }
+                  assert set(native) == expected and len(native) == len(expected), (variant, native)
                   images.append({"variant": variant, "native_entries": native})
           Path("validation/native/aar-native-images.json").write_text(json.dumps(images, indent=2))
           PY
@@ -348,12 +254,18 @@ jobs:
           apk = Path("android/sdk-native-proof/build/outputs/apk/debug/sdk-native-proof-debug.apk")
           with ZipFile(apk) as package:
               native = sorted(name for name in package.namelist() if name.endswith(".so"))
-              assert "lib/x86_64/libpapo_sdk_android.so" in native, native
-              assert not any(name.endswith("/libpapo_ffi.so") for name in native), native
+              # JNA 5.18.1 packages this generic dispatch helper in its Android AAR.
+              # Every SDK/GStreamer symbol belongs to the one papo_sdk_android image.
+              expected = {
+                  "lib/x86_64/libpapo_sdk_android.so",
+                  "lib/x86_64/libc++_shared.so",
+                  "lib/x86_64/libjnidispatch.so",
+              }
+              assert set(native) == expected and len(native) == len(expected), native
           Path("validation/native/proof-native-images.json").write_text(json.dumps(native, indent=2))
           PY
         id: native-proof-build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.gstreamer.outcome == 'success' }}
       - name: Enable KVM for the native runtime proof
         shell: bash
         run: |

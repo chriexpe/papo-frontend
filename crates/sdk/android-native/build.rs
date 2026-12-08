@@ -1,4 +1,4 @@
-//! Links the final SDK image with one selected GStreamer Android toolchain.
+//! Links the final SDK image with one selected `GStreamer` Android toolchain.
 use std::{env, path::PathBuf};
 
 fn main() {
@@ -48,6 +48,8 @@ fn main() {
         "gstsdp-1.0",
         "gstrtp-1.0",
         "gstpbutils-1.0",
+        // The static Ogg plugin also registers its OGM parsers, which require RIFF caps.
+        "gstriff-1.0",
         "gstaudio-1.0",
         "gsttag-1.0",
         "gstvideo-1.0",

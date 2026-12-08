@@ -1,10 +1,10 @@
 //! Opt-in Android instrumentation input, linked into the same final image as the real SDK.
 //!
 //! This offers one fixed native NV12 sample to the production destination and Surface writer.
-//! The Android consumer reads its ImageReader output, replaces destinations and call attempts,
-//! and awaits the unmodified native release observer. No frame crosses UniFFI, no independent
+//! The Android consumer reads its `ImageReader` output, replaces destinations and call attempts,
+//! and awaits the unmodified native release observer. No frame crosses `UniFFI`, no independent
 //! SDK or destination registry is introduced, and no release or drain is synthesized here.
-//! Capture devices, encoded transport and MediaProjection remain separate acceptance work.
+//! Capture devices, encoded transport and `MediaProjection` remain separate acceptance work.
 
 use gstreamer as gst;
 use jni::{

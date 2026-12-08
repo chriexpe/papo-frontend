@@ -7,6 +7,7 @@ abstract class GenerateSdkBindings : Exec() {
 
 val sdkAbis =
     providers.gradleProperty("papoSdkAbis").orElse("arm64-v8a,x86_64").get().split(',').distinct()
+
 require(sdkAbis.isNotEmpty() && sdkAbis.all { it in setOf("arm64-v8a", "x86_64") }) {
     "papoSdkAbis must contain arm64-v8a and/or x86_64"
 }
@@ -39,7 +40,13 @@ listOf("debug", "release").forEach { variant ->
             inputs.files(rootProject.file("../Cargo.toml"), rootProject.file("../Cargo.lock"))
             inputs.files(
                 fileTree(rootProject.file("../crates/sdk")) {
-                    include("**/Cargo.toml", "**/Cargo.lock", "**/build.rs", "**/src/**", "**/uniffi.toml")
+                    include(
+                        "**/Cargo.toml",
+                        "**/Cargo.lock",
+                        "**/build.rs",
+                        "**/src/**",
+                        "**/uniffi.toml",
+                    )
                 }
             )
             inputs.files(fileTree(rootProject.file("../crates/papo-call")))
@@ -71,8 +78,14 @@ listOf("debug", "release").forEach { variant ->
     // carries the generation dependency directly into Kotlin compilation and JNI packaging.
     androidComponents.onVariants(androidComponents.selector().withBuildType(variant)) { component ->
         component.sources.kotlin?.addStaticSourceDirectory("src/shared/kotlin")
-        component.sources.kotlin?.addGeneratedSourceDirectory(bindings, GenerateSdkBindings::kotlinOutput)
-        component.sources.jniLibs?.addGeneratedSourceDirectory(bindings, GenerateSdkBindings::nativeOutput)
+        component.sources.kotlin?.addGeneratedSourceDirectory(
+            bindings,
+            GenerateSdkBindings::kotlinOutput,
+        )
+        component.sources.jniLibs?.addGeneratedSourceDirectory(
+            bindings,
+            GenerateSdkBindings::nativeOutput,
+        )
     }
 }
 
@@ -90,10 +103,13 @@ dependencies {
 }
 
 val sdkFormatter by configurations.creating
+
 dependencies {
     sdkFormatter("com.facebook:ktfmt:0.64:with-dependencies") { isTransitive = false }
 }
+
 val sdkKotlinSources = fileTree("src") { include("**/*.kt") } + files("build.gradle.kts")
+
 listOf("formatSdk", "checkSdkFormatting").forEach { taskName ->
     tasks.register<JavaExec>(taskName) {
         classpath = sdkFormatter
@@ -108,4 +124,5 @@ listOf("formatSdk", "checkSdkFormatting").forEach { taskName ->
         }
     }
 }
+
 tasks.named("check") { dependsOn("checkSdkFormatting") }

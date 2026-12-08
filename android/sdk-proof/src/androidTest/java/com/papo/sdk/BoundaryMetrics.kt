@@ -31,28 +31,46 @@ internal class BoundaryMetrics {
     }
 
     fun write() {
-        val report = JSONObject()
-            .put("status", if (complete) "measured" else "incomplete")
-            .put("android_api", Build.VERSION.SDK_INT)
-            .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
-            .put("resource_baseline", baseline)
-            .put("resource_after_close", resources())
-            .put("credential_callback_count", foreignCredentialCallbacks)
-            .put("credential_callback_threads_seen", foreignCredentialThreads)
-            .put("samples", samples)
-            .put("scope", "real generated production bindings, loopback fixture, same production Kotlin adapters")
-            .put("memory_scope", "sampled process/JVM/native heap; includes allocator retention, no forced GC or peak-allocation claim")
-            .put("byte_scope", "exact encoded stream and staging payload only; typed record ABI bytes not instrumented")
-            .put("call_scope", "real SDK call controls and loopback signaling with fixture media port; no physical device timing")
-            .put("not_measured", JSONArray(listOf(
-                "individual Rust worker thread attribution",
-                "typed record ABI byte and allocation totals",
-                "radio-network throughput and upload-progress load",
-                "held-account startup latency distribution",
-                "physical camera microphone and MediaProjection lifecycle",
-                "final native image JNI Surface completion and device exclusivity",
-                "long-duration thermal and battery cost",
-            )))
+        val report =
+            JSONObject()
+                .put("status", if (complete) "measured" else "incomplete")
+                .put("android_api", Build.VERSION.SDK_INT)
+                .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
+                .put("resource_baseline", baseline)
+                .put("resource_after_close", resources())
+                .put("credential_callback_count", foreignCredentialCallbacks)
+                .put("credential_callback_threads_seen", foreignCredentialThreads)
+                .put("samples", samples)
+                .put(
+                    "scope",
+                    "real generated production bindings, loopback fixture, same production Kotlin adapters",
+                )
+                .put(
+                    "memory_scope",
+                    "sampled process/JVM/native heap; includes allocator retention, no forced GC or peak-allocation claim",
+                )
+                .put(
+                    "byte_scope",
+                    "exact encoded stream and staging payload only; typed record ABI bytes not instrumented",
+                )
+                .put(
+                    "call_scope",
+                    "real SDK call controls and loopback signaling with fixture media port; no physical device timing",
+                )
+                .put(
+                    "not_measured",
+                    JSONArray(
+                        listOf(
+                            "individual Rust worker thread attribution",
+                            "typed record ABI byte and allocation totals",
+                            "radio-network throughput and upload-progress load",
+                            "held-account startup latency distribution",
+                            "physical camera microphone and MediaProjection lifecycle",
+                            "final native image JNI Surface completion and device exclusivity",
+                            "long-duration thermal and battery cost",
+                        )
+                    ),
+                )
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         File(context.filesDir, "sdk-boundary-metrics.json").writeText(report.toString(2))
     }

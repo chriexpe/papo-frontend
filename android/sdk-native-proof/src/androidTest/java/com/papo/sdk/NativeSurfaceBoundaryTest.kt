@@ -51,7 +51,8 @@ class NativeSurfaceBoundaryTest {
             try {
                 // Real production JNI initializes GStreamer and transfers native service ports
                 // to the generated client constructor. No device is requested by local startup.
-                val nativeClient = NativeVideo.openClient(context, ffiClientConfig(bootstrapRoot.absolutePath))
+                val nativeClient =
+                    NativeVideo.openClient(context, ffiClientConfig(bootstrapRoot.absolutePath))
                 nativeClient.shutdown()
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { bootstrapRoot.deleteRecursively() }
@@ -67,20 +68,38 @@ class NativeSurfaceBoundaryTest {
                 val surfaces = SurfaceOwners()
                 try {
                     val firstReader = surfaces.reader()
-                    val firstDestination = surfaces.own(NativeVideo.bind(first, firstReader.surface, PUBLISHER, FfiVideoKind.CAMERA))
+                    val firstDestination =
+                        surfaces.own(
+                            NativeVideo.bind(
+                                first,
+                                firstReader.surface,
+                                PUBLISHER,
+                                FfiVideoKind.CAMERA,
+                            )
+                        )
                     assertTrue(NativeSurfaceProof.offer(firstDestination, bright = false))
                     assertGray(firstReader, bright = false)
                     checks += "native_surface_frame"
 
                     val secondReader = surfaces.reader()
-                    val secondDestination = surfaces.own(NativeVideo.bind(first, secondReader.surface, PUBLISHER, FfiVideoKind.CAMERA))
+                    val secondDestination =
+                        surfaces.own(
+                            NativeVideo.bind(
+                                first,
+                                secondReader.surface,
+                                PUBLISHER,
+                                FfiVideoKind.CAMERA,
+                            )
+                        )
                     assertNotEquals(firstDestination.id(), secondDestination.id())
                     assertTrue(NativeSurfaceProof.offer(secondDestination, bright = true))
                     assertGray(secondReader, bright = true)
                     firstDestination.release()
                     withTimeout(10000) { firstDestination.waitReleased() }
                     assertFalse(NativeSurfaceProof.offer(firstDestination, bright = true))
-                    val closedBind = runCatching { first.bindVideo(PUBLISHER, FfiVideoKind.CAMERA, firstDestination) }
+                    val closedBind = runCatching {
+                        first.bindVideo(PUBLISHER, FfiVideoKind.CAMERA, firstDestination)
+                    }
                     assertTrue(closedBind.exceptionOrNull() is FfiCallException.Closed)
                     // Detaching the old view must not unbind the replacement for the same target.
                     assertTrue(NativeSurfaceProof.offer(secondDestination, bright = false))
@@ -91,14 +110,28 @@ class NativeSurfaceBoundaryTest {
                     awaitJoined(next)
                     assertNotEquals(first.attempt(), next.attempt())
                     assertTrue(first.snapshot().phase is FfiCallPhase.Ended)
-                    // Check attempt fencing before explicit release changes this capability to Closed.
-                    val staleBind = runCatching { next.bindVideo(PUBLISHER, FfiVideoKind.CAMERA, secondDestination) }
+                    // Check attempt fencing before explicit release changes this capability to
+                    // Closed.
+                    val staleBind = runCatching {
+                        next.bindVideo(PUBLISHER, FfiVideoKind.CAMERA, secondDestination)
+                    }
                     assertTrue(staleBind.exceptionOrNull() is FfiCallException.Ended)
-                    assertTrue(runCatching { first.setMuted(false) }.exceptionOrNull() is FfiCallException.Ended)
+                    assertTrue(
+                        runCatching { first.setMuted(false) }.exceptionOrNull()
+                            is FfiCallException.Ended
+                    )
                     checks += "attempt_fencing"
 
                     val thirdReader = surfaces.reader()
-                    val thirdDestination = surfaces.own(NativeVideo.bind(next, thirdReader.surface, PUBLISHER, FfiVideoKind.CAMERA))
+                    val thirdDestination =
+                        surfaces.own(
+                            NativeVideo.bind(
+                                next,
+                                thirdReader.surface,
+                                PUBLISHER,
+                                FfiVideoKind.CAMERA,
+                            )
+                        )
                     assertTrue(NativeSurfaceProof.offer(thirdDestination, bright = true))
                     assertGray(thirdReader, bright = true)
                     secondDestination.release()
@@ -114,14 +147,28 @@ class NativeSurfaceBoundaryTest {
             }
             complete = true
         } finally {
-            val result = JSONObject()
-                .put("status", if (complete) "verified" else "incomplete")
-                .put("checks", JSONArray(checks))
-                .put("android_api", Build.VERSION.SDK_INT)
-                .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
-                .put("native_image", "papo_sdk_android")
-                .put("scope", "real JNI and Surface writer; generated SDK handles; fixed Rust NV12 sample; loopback signaling with fixture media port")
-                .put("not_proven", JSONArray(listOf("encoded SFU media transport", "physical microphone and camera", "Camera2 and MediaProjection", "audio focus and foreground service")))
+            val result =
+                JSONObject()
+                    .put("status", if (complete) "verified" else "incomplete")
+                    .put("checks", JSONArray(checks))
+                    .put("android_api", Build.VERSION.SDK_INT)
+                    .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
+                    .put("native_image", "papo_sdk_android")
+                    .put(
+                        "scope",
+                        "real JNI and Surface writer; generated SDK handles; fixed Rust NV12 sample; loopback signaling with fixture media port",
+                    )
+                    .put(
+                        "not_proven",
+                        JSONArray(
+                            listOf(
+                                "encoded SFU media transport",
+                                "physical microphone and camera",
+                                "Camera2 and MediaProjection",
+                                "audio focus and foreground service",
+                            )
+                        ),
+                    )
             withContext(NonCancellable + Dispatchers.IO) {
                 File(context.filesDir, "sdk-native-proof.json").writeText(result.toString(2))
             }
@@ -134,8 +181,11 @@ class NativeSurfaceBoundaryTest {
             withTimeout(10000) {
                 while (true) {
                     val state = checkNotNull(observation.next())
-                    check(state.phase !is FfiCallPhase.Ended) { "fixture call ended before joining" }
-                    if (state.phase == FfiCallPhase.Joined || state.phase == FfiCallPhase.Connected) break
+                    check(state.phase !is FfiCallPhase.Ended) {
+                        "fixture call ended before joining"
+                    }
+                    if (state.phase == FfiCallPhase.Joined || state.phase == FfiCallPhase.Connected)
+                        break
                 }
             }
         } finally {
@@ -174,44 +224,47 @@ class NativeSurfaceBoundaryTest {
         private val readers = mutableListOf<ImageReader>()
         private val destinations = mutableListOf<FfiVideoDestination>()
 
-        fun reader(): ImageReader = ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2).also(readers::add)
+        fun reader(): ImageReader =
+            ImageReader.newInstance(16, 16, PixelFormat.RGBA_8888, 2).also(readers::add)
 
-        fun own(destination: FfiVideoDestination): FfiVideoDestination = destination.also(destinations::add)
+        fun own(destination: FfiVideoDestination): FfiVideoDestination =
+            destination.also(destinations::add)
 
-        suspend fun retire() = withContext(NonCancellable + Dispatchers.IO) {
-            var failure: Throwable? = null
-            fun remember(caught: Throwable) {
-                if (failure == null) failure = caught else failure?.addSuppressed(caught)
-            }
-            for (destination in destinations) {
-                try {
-                    destination.release()
-                } catch (caught: Throwable) {
-                    remember(caught)
+        suspend fun retire() =
+            withContext(NonCancellable + Dispatchers.IO) {
+                var failure: Throwable? = null
+                fun remember(caught: Throwable) {
+                    if (failure == null) failure = caught else failure?.addSuppressed(caught)
                 }
-            }
-            for (destination in destinations) {
-                try {
-                    withTimeout(10000) { destination.waitReleased() }
-                } catch (caught: Throwable) {
-                    remember(caught)
-                } finally {
+                for (destination in destinations) {
                     try {
-                        destination.close()
+                        destination.release()
                     } catch (caught: Throwable) {
                         remember(caught)
                     }
                 }
-            }
-            for (reader in readers) {
-                try {
-                    reader.close()
-                } catch (caught: Throwable) {
-                    remember(caught)
+                for (destination in destinations) {
+                    try {
+                        withTimeout(10000) { destination.waitReleased() }
+                    } catch (caught: Throwable) {
+                        remember(caught)
+                    } finally {
+                        try {
+                            destination.close()
+                        } catch (caught: Throwable) {
+                            remember(caught)
+                        }
+                    }
                 }
+                for (reader in readers) {
+                    try {
+                        reader.close()
+                    } catch (caught: Throwable) {
+                        remember(caught)
+                    }
+                }
+                failure?.let { throw it }
             }
-            failure?.let { throw it }
-        }
     }
 
     private companion object {

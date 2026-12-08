@@ -13,7 +13,7 @@ use std::sync::Arc;
 #[test]
 fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> TestResult {
     let harness = Harness::open(sdk::ClientConfig::default())?;
-    let session = harness.login("notification-retirement")?;
+    let session = harness.login("notify-retire")?;
     let notifications = session.notifications()?;
     let status = notifications.observe_status()?;
     let account = notifications.observe_account_settings()?;
@@ -48,7 +48,7 @@ fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> 
 #[test]
 fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> TestResult {
     let harness = Harness::open(sdk::ClientConfig::default())?;
-    let session = harness.login("notification-replacement")?;
+    let session = harness.login("notify-replace")?;
     let channel = harness.channel(&session)?;
     let notifications = session.notifications()?;
     let record = Arc::new(FfiNotificationRecord {
@@ -70,7 +70,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
             .client
             .auth(&harness.server_id.to_string())?
             .login(
-                "notification-replacement".into(),
+                "notify-replace".into(),
                 "Aabcdefghijklmnop!".into(),
                 0,
             )
@@ -80,7 +80,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
         assert!(matches!(
             notifications.current_target(&target),
             Err(FfiNotificationError::Session {
-                cause: FfiError::Closed
+                reason: FfiError::Closed
             })
         ));
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -91,7 +91,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
 #[test]
 fn duplicate_foreign_policy_keys_never_silently_overwrite_durable_settings() -> TestResult {
     let harness = Harness::open(sdk::ClientConfig::default())?;
-    let session = harness.login("notification-settings")?;
+    let session = harness.login("notify-settings")?;
     let channel = harness.channel(&session)?;
     let notifications = session.notifications()?;
     harness.run(async {

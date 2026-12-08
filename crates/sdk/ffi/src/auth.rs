@@ -49,7 +49,7 @@ pub enum FfiAuthError {
         /// None means the failure is not an authentication-specific classification.
         classification: Option<FfiAuthFailure>,
         /// Sanitized SDK failure; no credential or backend diagnostic text is included.
-        cause: FfiError,
+        reason: FfiError,
     },
 }
 
@@ -85,7 +85,7 @@ impl From<sdk::ClientError> for FfiAuthError {
         });
         Self::Failed {
             classification,
-            cause: value.into(),
+            reason: value.into(),
         }
     }
 }
