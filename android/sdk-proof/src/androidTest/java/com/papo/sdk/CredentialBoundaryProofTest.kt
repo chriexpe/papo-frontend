@@ -54,7 +54,10 @@ class CredentialBoundaryProofTest {
             try {
                 assertNull(withContext(Dispatchers.IO) { proof.read() })
                 reads.receive()
-                val write = async(Dispatchers.IO) { runCatching { proof.write(SecretBytes(byteArrayOf(8))) } }
+                val write =
+                    async(Dispatchers.IO) {
+                        runCatching { proof.write(SecretBytes(byteArrayOf(8))) }
+                    }
                 backend.started.await()
                 proof.cancelCurrent()
                 assertUncertain(write.await().exceptionOrNull(), FfiCredentialFailure.CANCELED)
@@ -84,14 +87,18 @@ class CredentialBoundaryProofTest {
         withProof(platform, timeoutMs = 100uL) { proof ->
             try {
                 withContext(Dispatchers.IO) { proof.read() }
-                val result = async(Dispatchers.IO) {
-                    runCatching { proof.write(SecretBytes(byteArrayOf(9))) }
-                }
+                val result =
+                    async(Dispatchers.IO) {
+                        runCatching { proof.write(SecretBytes(byteArrayOf(9))) }
+                    }
                 backend.started.await()
                 assertUncertain(result.await().exceptionOrNull(), FfiCredentialFailure.TIMEOUT)
                 assertTrue(proof.isUncertain())
                 backend.finish.countDown()
-                assertArrayEquals(byteArrayOf(9), withContext(Dispatchers.IO) { proof.read() }?.copyBytes())
+                assertArrayEquals(
+                    byteArrayOf(9),
+                    withContext(Dispatchers.IO) { proof.read() }?.copyBytes(),
+                )
             } finally {
                 backend.finish.countDown()
                 platform.close()
@@ -127,12 +134,14 @@ class CredentialBoundaryProofTest {
         run: suspend (FfiCredentialProof) -> Unit,
     ) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val root = Files.createTempDirectory(context.cacheDir.toPath(), "sdk-credential-proof-").toFile()
+        val root =
+            Files.createTempDirectory(context.cacheDir.toPath(), "sdk-credential-proof-").toFile()
         val server = canonicalServerAddress("https://example.invalid").id
         val key = FfiSecretKey(FfiAccountId(server, "00000000-0000-0000-0000-000000000001"), 1uL)
-        val proof = withContext(Dispatchers.IO) {
-            FfiCredentialProof.open(root.absolutePath, store, key, timeoutMs)
-        }
+        val proof =
+            withContext(Dispatchers.IO) {
+                FfiCredentialProof.open(root.absolutePath, store, key, timeoutMs)
+            }
         try {
             run(proof)
         } finally {

@@ -16,10 +16,13 @@ import kotlinx.coroutines.flow.Flow
 
 sealed interface OutgoingDelivery {
     data class Initial(val snapshot: FfiOutgoingSnapshot) : OutgoingDelivery
+
     data class Change(val update: FfiOutgoingUpdate) : OutgoingDelivery
 }
 
-/** Upload progress crosses as a small overlay; unchanged message/attachment payloads stay in Rust. */
+/**
+ * Upload progress crosses as a small overlay; unchanged message/attachment payloads stay in Rust.
+ */
 fun FfiOutgoing.deliveries(): Flow<OutgoingDelivery> =
     sdkObservation(
         open = { observeChanges() },
@@ -30,20 +33,24 @@ fun FfiOutgoing.deliveries(): Flow<OutgoingDelivery> =
 
 /**
  * One main-owner projection of SDK admission/recovery facts, with no retry or durability policy.
- * Create a fresh instance for each exact outgoing service; close it when that UI owner retires.
- * Row attachment metadata owns no staging/preparation pins. Acquire a command or preview capability
+ * Create a fresh instance for each exact outgoing service; close it when that UI owner retires. Row
+ * attachment metadata owns no staging/preparation pins. Acquire a command or preview capability
  * explicitly from the original outgoing service while its operation is still available.
  */
 class OutgoingState : AutoCloseable {
     val operations = SdkList<FfiOperation>()
     var account: FfiAccountId? by mutableStateOf(null)
         private set
+
     var version: ULong by mutableStateOf(0uL)
         private set
+
     var uploadProgress: FfiUploadProgress? by mutableStateOf(null)
         private set
+
     var fault: FfiOutgoingFault? by mutableStateOf(null)
         private set
+
     var isClosed: Boolean by mutableStateOf(false)
         private set
 

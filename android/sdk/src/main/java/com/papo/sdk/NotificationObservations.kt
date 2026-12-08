@@ -7,8 +7,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.papo.sdk.generated.FfiAccountNotificationEvent
 import com.papo.sdk.generated.FfiClient
 import com.papo.sdk.generated.FfiNotificationDelivery
-import com.papo.sdk.generated.FfiNotifications
 import com.papo.sdk.generated.FfiNotificationStatus
+import com.papo.sdk.generated.FfiNotifications
 import com.papo.sdk.generated.FfiSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,20 +45,22 @@ fun FfiSession.notificationDeliveries(): Flow<FfiNotificationDelivery> =
     )
 
 /**
- * Holds the shared SDK's interactive guard for a foreground owner. The SDK preempts background work;
- * Android owns which lifecycle is interactive. No separate transport or account readiness gate.
+ * Holds the shared SDK's interactive guard for a foreground owner. The SDK preempts background
+ * work; Android owns which lifecycle is interactive. No separate transport or account readiness
+ * gate.
  */
 fun FfiClient.holdInteractiveWhileActive(
     owner: LifecycleOwner,
     minimumState: Lifecycle.State = Lifecycle.State.STARTED,
-): Job = owner.lifecycleScope.launch(Dispatchers.Main.immediate) {
-    owner.repeatOnLifecycle(minimumState) {
-        val guard = interactiveSync()
-        try {
-            awaitCancellation()
-        } finally {
-            guard.release()
-            guard.close()
+): Job =
+    owner.lifecycleScope.launch(Dispatchers.Main.immediate) {
+        owner.repeatOnLifecycle(minimumState) {
+            val guard = interactiveSync()
+            try {
+                awaitCancellation()
+            } finally {
+                guard.release()
+                guard.close()
+            }
         }
     }
-}

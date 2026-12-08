@@ -19,7 +19,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Narrow JNI ownership bridge in the same final image as generated SDK bindings and papo-call.
- * Pixel buffers never cross UniFFI. Android surfaces, permissions, audio focus and UI remain native.
+ * Pixel buffers never cross UniFFI. Android surfaces, permissions, audio focus and UI remain
+ * native.
  */
 object NativeVideo {
     private val nativeLibrary by lazy {
@@ -65,7 +66,12 @@ object NativeVideo {
                 // resolution fails before entering JNI, recover and free only that unused clone.
                 val handle = call.callWithHandle { cloned ->
                     try {
-                        nativeCreateDestination(cloned, surface, userId, kind == FfiVideoKind.SCREEN)
+                        nativeCreateDestination(
+                            cloned,
+                            surface,
+                            userId,
+                            kind == FfiVideoKind.SCREEN,
+                        )
                     } catch (failure: UnsatisfiedLinkError) {
                         FfiConverterTypeFfiCall.lift(cloned).close()
                         throw failure
@@ -84,8 +90,9 @@ object NativeVideo {
 
     /**
      * Revokes only this Surface and waits for actual native window release. An old view's detach
-     * cannot unbind a newer destination for the same publisher. A noncooperative native writer keeps
-     * this await pending; cancellation/deadlines are never reported as successful native drain.
+     * cannot unbind a newer destination for the same publisher. A noncooperative native writer
+     * keeps this await pending; cancellation/deadlines are never reported as successful native
+     * drain.
      */
     suspend fun release(destination: FfiVideoDestination) {
         withContext(NonCancellable + Dispatchers.IO) {

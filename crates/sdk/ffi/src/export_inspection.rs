@@ -40,7 +40,7 @@ pub enum FfiPlanningError {
     /// The edit contains a foreign value the current SDK cannot interpret.
     Boundary {
         /// Typed boundary input-conversion failure.
-        cause: FfiError,
+        reason: FfiError,
     },
 }
 #[uniffi::export]
@@ -65,7 +65,7 @@ impl FfiExportInspection {
     pub fn plan(&self, edit: FfiAttachmentEdit) -> Result<FfiExportPlan, FfiPlanningError> {
         let edit = edit
             .try_into()
-            .map_err(|cause| FfiPlanningError::Boundary { cause })?;
+            .map_err(|reason| FfiPlanningError::Boundary { reason })?;
         sdk::video_plan::plan(&self.inner.facts, &edit, self.inner.capabilities)
             .map(Into::into)
             .map_err(|reason| FfiPlanningError::Refused {

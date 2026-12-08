@@ -30,7 +30,10 @@ class TimelineBoundaryProofTest {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val timeline = own(session.openTimeline(channel, FfiTimelineOpen.Live, config(1u))) { it.release() }
+            val timeline =
+                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(1u))) {
+                    it.release()
+                }
             val fast = own(timeline.subscribe()) { it.cancel() }
             val slow = own(timeline.subscribe()) { it.cancel() }
             val fastState = TimelineState()
@@ -44,16 +47,29 @@ class TimelineBoundaryProofTest {
             repeat(4) {
                 val latest = proof.publishMessages(FfiProofServer.PRIMARY, 0u, 1u).single()
                 withTimeout(10000) {
-                    while (fastState.rows.items.none { it is FfiTimelineItem.Message && it.id == latest }) {
+                    while (
+                        fastState.rows.items.none {
+                            it is FfiTimelineItem.Message && it.id == latest
+                        }
+                    ) {
                         val next = checkNotNull(fast.next())
-                        withContext(Dispatchers.Main) { fastState.apply(TimelineDelivery.Change(next)) }
+                        withContext(Dispatchers.Main) {
+                            fastState.apply(TimelineDelivery.Change(next))
+                        }
                     }
                 }
             }
-            assertSame(anchor, fastState.rows.items.filterIsInstance<FfiTimelineItem.Message>().first { it.id == anchor.id })
+            assertSame(
+                anchor,
+                fastState.rows.items.filterIsInstance<FfiTimelineItem.Message>().first {
+                    it.id == anchor.id
+                },
+            )
             val recovered = withTimeout(10000) { checkNotNull(slow.next()) }
             assertTrue(recovered is FfiTimelineEvent.Update)
-            assertTrue((recovered as FfiTimelineEvent.Update).diffs.any { it is FfiTimelineDiff.Reset })
+            assertTrue(
+                (recovered as FfiTimelineEvent.Update).diffs.any { it is FfiTimelineDiff.Reset }
+            )
             withContext(Dispatchers.Main) { slowState.apply(TimelineDelivery.Change(recovered)) }
             assertEquals(messageIds(fastState), messageIds(slowState))
             slow.cancel()
@@ -69,8 +85,14 @@ class TimelineBoundaryProofTest {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val first = own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) { it.release() }
-            val second = own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) { it.release() }
+            val first =
+                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) {
+                    it.release()
+                }
+            val second =
+                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) {
+                    it.release()
+                }
             val firstObserver = own(first.subscribe()) { it.cancel() }
             val wrong = firstObserver.snapshot()
             val id = wrong.items.filterIsInstance<FfiTimelineItem.Message>().first().id
@@ -87,7 +109,10 @@ class TimelineBoundaryProofTest {
             val original = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(original)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val timeline = own(original.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) { it.release() }
+            val timeline =
+                own(original.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) {
+                    it.release()
+                }
             val observer = own(timeline.subscribe()) { it.cancel() }
             val lateOriginalImage = TimelineDelivery.Initial(observer.snapshot())
             val retiredState = TimelineState()
@@ -101,14 +126,21 @@ class TimelineBoundaryProofTest {
             proof.waitOnline(replacement)
             assertTrue(original.isClosed())
             assertTrue(!replacement.isClosed())
-            val closure = withTimeout(10000) {
-                var event: FfiTimelineEvent? = observer.next()
-                while (event is FfiTimelineEvent.Update) event = observer.next()
-                event
-            }
+            val closure =
+                withTimeout(10000) {
+                    var event: FfiTimelineEvent? = observer.next()
+                    while (event is FfiTimelineEvent.Update) event = observer.next()
+                    event
+                }
             assertTrue(closure is FfiTimelineEvent.Closed)
-            assertEquals(FfiHistoryClosedReason.ACCOUNT_CLOSED, (closure as FfiTimelineEvent.Closed).reason)
-            val fresh = own(replacement.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) { it.release() }
+            assertEquals(
+                FfiHistoryClosedReason.ACCOUNT_CLOSED,
+                (closure as FfiTimelineEvent.Closed).reason,
+            )
+            val fresh =
+                own(replacement.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) {
+                    it.release()
+                }
             val freshImage = own(fresh.subscribe()) { it.cancel() }.snapshot()
             val replacementState = TimelineState()
             withContext(Dispatchers.Main) {
@@ -125,7 +157,11 @@ class TimelineBoundaryProofTest {
     }
 
     private fun config(capacity: UInt) =
-        FfiTimelineConfig(pageSize = 100u.toUByte(), subscriberCapacity = capacity, timeZone = FfiTimeZone.Fixed(0))
+        FfiTimelineConfig(
+            pageSize = 100u.toUByte(),
+            subscriberCapacity = capacity,
+            timeZone = FfiTimeZone.Fixed(0),
+        )
 
     private fun messageIds(state: TimelineState) =
         state.rows.items.filterIsInstance<FfiTimelineItem.Message>().map { it.id }

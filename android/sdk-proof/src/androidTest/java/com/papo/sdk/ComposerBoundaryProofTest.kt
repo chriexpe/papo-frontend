@@ -1,8 +1,8 @@
 package com.papo.sdk
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.papo.sdk.generated.FfiComposer
 import com.papo.sdk.generated.FfiAttachmentPayload
+import com.papo.sdk.generated.FfiComposer
 import com.papo.sdk.generated.FfiDraftBody
 import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOutgoingAttachment
@@ -10,8 +10,8 @@ import com.papo.sdk.generated.FfiOutgoingMessage
 import com.papo.sdk.generated.FfiProofServer
 import com.papo.sdk.generated.defaultAttachmentEdit
 import java.util.UUID
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,7 +39,10 @@ class ComposerBoundaryProofTest {
             withContext(Dispatchers.Main) { editor.save(editor.captureSave(), 1) }
             competing.load()
             competing.save(1uL, body("different durable revision"), 2)
-            val submitted = withContext(Dispatchers.Main) { editor.captureAndClear(UUID.randomUUID().toString(), 3) }
+            val submitted =
+                withContext(Dispatchers.Main) {
+                    editor.captureAndClear(UUID.randomUUID().toString(), 3)
+                }
             assertEquals("", editor.value)
             val refused = withContext(Dispatchers.Main) { editor.admit(submitted) }
             assertTrue(refused is ComposerAdmission.Refused)
@@ -48,9 +51,12 @@ class ComposerBoundaryProofTest {
             assertEquals("submitted", editor.value)
             assertEquals("different durable revision", competing.load()?.body?.message?.content)
 
-            val newer = withContext(Dispatchers.Main) {
-                editor.captureAndClear(UUID.randomUUID().toString(), 4).also { editor.edit("new typing") }
-            }
+            val newer =
+                withContext(Dispatchers.Main) {
+                    editor.captureAndClear(UUID.randomUUID().toString(), 4).also {
+                        editor.edit("new typing")
+                    }
+                }
             val refusedAgain = withContext(Dispatchers.Main) { editor.admit(newer) }
             assertTrue(refusedAgain is ComposerAdmission.Refused)
             assertFalse((refusedAgain as ComposerAdmission.Refused).restored)
@@ -75,10 +81,11 @@ class ComposerBoundaryProofTest {
             val hold = own(proof.holdSend(FfiProofServer.PRIMARY, 0u)) { it.release() }
             val localId = UUID.randomUUID().toString()
             val submitted = withContext(Dispatchers.Main) { editor.captureAndClear(localId, 2) }
-            val newerSave = withContext(Dispatchers.Main) {
-                editor.edit("new typing")
-                editor.captureSave()
-            }
+            val newerSave =
+                withContext(Dispatchers.Main) {
+                    editor.edit("new typing")
+                    editor.captureSave()
+                }
             // Deliberately land the newer save before the older send and autosave arrive.
             editor.save(newerSave, 3)
             val admitted = withContext(Dispatchers.Main) { editor.admit(submitted) }
@@ -116,23 +123,35 @@ class ComposerBoundaryProofTest {
             input.write(byteArrayOf(1, 2, 3, 4))
             input.finish()
             val tile = own(withTimeout(10000) { pending.wait() }) { it.release() }
-            val payload = message("captured before cancellation").copy(
-                attachments = listOf(
-                    FfiOutgoingAttachment("capture.bin", FfiAttachmentPayload.Staged(tile), defaultAttachmentEdit(), false)
-                )
-            )
+            val payload =
+                message("captured before cancellation")
+                    .copy(
+                        attachments =
+                            listOf(
+                                FfiOutgoingAttachment(
+                                    "capture.bin",
+                                    FfiAttachmentPayload.Staged(tile),
+                                    defaultAttachmentEdit(),
+                                    false,
+                                )
+                            )
+                    )
             val editor = attachmentEditor(composer, payload)
-            val submission = own(withContext(Dispatchers.Main) {
-                editor.captureAndClear(UUID.randomUUID().toString(), 1)
-            })
+            val submission =
+                own(
+                    withContext(Dispatchers.Main) {
+                        editor.captureAndClear(UUID.randomUUID().toString(), 1)
+                    }
+                )
             retire(tile)
             retire(pending)
             withContext(Dispatchers.Main) {
                 coroutineScope {
-                    val waiting = launch(start = CoroutineStart.UNDISPATCHED) {
-                        currentCoroutineContext().cancel()
-                        editor.admit(submission)
-                    }
+                    val waiting =
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            currentCoroutineContext().cancel()
+                            editor.admit(submission)
+                        }
                     waiting.join()
                     assertTrue(waiting.isCancelled)
                 }
@@ -141,8 +160,16 @@ class ComposerBoundaryProofTest {
             assertEquals("", editor.value.content)
             val recovered = submission.snapshot()
             assertEquals("captured before cancellation", recovered.content)
-            val recoveredFile = own((recovered.attachments.single().payload as FfiAttachmentPayload.Snapshot).file) { it.release() }
-            assertEquals(4uL, own(checkNotNull(recoveredFile.staged())) { it.release() }.sizeBytes())
+            val recoveredFile =
+                own(
+                    (recovered.attachments.single().payload as FfiAttachmentPayload.Snapshot).file
+                ) {
+                    it.release()
+                }
+            assertEquals(
+                4uL,
+                own(checkNotNull(recoveredFile.staged())) { it.release() }.sizeBytes(),
+            )
             assertEquals(0uL, proof.requestCounts(FfiProofServer.PRIMARY).outgoingRequests)
             submission.close()
             assertTrue(submission.isClosed)
@@ -160,26 +187,36 @@ class ComposerBoundaryProofTest {
             input.write(byteArrayOf(1, 2, 3, 4))
             input.finish()
             val tile = own(withTimeout(10000) { pending.wait() }) { it.release() }
-            val submittedMessage = message("with attachment").copy(
-                attachments = listOf(
-                    FfiOutgoingAttachment("capture.bin", FfiAttachmentPayload.Staged(tile), defaultAttachmentEdit(), false)
-                )
-            )
+            val submittedMessage =
+                message("with attachment")
+                    .copy(
+                        attachments =
+                            listOf(
+                                FfiOutgoingAttachment(
+                                    "capture.bin",
+                                    FfiAttachmentPayload.Staged(tile),
+                                    defaultAttachmentEdit(),
+                                    false,
+                                )
+                            )
+                    )
             val composer = own(session.composer(channel))
             val competing = own(session.composer(channel))
             val editor = attachmentEditor(composer, submittedMessage)
             withContext(Dispatchers.Main) { editor.save(editor.captureSave(), 1) }
             competing.load()
             competing.save(1uL, body("different durable revision"), 2)
-            val submission = withContext(Dispatchers.Main) {
-                editor.captureAndClear(UUID.randomUUID().toString(), 3)
-            }
+            val submission =
+                withContext(Dispatchers.Main) {
+                    editor.captureAndClear(UUID.randomUUID().toString(), 3)
+                }
             // Native tile disposal happens before the first poll of async admission.
             retire(tile)
             retire(pending)
             val refused = withContext(Dispatchers.Main) { editor.admit(submission) }
             assertTrue(refused is ComposerAdmission.Refused && refused.restored)
-            val restored = editor.value.attachments.single().payload as FfiAttachmentPayload.Snapshot
+            val restored =
+                editor.value.attachments.single().payload as FfiAttachmentPayload.Snapshot
             val restoredFile = own(restored.file) { it.release() }
             val restoredSource = own(checkNotNull(restoredFile.staged())) { it.release() }
             assertEquals(4uL, restoredSource.sizeBytes())
@@ -201,7 +238,10 @@ class ComposerBoundaryProofTest {
             val rowMessage = (row.kind as FfiOperationKind.Message).message
             assertTrue(rowMessage.attachments.single().payload is FfiAttachmentPayload.Observed)
             val explicitAttachment = outgoing.captureAttachment(localId, 0u)
-            val explicitSource = own((explicitAttachment.payload as FfiAttachmentPayload.Snapshot).file) { it.release() }
+            val explicitSource =
+                own((explicitAttachment.payload as FfiAttachmentPayload.Snapshot).file) {
+                    it.release()
+                }
             val preview = own(checkNotNull(explicitSource.staged())) { it.release() }
             assertEquals(4uL, preview.sizeBytes())
             val state = OutgoingState()
@@ -218,21 +258,34 @@ class ComposerBoundaryProofTest {
     }
 
     private fun editor(composer: FfiComposer, initial: String) =
-        ComposerEditor(composer, initial, empty = { "" }, draft = ::body, message = ::message,
-            restore = { original, _ -> original })
+        ComposerEditor(
+            composer,
+            initial,
+            empty = { "" },
+            draft = ::body,
+            message = ::message,
+            restore = { original, _ -> original },
+        )
 
     private fun attachmentEditor(composer: FfiComposer, initial: FfiOutgoingMessage) =
-        ComposerEditor(composer, initial, empty = { message("") },
-            draft = { FfiDraftBody(it, emptyList()) }, message = { it }, restore = { _, captured -> captured })
+        ComposerEditor(
+            composer,
+            initial,
+            empty = { message("") },
+            draft = { FfiDraftBody(it, emptyList()) },
+            message = { it },
+            restore = { _, captured -> captured },
+        )
 
     private fun body(content: String) = FfiDraftBody(message(content), emptyList())
 
-    private fun message(content: String) = FfiOutgoingMessage(
-        content = content,
-        replyTo = null,
-        embeds = emptyList(),
-        attachments = emptyList(),
-        gif = null,
-        emoji = emptyList(),
-    )
+    private fun message(content: String) =
+        FfiOutgoingMessage(
+            content = content,
+            replyTo = null,
+            embeds = emptyList(),
+            attachments = emptyList(),
+            gif = null,
+            emoji = emptyList(),
+        )
 }

@@ -36,7 +36,7 @@ pub enum FfiStagingError {
     /// The foreign input or capability is unavailable or invalid.
     Boundary {
         /// Boundary lifecycle or input-validation cause.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("unrecognized staging failure")]
     /// A future SDK value that this binding cannot interpret.
@@ -44,7 +44,7 @@ pub enum FfiStagingError {
 }
 impl From<FfiError> for FfiStagingError {
     fn from(cause: FfiError) -> Self {
-        Self::Boundary { cause }
+        Self::Boundary { reason: cause }
     }
 }
 impl From<sdk::StagingFailure> for FfiStagingError {

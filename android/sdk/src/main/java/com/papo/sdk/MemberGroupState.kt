@@ -42,6 +42,7 @@ class MemberGroupState : AutoCloseable {
 
     var generation: ULong by mutableStateOf(0uL)
         private set
+
     var isClosed: Boolean by mutableStateOf(false)
         private set
 

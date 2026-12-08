@@ -187,7 +187,7 @@ pub enum FfiBlock {
         blocks: Vec<FfiBlock>,
     },
     /// Bullet, ordered or task list; an absent start means bullets.
-    List {
+    ListBlock {
         /// First displayed ordinal, or none for a bullet list.
         start: Option<u64>,
         /// Items in source order, each retaining its own task state.
@@ -239,7 +239,7 @@ impl From<&content::Block> for FfiBlock {
             content::Block::BlockQuote(blocks) => Self::Quote {
                 blocks: blocks.iter().map(Into::into).collect(),
             },
-            content::Block::List { start, items } => Self::List {
+            content::Block::List { start, items } => Self::ListBlock {
                 start: *start,
                 items: items
                     .iter()

@@ -21,8 +21,8 @@ pub enum FfiNotificationError {
     /// The underlying SDK failure retains its actionable category.
     #[error("notification session failed")]
     Session {
-        /// Sanitized typed cause.
-        cause: FfiError,
+        /// Sanitized typed reason.
+        reason: FfiError,
     },
     /// A future SDK failure not understood by this binding.
     #[error("unsupported notification failure")]
@@ -34,8 +34,8 @@ impl From<sdk::NotificationError> for FfiNotificationError {
         match value {
             sdk::NotificationError::InvalidData => Self::InvalidData,
             sdk::NotificationError::Overflow => Self::Overflow,
-            sdk::NotificationError::Session(cause) => Self::Session {
-                cause: cause.into(),
+            sdk::NotificationError::Session(reason) => Self::Session {
+                reason: reason.into(),
             },
             _ => Self::Unsupported,
         }

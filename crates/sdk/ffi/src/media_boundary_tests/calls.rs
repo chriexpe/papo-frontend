@@ -89,7 +89,7 @@ fn releasing_a_destination_rejects_rebinding_without_claiming_native_drain() -> 
         media_engine: Some(Arc::new(sdk::FakeMediaFactory::new())),
         ..sdk::ClientConfig::default()
     })?;
-    let session = h.login("ffi-released-destination")?;
+    let session = h.login("ffi-release")?;
     let channel = h.channel(&session)?;
     h.run(async {
         let call = session.join_call(&channel, default_call_settings())?;

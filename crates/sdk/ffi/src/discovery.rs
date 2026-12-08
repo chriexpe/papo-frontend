@@ -67,7 +67,7 @@ pub enum FfiDiscoveryError {
         /// Absent when failure preceded the probe or arose while saving its result.
         classification: Option<FfiDiscoveryFailure>,
         /// Sanitized SDK validation, request, lifecycle or persistence cause.
-        cause: FfiError,
+        reason: FfiError,
     },
 }
 
@@ -81,7 +81,7 @@ impl From<sdk::ClientError> for FfiDiscoveryError {
         });
         Self::Failed {
             classification,
-            cause: value.into(),
+            reason: value.into(),
         }
     }
 }

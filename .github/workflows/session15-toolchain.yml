@@ -93,7 +93,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server --all-features 2>&1 | tee "$RUNNER_TEMP/session15-rust-tests.log"
+          cargo test --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server --all-features --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/session15-rust-tests.log"
+      - name: Publish test diagnostics before the independent production build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session15-sdk-test-diagnostics
+          path: ${{ runner.temp }}/session15-rust-tests.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build the production SDK feature sets
         if: always()
         shell: bash

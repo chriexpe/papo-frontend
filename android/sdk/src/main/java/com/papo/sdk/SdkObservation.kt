@@ -28,25 +28,24 @@ fun <Subscription : AutoCloseable, Event> sdkObservation(
     next: suspend (Subscription) -> Event?,
     cancel: (Subscription) -> Unit,
     initial: (Subscription) -> Event? = { null },
-): Flow<Event> =
-    flow {
-            val subscription = open()
-            try {
-                initial(subscription)?.let { emit(it) }
-                while (true) {
-                    val event = next(subscription) ?: break
-                    emit(event)
-                }
-            } finally {
-                try {
-                    cancel(subscription)
-                } finally {
-                    subscription.close()
-                }
-            }
+): Flow<Event> = flow {
+    val subscription = open()
+    try {
+        initial(subscription)?.let { emit(it) }
+        while (true) {
+            val event = next(subscription) ?: break
+            emit(event)
         }
-        .flowOn(Dispatchers.Default)
-        .buffer(0)
+    } finally {
+        try {
+            cancel(subscription)
+        } finally {
+            subscription.close()
+        }
+    }
+}
+    .flowOn(Dispatchers.Default)
+    .buffer(0)
 
 /** Local account authentication remains independent of other accounts' restoration. */
 fun FfiAuth.states(): Flow<FfiAuthState> =

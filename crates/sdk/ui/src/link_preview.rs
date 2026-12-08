@@ -269,11 +269,14 @@ fn filled(aspect: f32, bounds: MediaBounds) -> MediaBox {
 }
 
 fn picture(embed: Uuid, wire: &Embed) -> Option<CardPicture> {
-    // The server relays one picture per embed, stored as its thumbnail, and gives its stored
-    // type only when it holds the bytes: a thumbnail it only declared (a custom embed whose
-    // picture it never downloaded) has none, and would never load.
-    let thumbnail = wire.thumbnail.as_ref()?;
-    thumbnail
+    // A stored type distinguishes a materialized thumbnail from dimensions alone. The
+    // backend relays that thumbnail first, falling back to the embed's stored image.
+    let picture = wire
+        .thumbnail
+        .as_ref()
+        .filter(|thumbnail| thumbnail.mime_type.is_some())
+        .or(wire.image.as_ref())?;
+    picture
         .mime_type
         .as_deref()
         .filter(|mime| mime.trim().to_ascii_lowercase().starts_with("image/"))?;
@@ -282,7 +285,7 @@ fn picture(embed: Uuid, wire: &Embed) -> Option<CardPicture> {
         .clone()
         .or_else(|| wire.created_at.clone())
         .unwrap_or_default();
-    let mime = thumbnail
+    let mime = picture
         .mime_type
         .as_deref()
         .map(str::trim)
@@ -294,7 +297,7 @@ fn picture(embed: Uuid, wire: &Embed) -> Option<CardPicture> {
     };
     Some(CardPicture {
         source: MediaSource::EmbedImage { embed, revision },
-        size: size(thumbnail),
+        size: size(picture),
         kind,
         mime,
     })

@@ -50,7 +50,7 @@ impl FfiNotifications {
         let owner = owner.as_mut().ok_or(FfiNotificationError::Released)?;
         if owner.session.is_closed() {
             return Err(FfiNotificationError::Session {
-                cause: FfiError::Closed,
+                reason: FfiError::Closed,
             });
         }
         Ok(action(owner))
@@ -179,9 +179,9 @@ impl FfiNotifications {
             .deliveries
             .next()
             .await
-            .map_err(|cause| match cause {
+            .map_err(|reason| match reason {
                 FfiError::Busy => FfiNotificationError::Busy,
-                cause => FfiNotificationError::Session { cause },
+                reason => FfiNotificationError::Session { reason },
             })?
             .ok_or(FfiNotificationError::Released)??;
         Ok(Arc::new(FfiNotificationDelivery { inner: delivery }))
@@ -205,7 +205,7 @@ impl FfiNotifications {
         service.validate_target(&delivery.inner.target)?;
         if resources.generation != delivery.inner.target.generation {
             return Err(FfiNotificationError::Session {
-                cause: FfiError::Superseded,
+                reason: FfiError::Superseded,
             });
         }
         Ok(papo_sdk_ui::notification_text(&delivery.inner, &resources).into())

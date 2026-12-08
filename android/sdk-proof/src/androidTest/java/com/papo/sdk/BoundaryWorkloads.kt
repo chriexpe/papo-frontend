@@ -59,20 +59,26 @@ internal suspend fun ProductionProofScope.measureTimelineUpdates(
     }
 }
 
-/** The real SDK and gateway use the fixture's media port; this is not a physical-device benchmark. */
+/**
+ * The real SDK and gateway use the fixture's media port; this is not a physical-device benchmark.
+ */
 internal suspend fun ProductionProofScope.measureCallControls(
     session: FfiSession,
     metrics: BoundaryMetrics,
 ) {
     val started = metrics.start()
-    val call = own(session.joinCall(proof.voiceChannel(FfiProofServer.PRIMARY), defaultCallSettings())) { it.leave() }
+    val call =
+        own(session.joinCall(proof.voiceChannel(FfiProofServer.PRIMARY), defaultCallSettings())) {
+            it.leave()
+        }
     val observer = own(call.subscribe()) { it.cancel() }
     try {
         withTimeout(10000) {
             while (true) {
                 val state = checkNotNull(observer.next())
                 check(state.phase !is FfiCallPhase.Ended) { "fixture call ended before joining" }
-                if (state.phase == FfiCallPhase.Joined || state.phase == FfiCallPhase.Connected) break
+                if (state.phase == FfiCallPhase.Joined || state.phase == FfiCallPhase.Connected)
+                    break
             }
         }
         metrics.record("sdk_call_join_with_fixture_media_port", started)
@@ -83,9 +89,14 @@ internal suspend fun ProductionProofScope.measureCallControls(
             call.setInputVolume(volume)
             withTimeout(10000) {
                 var snapshot = checkNotNull(observer.next())
-                while (snapshot.settings.inputVolumePercent != volume) snapshot = checkNotNull(observer.next())
+                while (snapshot.settings.inputVolumePercent != volume) snapshot =
+                    checkNotNull(observer.next())
                 assertEquals(attempt, snapshot.attempt)
-                metrics.record("call_control_snapshot_fixture_media_port", before, rows = snapshot.participants.size)
+                metrics.record(
+                    "call_control_snapshot_fixture_media_port",
+                    before,
+                    rows = snapshot.participants.size,
+                )
             }
         }
         call.leave()
@@ -113,12 +124,20 @@ internal suspend fun ProductionProofScope.measureAttachmentAdmission(
     input.finish()
     val staged = own(withTimeout(10000) { pending.wait() }) { it.release() }
     assertEquals(4uL * 1024uL * 1024uL, staged.sizeBytes())
-    metrics.record("bounded_sdk_attachment_admission_4mib", before, bytes = staged.sizeBytes().toLong())
+    metrics.record(
+        "bounded_sdk_attachment_admission_4mib",
+        before,
+        bytes = staged.sizeBytes().toLong(),
+    )
 }
 
-private fun timelineRows(diff: FfiTimelineDiff): Int = when (diff) {
-    is FfiTimelineDiff.Append -> diff.values.size
-    is FfiTimelineDiff.Reset -> diff.values.size
-    is FfiTimelineDiff.Insert, is FfiTimelineDiff.Set, is FfiTimelineDiff.PushFront, is FfiTimelineDiff.PushBack -> 1
-    else -> 0
-}
+private fun timelineRows(diff: FfiTimelineDiff): Int =
+    when (diff) {
+        is FfiTimelineDiff.Append -> diff.values.size
+        is FfiTimelineDiff.Reset -> diff.values.size
+        is FfiTimelineDiff.Insert,
+        is FfiTimelineDiff.Set,
+        is FfiTimelineDiff.PushFront,
+        is FfiTimelineDiff.PushBack -> 1
+        else -> 0
+    }

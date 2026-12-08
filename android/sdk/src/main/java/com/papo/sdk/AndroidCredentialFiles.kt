@@ -26,13 +26,15 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Private encrypted entries. File replacement, deletion and their durability happen in this process.
+ * Private encrypted entries. File replacement, deletion and their durability happen in this
+ * process.
  *
  * The Keystore retains only the encryption key; it does not perform detached writes to credential
  * files. A process lock plus the serial executor fences all old mutations, including another store
  * instance. Process death releases the lock only after that process can no longer publish a file.
  */
-internal class AndroidCredentialFiles private constructor(
+internal class AndroidCredentialFiles
+private constructor(
     private val directory: File,
     private val alias: String,
     private val ownerChannel: FileChannel,
@@ -44,7 +46,8 @@ internal class AndroidCredentialFiles private constructor(
         val identity = identity(key)
         val source = entry(identity)
         // No previous process or worker can publish this unfinished write after the owner fence.
-        // Clean it before a settled absence lets the SDK finish an uncertain removal without delete.
+        // Clean it before a settled absence lets the SDK finish an uncertain removal without
+        // delete.
         if (Files.deleteIfExists(File(directory, source.name + ".pending").toPath())) {
             syncDirectory()
         }
@@ -130,8 +133,7 @@ internal class AndroidCredentialFiles private constructor(
     private fun entry(identity: ByteArray): File = File(directory, digest(identity) + ".entry")
 
     private fun existingKey(): SecretKey =
-        (keyStore.getKey(alias, null) as? SecretKey)
-            ?: throw FfiSecretStoreException.AccessDenied()
+        (keyStore.getKey(alias, null) as? SecretKey) ?: throw FfiSecretStoreException.AccessDenied()
 
     private fun encryptionKey(): SecretKey {
         if (keyStore.containsAlias(alias)) return existingKey()
@@ -167,8 +169,18 @@ internal class AndroidCredentialFiles private constructor(
     }
 
     private fun syncDirectory(path: File) {
-        val descriptor = Os.open(path.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        // Android's public API has no O_DIRECTORY. Validate the opened descriptor instead;
+        // nonblocking open prevents a replaced FIFO from trapping the credential worker.
+        val flags =
+            OsConstants.O_RDONLY or
+                OsConstants.O_CLOEXEC or
+                OsConstants.O_NOFOLLOW or
+                OsConstants.O_NONBLOCK
+        val descriptor = Os.open(path.path, flags, 0)
         try {
+            if (!OsConstants.S_ISDIR(Os.fstat(descriptor).st_mode)) {
+                throw FfiSecretStoreException.Failed()
+            }
             Os.fsync(descriptor)
         } finally {
             Os.close(descriptor)
@@ -183,7 +195,11 @@ internal class AndroidCredentialFiles private constructor(
         // Bounds allocation from corrupt private files; credentials are never media payloads.
         private const val MAX_ENTRY_BYTES = 1024 * 1024
 
-        fun open(noBackupDirectory: File, packageName: String, profileId: String): AndroidCredentialFiles {
+        fun open(
+            noBackupDirectory: File,
+            packageName: String,
+            profileId: String,
+        ): AndroidCredentialFiles {
             if (profileId.isEmpty()) throw FfiSecretStoreException.Failed()
             val profile = digest(profileId.toByteArray(Charsets.UTF_8))
             val directory = File(noBackupDirectory, "papo-sdk-credentials-v1/$profile")
@@ -228,6 +244,8 @@ internal class AndroidCredentialFiles private constructor(
         }
 
         private fun digest(bytes: ByteArray): String =
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+                "%02x".format(it)
+            }
     }
 }

@@ -84,13 +84,13 @@ pub enum FfiRecordingError {
     /// Shared outgoing admission or storage rejected the recording.
     Outgoing {
         /// Original typed outgoing admission failure.
-        cause: FfiOutgoingError,
+        reason: FfiOutgoingError,
     },
     #[error("invalid recording request")]
     /// The foreign date, channel identity or capability is invalid.
     Boundary {
         /// Original typed boundary validation or lifecycle failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("unrecognized recording error")]
     /// A future SDK value that this binding cannot interpret.
@@ -104,7 +104,7 @@ impl From<sdk::RecordingError> for FfiRecordingError {
             sdk::RecordingError::AlreadyRecording => Self::AlreadyRecording,
             sdk::RecordingError::NoRoom => Self::NoRoom,
             sdk::RecordingError::Outgoing(cause) => Self::Outgoing {
-                cause: cause.into(),
+                reason: cause.into(),
             },
             _ => Self::Unrecognized,
         }
@@ -112,7 +112,7 @@ impl From<sdk::RecordingError> for FfiRecordingError {
 }
 impl From<FfiError> for FfiRecordingError {
     fn from(cause: FfiError) -> Self {
-        Self::Boundary { cause }
+        Self::Boundary { reason: cause }
     }
 }
 /// The native recording capability. Releasing its last owner cancels an unfinished recording.

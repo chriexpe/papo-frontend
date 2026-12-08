@@ -22,7 +22,10 @@ class CredentialExecutorTest {
     fun canceledRunningMutationIsFencedBeforeReadAndOwnerRelease() = runBlocking {
         val backend = HeldBackend()
         val store = AndroidSecretStore(backend)
-        val write = async(start = CoroutineStart.UNDISPATCHED) { store.write(key, SecretBytes(byteArrayOf(7))) }
+        val write =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                store.write(key, SecretBytes(byteArrayOf(7)))
+            }
         try {
             backend.started.await()
             write.cancelAndJoin()
@@ -53,9 +56,10 @@ class CredentialExecutorTest {
         try {
             val first = async { store.write(key, SecretBytes(byteArrayOf(1))) }
             backend.started.await()
-            val abandoned = async(start = CoroutineStart.UNDISPATCHED) {
-                store.write(key, SecretBytes(byteArrayOf(2)))
-            }
+            val abandoned =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    store.write(key, SecretBytes(byteArrayOf(2)))
+                }
             abandoned.cancelAndJoin()
             backend.finish.countDown()
             first.await()
