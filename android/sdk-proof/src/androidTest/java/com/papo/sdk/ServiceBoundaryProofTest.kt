@@ -5,6 +5,8 @@ import com.papo.sdk.generated.FfiChannelDiff
 import com.papo.sdk.generated.FfiChannelItem
 import com.papo.sdk.generated.FfiChannelNotificationMode
 import com.papo.sdk.generated.FfiChannelNotificationSetting
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiConnectionStatus
 import com.papo.sdk.generated.FfiException
 import com.papo.sdk.generated.FfiHistoryOrder
 import com.papo.sdk.generated.FfiNotificationException
@@ -43,9 +45,19 @@ class ServiceBoundaryProofTest {
         withProductionProof {
             val server = FfiProofServer.PRIMARY
             val session = own(proof.login(server))
-            proof.waitOnline(session)
             val channel = proof.channelIds(server).first()
             awaitChannel(session, channel)
+            // Online and a channel row do not finish the fixture's concurrent history work.
+            // Settle that work before arming a one-shot route failure for this operation.
+            val generation = awaitInitialHistoryCatchup(session, "receipt fixture setup")
+            val prepared = session.currentProofConnection()
+            val setup =
+                "receipt fixture setup: prepared=$generation " +
+                    "observed=${prepared.generation}/${prepared.state} " +
+                    "current=${session.generation()}"
+            assertEquals(setup, generation, prepared.generation)
+            assertEquals(setup, generation, session.generation())
+            assertTrue(setup, prepared.state is FfiConnectionState.Online)
             val operations = own(session.operations())
             assertEquals(0uL, proof.takeServiceRequestCounts(server).channelMutations)
             proof.failNextChannelRefresh(server)
@@ -56,16 +68,26 @@ class ServiceBoundaryProofTest {
                     FfiUpdateChannelRequest(name = "acknowledged-name", topic = null),
                 )
             own(result.context)
-            assertEquals(FfiOperationResultKind.ACKNOWLEDGED, result.kind)
+            val observed = session.currentProofConnection()
+            val outcome =
+                "channel mutation receipt: prepared=$generation " +
+                    "receipt=${result.context.generation()} current=${session.generation()} " +
+                    "observed=${observed.generation}/${observed.state} " +
+                    "caughtUp=${session.historyDiagnostics().work.catchupGeneration} " +
+                    "closed=${session.isClosed()} refresh=${result.refresh}"
+            assertEquals(outcome, FfiOperationResultKind.ACKNOWLEDGED, result.kind)
             assertTrue(result.value is FfiOperationValue.Channel)
             val returned = (result.value as FfiOperationValue.Channel).value
             assertEquals(channel, returned.id)
             assertEquals("acknowledged-name", returned.name)
-            assertTrue(result.refresh is FfiRefreshStatus.Warning)
+            assertTrue(outcome, result.refresh is FfiRefreshStatus.Warning)
             assertEquals(
+                outcome,
                 FfiRefreshFault.REQUEST,
                 (result.refresh as FfiRefreshStatus.Warning).reason,
             )
+            assertEquals(outcome, generation, result.context.generation())
+            assertEquals(outcome, generation, session.generation())
             assertEquals(session.account(), result.context.account())
             result.context.validate()
             assertEquals(1uL, proof.takeServiceRequestCounts(server).channelMutations)
@@ -91,11 +113,13 @@ class ServiceBoundaryProofTest {
     fun reactorPagesKeepOriginalCursorOwnershipAndUseTheSharedReducer() = runBlocking {
         withProductionProof {
             val server = FfiProofServer.PRIMARY
+            // Both totals and account-local ownership precede every authenticated history
+            // read. A later totals-only gateway event cannot prove that this user reacted.
+            proof.prepareReactors(server, 0u)
             val session = own(proof.login(server))
-            proof.waitOnline(session)
             val channel = proof.channelIds(server).first()
             awaitChannel(session, channel)
-            proof.prepareReactors(server, 0u)
+            awaitInitialHistoryCatchup(session, "reactor fixture setup")
             val messageId = proof.messageIds(server, 0u).first()
             val timeline =
                 own(
@@ -186,6 +210,17 @@ class ServiceBoundaryProofTest {
             assertTrue(
                 runCatching { panel.snapshot(null) }.exceptionOrNull() is FfiException.Closed
             )
+        }
+    }
+
+    /** One current observation for diagnostics; never waits for a different epoch or retries. */
+    private suspend fun FfiSession.currentProofConnection(): FfiConnectionStatus {
+        val observer = observeConnection()
+        try {
+            return withTimeout(10000) { checkNotNull(observer.next()) }
+        } finally {
+            observer.cancel()
+            observer.close()
         }
     }
 

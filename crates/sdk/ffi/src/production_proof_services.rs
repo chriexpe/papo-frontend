@@ -20,7 +20,8 @@ pub struct FfiProofServiceRequestCounts {
 
 #[uniffi::export]
 impl FfiProductionProof {
-    /// Refuses one channel-list refresh after the consumer has observed initial channel readiness.
+    /// Refuses one channel-list refresh after the consumer has finished initial fixture catch-up.
+    /// This route override is one-shot, so install it only after unrelated startup requests settle.
     /// The channel mutation still uses the fixture's ordinary successful update handler.
     ///
     /// # Errors
@@ -62,11 +63,13 @@ impl FfiProductionProof {
     }
 
     /// Prepares two finite raw reaction pages for the first seeded message in this text channel.
-    /// Confirmed history totals and account-local ownership use the normal fixture controls, so
-    /// Kotlin obtains chips from the real message presentation before opening its shared reducer.
+    /// Uses the real registration response's user ID without signing in. Call before the first
+    /// login: account-local ownership is a silent backend fixture change, so public total events
+    /// cannot repair an already-cached message's own-reaction evidence. Kotlin obtains chips from
+    /// the resulting authenticated history response before opening its shared reducer.
     ///
     /// # Errors
-    /// Rejects an unseeded channel, preserves real login failures, and returns fixture closure,
+    /// Rejects an unseeded channel and returns fixture closure,
     /// task failure or invalid deterministic fixture data. No page is returned directly to Kotlin.
     pub async fn prepare_reactors(
         &self,
@@ -80,7 +83,7 @@ impl FfiProductionProof {
             .ok_or(FfiError::InvalidInput)?;
         let channel = self.seed(server).channel(channel)?;
         let other = self.seed(server).author.clone();
-        let user = self.login(server).await?.inner.account().user().to_string();
+        let user = self.registered_user(server).to_owned();
         self.with_server(server, move |server| async move {
             for (glyph, count) in [("👍", 2), ("🔥", 1)] {
                 server

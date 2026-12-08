@@ -78,6 +78,7 @@ pub struct FfiProductionProof {
     store: Arc<dyn FfiSecretStore>,
     profile: tempfile::TempDir,
     server_ids: [sdk::ServerId; 2],
+    registered_users: [String; 2],
     seeds: [Seed; 2],
     accounts: Mutex<[Option<FfiAccountId>; 2]>,
     tracker: TaskTracker,
@@ -87,6 +88,10 @@ pub struct FfiProductionProof {
 impl FfiProductionProof {
     pub(super) fn seed(&self, server: FfiProofServer) -> &Seed {
         &self.seeds[server.index()]
+    }
+
+    pub(super) fn registered_user(&self, server: FfiProofServer) -> &str {
+        &self.registered_users[server.index()]
     }
 
     pub(super) async fn with_server<T, F, Fut>(
@@ -214,22 +219,27 @@ impl FfiProductionProof {
             store.clone(),
             Self::config(),
         )?;
-        let server_ids = runtime.block_on(async {
+        let (server_ids, registered_users) = runtime.block_on(async {
             let mut ids = Vec::new();
+            let mut users = Vec::new();
             for server in &servers {
                 let id = client
                     .handle
                     .add_server(&server.base_url(), sdk::UnixMicros(0))
                     .await?
                     .id;
-                client
+                let registration = client
                     .auth(&id.to_string())?
                     .register(seeds::USERNAME.into(), seeds::PASSWORD.into())
                     .await
                     .map_err(auth_error)?;
                 ids.push(id);
+                users.push(registration.id.ok_or(FfiError::InvalidInput)?);
             }
-            Ok::<_, FfiError>([ids[0], ids[1]])
+            Ok::<_, FfiError>((
+                ids.try_into().map_err(|_| FfiError::InvalidInput)?,
+                users.try_into().map_err(|_| FfiError::InvalidInput)?,
+            ))
         })?;
         Ok(Arc::new(Self {
             owner: Mutex::new(Some(Owner { runtime, servers })),
@@ -239,6 +249,7 @@ impl FfiProductionProof {
             store,
             profile,
             server_ids,
+            registered_users,
             seeds,
             accounts: Mutex::new([None, None]),
             tracker: TaskTracker::new(),
