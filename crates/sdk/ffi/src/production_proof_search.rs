@@ -52,7 +52,10 @@ impl FfiProductionProof {
                 .seed_messages(&channel_id, messages)
                 .await
                 .map_err(failure)?;
-            server.set_search_results(user, rows).await.map_err(failure)?;
+            server
+                .set_search_results(user, rows)
+                .await
+                .map_err(failure)?;
             Ok(ids)
         })
         .await

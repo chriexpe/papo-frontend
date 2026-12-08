@@ -102,7 +102,11 @@ impl SourceGate {
 
     /// Physical allocation must leave the same export room as the oversized write admission.
     /// Recheck even an already-covered charge: another writer may have claimed space meanwhile.
-    pub(super) fn seal(&mut self, size_bytes: u64, charge: u64) -> Result<(), crate::OutgoingError> {
+    pub(super) fn seal(
+        &mut self,
+        size_bytes: u64,
+        charge: u64,
+    ) -> Result<(), crate::OutgoingError> {
         let oversized = size_bytes > MAX_FILE_BYTES;
         let limit = if oversized {
             self.budget.saturating_sub(EXPORT_ROOM_BYTES)

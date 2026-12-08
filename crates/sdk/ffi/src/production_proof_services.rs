@@ -167,7 +167,10 @@ impl FfiProductionProof {
                 "created_at": CREATED_AT,
             }))
             .map_err(|_| FfiError::InvalidInput)?;
-            server.set_notifications(user, vec![row]).await.map_err(failure)
+            server
+                .set_notifications(user, vec![row])
+                .await
+                .map_err(failure)
         })
         .await
     }

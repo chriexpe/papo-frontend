@@ -80,7 +80,10 @@ pub(super) fn exercise_export() -> Result {
         ));
         let report = f.client().handle().disk_usage().await?;
         let result_allocation = staged_allocation(&queue, &result).await?;
-        assert_eq!(report.outgoing_bytes, original_allocation + result_allocation);
+        assert_eq!(
+            report.outgoing_bytes,
+            original_allocation + result_allocation
+        );
         assert_eq!(report.staging_bytes, original_allocation);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -105,10 +108,7 @@ fn source_with_exact_export_room(
                 channel,
                 DraftBody {
                     message: OutgoingMessage {
-                        attachments: vec![OutgoingAttachment::from_staged(
-                            "source.mp4",
-                            original,
-                        )],
+                        attachments: vec![OutgoingAttachment::from_staged("source.mp4", original)],
                         ..Default::default()
                     },
                     ..Default::default()

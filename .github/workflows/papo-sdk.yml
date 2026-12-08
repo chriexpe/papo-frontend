@@ -169,6 +169,7 @@ jobs:
           path: |
             android/sdk-proof/build/reports/instrumentation.txt
             android/sdk-proof/build/reports/sdk-boundary-metrics.json
+            android/sdk-proof/build/reports/sdk-lifecycle-metrics.json
             android/sdk-proof/build/reports/tests/**
             android/sdk-proof/build/test-results/**
             android/sdk-proof/build/generated/uniffi/**
