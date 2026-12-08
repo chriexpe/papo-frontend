@@ -12,6 +12,7 @@ use crate::icons::{STAR, STAR_FILLED};
 use crate::message_media::received::{MediaAt, MediaStyle, MediaSurface, media_element_key};
 use crate::strings;
 use crate::timeline::TimelineHost;
+use crate::tooltip::Tooltipped;
 
 /// The disc's side, in points.
 const DISC_PT: f32 = 24.0;
@@ -31,7 +32,7 @@ pub(crate) struct StarPlace {
 }
 
 /// The star over a GIF, pressed with `press` on the host `S` that draws it.
-pub(crate) fn star<S: 'static>(
+pub(crate) fn star<S: crate::tooltip::TooltipHost>(
     key: String,
     place: StarPlace,
     press: impl Fn(&mut S, &mut Tx) + 'static,
@@ -53,14 +54,13 @@ pub(crate) fn star<S: 'static>(
         strings::fav_add()
     };
     let disc = row()
-        .key(key)
         .size(DISC_PT, DISC_PT)
         .center()
         .radius(DISC_PT / 2.0)
         .pill_surface(look)
         .role("button")
         .label(label)
-        .help(label)
+        .tooltip::<S>(key, label, &[])
         // Not a Tab stop (S and Ctrl+D are the keyboard's way), and a press leaves the keyboard
         // where it was: the picker's search keeps its typing.
         .preserve_focus_on_press(true)

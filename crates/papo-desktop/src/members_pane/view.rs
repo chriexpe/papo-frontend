@@ -22,6 +22,7 @@ use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::member_folds::MemberGroup;
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the docked pane.
 pub(crate) const MEMBERS_PANE_KEY: &str = "members-pane";
@@ -208,7 +209,6 @@ fn header(group: MemberGroup, count: usize, folded: bool, draw: &Draw) -> El {
         strings::members_collapse(&title)
     };
     row()
-        .key(group_key(group))
         .w_full()
         .h(MEMBER_HEADER_PT)
         .px(look.space(SPACE_SM))
@@ -220,7 +220,7 @@ fn header(group: MemberGroup, count: usize, folded: bool, draw: &Draw) -> El {
         .sticky_top(0.0)
         .role("button")
         .label(title.as_str())
-        .help(hint)
+        .described_tooltip::<Shell>(group_key(group), hint, &[])
         .expanded(!folded)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)

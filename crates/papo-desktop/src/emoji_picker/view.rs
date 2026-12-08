@@ -19,6 +19,7 @@ use crate::picker::Frame;
 use crate::shell::Shell;
 use crate::shell::call_keys::text_field;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 mod grid;
 
@@ -138,13 +139,12 @@ fn strip(picker: &EmojiPicker, given: &PickerLook<'_>, padding: f32) -> El {
                 .group_color(look.palette.text_primary),
         };
         row()
-            .key(format!("emoji-jump-{}", section_key(section)))
             .size(30.0, 28.0)
             .center()
             .radius(7.0)
             .role("button")
             .label(label.clone())
-            .help(label)
+            .tooltip::<Shell>(format!("emoji-jump-{}", section_key(section)), label, &[])
             .hover_group()
             .hover(look.on_pill(look.palette.surface_pill_hover))
             // Its heading lands on the list's top edge.

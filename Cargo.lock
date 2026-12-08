@@ -4405,6 +4405,7 @@ dependencies = [
  "papo-test-server",
  "rune",
  "rune-fx",
+ "rune-headless",
  "rune-highlights",
  "rune-i18n",
  "rune-notify",
@@ -5553,6 +5554,14 @@ dependencies = [
  "wgpu-naga-bridge",
  "windows",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=4b84c8bbf28fae5a517e664e49d7aac341456a0a#4b84c8bbf28fae5a517e664e49d7aac341456a0a"
+dependencies = [
+ "rune",
 ]
 
 [[package]]

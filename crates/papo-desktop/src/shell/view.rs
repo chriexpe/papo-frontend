@@ -52,7 +52,12 @@ pub(crate) fn view(shell: &Shell, cx: &mut Cx<Shell>) -> El {
                 tx.live_only();
             }
         })
+        // Any press ends a control's tooltip, as Rune's own.
+        .on_any_press(|shell: &mut Shell, _button, _press, tx| {
+            crate::tooltip::TooltipHost::tooltip_dismissed(shell, tx);
+        })
         .child(body(shell, &look, cx))
+        .children(shell.tooltip_view(&look, cx))
         .children(grain)
 }
 
@@ -265,9 +270,9 @@ fn with_dialogs(
     app
 }
 
-/// Every hint's pill (`docs/design.md` §9, Links): a link's full address,
-/// and when a message was edited. Rune keeps one look per window, so both
-/// take the address's mono.
+/// The pill of Rune's tooltips (`docs/design.md` §9, Links): a link's full
+/// address, and when a message was edited, both in the address's mono. A
+/// control's own tooltip is `tooltip`'s.
 fn hint_look(look: &Look, dark: bool) -> HelpLook {
     let (vertical, horizontal) = HINT_PAD_PT;
     HelpLook::system(dark)

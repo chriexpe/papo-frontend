@@ -26,6 +26,7 @@ use crate::settings::switch;
 use crate::shell::Shell;
 use crate::shell::call_keys::text_field;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 mod note;
 mod video;
@@ -176,14 +177,13 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
                 .color(look.palette.text_muted),
         );
     let mut reroll = row()
-        .key("editor-reroll")
         .size(FIELD_HEIGHT_PT, FIELD_HEIGHT_PT)
         .center()
         .radius(look.radius(RADIUS_CONTROL))
         .hover(look.palette.surface_hover)
         .role("button")
         .label(strings::editor_reroll())
-        .help(strings::editor_reroll())
+        .tooltip::<Shell>("editor-reroll", strings::editor_reroll(), &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press(Shell::editor_reroll)

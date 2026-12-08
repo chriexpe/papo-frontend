@@ -21,6 +21,7 @@ use crate::design::{
     CHIP_ICON_PT, Look, PILL_OUTLINE_PT, RADIUS_CONTROL, SPACE_MD, SPACE_SM, TYPE_SMALL_MEDIUM,
 };
 use crate::strings;
+use crate::tooltip::{Tip, Tooltipped, Words};
 
 /// The element key of message `id`'s chip for `emoji`, which its
 /// reactions list opens beside.
@@ -77,7 +78,6 @@ pub(super) fn chips<S: TimelineHost>(
     if add {
         cells.push(
             row()
-                .key(chip_add_key(id))
                 .h(CHIP_HEIGHT_PT)
                 .px(look.space(SPACE_MD))
                 .center()
@@ -87,7 +87,7 @@ pub(super) fn chips<S: TimelineHost>(
                 .hover(look.palette.surface_hover)
                 .role("button")
                 .label(strings::action_add_reaction())
-                .help(strings::action_add_reaction())
+                .tooltip::<S>(chip_add_key(id), strings::action_add_reaction(), &[])
                 .group_opacity(0.0, 1.0)
                 .on_press_tx(move |host: &mut S, tx| {
                     let from = crate::emoji_picker::ReactFrom::Chips;
@@ -138,7 +138,6 @@ fn chip_cell<S: TimelineHost>(key: TimelineKey, id: Uuid, chip: &Chip, look: &Lo
         )
     };
     let mut cell = row()
-        .key(chip_key(id, &shown.emoji))
         .h(CHIP_HEIGHT_PT)
         .px(look.space(SPACE_MD))
         .gap(look.space(SPACE_SM))
@@ -154,12 +153,15 @@ fn chip_cell<S: TimelineHost>(key: TimelineKey, id: Uuid, chip: &Chip, look: &Lo
                 .font(look.font(TYPE_SMALL_MEDIUM))
                 .color(ink),
         )
-        // Resting on a chip reads who reacted, for its hint.
-        .on_hover_change(move |host: &mut S, hovered, tx| {
-            if hovered {
-                host.chip_hovered(key, id);
-            }
-            tx.live_only();
+        // Resting on a chip reads who reacted (its host asks), for its tooltip.
+        .tooltip_of::<S>(Tip {
+            anchor: chip_key(id, &shown.emoji),
+            words: Words::Reactors {
+                key,
+                id,
+                emoji: shown.emoji.clone(),
+            },
+            keys: Vec::new(),
         });
     {
         let emoji = shown.emoji.clone();
@@ -168,7 +170,7 @@ fn chip_cell<S: TimelineHost>(key: TimelineKey, id: Uuid, chip: &Chip, look: &Lo
         });
     }
     if let Some(who) = &chip.who {
-        cell = cell.help(who.clone());
+        cell = cell.description(who.clone());
     }
     if waiting {
         cell = cell.opacity(WAITING_OPACITY).busy(true);

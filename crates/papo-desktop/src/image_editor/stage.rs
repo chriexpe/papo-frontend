@@ -19,6 +19,7 @@ use crate::design::{
 use crate::icons::{IMAGE, ROTATE};
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the stage.
 pub(crate) const STAGE_KEY: &str = "editor-stage";
@@ -298,15 +299,13 @@ fn shapes(current: Shape, look: &Look) -> El {
 /// Rotate (R): a quarter turn clockwise.
 fn rotate_button(look: &Look) -> El {
     row()
-        .key("editor-rotate")
         .size(28.0, 28.0)
         .center()
         .radius(look.radius(RADIUS_CONTROL))
         .hover(look.palette.surface_hover)
         .role("button")
         .label(strings::editor_rotate())
-        .help(strings::editor_rotate())
-        .help_keys(["R"])
+        .tooltip::<Shell>("editor-rotate", strings::editor_rotate(), &["R"])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press(Shell::editor_rotate)

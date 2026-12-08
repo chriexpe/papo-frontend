@@ -19,11 +19,16 @@ use crate::push_to_talk_key::PushToTalkKey;
 use crate::settings::RowId;
 
 /// The window's call keys: presses and releases from Rune's window-wide capture, and modifier
-/// keys alone for the window's `on_key`, which can be the push-to-talk key.
+/// keys alone for the window's `on_key`, which can be the push-to-talk key. A press also ends a
+/// control's tooltip (`tooltip`).
 pub(crate) fn hear_call_keys(app: App<Shell>) -> App<Shell> {
-    app.on_key_capture(Shell::call_key_down)
-        .on_key_up_capture(Shell::call_key_up)
-        .modifier_keys()
+    app.on_key_capture(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
+        // Any key going down ends a control's tooltip, as Rune's own.
+        crate::tooltip::TooltipHost::tooltip_dismissed(shell, tx);
+        shell.call_key_down(key, tx)
+    })
+    .on_key_up_capture(Shell::call_key_up)
+    .modifier_keys()
 }
 
 /// A text field, as Rune's `text_input` draws it, that hears the call's keys before its

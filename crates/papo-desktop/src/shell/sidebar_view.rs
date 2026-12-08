@@ -22,6 +22,7 @@ use crate::design::{
 };
 use crate::icons::{CHEVRON_RIGHT, DIRECT};
 use crate::sidebar::Shown;
+use crate::tooltip::Tooltipped;
 use crate::{channel_pane, direct_pane, rail, strings};
 
 /// The folded sidebar's pill in the header, which opens it.
@@ -128,7 +129,6 @@ pub(super) fn opener(shell: &Shell, look: &Look) -> Option<El> {
     });
     Some(
         row()
-            .key(OPENER_KEY)
             .h(look.space(HEADER_PILL_HEIGHT))
             .pl(inset)
             .pr(if compact { inset } else { look.space(SPACE_LG) })
@@ -138,8 +138,11 @@ pub(super) fn opener(shell: &Shell, look: &Look) -> Option<El> {
             .pill_surface(look)
             .role("button")
             .label(spoken)
-            .help(strings::sidebar_title())
-            .help_keys([strings::shortcut_sidebar()])
+            .described_tooltip::<Shell>(
+                OPENER_KEY,
+                strings::sidebar_title(),
+                &[strings::shortcut_sidebar()],
+            )
             .has_popup(HasPopup::Dialog)
             .expanded(shown == Shown::Open)
             .focusable(true)

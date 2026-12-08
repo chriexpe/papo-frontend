@@ -19,6 +19,7 @@ use crate::design::{
 use crate::icons::{BLOCK, USER};
 use crate::strings;
 use crate::timeline::TimelineKey;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the actions pill's person button.
 pub(crate) const PROFILE_BUTTON_KEY: &str = "profile-button";
@@ -52,14 +53,16 @@ pub(super) fn button(shown: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(PROFILE_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(super::header::header_button_radius(look))
         .role("button")
         .label(strings::direct_profile())
-        .help(strings::direct_profile())
-        .help_keys([strings::shortcut_profile()])
+        .tooltip::<Shell>(
+            PROFILE_BUTTON_KEY,
+            strings::direct_profile(),
+            &[strings::shortcut_profile()],
+        )
         .expanded(shown)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)

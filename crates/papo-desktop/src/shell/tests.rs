@@ -79,6 +79,7 @@ mod shortcuts_anywhere;
 mod sidebar;
 mod system_tray;
 mod timeline;
+mod tooltips;
 mod tracks;
 mod tray;
 mod trimming;

@@ -24,6 +24,7 @@ use crate::design::{
 };
 use crate::reaction_emoji::ShownReaction;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The bar's height, in points (`size.hover-bar`).
 pub(super) const BAR_HEIGHT_PT: f32 = 32.0;
@@ -101,7 +102,7 @@ pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: 
         buttons.push(icon_button::<S>(
             key,
             id,
-            "bar-reply",
+            &format!("bar-reply-{id}"),
             &crate::icons::REPLY,
             strings::action_reply(),
             Some(strings::shortcut_reply()),
@@ -113,7 +114,7 @@ pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: 
         buttons.push(icon_button::<S>(
             key,
             id,
-            "bar-edit",
+            &format!("bar-edit-{id}"),
             &crate::icons::EDIT,
             strings::action_edit(),
             Some(strings::shortcut_edit()),
@@ -121,19 +122,16 @@ pub(super) fn bar<S: TimelineHost>(key: TimelineKey, id: Uuid, bar: &Bar, look: 
             look,
         ));
     }
-    buttons.push(
-        icon_button::<S>(
-            key,
-            id,
-            "bar-more",
-            &crate::icons::MORE,
-            strings::action_more(),
-            None,
-            BarPress::More,
-            look,
-        )
-        .key(more_key(id)),
-    );
+    buttons.push(icon_button::<S>(
+        key,
+        id,
+        &more_key(id),
+        &crate::icons::MORE,
+        strings::action_more(),
+        None,
+        BarPress::More,
+        look,
+    ));
     row()
         .key("bar")
         .h(BAR_HEIGHT_PT)
@@ -224,12 +222,12 @@ fn icon_button<S: TimelineHost>(
     press: BarPress,
     look: &Look,
 ) -> El {
-    let button = button::<S>(key, id, name.to_owned(), press, look)
+    let keys: &[&str] = match &shortcut {
+        Some(shortcut) => &[shortcut],
+        None => &[],
+    };
+    button::<S>(key, id, name.to_owned(), press, look)
         .label(label)
-        .help(label)
-        .child(icon(shape, PILL_ICON_PT).color(look.palette.text_secondary));
-    match shortcut {
-        Some(shortcut) => button.help_keys([shortcut]),
-        None => button,
-    }
+        .tooltip::<S>(name, label, keys)
+        .child(icon(shape, PILL_ICON_PT).color(look.palette.text_secondary))
 }

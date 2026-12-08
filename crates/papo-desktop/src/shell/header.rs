@@ -22,6 +22,7 @@ use crate::design::{
     SPACE_SM, Surfaces,
 };
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the header's row of pills.
 pub(super) const HEADER_PILLS_KEY: &str = "header-pills";
@@ -157,14 +158,16 @@ fn members_button(shown: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(MEMBERS_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(header_button_radius(look))
         .role("button")
         .label(strings::members_title())
-        .help(strings::members_title())
-        .help_keys([strings::shortcut_profile()])
+        .tooltip::<Shell>(
+            MEMBERS_BUTTON_KEY,
+            strings::members_title(),
+            &[strings::shortcut_profile()],
+        )
         .expanded(shown)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -189,14 +192,16 @@ pub(super) fn pins_button(open: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(PINS_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(header_button_radius(look))
         .role("button")
         .label(strings::pins_title())
-        .help(strings::pins_title())
-        .help_keys([strings::shortcut_pins()])
+        .tooltip::<Shell>(
+            PINS_BUTTON_KEY,
+            strings::pins_title(),
+            &[strings::shortcut_pins()],
+        )
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)

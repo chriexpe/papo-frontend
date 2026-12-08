@@ -27,6 +27,7 @@ use crate::shell::Shell;
 use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::replies::OriginalText;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the composer's text field.
 pub(crate) const COMPOSER_KEY: &str = "composer";
@@ -311,15 +312,13 @@ fn tab_button(
         )
     };
     row()
-        .key(key)
         .size(look.space(SEND_BUTTON), look.space(SEND_BUTTON))
         .center()
         .radius(action_radius(look))
         .fill(fill)
         .role("tab")
         .label(name)
-        .help(name)
-        .help_keys([chord])
+        .tooltip::<Shell>(key, name, &[chord])
         .expanded(open)
         .focusable(true)
         .focus_selected(open)

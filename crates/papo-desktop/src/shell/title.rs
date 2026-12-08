@@ -19,6 +19,7 @@ use crate::design::{
 use crate::icons::{HASH, SPEAKER};
 use crate::person_avatar::person_avatar;
 use crate::strings;
+use crate::tooltip::{Tip, TooltipHost};
 
 /// The shown conversation's title.
 pub(crate) enum Title<'a> {
@@ -129,13 +130,26 @@ pub(super) fn pill(title: &Title<'_>, strip: Option<El>, described: bool, look: 
         .center_y()
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
-        .role("heading")
-        // Hover shows the description's strip again.
-        .on_hover_change(|shell: &mut Shell, on, _tx| shell.title_hovered(on));
+        .role("heading");
+    // Hover shows the description's strip again, and, where a press opens the description,
+    // its tooltip.
+    let tip =
+        described.then(|| Tip::said(TITLE_PILL_KEY, strings::channel_description_open(), &[]));
+    pill = pill.on_hover_change(move |shell: &mut Shell, on, tx| {
+        shell.title_hovered(on);
+        if let Some(tip) = &tip {
+            shell.tooltip_hovered(tip.clone(), on, tx);
+        }
+    });
     if described {
         pill = pill
             .role("button")
-            .help(strings::channel_description_open())
+            .description(strings::channel_description_open())
+            // A wheel over it ends its tooltip, as over any control with one.
+            .on_wheel(|shell: &mut Shell, _wheel, tx| {
+                shell.tooltip_dismissed(tx);
+                false
+            })
             .focusable(true)
             .on_press_tx(|shell: &mut Shell, tx| shell.open_description(tx));
     }

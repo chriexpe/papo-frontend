@@ -126,6 +126,7 @@ mod system_font;
 mod system_tray;
 mod tabs;
 mod timeline;
+mod tooltip;
 mod tray_call_notice;
 mod tray_icon;
 mod trusted_domains;

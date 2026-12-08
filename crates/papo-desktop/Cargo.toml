@@ -42,6 +42,9 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e6
     "wayland-csd-frame",
 ] }
 rune-i18n = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+# A control's own tooltip (`tooltip`): Rune's headless delay machine and floating placement,
+# since `El::help` draws one look per window. Rune's own crate; no new third-party crates.
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 # System notifications (`docs/design.md` §8): the Notification portal in
 # Flatpak, org.freedesktop.Notifications outside it (R-010).
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }

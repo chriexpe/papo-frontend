@@ -188,6 +188,8 @@ pub(crate) struct Shell {
     description: description::Description,
     /// The notice pill, while one shows.
     notice: Option<crate::notice::Notice>,
+    /// A control's tooltip: the one the pointer rests on, and whether it shows.
+    tooltips: crate::tooltip::Tooltips,
     /// Whether a file drag is over the window: it dims and shows the drop
     /// card (`docs/design.md` §14.1).
     drop_hover: bool,
@@ -418,6 +420,7 @@ impl Default for Shell {
             description: description::Description::default(),
             latest_rows: settings_file::LatestRows::default(),
             notice: None,
+            tooltips: crate::tooltip::Tooltips::default(),
             drop_hover: false,
             conversation_rect: [0.0; 4],
             copy_watches: copies::CopyWatches::default(),
@@ -756,6 +759,7 @@ mod tests;
 mod timeline;
 mod timeline_host;
 mod title;
+mod tooltips;
 mod tray;
 pub(crate) mod trim_editing;
 mod trim_input;

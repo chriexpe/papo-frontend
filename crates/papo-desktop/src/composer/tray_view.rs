@@ -28,6 +28,7 @@ use crate::image_editor::cut::cut_picture;
 use crate::progress_ring::ring;
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 mod words;
 use words::{size_words, spoken, tip};
@@ -130,12 +131,11 @@ fn tile_view(tile: &Tile, shown: Shown, look: &Look) -> El {
         file_tile(tile, look)
     };
     let mut tile_el = face
-        .key(tile_key(tile))
         .radius(look.radius(RADIUS_CONTROL))
         .clip_rounded(look.radius(RADIUS_CONTROL))
         .role("option")
         .label(spoken(tile))
-        .help(tip(tile))
+        .described_tooltip::<Shell>(tile_key(tile), tip(tile), &[])
         .hover_group()
         .hover_motion(
             Curve::tween(TILE_REMOVE_FADE_S, Easing::EASE_OUT),

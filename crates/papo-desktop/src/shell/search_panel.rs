@@ -24,6 +24,7 @@ use crate::design::{
 use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::Style;
+use crate::tooltip::Tooltipped;
 
 /// The panel's widest (`size.panel`), in points: the pins panel's.
 const PANEL_MAX_PT: f32 = 440.0;
@@ -38,14 +39,16 @@ pub(super) fn search_button(open: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(SEARCH_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(super::header::header_button_radius(look))
         .role("button")
         .label(strings::search_title())
-        .help(strings::search_title())
-        .help_keys([strings::shortcut_search()])
+        .tooltip::<Shell>(
+            SEARCH_BUTTON_KEY,
+            strings::search_title(),
+            &[strings::shortcut_search()],
+        )
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
