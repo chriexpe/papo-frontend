@@ -1,0 +1,93 @@
+name: Session 15 Kotlin consumer validation
+
+on:
+  push:
+    branches: [feat/session15-android-validation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: session15-kotlin-validation
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  android-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: session15-emulator-proof
+          cache-on-failure: true
+      - uses: ./.github/actions/install-cargo-ndk
+      - name: Install project Android toolchain and preserve Cargo pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
+          cargo metadata --format-version 1 > "$RUNNER_TEMP/session15-metadata.json"
+      - name: Format Kotlin candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./android/gradlew -p android :sdk:formatSdk :sdk-proof:formatSdkProof --no-daemon --console=plain
+          git diff --binary > "$RUNNER_TEMP/session15-kotlin-format.patch"
+          git rev-parse HEAD > "$RUNNER_TEMP/session15-kotlin-head.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-kotlin-format
+          path: |
+            ${{ runner.temp }}/session15-kotlin-format.patch
+            ${{ runner.temp }}/session15-kotlin-head.txt
+          if-no-files-found: warn
+      - name: Compile generated consumers and run JVM tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./android/gradlew -p android :sdk:checkSdkFormatting :sdk-proof:checkSdkProofFormatting :sdk-proof:testDebugUnitTest :sdk-proof:assembleDebug :sdk-proof:assembleDebugAndroidTest --no-daemon --console=plain 2>&1 | tee "$RUNNER_TEMP/session15-kotlin-compiler.txt"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/papo-sdk-emulator-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-kotlin-diagnostics
+          path: |
+            ${{ runner.temp }}/session15-kotlin-compiler.txt
+            android/sdk-proof/build/generated/uniffi/**
+            android/sdk-proof/build/reports/**
+            android/sdk-proof/build/test-results/**
+          if-no-files-found: warn
+          retention-days: 7
