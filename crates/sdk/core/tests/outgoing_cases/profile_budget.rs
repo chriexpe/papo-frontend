@@ -273,26 +273,38 @@ async fn check_recovered_files(session: &Session) -> Result {
     Ok(())
 }
 
-fn rejecting_outgoing() -> Result<Fixture> {
-    Fixture::new(Config {
-        rest: [403, 500]
-            .map(|status| RestStep {
-                method: "POST".into(),
-                path: "/messages".into(),
-                delay_ms: 0,
-                failure: Some(Failure {
-                    status,
-                    slug: "refused".into(),
-                }),
-            })
-            .into(),
+async fn enqueue_rejected_reply(
+    session: &Session,
+    channel: Uuid,
+    file: OutgoingAttachment,
+) -> Result {
+    // Reject a missing reply target only after the fixture has read the whole upload.
+    // A scripted error sent on headers may close a still-writing transport ambiguously.
+    let missing_reply = OutgoingMessage {
+        reply_to: Some(MessageTarget::Remote(id(999))),
+        attachments: vec![file],
         ..Default::default()
-    })
+    };
+    session
+        .outgoing()
+        .enqueue(
+            channel,
+            id(1),
+            OperationKind::Message(missing_reply),
+            UnixMicros(1),
+        )
+        .await?;
+    let failed = expect_state(session, 1, OperationState::Failed).await?;
+    assert_eq!(
+        failed.failure,
+        Some(papo_sdk::OperationFailure::Rejected(404))
+    );
+    Ok(())
 }
 
 #[test]
 fn shared_physical_files_and_durable_operations_survive_a_lowered_quota() -> Result {
-    let mut f = rejecting_outgoing()?;
+    let mut f = Fixture::new(Config::default())?;
     // Both channels must be in the authoritative resource snapshot before dispatch starts.
     let other = f
         .run(f.server().create_channel("unknown"))??
@@ -307,15 +319,13 @@ fn shared_physical_files_and_durable_operations_survive_a_lowered_quota() -> Res
         let duplicate = queue.stage_attachment(std::io::repeat(1).take(MIB)).await?;
         assert_eq!(blob.digest(), duplicate.digest());
         let file = OutgoingAttachment::from_staged("first.bin", blob.clone());
-        queue
-            .enqueue(channel, id(1), message_with(file), UnixMicros(1))
-            .await?;
-        expect_state(&session, 1, OperationState::Failed).await?;
+        enqueue_rejected_reply(&session, channel, file).await?;
         let queued = OutgoingAttachment::from_staged("queued.bin", duplicate);
         queue
             .enqueue(channel, id(2), message_with(queued), UnixMicros(2))
             .await?;
         let unknown = queue.stage_attachment(std::io::repeat(2).take(MIB)).await?;
+        f.server().fail_next_rest("POST", "/messages", 500).await?;
         queue
             .enqueue(
                 other,
