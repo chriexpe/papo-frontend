@@ -15,6 +15,14 @@ impl FfiSession {
         Arc::new(Self { inner })
     }
 
+    pub(crate) fn ensure_open(&self) -> Result<(), FfiError> {
+        if self.inner.is_closed() {
+            Err(FfiError::Closed)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Native host integration gets this exact revocable capability, never a new lookup.
     #[must_use]
     pub fn native_session(&self) -> sdk::Session {

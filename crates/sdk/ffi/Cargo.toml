@@ -11,7 +11,7 @@ crate-type = ["lib", "cdylib"]
 
 [features]
 bindgen = ["uniffi/cli"]
-integration-proof = ["dep:eyeball-im"]
+integration-proof = []
 
 [[bin]]
 name = "papo-sdk-bindgen"
@@ -22,7 +22,7 @@ required-features = ["bindgen"]
 papo-sdk-ui = { path = "../ui" }
 uniffi = "=0.32.2"
 thiserror = "2"
-eyeball-im = { version = "=0.9.1", optional = true }
+eyeball-im = "=0.9.1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["sync", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
