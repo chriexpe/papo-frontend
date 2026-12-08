@@ -1,11 +1,13 @@
-//! Persistence evidence at shutdown; callback and native resource completion are never inferred from a deadline.
+//! Shutdown completion and retained persistence failures from the writer's lifetime.
+//! Callback and native resource completion are never inferred from a deadline.
 
 use papo_sdk_ui::sdk::{StorageShutdown, storage_worker as sdk};
 
 /// Persistence evidence for a write that received no successful commit acknowledgment.
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum FfiWriteDisposition {
-    /// The command was still queued when the drain deadline was reached.
+    /// The transaction never started: the drain deadline expired while it was queued,
+    /// or an earlier failure of its database discarded it.
     NotStarted,
     /// SQLite or a callback was running; a late physical commit remained possible.
     OutcomeUnknown,
@@ -15,31 +17,40 @@ pub enum FfiWriteDisposition {
     Unsupported,
 }
 
-/// An admitted command whose persistence was not positively acknowledged.
+/// An admitted command without a successful commit acknowledgment, retained after
+/// a worker failure or captured during shutdown.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiUnpersistedWrite {
     /// Worker-local registered database identifier.
     pub database_id: u64,
     /// Worker-local command identifier, scoped to the corresponding writer report.
     pub command_id: u64,
-    /// Whether the deadline allowed the SDK to establish the physical outcome.
+    /// What the SDK established about execution and possible physical persistence.
     pub disposition: FfiWriteDisposition,
 }
 
-/// One writer's drain evidence, separate from foreign callbacks and native resource lifetime.
+/// One writer's shutdown completion and retained persistence failure evidence.
+///
+/// The lists include failures recorded before shutdown. Completion and deadline
+/// flags do not erase earlier failures or establish completion of foreign callbacks
+/// or native resource release.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiWriterShutdown {
-    /// Whether its storage thread closed all connections and ended before the reported drain completed.
+    /// Whether the storage thread had closed all connections and ended when the
+    /// drain report was captured.
     pub finished: bool,
     /// Whether the configured drain deadline elapsed before the writer finished.
     pub deadline_reached: bool,
-    /// Commands for which no successful commit acknowledgment was delivered.
+    /// Commands without a successful commit acknowledgment, including earlier failed
+    /// or discarded work and work unresolved at the shutdown deadline.
     pub unpersisted: Vec<FfiUnpersistedWrite>,
-    /// Isolated drain/checkpoint failures; no paths or SQL.
+    /// Database-local failures from the writer's lifetime, including shutdown and
+    /// checkpoint failures; no paths or SQL.
     pub failures: Vec<FfiDatabaseFailure>,
 }
 
-/// Database-local shutdown failure; other databases may still have drained successfully.
+/// A database-local failure recorded before or during shutdown; other databases
+/// may still have drained successfully.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiDatabaseFailure {
     /// Worker-local registered database identifier.
@@ -48,7 +59,8 @@ pub struct FfiDatabaseFailure {
     pub reason: crate::storage_errors::FfiWorkerFailure,
 }
 
-/// SDK storage shutdown evidence returned after the SDK's actual shutdown/join sequence.
+/// SDK storage shutdown evidence returned after the SDK's actual shutdown/join
+/// sequence, including retained failure evidence from each writer's lifetime.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiShutdownReport {
     /// Whether admitted reads drained within the configured shutdown interval.
