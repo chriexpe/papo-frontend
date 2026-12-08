@@ -69,11 +69,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
         let replacement = harness
             .client
             .auth(&harness.server_id.to_string())?
-            .login(
-                "notify-replace".into(),
-                "Aabcdefghijklmnop!".into(),
-                0,
-            )
+            .login("notify-replace".into(), "Aabcdefghijklmnop!".into(), 0)
             .await?;
         assert!(session.is_closed());
         assert!(!replacement.is_closed());

@@ -2,8 +2,6 @@ package com.papo.sdk
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.papo.sdk.generated.FfiChannelDiff
-import com.papo.sdk.generated.FfiMemberDiff
-import com.papo.sdk.generated.FfiMemberItem
 import com.papo.sdk.generated.FfiProofConfig
 import com.papo.sdk.generated.FfiProofServer
 import com.papo.sdk.generated.FfiReplyOriginal
@@ -32,7 +30,7 @@ class BoundaryPerformanceTest {
             withProductionProof(
                 FfiProofConfig(messagesPerChannel = 1200u, members = 512u, channels = 128u)
             ) {
-                val started = metrics.start()
+                val started = metrics.start("two_independent_account_login_and_online")
                 val primary = own(proof.login(FfiProofServer.PRIMARY))
                 val secondary = own(proof.login(FfiProofServer.SECONDARY))
                 proof.waitOnline(primary)
@@ -40,7 +38,7 @@ class BoundaryPerformanceTest {
                 metrics.record("two_independent_account_login_and_online", started)
                 val channels = proof.channelIds(FfiProofServer.PRIMARY)
                 val config = FfiTimelineConfig(100u.toUByte(), 8u, FfiTimeZone.Fixed(0))
-                val openStart = metrics.start()
+                val openStart = metrics.start("load_1000_row_history_window")
                 val timeline =
                     own(primary.openTimeline(channels.first(), FfiTimelineOpen.Live, config)) {
                         it.release()
@@ -49,14 +47,15 @@ class BoundaryPerformanceTest {
                 metrics.record("load_1000_row_history_window", openStart)
 
                 repeat(12) {
-                    val before = metrics.start()
+                    val before = metrics.start("large_timeline_snapshot_marshalling", it)
                     val observer = timeline.subscribe()
                     try {
                         val snapshot = observer.snapshot()
                         val count = snapshot.items.count { it is FfiTimelineItem.Message }
                         assertTrue(count >= 900)
                         metrics.record("large_timeline_snapshot_marshalling", before, rows = count)
-                        val applyStart = metrics.start()
+                        val applyStart =
+                            metrics.start("large_timeline_main_thread_application", it)
                         withContext(Dispatchers.Main) {
                             val state = TimelineState()
                             state.apply(TimelineDelivery.Initial(snapshot))
@@ -76,47 +75,7 @@ class BoundaryPerformanceTest {
                 }
                 measureTimelineUpdates(timeline, metrics)
 
-                val memberObserver = own(primary.observeMembers()) { it.cancel() }
-                val members = SdkList<FfiMemberItem>()
-                withContext(Dispatchers.Main) { members.reset(memberObserver.snapshot().items) }
-                withTimeout(15000) {
-                    while (members.items.size < 512) {
-                        val update = checkNotNull(memberObserver.next())
-                        withContext(Dispatchers.Main) {
-                            members.apply(update.diffs, FfiMemberDiff::asListEdit)
-                        }
-                    }
-                }
-                repeat(16) {
-                    val before = metrics.start()
-                    val observation = primary.observeMembers()
-                    try {
-                        metrics.record(
-                            "large_member_snapshot_marshalling",
-                            before,
-                            rows = observation.snapshot().items.size,
-                        )
-                    } finally {
-                        observation.cancel()
-                        observation.close()
-                    }
-                }
-                repeat(8) { index ->
-                    val before = metrics.start()
-                    val previous = members.items.size
-                    proof.addMember(FfiProofServer.PRIMARY, (9000 + index).toUInt())
-                    var rows = 0
-                    withTimeout(10000) {
-                        while (members.items.size == previous) {
-                            val update = checkNotNull(memberObserver.next())
-                            rows += update.diffs.sumOf(::memberRows)
-                            withContext(Dispatchers.Main) {
-                                members.apply(update.diffs, FfiMemberDiff::asListEdit)
-                            }
-                        }
-                    }
-                    metrics.record("member_incremental_delivery", before, rows = rows)
-                }
+                measureMemberUpdates(primary, metrics)
 
                 val channelObserver = own(primary.observeChannels()) { it.cancel() }
                 val state = ChannelState()
@@ -124,7 +83,7 @@ class BoundaryPerformanceTest {
                     state.apply(ChannelDelivery.Initial(channelObserver.snapshot()))
                 }
                 repeat(16) { index ->
-                    val before = metrics.start()
+                    val before = metrics.start("channel_incremental_delivery", index)
                     val expected = "boundary-measured-$index"
                     proof.renameChannel(FfiProofServer.PRIMARY, 0u, expected)
                     var rows = 0
@@ -140,7 +99,7 @@ class BoundaryPerformanceTest {
                     metrics.record("channel_incremental_delivery", before, rows = rows)
                 }
                 repeat(64) { index ->
-                    val before = metrics.start()
+                    val before = metrics.start("account_switch_observe_and_snapshot", index)
                     val session = if (index % 2 == 0) primary else secondary
                     val observer = session.observeChannels()
                     try {
@@ -160,7 +119,7 @@ class BoundaryPerformanceTest {
 
                 val source = proof.mediaSource(FfiProofServer.PRIMARY, 4u * 1024u * 1024u)
                 val media = own(primary.mediaStream(source)) { it.release() }
-                val mediaStart = metrics.start()
+                val mediaStart = metrics.start("bounded_encoded_media_4mib")
                 var offset = 0uL
                 while (offset < 4uL * 1024uL * 1024uL) {
                     val bytes = media.read(offset, 65536u)
@@ -201,17 +160,6 @@ class BoundaryPerformanceTest {
             is FfiChannelDiff.Set,
             is FfiChannelDiff.PushFront,
             is FfiChannelDiff.PushBack -> 1
-            else -> 0
-        }
-
-    private fun memberRows(diff: FfiMemberDiff): Int =
-        when (diff) {
-            is FfiMemberDiff.Append -> diff.values.size
-            is FfiMemberDiff.Reset -> diff.values.size
-            is FfiMemberDiff.Insert,
-            is FfiMemberDiff.Set,
-            is FfiMemberDiff.PushFront,
-            is FfiMemberDiff.PushBack -> 1
             else -> 0
         }
 }

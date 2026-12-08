@@ -294,7 +294,8 @@ impl FfiProductionProof {
         self.login_fresh(server).await
     }
 
-    /// Waits on the real connection publication; consumer watchdogs bound failed test runs.
+    /// Waits for the original session's current generation to publish Online; consumer
+    /// watchdogs bound failed test runs. An earlier generation's last Online value is stale.
     /// Online is transport readiness; projection consumers still apply their initial snapshots
     /// and subsequent changes instead of assuming all account resources have arrived.
     /// # Errors
@@ -305,7 +306,10 @@ impl FfiProductionProof {
             if session.inner.is_closed() {
                 return Err(FfiError::Closed);
             }
-            if connection.borrow_and_update().state == sdk::ConnectionState::Online {
+            let current = *connection.borrow_and_update();
+            if current.state == sdk::ConnectionState::Online
+                && current.generation == session.inner.generation()
+            {
                 return Ok(());
             }
             tokio::select! {

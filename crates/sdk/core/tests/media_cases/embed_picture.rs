@@ -109,9 +109,8 @@ fn an_image_only_custom_embed_retains_its_type_and_thumbnail_still_takes_priorit
             ),
         ] {
             body["thumbnail"] = thumbnail;
-            body["image_data"] = serde_json::json!(
-                base64::engine::general_purpose::STANDARD.encode(bytes)
-            );
+            body["image_data"] =
+                serde_json::json!(base64::engine::general_purpose::STANDARD.encode(bytes));
             f.server()
                 .set_encoded_media(answer(&path, users.clone(), &body)?)
                 .await?;

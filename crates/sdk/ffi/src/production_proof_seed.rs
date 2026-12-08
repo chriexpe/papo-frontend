@@ -35,7 +35,7 @@ pub(super) async fn seed(server: &TestServer, config: &FfiProofConfig) -> Result
         server
             .set_profile(sdk::UserProfile {
                 id: Some(member_id(index)),
-                username: Some(format!("boundary-member-{index:05}")),
+                username: Some(format!("member-{index:05}")),
                 created_at: Some(CREATED_AT.into()),
                 ..sdk::UserProfile::default()
             })

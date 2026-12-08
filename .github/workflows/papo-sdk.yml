@@ -279,10 +279,12 @@ jobs:
             test -f "$PAPO_ANDROID_BUILTINS"
             # The Android final image owns a reviewed JNI/ANativeWindow unsafe boundary. Do not apply
             # the headless workspace's -F unsafe-code gate to this explicitly native package.
+            # This additional pedantic gate owns the native package. Shared dependencies retain
+            # their established policy in the independent workspace/Desktop jobs.
             set +e
             cargo ndk -t "$sdk_abi" --platform 31 --link-libcxx-shared \
               clippy --locked -p papo-sdk-android-native --all-targets --all-features \
-              -- -D warnings -W clippy::pedantic \
+              -- --no-deps -D warnings -W clippy::pedantic \
               2>&1 | tee "validation/native/clippy-$sdk_abi.txt"
             sdk_lint_status=${PIPESTATUS[0]}
             set -e

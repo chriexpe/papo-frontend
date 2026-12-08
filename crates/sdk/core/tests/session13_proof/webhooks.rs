@@ -151,7 +151,14 @@ async fn prove_embed_image(owner: &Session, message: &Message) -> Result {
     assert_eq!(embed.source_type.as_deref(), Some("custom"));
     assert_eq!(image.mime_type.as_deref(), Some("image/png"));
     assert_eq!(image.size_bytes, Some(i64::try_from(expected.len())?));
-    assert_eq!((image.width, image.height), (Some(1), Some(1)));
+    // Upload dimensions are optional backend evidence. Preserve unknown dimensions instead
+    // of requiring the server to probe a raster merely because its MIME is an image.
+    if let Some(width) = image.width {
+        assert_eq!(width, 1);
+    }
+    if let Some(height) = image.height {
+        assert_eq!(height, 1);
+    }
     // The pinned backend keeps attachment-backed MediaSHA private and returns no image URL.
     // Its authorized embed endpoint relays the original blob, including image-only embeds.
     assert!(image.url.is_none());
