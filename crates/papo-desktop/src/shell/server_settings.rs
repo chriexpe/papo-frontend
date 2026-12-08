@@ -79,7 +79,6 @@ impl Shell {
         {
             self.close_settings();
             tx.focus(crate::channel_pane::SERVER_OPTIONS_KEY, true);
-            tx.instant();
             return;
         }
         let Some(account) = self
@@ -95,7 +94,6 @@ impl Shell {
         self.settings = Some(SettingsPanel::for_server(account));
         self.watch_server_admin(account);
         tx.focus(SEARCH_KEY, true);
-        tx.instant();
     }
 
     /// Watches `account`'s resources for server settings; the earlier watch stops.

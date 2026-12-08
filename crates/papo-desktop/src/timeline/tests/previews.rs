@@ -322,3 +322,31 @@ fn inline_extra_compact_cards_start_on_the_content_column_whatever_the_names_wid
         "the card starts where the name does"
     );
 }
+
+#[test]
+fn a_link_s_address_and_its_card_s_title_keep_rune_s_own_tooltip() {
+    // Rune's window look draws inline helps; a control's tooltip is the shell's (`tooltip`).
+    let link = "https://camelot.example/papers/swallow";
+    let mut rt = runtime(
+        std::iter::once(with_embeds(1, 0, link, &json!([article(1)]))).collect(),
+        MessageLayout::default(),
+    );
+    for (_, name) in [(0, link), (1, "Unladen Airspeed Velocity")] {
+        let [x, y, width, height] = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.role == "link" && element.label.as_deref() == Some(name))
+            .map_or_else(|| panic!("{name} is drawn"), |element| element.rect);
+        rt.pointer_move(x + width / 2.0, y + height / 2.0);
+        rt.frame(FRAME_S);
+        rt.frame(2.0);
+        rt.frame(FRAME_S);
+        assert_eq!(
+            rt.help_tooltip().map(|(words, _)| words),
+            Some(link),
+            "{name}"
+        );
+        rt.pointer_move(0.0, 0.0);
+        rt.frame(FRAME_S);
+    }
+}

@@ -379,7 +379,8 @@ impl Shell {
         let samples_moved = self.poll_samples();
         let flash_ended = self.poll_flash(clock_s);
         let description_ended = self.poll_description(clock_s, tx);
-        let notice_ended = self.poll_notice(clock_s) | self.poll_microphone_test();
+        let notice_ended =
+            self.poll_notice(clock_s) | self.poll_microphone_test() | self.poll_tooltip(clock_s);
         let pill_ended =
             self.poll_saved_pill(clock_s) | self.release_unseen_order() | self.close_without_more();
         let ring_shown = self.poll_viewer_ring(clock_s);

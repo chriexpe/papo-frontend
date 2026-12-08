@@ -402,12 +402,16 @@ pub(super) fn date_row(day: i64, before: Uuid, style: &Style) -> El {
                 .pt(between_groups_pt)
                 .center_y()
                 .gap(look.space(DATE_RULE_GAP))
+                // The separator is named by its day; the drawn words are
+                // hidden so a reader hears the day once.
                 .role("separator")
+                .label(label.clone())
                 .child(rule())
                 .child(
                     text(label.clone())
                         .font(look.font(TYPE_CAPTION))
-                        .color(look.palette.text_muted),
+                        .color(look.palette.text_muted)
+                        .a11y_hidden(),
                 )
                 .child(rule())
         },

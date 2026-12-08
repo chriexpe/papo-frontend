@@ -20,7 +20,6 @@ use crate::design::{
 };
 use crate::icons::X;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 use crate::viewer::{CLEAR_SIDE_PT, CLEAR_TOP_PT};
 
@@ -80,7 +79,6 @@ pub(crate) fn view(shown: ViewerShown, look: &Look) -> El {
         .label(label)
         .focusable(true)
         .modal_trap()
-        .hearing_call_keys()
         .on_key(move |shell: &mut Shell, key, tx| {
             shell.call_viewer_key(key, window_full_screen, tx)
         })

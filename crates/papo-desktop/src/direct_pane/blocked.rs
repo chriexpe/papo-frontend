@@ -20,6 +20,7 @@ use crate::person_avatar::person_avatar;
 use crate::server_list::BlockedPerson;
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The pill's switch between the conversations and the blocked people, in
 /// the accent while it shows them.
@@ -30,13 +31,12 @@ pub(super) fn blocked_button(shown: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(BLOCKED_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(pill_button_radius(look))
         .role("button")
         .label(strings::direct_blocked_button())
-        .help(strings::direct_blocked_button())
+        .tooltip::<Shell>(BLOCKED_BUTTON_KEY, strings::direct_blocked_button(), &[])
         .expanded(shown)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)

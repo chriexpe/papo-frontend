@@ -22,6 +22,7 @@ use crate::timeline::pinned::Pin;
 use crate::timeline::replies::{OriginalText, original_text};
 use crate::timeline::standalone::standalone_message;
 use crate::timeline::{OpenTimeline, Style};
+use crate::tooltip::Tooltipped;
 
 /// The panel's widest (`size.panel`), in points.
 const PANEL_MAX_PT: f32 = 440.0;
@@ -347,7 +348,6 @@ fn pin_row(open: &OpenTimeline, pin: &Pin, unpin: bool, marked: bool, style: &St
         if unpin {
             line = line.child(
                 row()
-                    .key(format!("unpin-{id}"))
                     .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
                     .center()
                     // Concentric with its row, one `space.sm` in.
@@ -355,7 +355,7 @@ fn pin_row(open: &OpenTimeline, pin: &Pin, unpin: bool, marked: bool, style: &St
                     .fill(look.palette.surface_pill)
                     .role("button")
                     .label(strings::pins_unpin())
-                    .help(strings::pins_unpin())
+                    .tooltip::<Shell>(format!("unpin-{id}"), strings::pins_unpin(), &[])
                     .focusable(true)
                     .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
                     .group_opacity(0.0, 1.0)

@@ -195,3 +195,45 @@ fn walking_up_onto_the_bar_anywhere_keeps_it_on_its_row() {
         }
     }
 }
+
+/// The middle of the element keyed `key`, and how many elements carry that key.
+fn keyed(rt: &Runtime<Host>, key: &str) -> (Option<(f32, f32)>, usize) {
+    let found: Vec<[f32; 4]> = rt
+        .elements()
+        .into_iter()
+        .filter(|element| element.key.as_deref() == Some(key))
+        .map(|element| element.rect)
+        .collect();
+    let middle = found
+        .first()
+        .map(|[x, y, width, height]| (x + width / 2.0, y + height / 2.0));
+    (middle, found.len())
+}
+
+#[test]
+fn a_bar_s_buttons_are_its_own_and_a_wheel_over_one_still_scrolls() {
+    let mut rt = runtime(turns(200), MessageLayout::default());
+    let (x, y) = (400.0, 300.0);
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    let under = message_at(&rt, x, y).expect("a message under the pointer");
+    let id = Uuid::from_u128(under);
+    // Every row builds its bar, so a tooltip hangs from the right one only by its own key.
+    let more = crate::timeline::hover_bar::more_key(id);
+    assert_eq!(keyed(&rt, &more).1, 1, "{more} is this row's alone");
+    let (Some((more_x, more_y)), _) = keyed(&rt, &more) else {
+        panic!("More is drawn");
+    };
+    rt.pointer_move(more_x, more_y);
+    settle(&mut rt);
+    for _ in 0..4 {
+        rt.wheel(more_x, more_y, 150.0);
+        rt.frame(FRAME_S);
+    }
+    settle(&mut rt);
+    assert_ne!(
+        message_at(&rt, x, y),
+        Some(under),
+        "the conversation scrolled under a control with a tooltip"
+    );
+}

@@ -17,6 +17,7 @@ use crate::icons::{CHEVRON_DOWN, CHEVRON_UP, FULLSCREEN};
 use crate::shell::Shell;
 use crate::shell::call_layout_menu::layout_icon;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// What the stage's controls add to the call's own: the size toggle, the layout, Full screen
 /// and Hide chat.
@@ -36,7 +37,6 @@ pub(super) struct ControlsExtra {
 pub(super) fn layout_control(layout: CallLayout, ink: &StageInk, look: &Look) -> El {
     let (_, hover, ink_colour) = Tone::Rest.colours(ink, look);
     row()
-        .key(LAYOUT_KEY)
         .h(CONTROL_PT)
         .px(DEVICES_SPLIT_PT * 4.0)
         .gap(DEVICES_SPLIT_PT * 2.0)
@@ -45,7 +45,7 @@ pub(super) fn layout_control(layout: CallLayout, ink: &StageInk, look: &Look) ->
         .hover_fill(hover)
         .role("button")
         .label(strings::call_layout(layout))
-        .help(strings::call_layout(layout))
+        .tooltip::<Shell>(LAYOUT_KEY, strings::call_layout(layout), &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(|shell: &mut Shell, tx| {

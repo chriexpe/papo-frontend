@@ -20,6 +20,7 @@ use crate::message_media::video_track;
 use crate::playback::{PlaybackFailure, PlayerState, PlayerStatus};
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// What the viewer's video draws from.
 pub(crate) struct VideoShown {
@@ -146,8 +147,7 @@ fn button(
     press: VideoPress,
     look: &Look,
 ) -> El {
-    el().key(key)
-        .size(VIDEO_BUTTON_PT, VIDEO_BUTTON_PT)
+    el().size(VIDEO_BUTTON_PT, VIDEO_BUTTON_PT)
         .center()
         .radius(super::view::pill_button_radius(
             look,
@@ -158,7 +158,7 @@ fn button(
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label)
-        .help(label)
+        .tooltip::<Shell>(key, label, &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(move |shell: &mut Shell, tx| shell.viewer_video_press(press, tx))

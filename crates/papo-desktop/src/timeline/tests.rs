@@ -157,6 +157,20 @@ impl crate::message_media::received::MediaHost for Host {
     }
 }
 
+impl crate::tooltip::TooltipHost for Host {
+    fn tooltip_hovered(&mut self, tip: crate::tooltip::Tip, hovered: bool, _tx: &mut Tx) -> bool {
+        // As the shell's: resting on a chip reads who reacted.
+        if hovered && let crate::tooltip::Words::Reactors { key, id, .. } = tip.words {
+            self.chip_hovered(key, id);
+        }
+        false
+    }
+
+    fn tooltip_dismissed(&mut self, _tx: &mut Tx) -> bool {
+        false
+    }
+}
+
 impl TimelineHost for Host {
     fn timeline(&self) -> Option<&OpenTimeline> {
         Some(&self.open)
@@ -507,6 +521,7 @@ mod reading;
 mod received;
 mod role_names;
 mod spacing;
+mod spoken;
 mod unsent;
 mod unsent_audio;
 mod video;

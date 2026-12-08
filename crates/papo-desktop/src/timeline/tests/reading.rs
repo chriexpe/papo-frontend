@@ -265,3 +265,54 @@ fn an_idle_timeline_draws_nothing() {
     assert!(!rt.frame(FRAME_S));
     assert!(rt.wake_deadline().is_none());
 }
+
+/// Rune's own anchor read for the rows (`Tx::read_anchor`): the raw row key and the row's top
+/// from the viewport's.
+fn native_anchor(rt: &mut Runtime<Host>) -> Option<(String, f32)> {
+    let read = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let into = std::rc::Rc::clone(&read);
+    rt.update(move |_, tx| {
+        tx.read_anchor("rows", move |_: &mut Host, anchor, _| {
+            *into.borrow_mut() = anchor;
+        });
+    });
+    rt.frame(FRAME_S);
+    read.take()
+}
+
+/// Why the reading position is not Rune's anchor (`Tx::read_anchor`, upstream #4361): Rune names
+/// the first row crossing the viewport's top, by its outer row's top (spacing above included);
+/// Papo saves the first message showing below the header pills, by its message's own top.
+#[test]
+fn rune_s_anchor_names_a_row_not_the_message_being_read() {
+    let mut rt = runtime(long_history(300), MessageLayout::default());
+    read_up(&mut rt, 1_500.0);
+    let Anchor::Message { id, offset_pt } = rt.state.open.current_anchor() else {
+        panic!("not following the newest any more");
+    };
+    let (row, row_offset_pt) = native_anchor(&mut rt).expect("Rune reads an anchor");
+    assert_eq!(
+        row,
+        crate::timeline::rows::message_key(id),
+        "the same row, here"
+    );
+    assert!(
+        row_offset_pt < offset_pt - 1.0,
+        "its offset is the row's, above the message's own top: {row_offset_pt} vs {offset_pt}"
+    );
+
+    // Pills over the viewport's top: the message under them is not the one being read, but it
+    // is still the row Rune names.
+    let covered_pt = offset_pt + rect(&rt, &anchor_key(id))[3] + 1.0;
+    rt.update(move |host, _| host.open.tracker.insets_moved([covered_pt, 0.0]));
+    let Anchor::Message { id: read, .. } = rt.state.open.current_anchor() else {
+        panic!("not following the newest any more");
+    };
+    assert_ne!(read, id, "the reader is below the pills");
+    let (row, _) = native_anchor(&mut rt).expect("Rune reads an anchor");
+    assert_eq!(
+        row,
+        crate::timeline::rows::message_key(id),
+        "Rune still names the covered row"
+    );
+}

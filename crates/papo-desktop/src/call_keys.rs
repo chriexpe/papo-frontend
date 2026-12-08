@@ -7,10 +7,9 @@
 //! time the key is bound or the mode changes, so a key bound anew never inherits a hold, and
 //! a release the SDK gets for an older one holds nothing. A press counts only while the call is
 //! in push to talk; a repeat while held sends nothing more. A held key is let go when it comes
-//! up (including via physical-release observation on focused text inputs while an IME composes),
-//! and lost (cancelling any pending release delay too) when the window loses the keyboard,
+//! up, and lost (cancelling any pending release delay too) when the window loses the keyboard,
 //! hides, the key or mode changes, a global push-to-talk key takes over, or the row starts
-//! listening. (Each modal hears the keys too, `shell/call_keys.rs`.)
+//! listening. (The window hears the keys wherever focus is, `shell/call_keys.rs`.)
 //!
 //! While the row listens, every key goes to it: nothing it takes ever pushes to talk or works a
 //! call. Escape stops listening, Backspace leaves no key, a key that types, is one of Papo's
@@ -139,24 +138,6 @@ impl CallKeys {
         }
         self.hold = Hold::Releasing;
         Up::Released(PushToTalkInput::Released(self.source()))
-    }
-
-    /// Physical key release observed directly on a focused text input before Rune's IME release
-    /// suppression runs. Handles only a currently held non-modifier push-to-talk key so typing
-    /// and IME composition are unaffected.
-    pub(crate) fn up_physical(
-        &mut self,
-        physical: PhysicalKeyCode,
-        bound: Option<&PushToTalkKey>,
-    ) -> Option<PushToTalkInput> {
-        if self.listening != Listening::Off || self.hold != Hold::Held {
-            return None;
-        }
-        if bound.and_then(PushToTalkKey::physical_key) != Some(physical) {
-            return None;
-        }
-        self.hold = Hold::Releasing;
-        Some(PushToTalkInput::Released(self.source()))
     }
 
     /// The window lost the keyboard or hid: a held key or pending release delay ends now.

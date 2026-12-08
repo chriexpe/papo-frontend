@@ -21,8 +21,8 @@ use crate::design::{
 use crate::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use crate::member_folds::MemberGroup;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the docked pane.
 pub(crate) const MEMBERS_PANE_KEY: &str = "members-pane";
@@ -92,7 +92,6 @@ pub(crate) fn sheet(shell: &Shell, height_pt: f32, look: &Look) -> Option<El> {
         // As the settings panel: what is behind takes no hover or press while it shows, and
         // Escape or a press outside closes it. A card opened from a row is a menu over it.
         .modal_tx(true, Shell::close_members_sheet)
-        .hearing_call_keys()
         .child(list(shell, look.palette.surface_pill, look));
     // The holder stays out of the default opacity transition, so it never isolates the glass
     // sheet into an offscreen layer (as the settings panel's does).
@@ -210,7 +209,6 @@ fn header(group: MemberGroup, count: usize, folded: bool, draw: &Draw) -> El {
         strings::members_collapse(&title)
     };
     row()
-        .key(group_key(group))
         .w_full()
         .h(MEMBER_HEADER_PT)
         .px(look.space(SPACE_SM))
@@ -222,7 +220,7 @@ fn header(group: MemberGroup, count: usize, folded: bool, draw: &Draw) -> El {
         .sticky_top(0.0)
         .role("button")
         .label(title.as_str())
-        .help(hint)
+        .described_tooltip::<Shell>(group_key(group), hint, &[])
         .expanded(!folded)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)

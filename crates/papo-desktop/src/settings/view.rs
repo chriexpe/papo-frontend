@@ -30,7 +30,6 @@ use crate::design::{
 use crate::general_settings::GeneralSettings;
 use crate::icons::{ARROW_LEFT, X};
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
 
 /// What the panel is drawn from.
@@ -77,18 +76,13 @@ pub(crate) struct PagePreview {
 /// The panel over the app, with `preview` over the shown page's rows; the search's results
 /// show none. Escape closes a menu or an edit first (its own), then the search, then the panel
 /// (`Shell::settings_key`).
+/// The element key of the panel's [`holder`].
+const HOLDER_KEY: &str = "settings-holder";
+
+/// The panel: its nav and its page on a glass or solid surface, a modal while it is open.
+/// It sits in [`holder`], and comes and goes on its own, fading with its own lens.
 pub(crate) fn view(panel: &PanelView<'_>, preview: Option<PagePreview>, look: &Look) -> El {
     let context = context_of(panel);
-    // One margin from the window on three sides, the pill's own inset; the
-    // edge facing its pill one gap from it: above the account pill, or under
-    // the server pill for server settings.
-    let margin = RAIL_WIDTH_PT + look.space(SPACE_MD);
-    let pill_side = look.space(SPACE_MD) * 2.0 + look.space(PANE_PILL_HEIGHT);
-    let (top, bottom) = if panel.server.is_some() {
-        (pill_side, margin)
-    } else {
-        (margin, pill_side)
-    };
     let label = if panel.server.is_some() {
         strings::server_settings_title()
     } else {
@@ -102,7 +96,7 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<PagePreview>, look: &L
         Host::Panel,
         look,
     );
-    let frame = row()
+    row()
         .key(SETTINGS_KEY)
         .w_full()
         .max_w(PANEL_MAX_WIDTH_PT)
@@ -112,19 +106,39 @@ pub(crate) fn view(panel: &PanelView<'_>, preview: Option<PagePreview>, look: &L
         .role("dialog")
         .label(label)
         .modal_tx(true, Shell::dismiss_settings)
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &rune::KeyEvent, tx| shell.settings_key(key, tx))
         .child(super::nav::view(panel.panel, &context, look))
-        .child(body);
-    // The holder spans the margins and centres the panel in them, so a
-    // wide window caps it and a narrow one keeps it at the margin. Keep it
-    // out of the default opacity transition so it never isolates the glass
-    // panel inside it into an offscreen layer.
-    row()
+        .child(body)
+}
+
+/// Where the panel opens, with `panel` in it while it is open: one margin from the window on
+/// three sides, the pill's own inset; the edge facing its pill one gap from it, above the
+/// account pill, or under the server pill for server settings (`server`). It spans the margins
+/// and centres the panel in them, so a wide window caps it and a narrow one keeps it at the
+/// margin.
+///
+/// It stays, open or closed, and never fades: a fading ancestor would put the glass panel in
+/// a layer of its own, away from the window behind it. So the panel is what leaves, and its
+/// exit fade plays (a removed holder would hold it still, then drop it). Empty, it draws
+/// nothing, takes no pointer and is not read.
+pub(crate) fn holder(panel: Option<El>, server: bool, look: &Look) -> El {
+    let margin = RAIL_WIDTH_PT + look.space(SPACE_MD);
+    let pill_side = look.space(SPACE_MD) * 2.0 + look.space(PANE_PILL_HEIGHT);
+    let (top, bottom) = if server {
+        (pill_side, margin)
+    } else {
+        (margin, pill_side)
+    };
+    let holder = row()
+        .key(HOLDER_KEY)
         .pin(Some(margin), Some(top), Some(margin), Some(bottom))
         .justify_center()
-        .transition(Transition::identity())
-        .child(frame)
+        // It never fades, even when the stage it is on goes.
+        .transition(Transition::identity());
+    match panel {
+        Some(panel) => holder.child(panel),
+        None => holder.a11y_hidden(),
+    }
 }
 
 /// The first-run Appearance step's column (`docs/design.md` §7): the panel's Appearance page,
@@ -395,14 +409,11 @@ fn head(title: &str, scope: &str, back: Option<PageId>, close: bool, look: &Look
             .max_lines(1),
     )
     .children(close.then(|| {
-        button("settings-close", &X, strings::settings_close()).on_press_tx(
-            |shell: &mut Shell, tx| {
-                if shell.settings_held() {
-                    return;
-                }
-                shell.close_settings();
-                tx.instant();
-            },
-        )
+        button("settings-close", &X, strings::settings_close()).on_press(|shell: &mut Shell| {
+            if shell.settings_held() {
+                return;
+            }
+            shell.close_settings();
+        })
     }))
 }

@@ -26,8 +26,8 @@ use crate::icons::{CHEVRON_LEFT, CHEVRON_RIGHT, COPY, DOWNLOAD, JUMP, X, ZOOM_IN
 use crate::message_media::{failed, grows_with_viewer, hidden_mark};
 use crate::progress_ring::ring;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The viewer's element key.
 pub(crate) const VIEWER_KEY: &str = "viewer";
@@ -92,7 +92,6 @@ pub(crate) fn view(shown: &Shown<'_>, look: &Look) -> El {
         .label(label)
         .focusable(true)
         .modal_trap()
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key, tx| shell.viewer_key(key, tx))
         .child(stage(shown, look))
         .child(top(shown, look));
@@ -275,13 +274,12 @@ fn actions_pill(shown: &Shown<'_>, look: &Look) -> El {
     let viewer = shown.viewer;
     let percent = viewer.percent(shown.natural, shown.room);
     let zoom_value = text(format!("{percent} %"))
-        .key("viewer-zoom")
         .font(look.font(TYPE_SMALL).mono())
         .color(look.palette.text_primary)
         .px(look.space(SPACE_SM))
         .role("button")
         .label(strings::viewer_zoom_fit())
-        .help(strings::viewer_zoom_fit())
+        .tooltip::<Shell>("viewer-zoom", strings::viewer_zoom_fit(), &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press(Shell::viewer_fit);
@@ -365,8 +363,7 @@ pub(crate) fn button_with(
     look: &Look,
     press: impl Fn(&mut Shell, &mut rune::Tx) + 'static,
 ) -> El {
-    el().key(key)
-        .size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
+    el().size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
         .center()
         .radius(pill_button_radius(
             look,
@@ -377,7 +374,7 @@ pub(crate) fn button_with(
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label.clone())
-        .help(label)
+        .tooltip::<Shell>(key, label, &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(press)
@@ -392,8 +389,7 @@ pub(crate) fn button(
     look: &Look,
     press: impl Fn(&mut Shell, &mut rune::Tx) + 'static,
 ) -> El {
-    el().key(key)
-        .size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
+    el().size(VIEWER_BUTTON_PT, VIEWER_BUTTON_PT)
         .center()
         .radius(pill_button_radius(
             look,
@@ -404,7 +400,7 @@ pub(crate) fn button(
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label)
-        .help(label)
+        .tooltip::<Shell>(key, label, &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(press)
@@ -414,14 +410,17 @@ pub(crate) fn button(
 /// ‹ or › at a side, centred: a round glass button.
 fn arrow(glyph: &'static Icon, label: &'static str, by: isize, side: Align, look: &Look) -> El {
     let button = el()
-        .key(if by < 0 { "viewer-prev" } else { "viewer-next" })
         .size(VIEWER_ARROW_PT, VIEWER_ARROW_PT)
         .center()
         .radius(VIEWER_ARROW_PT / 2.0)
         .pill_surface(look)
         .role("button")
         .label(label)
-        .help(label)
+        .tooltip::<Shell>(
+            if by < 0 { "viewer-prev" } else { "viewer-next" },
+            label,
+            &[],
+        )
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(move |shell: &mut Shell, tx| {

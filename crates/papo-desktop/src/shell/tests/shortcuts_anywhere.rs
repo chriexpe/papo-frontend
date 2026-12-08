@@ -159,19 +159,10 @@ fn the_page_shows_the_desktop_s_keys_or_the_line_for_a_desktop_without_the_porta
 
 #[test]
 fn binding_global_ptt_cancels_active_or_releasing_focused_ptt() {
-    let (mut rt, mut inbox) = super::calls::with_room(&[2, 3], &[]);
-    super::calls::open_hangout(&mut rt);
-    super::calls::post_call(
-        &mut rt,
-        7,
-        papo_sdk::CallPhase::Connected,
-        papo_sdk::LocalAudio::Live,
-    );
-    rt.update(|shell, tx| {
-        let mut next = shell.voice_settings().clone();
-        next.input.input.mode = InputMode::PushToTalk;
-        next.input.key = PushToTalkKey::of_saved("f9");
-        shell.set_voice(next, None, tx);
+    // The window's own wiring, so F9 reaches the call through Rune's capture.
+    let (mut rt, mut inbox) =
+        super::call_keys::in_call(InputMode::PushToTalk, PushToTalkKey::of_saved("f9"));
+    rt.update(|shell, _tx| {
         shell.shortcuts_anywhere_probed(true);
     });
     rt.frame(FRAME_S);

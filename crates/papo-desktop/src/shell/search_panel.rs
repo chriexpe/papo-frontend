@@ -8,10 +8,9 @@
 
 use papo_sdk::{FilterValue, SearchProblem};
 use papo_sdk_ui::{SearchCount, SearchResults};
-use rune::{Cx, El, KeyEvent, col, el, icon, row, text, text_input};
+use rune::{Cx, El, KeyEvent, col, el, icon, row, text};
 
 use super::Shell;
-use super::call_keys::HearsCallKeys;
 use super::search::{
     Found, Place, SEARCH_BUTTON_KEY, SEARCH_FIELD_KEY, SEARCH_PANEL_KEY, Scope, Search, Showing,
 };
@@ -22,8 +21,10 @@ use crate::design::{
     FOCUS_RING_PT, HEADER_PILL_HEIGHT, Look, PILL_BUTTON_PT, PILL_ICON_PT, RADIUS_PILL, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XL, Surfaces, TYPE_BODY, TYPE_SMALL,
 };
+use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::Style;
+use crate::tooltip::Tooltipped;
 
 /// The panel's widest (`size.panel`), in points: the pins panel's.
 const PANEL_MAX_PT: f32 = 440.0;
@@ -38,14 +39,16 @@ pub(super) fn search_button(open: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(SEARCH_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(super::header::header_button_radius(look))
         .role("button")
         .label(strings::search_title())
-        .help(strings::search_title())
-        .help_keys([strings::shortcut_search()])
+        .tooltip::<Shell>(
+            SEARCH_BUTTON_KEY,
+            strings::search_title(),
+            &[strings::shortcut_search()],
+        )
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -169,8 +172,7 @@ fn head(
         .search_draft()
         .map(|draft| field_spans(&draft, look))
         .unwrap_or_default();
-    let mut field = text_input(&search.edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
+    let mut field = text_field(&search.edit, look.font(TYPE_BODY))
         .key(SEARCH_FIELD_KEY)
         .label(strings::search_title())
         .grow(1.0)

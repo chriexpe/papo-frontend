@@ -219,3 +219,38 @@ fn messages_arriving_while_unwatched_get_the_divider_at_the_bottom() {
     until_idle(&mut rt);
     assert!(shows(&rt, "boundary"), "the divider waits for the reader");
 }
+
+/// The frames until the timeline rests, those that paint glass.
+fn glass_until_rest(rt: &mut Runtime<Host>) -> Vec<crate::glass::tests::Painted> {
+    let mut frames = Vec::new();
+    for _ in 0..240 {
+        let more = rt.frame(FRAME_S);
+        let painted = crate::glass::tests::painted(rt);
+        if !painted.slots.is_empty() {
+            frames.push(painted);
+        }
+        if !more {
+            return frames;
+        }
+    }
+    panic!("the timeline never rests");
+}
+
+#[test]
+fn down_fades_in_as_glass_over_the_rows() {
+    let look = crate::design::Look::glassy(crate::design::Theme::Graphite, 0.6);
+    let mut rt = super::runtime_with(turns(60), MessageLayout::default(), &look);
+    rt.track_marks = true;
+    rt.frame(FRAME_S);
+    assert_eq!(
+        crate::glass::tests::glass_isolation(&rt).0,
+        0,
+        "no glass at the newest"
+    );
+    for _ in 0..4 {
+        rt.wheel(400.0, 300.0, 500.0);
+    }
+    let shown = glass_until_rest(&mut rt);
+    crate::glass::tests::assert_fades(&shown, true, "↓ appearing");
+    assert!(shows(&rt, "down"));
+}

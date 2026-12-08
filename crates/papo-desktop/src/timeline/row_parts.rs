@@ -307,7 +307,12 @@ fn chips(
 
 /// "Lia, Yuki and 2 others reacted with 🧀": the first two people read
 /// whose names are known (you first), and the chip's count.
-fn who(open: &OpenTimeline, list: &ReactorList, chip: &ReactionChip, emoji: &str) -> String {
+pub(crate) fn who(
+    open: &OpenTimeline,
+    list: &ReactorList,
+    chip: &ReactionChip,
+    emoji: &str,
+) -> String {
     let resources = open.resources.as_deref();
     let names: Vec<String> = list
         .reactors

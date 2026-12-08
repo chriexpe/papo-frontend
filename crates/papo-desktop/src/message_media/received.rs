@@ -81,7 +81,7 @@ pub(crate) struct MediaAt {
 }
 
 /// What received media asks of the app.
-pub(crate) trait MediaHost: Sized + 'static {
+pub(crate) trait MediaHost: Sized + crate::tooltip::TooltipHost {
     /// A press on attachment `at`.
     fn media_press(&mut self, at: MediaAt, press: MediaPress, tx: &mut Tx);
     /// GIF `key`'s box at `at` is at `rect` (window points), for whether it shows (§5);

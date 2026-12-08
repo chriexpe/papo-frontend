@@ -36,6 +36,9 @@ pub(crate) struct Shell {
     /// Whether the system asks for reduced motion, as the last view read it: Rune tells only
     /// the view (a change re-runs it), and Animate GIFs and emoji follows it unless set.
     pub(crate) system_reduced_motion: std::cell::Cell<bool>,
+    /// Whether the settings panel last drawn was a server's: its holder keeps that panel's
+    /// place after it closes, so the panel fades out where it was.
+    settings_held_for_server: std::cell::Cell<bool>,
     /// Each channel's lane of draft writes, shared with the bridge's jobs.
     draft_writes: draft_writes::DraftWrites,
     /// A new message's local identity: random in the app, fixed in tests.
@@ -185,6 +188,8 @@ pub(crate) struct Shell {
     description: description::Description,
     /// The notice pill, while one shows.
     notice: Option<crate::notice::Notice>,
+    /// A control's tooltip: the one the pointer rests on, and whether it shows.
+    tooltips: crate::tooltip::Tooltips,
     /// Whether a file drag is over the window: it dims and shows the drop
     /// card (`docs/design.md` §14.1).
     drop_hover: bool,
@@ -343,6 +348,7 @@ impl Default for Shell {
             composer: Composer::default(),
             emoji_images: crate::emoji_images::EmojiImages::default(),
             system_reduced_motion: std::cell::Cell::new(false),
+            settings_held_for_server: std::cell::Cell::new(false),
             draft_writes: draft_writes::DraftWrites::default(),
             local_ids: papo_sdk::Uuid::new_v4,
             conversations: crate::conversation_settings::ConversationStore::default(),
@@ -414,6 +420,7 @@ impl Default for Shell {
             description: description::Description::default(),
             latest_rows: settings_file::LatestRows::default(),
             notice: None,
+            tooltips: crate::tooltip::Tooltips::default(),
             drop_hover: false,
             conversation_rect: [0.0; 4],
             copy_watches: copies::CopyWatches::default(),
@@ -752,6 +759,7 @@ mod tests;
 mod timeline;
 mod timeline_host;
 mod title;
+mod tooltips;
 mod tray;
 pub(crate) mod trim_editing;
 mod trim_input;

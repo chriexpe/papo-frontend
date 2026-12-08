@@ -20,6 +20,7 @@ use crate::icons::{DOWNLOAD, EXTERNAL, FOLDER, X};
 use crate::media_store::MediaKey;
 use crate::saving::SaveView;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// Attachment `at` (a file, or a video or audio until they play) as a card.
 pub(crate) fn file_card_of<S: MediaHost>(
@@ -156,14 +157,13 @@ fn end_button<S: MediaHost>(
     look: &Look,
 ) -> El {
     // Named by what it does, not by its words, which change with the language.
-    el().key(format!("{}-{press:?}", media_element_key(at)))
-        .size(FILE_CARD_BUTTON_PT, FILE_CARD_BUTTON_PT)
+    el().size(FILE_CARD_BUTTON_PT, FILE_CARD_BUTTON_PT)
         .center()
         .radius(look.radius(RADIUS_CONTROL))
         .hover_fill(look.palette.surface_hover)
         .role("button")
         .label(label)
-        .help(label)
+        .tooltip::<S>(format!("{}-{press:?}", media_element_key(at)), label, &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press_tx(move |host: &mut S, tx: &mut Tx| host.media_press(at, press, tx))

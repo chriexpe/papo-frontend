@@ -12,6 +12,7 @@ use crate::design::{
 use crate::icons::{MIC, PAPERCLIP};
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the paperclip squircle.
 pub(crate) const ATTACH_KEY: &str = "composer-attach";
@@ -37,8 +38,11 @@ pub(crate) fn squircles(editing: bool, recorder: RecorderLook<'_>, look: &Look) 
 fn paperclip(look: &Look) -> El {
     squircle(ATTACH_KEY, look)
         .label(strings::attach_button())
-        .help(strings::attach_button())
-        .help_keys([strings::shortcut_attach()])
+        .tooltip::<Shell>(
+            ATTACH_KEY,
+            strings::attach_button(),
+            &[strings::shortcut_attach()],
+        )
         .on_press_tx(|shell: &mut Shell, tx| shell.attach_pressed(tx))
         .child(
             icon(&PAPERCLIP, PILL_ICON_PT)
@@ -51,7 +55,7 @@ fn paperclip(look: &Look) -> El {
 fn microphone(look: &Look) -> El {
     squircle(RECORD_KEY, look)
         .label(strings::record_button())
-        .help(strings::record_button())
+        .tooltip::<Shell>(RECORD_KEY, strings::record_button(), &[])
         .on_press_tx(Shell::record_pressed)
         .child(
             icon(&MIC, PILL_ICON_PT)
@@ -65,7 +69,7 @@ fn microphone(look: &Look) -> El {
 fn stop(shown: &RecorderShown, look: &Look) -> El {
     let button = squircle(RECORD_KEY, look)
         .label(strings::record_stop())
-        .help(strings::record_stop())
+        .tooltip::<Shell>(RECORD_KEY, strings::record_stop(), &[])
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.recorder_key(key, tx))
         .child(
             el().size(RECORDER_STOP_PT, RECORDER_STOP_PT)

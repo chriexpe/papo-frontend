@@ -8,9 +8,7 @@
 //!
 //! Pure: drawn from the open editor; input goes to the shell.
 
-use rune::{
-    El, Icon, Image, KeyEvent, SurfaceFit, Transition, col, el, icon, row, text, text_input,
-};
+use rune::{El, Icon, Image, KeyEvent, SurfaceFit, Transition, col, el, icon, row, text};
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
@@ -26,8 +24,9 @@ use crate::design::{
 use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 mod note;
 mod video;
@@ -94,7 +93,6 @@ pub(crate) fn dialog(shown: &Shown<'_>, look: &Look) -> El {
         .role("dialog")
         .label(title)
         .modal(false, Shell::editor_cancel)
-        .hearing_call_keys()
         .on_key(|shell: &mut Shell, key: &KeyEvent, tx| shell.editor_key(key, tx))
         .child(header(editor, title, look))
         .child(body)
@@ -149,8 +147,7 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
             .grow(1.0)
             .min_w(0.0)
     } else {
-        text_input(&editor.name, look.font(TYPE_BODY))
-            .hearing_call_physical_releases()
+        text_field(&editor.name, look.font(TYPE_BODY))
             .key(EDITOR_NAME_KEY)
             .label(strings::editor_file_name())
             .grow(1.0)
@@ -180,14 +177,13 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
                 .color(look.palette.text_muted),
         );
     let mut reroll = row()
-        .key("editor-reroll")
         .size(FIELD_HEIGHT_PT, FIELD_HEIGHT_PT)
         .center()
         .radius(look.radius(RADIUS_CONTROL))
         .hover(look.palette.surface_hover)
         .role("button")
         .label(strings::editor_reroll())
-        .help(strings::editor_reroll())
+        .tooltip::<Shell>("editor-reroll", strings::editor_reroll(), &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .on_press(Shell::editor_reroll)

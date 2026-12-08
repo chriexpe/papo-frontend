@@ -126,6 +126,7 @@ mod system_font;
 mod system_tray;
 mod tabs;
 mod timeline;
+mod tooltip;
 mod tray_call_notice;
 mod tray_icon;
 mod trusted_domains;
@@ -200,9 +201,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .on_visibility(Shell::window_visibility)
         // The channel shown while the window has the keyboard notifies not.
         .on_focus(Shell::window_focus)
-        // A modifier key alone can be the push-to-talk key (`call_keys`); only the shell's own
-        // `on_key` hears them, and it passes every other on.
-        .modifier_keys()
         // Warm optional effect pipelines (isolated layers, backdrop blur) off
         // the UI thread once the first frame rests so opening Settings or media
         // controls never stalls on shader compilation.
@@ -210,6 +208,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Liquid glass on the floating surfaces: Rune's frame, with a lens
         // at each glass surface (`glass`).
         .compositor(glass::GlassCompositor::default());
+    // Push to talk and the call's keys, wherever the keyboard is (`shell/call_keys.rs`).
+    let app = shell::call_keys::hear_call_keys(app);
     // Started hidden, the window opens from the tray's icon, or by itself
     // when no tray can show the icon (`Shell::started_hidden`).
     let app = if hidden { app.windowless() } else { app };

@@ -20,7 +20,6 @@ use crate::design::{
     SPACE_LG, SPACE_MD, SPACE_SM, Surfaces, TYPE_BODY, TYPE_CAPTION, TYPE_HINT,
 };
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
 use crate::timeline::TimelineKey;
 
 pub(crate) mod strip;
@@ -448,16 +447,12 @@ pub(crate) fn view(
         .padding(look.space(SPACE_SM))
         .radius(look.radius(RADIUS_PILL))
         .pill_surface(look)
-        // Children mount at full opacity alongside the glass pill rather than
-        // fading in separate isolated layers over ~0.7 s.
+        // The surface fades in and out; what is in it changes at once (a list reordering, a
+        // row coming or going, the menu turning into another), as a menu does.
         .instant_changes()
         .role(role)
         .focus_group()
-        .modal_tx(true, |shell: &mut Shell, tx| {
-            shell.close_menu();
-            tx.instant();
-        })
-        .hearing_call_keys()
+        .modal(true, Shell::close_menu)
         .on_key(|shell: &mut Shell, event: &rune::KeyEvent, tx| shell.menu_escape(event, tx))
         .anchored_fit(anchor, side, align, look.space(SPACE_SM))
         .children(content)

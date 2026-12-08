@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use papo_sdk_ui::DirectCandidate;
-use rune::{El, GrowthSpec, KeyEvent, ScrollSpec, col, icon, row, text, text_input};
+use rune::{El, GrowthSpec, KeyEvent, ScrollSpec, col, icon, row, text};
 
 use crate::channel_pane::pill_button_radius;
 use crate::design::{
@@ -18,9 +18,10 @@ use crate::design::{
 };
 use crate::icons::NEW_MESSAGE;
 use crate::person_avatar::person_avatar;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::shell::{FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, Shell, candidate_key};
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The rows shown before the list scrolls.
 const VISIBLE_ROWS: f32 = 8.0;
@@ -33,13 +34,12 @@ pub(super) fn new_message_button(open: bool, look: &Look) -> El {
         look.palette.text_secondary
     };
     row()
-        .key(NEW_MESSAGE_BUTTON_KEY)
         .size(PILL_BUTTON_PT, PILL_BUTTON_PT)
         .center()
         .radius(pill_button_radius(look))
         .role("button")
         .label(strings::direct_new())
-        .help(strings::direct_new())
+        .tooltip::<Shell>(NEW_MESSAGE_BUTTON_KEY, strings::direct_new(), &[])
         .expanded(open)
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
@@ -53,8 +53,7 @@ pub(super) fn new_message_button(open: bool, look: &Look) -> El {
 pub(crate) fn body(shell: &Shell, look: &Look) -> Option<El> {
     let picker = shell.shown_dm_picker()?;
     let found = &picker.found;
-    let mut field = text_input(&picker.edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
+    let mut field = text_field(&picker.edit, look.font(TYPE_BODY))
         .key(FIND_FIELD_KEY)
         .label(strings::direct_find())
         .w_full()

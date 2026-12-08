@@ -17,6 +17,7 @@ use crate::design::{
 use crate::icons::X;
 use crate::shell::Shell;
 use crate::strings;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the recorder's ✕.
 pub(crate) const RECORD_CANCEL_KEY: &str = "composer-record-cancel";
@@ -115,13 +116,12 @@ pub(crate) fn recorder_row(shown: &RecorderShown, bars_pt: Option<f32>, look: &L
 /// ✕: discards the recording.
 fn cancel_button(look: &Look) -> El {
     row()
-        .key(RECORD_CANCEL_KEY)
         .size(look.space(SEND_BUTTON), look.space(SEND_BUTTON))
         .center()
         .radius(look.space(SEND_BUTTON) / 2.0)
         .role("button")
         .label(strings::record_cancel())
-        .help(strings::record_cancel())
+        .tooltip::<Shell>(RECORD_CANCEL_KEY, strings::record_cancel(), &[])
         .focusable(true)
         .focus_ring(FOCUS_RING_PT.0, FOCUS_RING_PT.1, look.palette.focus_ring)
         .hover(look.on_pill(look.palette.surface_pill_hover))

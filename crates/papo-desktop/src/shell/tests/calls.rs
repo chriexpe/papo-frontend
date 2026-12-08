@@ -32,7 +32,15 @@ pub(super) fn with_room(
     people: &[u128],
     talking: &[u128],
 ) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
-    let mut rt = writing("");
+    with_room_from(writing(""), people, talking)
+}
+
+/// [`with_room`], from `rt` showing #general.
+pub(super) fn with_room_from(
+    mut rt: Runtime<Shell>,
+    people: &[u128],
+    talking: &[u128],
+) -> (Runtime<Shell>, mpsc::UnboundedReceiver<Command>) {
     let (commands, inbox) = mpsc::unbounded_channel();
     let members: Vec<_> = people
         .iter()

@@ -14,7 +14,6 @@
 use rune::{El, HasPopup, Transition, el, icon, row, text};
 
 use super::Shell;
-use super::call_keys::HearsCallKeys;
 use crate::channel_pane::avatar;
 use crate::design::{
     FOCUS_RING_PT, HEADER_PILL_HEIGHT, Look, PANE_EDGE_PT, PILL_AVATAR_PT, RADIUS_CONTROL,
@@ -23,6 +22,7 @@ use crate::design::{
 };
 use crate::icons::{CHEVRON_RIGHT, DIRECT};
 use crate::sidebar::Shown;
+use crate::tooltip::Tooltipped;
 use crate::{channel_pane, direct_pane, rail, strings};
 
 /// The folded sidebar's pill in the header, which opens it.
@@ -62,8 +62,7 @@ pub(super) fn open(shell: &Shell, look: &Look) -> Option<El> {
         // What is behind takes no hover or press; Escape or a press on the dimmed part closes
         // it, and the keyboard goes back to where it opened from (the pill, or wherever Ctrl+\
         // was pressed), unless the change that closed it asks for it elsewhere.
-        .modal_tx(true, Shell::close_sidebar)
-        .hearing_call_keys();
+        .modal_tx(true, Shell::close_sidebar);
     // The holder stays out of the default opacity transition, as the members sheet's does; the
     // sidebar comes in an instant commit (`shell::sidebar`), as its panes' fades would put the
     // glass pills in an offscreen layer with no backdrop.
@@ -130,7 +129,6 @@ pub(super) fn opener(shell: &Shell, look: &Look) -> Option<El> {
     });
     Some(
         row()
-            .key(OPENER_KEY)
             .h(look.space(HEADER_PILL_HEIGHT))
             .pl(inset)
             .pr(if compact { inset } else { look.space(SPACE_LG) })
@@ -140,8 +138,11 @@ pub(super) fn opener(shell: &Shell, look: &Look) -> Option<El> {
             .pill_surface(look)
             .role("button")
             .label(spoken)
-            .help(strings::sidebar_title())
-            .help_keys([strings::shortcut_sidebar()])
+            .described_tooltip::<Shell>(
+                OPENER_KEY,
+                strings::sidebar_title(),
+                &[strings::shortcut_sidebar()],
+            )
             .has_popup(HasPopup::Dialog)
             .expanded(shown == Shown::Open)
             .focusable(true)

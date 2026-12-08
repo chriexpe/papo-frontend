@@ -60,8 +60,9 @@ pub(super) fn boundary(boundary: Boundary, gap_pt: f32, look: &Look) -> El {
         .h(gap_pt)
         .center_y()
         .gap(look.space(BOUNDARY_GAP))
-        // A labelled group: Rune leaves a separator that takes no press
-        // out of the tree, so its name would never be heard.
+        // Read as a named separator; its drawn words and arrow are hidden so
+        // the name is heard once.
+        .role("separator")
         .label(spoken)
         .child(line)
         .child(chip)

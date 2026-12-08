@@ -5,7 +5,7 @@
 //!
 //! Owns the nav's look; the pages' summaries are `rows`'.
 
-use rune::{El, Image, col, el, icon, row, text, text_input};
+use rune::{El, Image, col, el, icon, row, text};
 
 use super::rows::account::AccountFacts;
 use super::rows::server::ServerFacts;
@@ -22,7 +22,7 @@ use crate::design::{
 use crate::icons::{BELL, CHAT, GLOBE, PALETTE, PULSE, SEARCH, SHIELD, X};
 use crate::person_avatar::photo_avatar;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The nav: the search field, the subject tile and the account's pages
@@ -232,8 +232,7 @@ fn search_field(panel: &SettingsPanel, look: &Look) -> El {
         .role("search")
         .child(icon(&SEARCH, ROW_ICON_PT).color(look.palette.accent))
         .child(
-            text_input(&panel.search, look.font(TYPE_BODY))
-                .hearing_call_physical_releases()
+            text_field(&panel.search, look.font(TYPE_BODY))
                 .key(SEARCH_KEY)
                 .grow(1.0)
                 .min_w(0.0)

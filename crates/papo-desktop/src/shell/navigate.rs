@@ -131,10 +131,6 @@ impl Shell {
         if matches!(key.key, Key::Modifier { .. }) {
             return self.call_modifier_key(key, tx);
         }
-        // With nothing focused no element previews a key: the call's keys hear it here.
-        if self.call_key_down(key, tx) {
-            return true;
-        }
         // The open picker holds the keyboard: only the app's own keys (its tabs' among them)
         // reach past it.
         if self.picker.is_some() {

@@ -3,7 +3,8 @@
 //!
 //! A hidden spoiler keeps every mark that moves text (weight, italics, mono,
 //! sizes, pads) and drops every one that paints, under a solid chip, so
-//! revealing it changes no line and the row keeps its height.
+//! revealing it changes no line and the row keeps its height. Its words are
+//! kept from assistive technology, which hears only its reveal button.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,7 +13,6 @@ use std::ops::Range;
 
 use rune::{Color, El, InlineImage, Link, LinkPaint, Span, TextStyle, rich};
 
-use super::copy::spoken;
 use super::doc::{Mark, PAD, Pad, Run};
 use super::{Draw, Press};
 use crate::design::{
@@ -48,6 +48,7 @@ pub(super) fn text<S: TimelineHost>(
     let mut spans = marks.spans;
     let mut links = marks.links;
     let mut uncopied = marks.uncopied;
+    let mut spoken_trailer = None;
     if let Some(trailer) = trailer {
         let start = content.len();
         content.push(' ');
@@ -65,6 +66,10 @@ pub(super) fn text<S: TimelineHost>(
                     .label(help.clone())
                     .help(help.clone()),
             );
+        } else {
+            // Uncopied, the marker's words are not read with the text; with no note to say
+            // when, the text says them.
+            spoken_trailer = Some((range.start + 1..range.end, trailer.words.clone()));
         }
         uncopied.push(range);
     }
@@ -83,15 +88,17 @@ pub(super) fn text<S: TimelineHost>(
     for range in uncopied {
         el = el.uncopied(range);
     }
+    // Excluded rather than replaced: the spoiler's press already reaches assistive technology
+    // as a button named for it, so a placeholder in the text would be heard twice. Rune also
+    // leaves chips' padding (uncopied) out of what is read.
+    for range in run.hidden() {
+        el = el.a11y_exclude(range);
+    }
+    if let Some((range, words)) = spoken_trailer {
+        el = el.a11y_replace(range, words);
+    }
     for (range, image) in emoji_images(run, font, draw) {
         el = el.inline_image(range, image);
-    }
-    if let Some(spoken) = spoken(run) {
-        let spoken = match trailer {
-            Some(trailer) => format!("{spoken} {}", trailer.words),
-            None => spoken,
-        };
-        el = el.label(spoken.clone()).a11y_value(spoken);
     }
     if !links.is_empty() {
         for link in links {

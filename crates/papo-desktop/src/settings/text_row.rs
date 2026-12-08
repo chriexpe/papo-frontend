@@ -6,7 +6,7 @@
 //! Owns the row's look and input; saving is the shell's
 //! (`Shell::settings_text_save`).
 
-use rune::{El, Key, KeyEvent, TextEdit, col, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, col, icon, row, text};
 
 use super::RowId;
 use super::chip::{Tone, chip};
@@ -17,7 +17,7 @@ use crate::design::{
 };
 use crate::icons::EDIT;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The field's element key.
@@ -117,9 +117,7 @@ fn editing(row_of: &TextRow<'_>, edit: &TextEdit, look: &Look) -> El {
     let count = edit.text.chars().count();
     let too_long = count > row_of.most;
     let refused = row_of.refused;
-    let field = text_input(edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
-        .key(field_key(id));
+    let field = text_field(edit, look.font(TYPE_BODY)).key(field_key(id));
     // A short value is one line; a long one (a topic, About) wraps as it is typed. Enter saves
     // either way.
     let field = if row_of.most > LONG_FIELD_MOST {

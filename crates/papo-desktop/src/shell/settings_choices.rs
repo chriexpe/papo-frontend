@@ -205,7 +205,6 @@ impl Shell {
         }
         self.settings_page(PageId::Voice, tx);
         tx.focus(SEARCH_KEY, true);
-        tx.instant();
     }
 }
 

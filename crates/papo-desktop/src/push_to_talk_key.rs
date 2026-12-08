@@ -74,14 +74,6 @@ impl PushToTalkKey {
             .ok_or(Refused::Unnamed)
     }
 
-    /// The physical key code for a non-modifier key or chord; `None` for a lone modifier.
-    pub(crate) fn physical_key(&self) -> Option<PhysicalKeyCode> {
-        match self {
-            PushToTalkKey::Key(shortcut) => Some(shortcut.physical_key()),
-            PushToTalkKey::Modifier(_) => None,
-        }
-    }
-
     /// Whether `key` (with its physical key) is this key going down, or repeating.
     pub(crate) fn pressed_by(&self, key: &KeyEvent, physical: Option<PhysicalKeyCode>) -> bool {
         match (self, &key.key) {

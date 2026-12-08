@@ -5,7 +5,7 @@
 //! the tab and hands presses to the shell.
 
 use papo_sdk::{AccountId, Gif};
-use rune::{El, KeyEvent, el, icon, row, text, text_input};
+use rune::{El, KeyEvent, el, icon, row, text};
 
 use super::masonry;
 use super::{GifPicker, Giphy, Shelf};
@@ -17,7 +17,7 @@ use crate::icons::{SEARCH, STAR, TRENDING, X};
 use crate::media_store::{MediaKey, MediaView};
 use crate::picker::Frame;
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The element key of the GIF tab's search field.
@@ -95,8 +95,7 @@ fn search(picker: &GifPicker, look: &Look, padding: f32) -> El {
                 .role("note"),
         );
     }
-    let mut field = text_input(&picker.search, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
+    let mut field = text_field(&picker.search, look.font(TYPE_BODY))
         .key(GIF_SEARCH_KEY)
         .label(strings::picker_search_gifs())
         .grow(1.0)

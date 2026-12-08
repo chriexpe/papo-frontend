@@ -1,12 +1,16 @@
-//! The shell's side of the call's keys (`call_keys`): what feeds them (the window root's and
-//! every modal's key handlers, the window's own `on_key` when nothing has the focus and for
-//! modifier keys alone, losing the keyboard), when push to talk is armed, and binding the key
-//! the Push to talk key row heard. Rune hears a release only inside the open modal's scope, so
-//! each modal hears these keys too ([`hears_call_keys`]): a key held as a dialog opens is still
-//! let go.
+//! The shell's side of the call's keys (`call_keys`): what feeds them, when push to talk is
+//! armed, and binding the key the Push to talk key row heard.
+//!
+//! The keys reach the shell from the window: Rune's window-wide capture hears every press
+//! before anything with focus, inside a modal or not, and every release that is not an input
+//! method's ([`hear_call_keys`]). A modifier key alone reaches only the window's own `on_key`
+//! (`App::modifier_keys`). A key pressed while an input method composes skips the capture and
+//! goes to the field, whose editor takes the keys it edits with (Home, End, Backspace, with
+//! Alt or Super too), so every text field hears the call's keys first itself ([`text_field`]),
+//! inside any modal. Losing the keyboard lets a held key go.
 
 use papo_sdk::InputMode;
-use rune::{El, Key, KeyEvent, PhysicalInput, Tx};
+use rune::{App, El, Key, KeyEvent, TextEdit, TextStyle, Tx};
 
 use super::Shell;
 use crate::call::Event;
@@ -14,36 +18,33 @@ use crate::call_keys::{Down, Listening, Up};
 use crate::push_to_talk_key::PushToTalkKey;
 use crate::settings::RowId;
 
-/// Adds the call's keys to a window root or a modal's root: Rune offers a key to the root only
-/// while no modal holds the keyboard, and a modal's keys stay in it.
-pub(crate) fn hears_call_keys(scope: El) -> El {
-    scope
-        .on_key_preview(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
-            shell.call_key_down(key, tx)
-        })
-        .on_key_up(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| shell.call_key_up(key, tx))
+/// The window's call keys: presses and releases from Rune's window-wide capture, and modifier
+/// keys alone for the window's `on_key`, which can be the push-to-talk key. A press also ends a
+/// control's tooltip (`tooltip`).
+pub(crate) fn hear_call_keys(app: App<Shell>) -> App<Shell> {
+    app.on_key_capture(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
+        // Any key going down ends a control's tooltip, as Rune's own.
+        crate::tooltip::TooltipHost::tooltip_dismissed(shell, tx);
+        shell.call_key_down(key, tx)
+    })
+    .on_key_up_capture(Shell::call_key_up)
+    .modifier_keys()
 }
 
-/// Every modal hears the call's keys (`.modal(…).hearing_call_keys()`) and every text input
-/// observes physical key releases before Rune's IME release suppression (`eat_ime_key_up`) can
-/// swallow a held push-to-talk key (`.hearing_call_physical_releases()`).
-pub(crate) trait HearsCallKeys {
-    /// This modal hears the call's keys while it holds the keyboard.
-    fn hearing_call_keys(self) -> El;
-    /// This text input observes physical releases of a held push-to-talk key before IME eating.
-    fn hearing_call_physical_releases(self) -> El;
-}
-
-impl HearsCallKeys for El {
-    fn hearing_call_keys(self) -> El {
-        hears_call_keys(self)
-    }
-
-    fn hearing_call_physical_releases(self) -> El {
-        self.on_physical_input(|shell: &mut Shell, event: &PhysicalInput, _tx: &mut Tx| {
-            shell.call_physical_key_up(event)
-        })
-    }
+/// A text field, as Rune's `text_input` draws it, that hears the call's keys before its
+/// editor: Rune keeps a key pressed mid-composition from the window's capture, so without this
+/// a push-to-talk chord on a key the field edits with (Alt+Home) would move its caret instead.
+/// Outside a composition the capture took the key already, and one it passed passes here too.
+/// Every text field is made here (`clippy.toml` refuses Rune's own).
+pub(crate) fn text_field(edit: &TextEdit, style: TextStyle) -> El {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place a text field is made, with the call's keys"
+    )]
+    let field = rune::text_input(edit, style);
+    field.on_key_preview(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
+        shell.call_key_down(key, tx)
+    })
 }
 
 impl Shell {
@@ -93,26 +94,6 @@ impl Shell {
                 true
             }
         }
-    }
-
-    /// Physical release observed on a focused text input before Rune's `eat_ime_key_up` runs.
-    /// Consumes only a currently held non-modifier push-to-talk key so IME composition and normal
-    /// typing are unaffected.
-    pub(crate) fn call_physical_key_up(&mut self, event: &PhysicalInput) -> bool {
-        let PhysicalInput::Key {
-            key,
-            pressed: false,
-            ..
-        } = event
-        else {
-            return false;
-        };
-        let bound = self.voice_settings().input.key.clone();
-        if let Some(input) = self.call_keys.up_physical(*key, bound.as_ref()) {
-            self.call_press(Event::PushToTalk(input));
-            return true;
-        }
-        false
     }
 
     /// The window's own key handler hears a modifier key alone: its press or release.
@@ -172,86 +153,5 @@ impl Shell {
         next.input.key = bound;
         self.call_keys_rebound();
         self.set_voice(next, Some(RowId::PushToTalkKey), tx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// How far after a modal's call its `.hearing_call_keys()` may come.
-    const NEAR_BYTES: usize = 240;
-
-    /// Each modal in the crate's sources (`.modal(`, `.modal_tx(`, `.modal_trap(`) is followed
-    /// closely by `.hearing_call_keys()`, so no dialog, menu or viewer keeps a push-to-talk
-    /// key's release from the call.
-    #[test]
-    fn every_modal_hears_the_call_s_keys() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut missing = Vec::new();
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("call_keys.rs")
-                {
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).unwrap();
-                let modals = [".modal(", ".modal_tx(", ".modal_trap("]
-                    .iter()
-                    .flat_map(|modal| source.match_indices(modal))
-                    .map(|(at, _)| at);
-                for at in modals {
-                    // Within the modal's own call and the lines after it (a dismiss closure
-                    // may hold statements of its own).
-                    let rest = &source[at..];
-                    let near = &rest[..rest.floor_char_boundary(NEAR_BYTES)];
-                    if !near.contains(".hearing_call_keys()") {
-                        missing.push(format!("{}:{at}", path.display()));
-                    }
-                }
-            }
-        }
-        assert!(
-            missing.is_empty(),
-            "modals that don't hear the call's keys: {missing:?}"
-        );
-    }
-
-    /// Each `text_input(` in the crate attaches `.hearing_call_physical_releases()`, so IME
-    /// composition in any field never eats a held push-to-talk key's release.
-    #[test]
-    fn every_text_input_hears_call_physical_releases() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut missing = Vec::new();
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|ext| ext != "rs") || path.ends_with("call_keys.rs")
-                {
-                    continue;
-                }
-                let source = std::fs::read_to_string(&path).unwrap();
-                for (at, _) in source.match_indices("text_input(") {
-                    let rest = &source[at..];
-                    let near = &rest[..rest.floor_char_boundary(2048)];
-                    if !near.contains(".hearing_call_physical_releases()") {
-                        missing.push(format!("{}:{at}", path.display()));
-                    }
-                }
-            }
-        }
-        assert!(
-            missing.is_empty(),
-            "text_inputs that don't hear physical call-key releases: {missing:?}"
-        );
     }
 }

@@ -8,7 +8,7 @@
 //! to the shell.
 
 use papo_sdk::Uuid;
-use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text, text_input};
+use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text};
 
 use super::Composer;
 use super::bars::bar;
@@ -24,9 +24,10 @@ use crate::design::{
 use crate::emoji_images::{EmojiKey, EmojiLooks, EmojiPlace, inline_image};
 use crate::icons::{CHECK, GIF, SEND, SMILE};
 use crate::shell::Shell;
-use crate::shell::call_keys::HearsCallKeys;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::replies::OriginalText;
+use crate::tooltip::Tooltipped;
 
 /// The element key of the composer's text field.
 pub(crate) const COMPOSER_KEY: &str = "composer";
@@ -201,8 +202,7 @@ fn field(
     let style = composer.field_style(look);
     let (chip, ink) = (look.palette.accent_soft, look.palette.link);
     let plain = look.palette.text_primary;
-    let mut field = text_input(edit, look.font(TYPE_BODY))
-        .hearing_call_physical_releases()
+    let mut field = text_field(edit, look.font(TYPE_BODY))
         .key(COMPOSER_KEY)
         .label(strings::composer_label())
         // A long link or word breaks at the field's edge instead of running
@@ -312,15 +312,13 @@ fn tab_button(
         )
     };
     row()
-        .key(key)
         .size(look.space(SEND_BUTTON), look.space(SEND_BUTTON))
         .center()
         .radius(action_radius(look))
         .fill(fill)
         .role("tab")
         .label(name)
-        .help(name)
-        .help_keys([chord])
+        .tooltip::<Shell>(key, name, &[chord])
         .expanded(open)
         .focusable(true)
         .focus_selected(open)
