@@ -25,7 +25,9 @@ impl FfiSourceMessageSubscription {
 }
 #[uniffi::export]
 impl FfiSourceMessageSubscription {
-    /// Initial held payload and subsequent complete/embed-only changes; None is terminal.
+    /// Waits for a complete or embed-only replacement; `None` is terminal.
+    /// The caller retains the message supplied when opening this observer as its initial image.
+    /// An unchanged seed is not emitted again, matching the SDK's original source observation.
     ///
     /// # Errors
     /// Returns `FfiError::Busy` when another caller is already awaiting this observer.

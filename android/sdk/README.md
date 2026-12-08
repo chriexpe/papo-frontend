@@ -46,6 +46,16 @@ await `client.waitForSession(account)` for the particular account required by th
 restoring or unavailable account must not prevent another account from becoming usable. `Online`
 does not mean that every history page, unread count or read upload is current.
 
+Before opening a timeline, subscribe to `session.observeCapabilities(channelId)` on the retained
+session. `FfiTimelineException.History` preserves `Unverified` and `AccessUnknown`; keep that unknown
+state and await a subsequent publication before a UI retry. This shared capability stream wakes on
+resource or connection changes even when its projected values are equal, matching Desktop's
+original-session resource/connection watch. A capability value is an affordance, not an admission
+grant: the timeline operation still decides whether it can open. Closure or retirement ends that
+owner's pending opening. Do not replace its session or retry unrelated errors. History diagnostic
+counters are measurements; the proof APK's initial catch-up barrier uses them only to establish a
+deterministic test scenario, not to coordinate production readiness.
+
 Retain the exact returned session for a screen's lifetime. An old session or call handle cannot be
 replaced by a fresh lookup inside an adapter. On navigation/account replacement, cancel and join the
 old collection, release its active capabilities, then establish the new owner.

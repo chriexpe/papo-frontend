@@ -1,5 +1,6 @@
 //! Profile-wide outgoing admission crosses stream copies, outbox references and export scratch.
 
+#[path = "profile_budget/oversized_export.rs"]
 mod oversized_export;
 
 use super::export_video::{both, exporting, fixture as clip, message_with, video};

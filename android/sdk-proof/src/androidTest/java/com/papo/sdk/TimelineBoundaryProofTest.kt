@@ -149,15 +149,20 @@ class TimelineBoundaryProofTest {
     ): FfiTimeline {
         var last: FfiTimelineException.History? = null
         repeat(3) {
-            withTimeout(10000) { proof.waitOnline(session) }
-            val admittedGeneration = session.generation()
+            val admittedGeneration = awaitInitialHistoryCatchup(session, phase)
             try {
                 return own(session.openTimeline(channel, FfiTimelineOpen.Live, config(capacity))) {
                     it.release()
                 }
             } catch (failure: FfiTimelineException.History) {
                 val error = (failure.reason as? FfiHistoryFailure.Session)?.error
-                if (error !is FfiException.Superseded) throw failure
+                if (error !is FfiException.Superseded) {
+                    throw AssertionError(
+                        "$phase: timeline open refused after fixture history catch-up " +
+                            "(generation=$admittedGeneration, current=${session.generation()})",
+                        failure,
+                    )
+                }
                 // Do not turn revocation, an unchanged epoch, or another history failure into
                 // success. The old observer's exact AccountClosed assertion stays separate.
                 if (session.isClosed() || session.generation() <= admittedGeneration) {
