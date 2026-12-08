@@ -14,6 +14,9 @@ pub struct CreateMessageRequest {
     /// Backend `attachments` field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#attachments: Option<Vec<Vec<u8>>>,
+    /// Backend `spoiler_attachments` field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#spoiler_attachments: Option<String>,
     /// Backend `embeds` field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#embeds: Option<String>,

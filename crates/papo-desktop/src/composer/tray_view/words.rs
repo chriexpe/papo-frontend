@@ -105,6 +105,7 @@ pub(super) fn spoken(tile: &Tile) -> String {
     for (on, mark) in [
         (tile.edit.trim.is_some(), strings::tray_trimmed()),
         (tile.resized(), strings::tray_compacted()),
+        (tile.spoiler, strings::tray_spoiler()),
         (tile.anonymized(), strings::tray_anonymous()),
         (tile.renamed(), strings::tray_renamed()),
     ] {

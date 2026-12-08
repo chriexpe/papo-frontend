@@ -25,6 +25,7 @@ pub(super) async fn verify(client: &RestClient) {
         content: None,
         reply_to: None,
         embeds: Some(&embeds),
+        spoiler_attachments: None,
         attachments: &files,
     };
     let first = client.create_message(&request).await.unwrap();
@@ -107,6 +108,7 @@ async fn reject(client: &RestClient, channel: &str, embeds: &str, files: &[Messa
             content: None,
             reply_to: None,
             embeds: Some(embeds),
+            spoiler_attachments: None,
             attachments: files,
         })
         .await;

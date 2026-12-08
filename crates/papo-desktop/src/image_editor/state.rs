@@ -82,6 +82,8 @@ pub(crate) struct Saved {
     pub(crate) edit: AttachmentEdit,
     /// The name it had before a random one, while Random name is on.
     pub(crate) typed: Option<String>,
+    /// Sent as a spoiler.
+    pub(crate) spoiler: bool,
 }
 
 /// One open editor.
@@ -94,6 +96,8 @@ pub(crate) struct Editor {
     /// Random name: the field shows the random name that will be sent,
     /// and reroll draws another.
     pub(crate) random_name: bool,
+    /// Spoiler: readers see the file blurred until they reveal it (attachments).
+    pub(crate) spoiler: bool,
     /// The field holds a random name drawn for it (`random_attachment_name`),
     /// so the SDK keeps it. Random name on without one asks for a draw.
     drawn: bool,
@@ -140,6 +144,7 @@ impl Editor {
             name: TextEdit::new(&stem),
             extension,
             random_name,
+            spoiler: false,
             // A name the SDK would pick at Send (a device default, an
             // earlier draft) is drawn now instead, so it shows.
             drawn: random_name && edit.random_name_chosen,
@@ -204,6 +209,7 @@ impl Editor {
             name: TextEdit::new(""),
             extension: String::new(),
             random_name: false,
+            spoiler: false,
             drawn: false,
             typed: None,
             anonymize: None,
@@ -250,6 +256,11 @@ impl Editor {
     /// Whether Anonymize is on.
     pub(crate) fn anonymized(&self) -> bool {
         self.anonymize.is_some_and(Anonymize::is_on)
+    }
+
+    /// Spoiler flipped.
+    pub(crate) fn toggle_spoiler(&mut self) {
+        self.spoiler = !self.spoiler;
     }
 
     /// Anonymize flipped: on, it holds Random name on.
@@ -333,7 +344,7 @@ impl Editor {
     }
 
     /// What Save keeps for an attachment: the name (stem and extension),
-    /// Random name, Anonymize, the turns and the crop.
+    /// Random name, Spoiler, Anonymize, the turns and the crop.
     pub(crate) fn saved(&self) -> Saved {
         let stem = self.name.text.trim();
         let name = format!("{stem}{}", self.extension);
@@ -349,6 +360,7 @@ impl Editor {
         Saved {
             name,
             typed,
+            spoiler: self.spoiler,
             edit: AttachmentEdit {
                 anonymize: self.anonymize.unwrap_or(self.kept_anonymize),
                 random_name: self.random_name,

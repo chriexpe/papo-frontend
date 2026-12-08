@@ -33,12 +33,18 @@ pub(super) async fn send(
             let embeds =
                 serde_json::to_string(&message.embeds).map_err(|_| papo_api::Error::Decode)?;
             let reply = target.map(|id| id.to_string());
+            let spoilers = message.spoiler_indices();
+            let spoilers = (!spoilers.is_empty())
+                .then(|| serde_json::to_string(&spoilers))
+                .transpose()
+                .map_err(|_| papo_api::Error::Decode)?;
             Some(
                 rest.create_message_streamed(StreamedMessageUpload {
                     channel_id: &operation.channel_id.to_string(),
                     content: Some(&message.content),
                     reply_to: reply.as_deref(),
                     embeds: (!message.embeds.is_empty()).then_some(embeds.as_str()),
+                    spoiler_attachments: spoilers.as_deref(),
                     attachments,
                 })
                 .await?,

@@ -210,6 +210,7 @@ fn a_tray_change_during_an_edit_saves_the_field_set_aside_not_the_edit() {
         video: None,
         inspection: crate::composer::tray::Inspection::Pending,
         edit: papo_sdk::AttachmentEdit::default(),
+        spoiler: false,
         typed_name: None,
         prepared: None,
     };

@@ -311,3 +311,29 @@ fn a_sensitive_picture_is_a_spoiler_until_revealed_in_the_same_box() {
         "now a press opens it"
     );
 }
+
+#[test]
+fn a_picture_sent_as_a_spoiler_is_hidden_until_revealed() {
+    let mut wire = picture(1, "image/jpeg", Some((1024, 664)));
+    wire["moderation_status"] = json!("clean");
+    wire["spoiler"] = json!(true);
+    let item = received(1, 0, "", json!([wire]));
+    let mut rt = runtime(std::iter::once(item).collect(), MessageLayout::default());
+    until_idle(&mut rt);
+    let key = format!("media-{}-0", Uuid::from_u128(1));
+    assert!(
+        tree(&rt).contains("Hidden spoiler. Press to reveal."),
+        "its sender's spoiler hides it"
+    );
+    rt.accessibility_action(&key, Action::Click, None);
+    until_idle(&mut rt);
+    assert_eq!(rt.state.controls, ["reveal"], "a press reveals it");
+
+    let plain = picture(2, "image/jpeg", Some((1024, 664)));
+    let item = received(2, 0, "", json!([plain]));
+    let rt = runtime(std::iter::once(item).collect(), MessageLayout::default());
+    assert!(
+        !tree(&rt).contains("Hidden spoiler"),
+        "without the field, it shows"
+    );
+}

@@ -16,8 +16,8 @@ use super::tray_ui::{Gesture, TrayUi};
 use crate::attaching::extension_label;
 use crate::design::{
     DRAGGED_TILE_OPACITY, DROP_SLOT_PT, EDITOR_OUTSIDE_ALPHA, EXTENSION_BLOCK_PT,
-    EXTENSION_BLOCK_RADIUS, FILE_TILE_INSET_PT, FILE_TILE_WIDTH_PT, FOCUS_RING_PT, Look,
-    MEDIA_BADGE_ALPHA, MEDIA_BADGE_PAD_PT, MEDIA_BADGE_RADIUS, OVERSIZED_BANNER_ALPHA,
+    EXTENSION_BLOCK_RADIUS, FILE_TILE_INSET_PT, FILE_TILE_WIDTH_PT, FOCUS_RING_PT, HIDDEN_BLUR_PT,
+    Look, MEDIA_BADGE_ALPHA, MEDIA_BADGE_PAD_PT, MEDIA_BADGE_RADIUS, OVERSIZED_BANNER_ALPHA,
     PILL_OUTLINE_PT, PREPARING_RING_PT, PREPARING_SCRIM_ALPHA, RADIUS_CONTROL, SPACE_MD, SPACE_XS,
     SPINNER_PERIOD_S, TILE_BADGE_INSET_PT, TILE_EXIT_S, TILE_EXIT_SCALE, TILE_MARK_PT, TILE_PT,
     TILE_REMOVE_FADE_S, TILE_REMOVE_ICON_PT, TILE_REMOVE_INSET_PT, TILE_REMOVE_PT, TYPE_CAPTION,
@@ -155,6 +155,7 @@ fn tile_view(tile: &Tile, shown: Shown, look: &Look) -> El {
             shell.tray_menu(Some(id), Some(press), tx);
         })
         .children(marks(tile, look))
+        .children(spoiler_mark(tile))
         .child(remove_button(tile, shown.current, look));
     if shown.current {
         // Inside the tile, over the picture: the tile's rounded clip would
@@ -172,27 +173,52 @@ fn tile_view(tile: &Tile, shown: Shown, look: &Look) -> El {
     tile_el
 }
 
+/// A spoiler's `eye-off` at its centre, as received hidden media has, unless the centre is
+/// taken: a copy's or an edit's ring, a failed edit's mark, an oversized video's banner.
+fn spoiler_mark(tile: &Tile) -> Option<El> {
+    let taken = tile.busy()
+        || tile.awaits_edit()
+        || matches!(tile.preparation(), Some(Preparation::Failed(_)));
+    (tile.spoiler && !taken).then(crate::message_media::hidden_mark)
+}
+
+/// `picture`, blurred in its own clip as a spoiler's (§14.10), as received hidden media is.
+fn veiled(picture: El, spoiler: bool) -> El {
+    if !spoiler {
+        return picture;
+    }
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .clip_rounded(0.0)
+        .a11y_hidden()
+        .child(picture.blur(HIDDEN_BLUR_PT))
+}
+
 /// A picture tile: its thumbnail cropped to fill, `surface.hover` while it
-/// decodes, a "GIF" badge, and a ring over a scrim while it copies.
+/// decodes, blurred as a spoiler, a "GIF" badge, and a ring over a scrim while it copies.
 fn media_tile(tile: &Tile, look: &Look) -> El {
     let mut face = el().size(TILE_PT, TILE_PT).fill(look.palette.surface_hover);
     let reshaped = tile.edit.changes_pixels();
-    match (&tile.thumbnail, tile.size_px()) {
+    let picture = match (&tile.thumbnail, tile.size_px()) {
         // Cropped or turned: the tile shows what will be sent.
         (Some(image), Some(size_px)) if reshaped => {
-            face = face.child(cut_picture(image, size_px, &tile.edit, TILE_PT));
+            Some(cut_picture(image, size_px, &tile.edit, TILE_PT))
         }
-        (Some(image), _) => face = face.pixels_fit(image.pixels(), SurfaceFit::Fill),
-        (None, _) => {}
-    }
+        (Some(image), _) => Some(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .pixels_fit(image.pixels(), SurfaceFit::Fill)
+                .a11y_hidden(),
+        ),
+        (None, _) => None,
+    };
+    face = face.children(picture.map(|picture| veiled(picture, tile.spoiler)));
     if let Some(video) = &tile.video {
         // Its first frame, cropped to fill; its length in the badge, except under an oversized
         // video's banner.
-        face = face.child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .native_surface(&video.surface, SurfaceFit::Fill)
-                .a11y_hidden(),
-        );
+        let frame = el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .native_surface(&video.surface, SurfaceFit::Fill)
+            .a11y_hidden();
+        face = face.child(veiled(frame, tile.spoiler));
     }
     if let Some(video) = tile.video.as_ref().filter(|_| !tile.awaits_edit()) {
         face = face.child(

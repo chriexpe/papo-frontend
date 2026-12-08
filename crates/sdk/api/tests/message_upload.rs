@@ -66,6 +66,7 @@ async fn multipart_upload_preserves_each_filename_and_payload() {
             content: Some("caption"),
             reply_to: Some(reply),
             embeds: Some(&embeds),
+            spoiler_attachments: None,
             attachments: &files,
         })
         .await

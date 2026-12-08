@@ -31,6 +31,7 @@ pub(crate) struct Restored {
     staged: StagedAttachment,
     kind: TileKind,
     edit: AttachmentEdit,
+    spoiler: bool,
 }
 
 impl Shell {
@@ -46,6 +47,7 @@ impl Shell {
             video: None,
             inspection: Inspection::Pending,
             edit: file.edit,
+            spoiler: file.spoiler,
             typed_name: None,
             prepared: None,
         }
@@ -216,6 +218,7 @@ pub(super) async fn restored_files(
         restored.push(Restored {
             kind: attaching::kind_of(&head, staged.size_bytes(), &attachment.filename),
             edit: *attachment.edit(),
+            spoiler: attachment.spoiler(),
             name: attachment.filename,
             staged,
         });

@@ -204,23 +204,25 @@ impl Composer {
         Some(tile)
     }
 
-    /// The editor saved tile `id` of `key`'s tray: its name and its edit.
-    /// The draft is saved.
+    /// The editor saved tile `id` of `key`'s tray: its name, its edit and whether it goes as a
+    /// spoiler. The draft is saved.
     pub(crate) fn tile_edited(
         &mut self,
         key: TimelineKey,
         id: TileId,
         name: String,
         edit: AttachmentEdit,
+        spoiler: bool,
     ) -> Vec<Effect> {
         let Some(tile) = self.tile_mut(key, id) else {
             return Vec::new();
         };
-        if tile.name == name && tile.edit == edit {
+        if tile.name == name && tile.edit == edit && tile.spoiler == spoiler {
             return Vec::new();
         }
         tile.name = name;
         tile.edit = edit;
+        tile.spoiler = spoiler;
         // A preparation for other bytes goes now, which stops it.
         let stale = tile.staged().is_some_and(|staged| {
             tile.prepared

@@ -45,6 +45,7 @@ pub(crate) fn picture_cell<S: MediaHost>(
     let image = drawn.and_then(|drawn| drawn.picture(animate));
     let layer = Layer {
         hidden,
+        unmarked: false,
         in_viewer: style.viewing == Some(at),
         matched: style.interactive.then(|| viewer_match_id(at)),
     };

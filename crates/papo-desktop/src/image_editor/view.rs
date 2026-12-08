@@ -21,7 +21,7 @@ use crate::design::{
     RADIUS_CONTROL, RADIUS_PILL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XXL, Surfaces,
     TYPE_BODY, TYPE_CAPTION, TYPE_SMALL, TYPE_TITLE,
 };
-use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
+use crate::icons::{ANONYMOUS, EYE_OFF, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
 use crate::shell::call_keys::text_field;
@@ -244,7 +244,7 @@ fn preview(shown: &Shown<'_>, look: &Look) -> El {
     el().w_full().px(look.space(SPACE_XXL)).child(picture)
 }
 
-/// Anonymize, where the SDK cleans the file.
+/// Random name, Spoiler, and Anonymize where the SDK cleans the file (§14.10).
 fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
     if editor.use_ != Use::Attachment {
         return None;
@@ -258,6 +258,15 @@ fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
         // Anonymize holds it on.
         disabled: editor.anonymized(),
         pressed: Shell::editor_toggle_random_name,
+    };
+    let spoiler = OptionRow {
+        key: "editor-spoiler",
+        shape: &EYE_OFF,
+        title: strings::editor_spoiler(),
+        sub: strings::editor_spoiler_sub(),
+        on: editor.spoiler,
+        disabled: false,
+        pressed: Shell::editor_toggle_spoiler,
     };
     let anonymize = editor.anonymize.map(|_| OptionRow {
         key: "editor-anonymize",
@@ -279,11 +288,12 @@ fn options(editor: &Editor, kind: &TileKind, look: &Look) -> Option<El> {
             .pt(look.space(SPACE_MD) + 2.0)
             .gap(look.space(SPACE_MD))
             .child(random.view(look))
+            .child(spoiler.view(look))
             .children(anonymize.map(|row| row.view(look))),
     )
 }
 
-/// One switch under the stage: Random name, Anonymize.
+/// One switch under the stage: Random name, Spoiler, Anonymize.
 pub(super) struct OptionRow {
     pub(super) key: &'static str,
     pub(super) shape: &'static Icon,

@@ -111,6 +111,9 @@ pub(crate) struct Tile {
     /// The crop, turns, Random name and Anonymize it is sent with; applied
     /// by the SDK at Send, the staged file untouched until then.
     pub(crate) edit: AttachmentEdit,
+    /// Sent as a spoiler (§14.10): readers see it blurred until they reveal it; the tile
+    /// shows it blurred with the `eye-off` mark.
+    pub(crate) spoiler: bool,
     /// The name it had before a random one replaced it, this run: Random
     /// name off brings it back.
     pub(crate) typed_name: Option<String>,
@@ -245,7 +248,7 @@ impl Tile {
     /// The tile as the SDK sends it: a staged file, its preparation, or one
     /// still copying (the message then waits as Preparing until it ends).
     pub(crate) fn outgoing(&self) -> OutgoingAttachment {
-        match &self.source {
+        let attachment = match &self.source {
             TileSource::Copying(pending) => {
                 OutgoingAttachment::from_pending(self.name.clone(), pending.clone())
                     .with_edit(self.edit)
@@ -265,12 +268,13 @@ impl Tile {
                 }),
             #[cfg(test)]
             TileSource::Fixture => OutgoingAttachment::from_bytes(self.name.clone(), Vec::new()),
-        }
+        };
+        attachment.with_spoiler(self.spoiler)
     }
 
     /// The tile as a draft stores it; none while it is still copying.
     pub(crate) fn stored(&self) -> Option<OutgoingAttachment> {
-        match &self.source {
+        let attachment = match &self.source {
             TileSource::Copying(_) => None,
             TileSource::Staged(staged) => Some(
                 OutgoingAttachment::from_staged(self.name.clone(), staged.clone())
@@ -281,7 +285,8 @@ impl Tile {
                 self.name.clone(),
                 Vec::new(),
             )),
-        }
+        };
+        attachment.map(|attachment| attachment.with_spoiler(self.spoiler))
     }
 }
 

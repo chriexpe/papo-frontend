@@ -3,8 +3,9 @@
 Reviewed against `Papo-Chat/papo-backend` at the revision in `backend-commit`
 (`main`, including screen-share audio #49, push apps #50/#51, `emoji_created`
 #56, CSRC video routes and `peer_id` #57, same-MID republication from fresh RTP
-#58, self-`voice_leave` delivery #59, active-speaker SSRC ownership #60, and
-push author metadata #62). The OpenAPI and gateway drift checks enforce that
+#58, self-`voice_leave` delivery #59, active-speaker SSRC ownership #60, push
+author metadata #62, spoiler attachments #63, and push author names and public
+avatar URLs #64). The OpenAPI and gateway drift checks enforce that
 same revision. It does not include unmerged plugin/app work.
 
 | Concern | Production contract | SDK consequence |
@@ -12,6 +13,7 @@ same revision. It does not include unmerged plugin/app work.
 | Message creation | `POST /messages`, multipart; required `channel_id`, optional `content`, `reply_to`, JSON string `embeds`, repeated file parts `attachments`; success 201 with `Message` | Preserve each filename and file's bytes; never convert the upload to JSON |
 | Attachment-backed embed | `thumbnail`/`image` accepts exactly one of HTTPS `url` or `attachment_name`; the latter must identify exactly one sanitized multipart filename in the same request | Keep names immutable with the durable payload; referenced files become embed media, not standalone message attachments |
 | Embed video | HTTPS URL and supported `mime_type` required | Attachment references do not replace the video URL contract |
+| Spoiler attachments | `POST /messages` (and webhook execution) takes optional `spoiler_attachments`, a JSON array of 0-based `attachments` part indices as a multipart string; a file whose name starts with `SPOILER_` is a spoiler too. Invalid JSON, a non-integer or an out-of-range index, or an index of a file an embed references, is 400. Every `Attachment` carries `spoiler: bool`, fixed at send; editing never changes it | A file marked a spoiler (`OutgoingAttachment::with_spoiler`) is kept so with the durable operation and sent by its multipart index in `spoiler_attachments` at dispatch; names are kept as given, never prefixed. A spoiler on a file an embed shows as its thumbnail or image is refused at enqueue (`InvalidInput`), as the server would refuse it. A decoded attachment's `spoiler` is wire data, absent on older backends |
 | Editing | `PUT /messages/{message_id}` with JSON `content` and optional embeds | Editing does not upload new multipart files |
 | Deleting | `DELETE /messages/{message_id}` | Dependencies need the acknowledged backend message ID; a 404 means the message is already gone, so the deletion is done, not refused |
 | Reactions | Channel/message-scoped POST/DELETE; server totals arrive on the gateway | Do not infer message identity from content or time |

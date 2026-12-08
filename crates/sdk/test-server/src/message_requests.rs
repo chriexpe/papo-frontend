@@ -70,6 +70,44 @@ pub(crate) fn handle(
     };
     Some(mutate(state, user, method, path, body))
 }
+/// The files sent as spoilers, as the backend reads them: `spoiler_attachments`, a JSON array
+/// of 0-based file indices (empty, blank or `null`: none), refused (400) when it is not one,
+/// names a file out of range, or names a file an embed shows as its thumbnail or image; a file
+/// named `SPOILER_…` is a spoiler too.
+fn spoiler_indices(
+    parts: &ReceivedUpload,
+    embeds: &[papo_api::wire::EmbedInput],
+) -> Result<std::collections::BTreeSet<usize>, u16> {
+    let Some(value) = parts
+        .fields
+        .get("spoiler_attachments")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty() && *value != "null")
+    else {
+        return Ok(std::collections::BTreeSet::new());
+    };
+    let indices: Vec<i64> = serde_json::from_str(value).map_err(|_| 400_u16)?;
+    let shown_by_embed = |name: &str| {
+        embeds.iter().any(|embed| {
+            [&embed.thumbnail, &embed.image]
+                .into_iter()
+                .flatten()
+                .any(|media| media.attachment_name.as_deref() == Some(name))
+        })
+    };
+    indices
+        .into_iter()
+        .map(|index| {
+            let index = usize::try_from(index).map_err(|_| 400_u16)?;
+            let file = parts.files.get(index).ok_or(400_u16)?;
+            if shown_by_embed(&file.filename) {
+                return Err(400);
+            }
+            Ok(index)
+        })
+        .collect()
+}
+
 fn validate_create(state: &State, user: &str, parts: &ReceivedUpload) -> Result<(), u16> {
     let channel = parts.fields.get("channel_id").ok_or(400_u16)?;
     if !state.resources.channels.contains_key(channel) {
@@ -91,6 +129,7 @@ fn validate_create(state: &State, user: &str, parts: &ReceivedUpload) -> Result<
     {
         return Err(400);
     }
+    spoiler_indices(parts, &embeds)?;
     if let Some(reply) = parts.fields.get("reply_to") {
         let id = reply.parse::<Uuid>().map_err(|_| 400_u16)?;
         if state
@@ -123,6 +162,13 @@ fn create(state: &mut State, user: &str, parts: &ReceivedUpload, path: &str) -> 
     };
     let id = Uuid::from_u128(0x9000_0000_0000_4000_8000_0000_0000_0000 + u128::from(counter))
         .to_string();
+    let embed_inputs: Vec<papo_api::wire::EmbedInput> = parts
+        .fields
+        .get("embeds")
+        .and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default();
+    // `validate_create` already refused a list it could not read.
+    let spoilers = spoiler_indices(parts, &embed_inputs).unwrap_or_default();
     let attachments = parts
         .files
         .iter()
@@ -138,6 +184,7 @@ fn create(state: &mut State, user: &str, parts: &ReceivedUpload, path: &str) -> 
             ),
             original_file_name: Some(file.filename.clone()),
             size_bytes: i64::try_from(file.size_bytes).ok(),
+            spoiler: Some(spoilers.contains(&index) || file.filename.starts_with("SPOILER_")),
             ..Default::default()
         })
         .collect::<Vec<_>>();

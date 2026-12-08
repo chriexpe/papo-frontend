@@ -130,6 +130,7 @@ impl Shell {
                 video: None,
                 inspection: Inspection::Pending,
                 edit,
+                spoiler: false,
                 typed_name: None,
                 prepared: None,
             });

@@ -8,17 +8,16 @@
 //! row was. A picture shows `surface.hover` while it loads, then the server's thumbnail, then
 //! the original when the thumbnail is smaller than the box; a GIF animates while
 //! `media_store` says so. A press opens the viewer, a secondary press or the menu key the media
-//! menu; a file card saves. A picture the server marked sensitive is a spoiler: blurred under
-//! the `eye-off` mark until a press reveals it, and still while hidden. Each picture shares an
-//! id with the viewer's, so the viewer grows out of it and shrinks back into it.
+//! menu; a file card saves. A picture its sender sent as a spoiler, or the server marked
+//! sensitive, is hidden: blurred under the `eye-off` mark until a press reveals it, and still
+//! while hidden. Each picture shares an id with the viewer's, so the viewer grows out of it and
+//! shrinks back into it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use papo_sdk::{AccountId, Attachment, Uuid};
-use papo_sdk_ui::{
-    AlbumLayout, AttachmentKind, MediaBounds, MediaFit, MediaSize, Moderation, media_box,
-};
+use papo_sdk_ui::{AlbumLayout, AttachmentKind, MediaBounds, MediaFit, MediaSize, media_box};
 use rune::{El, NativeSurface, Tx, col, el};
 
 use super::audio::{AudioPress, audio_card};
@@ -169,13 +168,14 @@ pub(crate) fn viewer_match_id(at: MediaAt) -> String {
     format!("grow-{}", media_element_key(at))
 }
 
-/// Whether `attachment` (of account `account`) is hidden now: sensitive and not revealed.
+/// Whether `attachment` (of account `account`) is hidden now: a spoiler or sensitive
+/// (`papo_sdk_ui::hidden_until_revealed`), and not revealed.
 pub(crate) fn is_hidden(
     account: AccountId,
     attachment: &Attachment,
     revealed: &HashSet<MediaKey>,
 ) -> bool {
-    if !Moderation::of(attachment).hides() {
+    if !papo_sdk_ui::hidden_until_revealed(attachment) {
         return false;
     }
     attachment_id(attachment)

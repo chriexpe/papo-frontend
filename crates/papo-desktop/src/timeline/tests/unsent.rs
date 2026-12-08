@@ -241,3 +241,45 @@ fn an_album_of_more_than_four_reads_left_to_right_then_down() {
     );
     assert!(tree(&rt).contains("Album, 5 items"), "{}", tree(&rt));
 }
+
+#[test]
+fn your_own_spoiler_waits_hidden_as_readers_will_see_it() {
+    let id = Uuid::from_u128(LOCAL);
+    let images = rune::ImageCache::new(Arc::new(|| {}));
+    let blurred = |spoiler: bool| {
+        let echo = echo_of(OperationState::Queued, &["praia.jpg"]);
+        let TimelineItem::LocalEcho { operation, .. } = echo.as_ref() else {
+            unreachable!("an echo");
+        };
+        let mut operation = Operation::clone(operation);
+        let OperationKind::Message(mut message) = OperationKind::clone(&operation.kind) else {
+            unreachable!("a message");
+        };
+        message.attachments =
+            vec![OutgoingAttachment::from_bytes("praia.jpg", vec![0; 8]).with_spoiler(spoiler)];
+        operation.kind = Arc::new(OperationKind::Message(message));
+        let item = Arc::new(TimelineItem::LocalEcho {
+            id,
+            operation: Arc::new(operation),
+            reply: None,
+        });
+        let mut rt = runtime(std::iter::once(item).collect(), layout());
+        let mut photo = file(TileKind::Image);
+        photo.image = Some(images.rgba(1, 1, vec![0_u8; 4]));
+        rt.update(move |host, _tx| {
+            host.unsent.insert(id, vec![photo]);
+        });
+        rt.frame(FRAME_S);
+        until_idle(&mut rt);
+        let elements = rt.elements();
+        // The `eye-off` disc, which would sit under the upload's ring.
+        let marked = elements.iter().any(|element| {
+            (element.rect[2] - crate::design::HIDDEN_MARK_PT).abs() < 0.01
+                && (element.rect[3] - crate::design::HIDDEN_MARK_PT).abs() < 0.01
+        });
+        assert!(!marked, "the upload's ring holds the centre while it waits");
+        elements.iter().any(|element| element.blur > 0.0)
+    };
+    assert!(blurred(true), "a spoiler's picture is blurred");
+    assert!(!blurred(false), "a plain one is not");
+}

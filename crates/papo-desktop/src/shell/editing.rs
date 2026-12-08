@@ -75,6 +75,7 @@ impl Shell {
         }
         let staged = tile.staged().cloned();
         let mut editor = Editor::attachment(&tile.name, tile.edit, tile.cleanable());
+        editor.spoiler = tile.spoiler;
         editor.remember_typed(tile.typed_name.as_deref());
         draw_if_needed(&mut editor);
         self.editor = Some(OpenEditor {
@@ -224,6 +225,12 @@ impl Shell {
         }
     }
 
+    pub(crate) fn editor_toggle_spoiler(&mut self) {
+        if let Some(editor) = self.editing() {
+            editor.toggle_spoiler();
+        }
+    }
+
     pub(crate) fn editor_toggle_anonymize(&mut self) {
         if let Some(editor) = self.editing() {
             editor.toggle_anonymize();
@@ -346,7 +353,9 @@ impl Shell {
                 let saved = open.editor.saved();
                 self.close_editor();
                 self.composer.tile_typed_name(key, id, saved.typed);
-                let effects = self.composer.tile_edited(key, id, saved.name, saved.edit);
+                let effects =
+                    self.composer
+                        .tile_edited(key, id, saved.name, saved.edit, saved.spoiler);
                 self.run_composer(effects, Some(tx));
                 // A trim is written now, so Send need not wait for it.
                 self.prepare_tile(key, id);
