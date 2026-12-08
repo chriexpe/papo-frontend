@@ -55,15 +55,7 @@ pub(crate) async fn resources(
         )
         .await?;
     }
-    install_resources(
-        session,
-        connection,
-        image,
-        heads,
-        unresolved,
-        snapshot.server.is_some(),
-    )
-    .await?;
+    install_resources(session, connection, image, heads, unresolved, snapshot).await?;
     drop(serial);
     refresh(&handle).await?;
     resume_uploads(&handle).await;
@@ -252,11 +244,11 @@ async fn install_resources(
     mut image: super::ReadingSnapshot,
     mut heads: BTreeMap<Uuid, MessageKey>,
     mut unresolved: BTreeMap<Uuid, ServerReadPoint>,
-    has_server: bool,
+    snapshot: &ResourceSnapshot,
 ) -> Result<(), ClientError> {
     let mut stored_heads = session.reading.heads.lock().await;
     let mut stored_unresolved = session.reading.unresolved.lock().await;
-    let mut stored_connection = session.reading.connection.lock().await;
+    let mut stored_source = session.reading.source.lock().await;
     // A backend denial can finish while reading resolves a mark or waits for storage.
     // Hold R1 across the final fence update and publication, with all awaits completed.
     let admissions = session.history.admission.read().await;
@@ -279,7 +271,7 @@ async fn install_resources(
     heads.retain(|id, _| allowed.contains(id));
     unresolved.retain(|id, _| allowed.contains(id));
     session.epochs.apply(image.generation, || {
-        if has_server {
+        if snapshot.server.is_some() {
             session
                 .reading
                 .positions
@@ -287,7 +279,7 @@ async fn install_resources(
         }
         *stored_heads = heads;
         *stored_unresolved = unresolved;
-        *stored_connection = Some((image.generation, connection.clone()));
+        *stored_source = Some(super::upload_evidence::Source::new(snapshot, connection));
         session.reading.publish_current(image)
     })?
 }

@@ -15,6 +15,7 @@ pub(crate) mod remote_marks;
 #[cfg(test)]
 mod tests;
 mod upload;
+mod upload_evidence;
 
 pub use observers::ReadingObserver;
 
@@ -115,7 +116,7 @@ pub(crate) struct Reading {
     pub uploads: Mutex<BTreeMap<Uuid, Arc<tokio::sync::Notify>>>,
     pub heads: Mutex<BTreeMap<Uuid, MessageKey>>,
     pub unresolved: Mutex<BTreeMap<Uuid, crate::ServerReadPoint>>,
-    pub connection: Mutex<Option<(Generation, crate::reconcile::ResourceConnection)>>,
+    source: Mutex<Option<upload_evidence::Source>>,
     pub observers: std::sync::Mutex<ObserverVisibilityMap>,
     pub next_observer: std::sync::atomic::AtomicU64,
     pub reconcile_keys: std::sync::Mutex<BTreeMap<Uuid, catch_up_sync::ReconcileKey>>,
@@ -145,7 +146,7 @@ impl Reading {
             uploads: Mutex::new(BTreeMap::new()),
             heads: Mutex::new(BTreeMap::new()),
             unresolved: Mutex::new(BTreeMap::new()),
-            connection: Mutex::new(None),
+            source: Mutex::new(None),
             observers: std::sync::Mutex::new(BTreeMap::new()),
             next_observer: std::sync::atomic::AtomicU64::new(1),
             reconcile_keys: std::sync::Mutex::new(BTreeMap::new()),
