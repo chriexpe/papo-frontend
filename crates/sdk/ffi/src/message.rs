@@ -16,6 +16,12 @@ pub struct FfiMessage {
     pub(crate) inner: Arc<sdk::Message>,
 }
 
+impl FfiMessage {
+    pub(crate) fn from_arc(inner: Arc<sdk::Message>) -> Arc<Self> {
+        Arc::new(Self { inner })
+    }
+}
+
 impl From<&sdk::Message> for FfiMessage {
     fn from(value: &sdk::Message) -> Self {
         Self {
