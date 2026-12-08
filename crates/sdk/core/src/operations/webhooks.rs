@@ -12,7 +12,7 @@ pub use papo_api::{
     },
 };
 use papo_api::{
-    administration::{WebhookAttachment, WebhookMessageRequest},
+    administration::{StreamedWebhookMessageRequest, WebhookMessageRequest},
     wire::{EmbedInput, Message, UpdateMessageRequest},
 };
 
@@ -28,7 +28,12 @@ pub struct WebhookMessage {
 }
 
 impl WebhookMessage {
-    fn wire(self) -> Result<WebhookMessageRequest, OperationError> {
+    fn fields(&self) -> Result<WebhookMessageRequest, OperationError> {
+        // These bookkeeping values belong to confirmed ordinary-user sends. Scoped webhook
+        // execution neither updates that library nor silently pretends to honor its metadata.
+        if self.message.gif.is_some() || !self.message.emoji.is_empty() {
+            return Err(OperationError::InvalidInput);
+        }
         self.message
             .validate()
             .map_err(|_| OperationError::InvalidInput)?;
@@ -39,6 +44,7 @@ impl WebhookMessage {
         };
         let external_author = self
             .external_author
+            .as_ref()
             .map(|author| serde_json::to_string(&author))
             .transpose()
             .map_err(|_| OperationError::InvalidInput)?;
@@ -55,29 +61,14 @@ impl WebhookMessage {
             .then(|| serde_json::to_string(&spoilers))
             .transpose()
             .map_err(|_| OperationError::InvalidInput)?;
-        let attachments = self
-            .message
-            .attachments
-            .into_iter()
-            .map(|file| {
-                let bytes = file
-                    .inline_bytes()
-                    .ok_or(OperationError::InvalidInput)?
-                    .to_vec();
-                Ok(WebhookAttachment {
-                    filename: file.filename,
-                    bytes,
-                })
-            })
-            .collect::<Result<Vec<_>, OperationError>>()?;
         Ok(WebhookMessageRequest {
-            content: Some(self.message.content),
-            external_message_id: self.external_message_id,
+            content: Some(self.message.content.clone()),
+            external_message_id: self.external_message_id.clone(),
             external_author,
             reply_to,
             embeds,
             spoiler_attachments,
-            attachments,
+            attachments: Vec::new(),
         })
     }
 }
@@ -198,19 +189,92 @@ impl Operations {
     /// Foreign identity and authoritative embeds are returned unchanged. This does
     /// not create an ordinary user outgoing operation or grant timeline coverage.
     /// # Errors
-    /// Returns invalid input, backend rejection or an ambiguous dispatch outcome.
+    /// Returns invalid input or typed attachment/preparation failure before dispatch; backend
+    /// rejection or an ambiguous outcome follows dispatch. Failed sends are never retried.
     pub async fn execute_webhook(
         &self,
         webhook: Uuid,
         token: String,
         request: WebhookMessage,
     ) -> Result<OperationReceipt<Message>, OperationError> {
-        let request = request.wire()?;
-        self.mutate(
-            move |rest| async move { rest.execute_webhook(webhook, &token, &request).await },
-            Refresh::None,
-        )
-        .await
+        request.fields()?;
+        let epoch = self.session.inner.epochs.current();
+        if self
+            .expected_generation
+            .is_some_and(|expected| expected != epoch.generation)
+        {
+            return Err(crate::ClientError::Superseded.into());
+        }
+        let operations = Self {
+            session: self.session.clone(),
+            expected_generation: Some(epoch.generation),
+        };
+        let stop = epoch.cancel.child_token();
+        let _abandon = PreparationStop(stop.clone());
+        let session = self.session.clone();
+        let work_stop = stop.clone();
+        let task = session.inner.tasks.token();
+        let mut request = request;
+        let prepared = self
+            .session
+            .client
+            .dispatch(async move {
+                let _task = task;
+                session.inner.epochs.validate(epoch.generation)?;
+                let work = crate::outgoing::transient_upload::prepare(
+                    &session,
+                    request.message,
+                    &work_stop,
+                );
+                let prepared = tokio::select! {
+                    biased;
+                    () = session.inner.root.cancelled() => return Err(crate::ClientError::Closed),
+                    () = work_stop.cancelled() => return Err(crate::ClientError::Superseded),
+                    result = work => result,
+                };
+                session.inner.epochs.validate(epoch.generation)?;
+                let prepared = match prepared {
+                    Ok(prepared) => prepared,
+                    Err(crate::outgoing::transient_upload::TransientUploadError::Attachment(
+                        error,
+                    )) => return Ok(Err(OperationError::Attachment(error))),
+                    Err(crate::outgoing::transient_upload::TransientUploadError::Staging(
+                        error,
+                    )) => return Ok(Err(OperationError::Staging(error))),
+                };
+                request.message = prepared.message;
+                Ok(Ok((request, prepared.attachments)))
+            })
+            .await??;
+        let (request, attachments) = prepared;
+        let fields = request.fields()?;
+        operations
+            .mutate(
+                move |rest| async move {
+                    if stop.is_cancelled() {
+                        return Err(papo_api::Error::NotDispatched);
+                    }
+                    // Keep the final staged blobs pinned for the whole upload, even if their
+                    // original native tray/draft handles are released concurrently.
+                    let _held = request;
+                    rest.execute_webhook_streamed(
+                        webhook,
+                        &token,
+                        StreamedWebhookMessageRequest {
+                            content: fields.content.as_deref(),
+                            external_message_id: fields.external_message_id.as_deref(),
+                            external_author: fields.external_author.as_deref(),
+                            reply_to: fields.reply_to.as_deref(),
+                            embeds: fields.embeds.as_deref(),
+                            spoiler_attachments: fields.spoiler_attachments.as_deref(),
+                            attachments,
+                        },
+                    )
+                    .await
+                },
+                Refresh::None,
+            )
+            .await
     }
 
     /// Replaces webhook-owned message text/custom embeds with its scoped credential.
@@ -260,10 +324,40 @@ impl Operations {
     }
 }
 
+struct PreparationStop(tokio_util::sync::CancellationToken);
+impl Drop for PreparationStop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Pure authoring tests; backend permission/ownership checks remain authoritative.
     use super::*;
+
+    #[test]
+    fn webhook_does_not_silently_drop_ordinary_message_bookkeeping() {
+        for message in [
+            OutgoingMessage {
+                emoji: vec!["🙂".into()],
+                ..Default::default()
+            },
+            OutgoingMessage {
+                gif: Some(crate::Gif::default()),
+                ..Default::default()
+            },
+        ] {
+            let request = WebhookMessage {
+                message,
+                ..Default::default()
+            };
+            assert!(matches!(
+                request.fields(),
+                Err(OperationError::InvalidInput)
+            ));
+        }
+    }
 
     #[test]
     fn local_dependency_cannot_escape_into_webhook_authoring() {
@@ -274,7 +368,10 @@ mod tests {
             },
             ..WebhookMessage::default()
         };
-        assert!(matches!(request.wire(), Err(OperationError::InvalidInput)));
+        assert!(matches!(
+            request.fields(),
+            Err(OperationError::InvalidInput)
+        ));
     }
 
     #[test]
@@ -290,10 +387,13 @@ mod tests {
             },
             ..WebhookMessage::default()
         };
-        let request = message(true).wire().unwrap();
+        let request = message(true).fields().unwrap();
         assert_eq!(request.spoiler_attachments.as_deref(), Some("[1]"));
-        assert_eq!(request.attachments[1].filename, "b.png", "names kept");
-        assert_eq!(message(false).wire().unwrap().spoiler_attachments, None);
+        assert!(
+            request.attachments.is_empty(),
+            "metadata never copies file bytes"
+        );
+        assert_eq!(message(false).fields().unwrap().spoiler_attachments, None);
     }
 
     #[test]
@@ -307,7 +407,7 @@ mod tests {
             external_author: Some(author),
             ..WebhookMessage::default()
         }
-        .wire()
+        .fields()
         .unwrap();
         let author: ExternalAuthor =
             serde_json::from_str(request.external_author.as_deref().unwrap()).unwrap();
@@ -319,6 +419,9 @@ mod tests {
             },
             ..WebhookMessage::default()
         };
-        assert!(matches!(request.wire(), Err(OperationError::InvalidInput)));
+        assert!(matches!(
+            request.fields(),
+            Err(OperationError::InvalidInput)
+        ));
     }
 }

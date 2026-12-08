@@ -56,7 +56,9 @@ pub(super) async fn download(
 }
 
 /// The relayed picture of embed `id`: `GET /embeds/{id}` carries it as base64 beside the
-/// embed's text, with its type on the embed's thumbnail. An embed without one is unavailable.
+/// embed's text. Stored MIME metadata identifies the materialized thumbnail the backend
+/// prefers over its image; dimensions alone do not establish a stored blob. An embed without
+/// relayed bytes is unavailable.
 async fn embed_image(
     rest: &papo_api::RestClient,
     id: crate::Uuid,
@@ -73,7 +75,9 @@ async fn embed_image(
     let mut headers = reqwest::header::HeaderMap::new();
     let content_type = embed
         .thumbnail
-        .and_then(|thumbnail| thumbnail.mime_type)
+        .filter(|thumbnail| thumbnail.mime_type.is_some())
+        .or(embed.image)
+        .and_then(|picture| picture.mime_type)
         .filter(|mime| mime.starts_with("image/"))
         .and_then(|mime| reqwest::header::HeaderValue::from_str(&mime).ok());
     if let Some(content_type) = content_type {

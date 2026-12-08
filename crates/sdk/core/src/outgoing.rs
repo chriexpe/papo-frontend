@@ -1,9 +1,12 @@
 //! Durable account-owned operations and drafts; transport is API work, timeline projection belongs to UI.
 
+mod attachment_capture;
 mod attachment_service;
 pub use attachment_service::{AttachmentInspection, ExportInspection};
+mod admission_failure;
 mod attachment_edit;
 mod composer;
+pub use admission_failure::AdmissionFailure;
 pub use composer::ComposerDraft;
 mod content;
 pub(crate) mod dispatch;
@@ -26,6 +29,7 @@ mod service;
 mod stream;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transient_upload;
 mod voice_recording;
 
 use crate::{AccountId, ClientError, Message, StorageError, Uuid};
@@ -37,7 +41,7 @@ pub use content::{
     MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
     MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
-pub use pending::{PendingAttachment, StagingFailure};
+pub use pending::{PendingAttachment, StagingFailure, StagingStop};
 pub use prepared::{PreparationSteps, PreparedAttachment};
 pub use progress::{AttachmentProgress, UploadProgress};
 pub use service::OutgoingService;

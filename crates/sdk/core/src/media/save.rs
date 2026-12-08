@@ -130,6 +130,13 @@ impl std::fmt::Debug for MediaSave {
 }
 
 impl MediaSave {
+    /// Observes progress and completion without keeping the save alive. Dropping all save
+    /// handles still cancels it, even while a client is waiting on this receiver.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<SaveState> {
+        self.state.clone()
+    }
+
     /// Where it stands now, without waiting.
     #[must_use]
     pub fn state(&self) -> SaveState {

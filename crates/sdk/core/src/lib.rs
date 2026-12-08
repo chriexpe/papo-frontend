@@ -71,8 +71,12 @@ pub use history::{
     InvalidMessageKey, LocatedMessage, MessageKey, MessageLocator, ResolvedKey, authored_by_other,
     parse_message_timestamp_us,
 };
+pub use papo_api::media::MediaError as ApiMediaError;
 pub use papo_api::wire::Message;
-pub use papo_api::{HistoryCursor, HistoryOrder, HistoryQuery, Uuid};
+pub use papo_api::{
+    Error as ApiError, HistoryCursor, HistoryOrder, HistoryQuery, ProblemKind as ApiProblemKind,
+    Uuid,
+};
 mod observable;
 pub mod operations;
 pub use operations::{OperationError, OperationReceipt, Operations, RefreshFault, RefreshStatus};
@@ -93,11 +97,11 @@ pub use images::{
 };
 pub use outgoing::OutgoingFault;
 pub use outgoing::{
-    AttachmentInspection, AttachmentProgress, ComposerDraft, Draft, DraftBody, MessageTarget,
-    Operation, OperationFailure, OperationKind, OperationState, OutgoingAttachment,
+    AdmissionFailure, AttachmentInspection, AttachmentProgress, ComposerDraft, Draft, DraftBody,
+    MessageTarget, Operation, OperationFailure, OperationKind, OperationState, OutgoingAttachment,
     OutgoingAttachmentContent, OutgoingError, OutgoingMessage, OutgoingService, OutgoingSnapshot,
     PendingAttachment, PreparationSteps, PreparedAttachment, RetryDecision, StagedAttachment,
-    StagingFailure, UploadProgress,
+    StagingFailure, StagingStop, UploadProgress,
 };
 pub use outgoing::{
     CompletedRecording, DiscardReason, RECORDING_LEVELS, RecorderEnd, RecorderFailure,
@@ -114,7 +118,9 @@ pub use outgoing::{
     MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, MAX_EDITABLE_VIDEO_BYTES,
     MAX_EMOJI_PER_MESSAGE, MAX_MESSAGE_ATTACHMENT_BYTES,
 };
-pub use papo_api::wire::{EmbedInput, EmbedMediaInput};
+pub use papo_api::wire::{
+    EmbedInput, EmbedInputAuthor, EmbedInputFieldsItem, EmbedInputFooter, EmbedMediaInput,
+};
 pub use video_plan::{Expected, ExportPlan, ExportRefusal, ExportStep};
 mod catch_up;
 mod catch_up_cleanup;
@@ -149,9 +155,10 @@ pub use resource_admission::{AdmissionDiagnostics, AdmissionFault, DroppedRow, R
 mod resources;
 pub use account_cache::{AccountCache, AccountCaches, CacheError, CacheResource};
 pub use papo_api::wire::{
-    Attachment, ChangePasswordRequest, Channel, DirectConversation, Embed, EmbedAuthor, EmbedField,
-    EmbedFooter, EmbedMedia, ExternalAuthor, LoginRequest, LoginServerRequest, RegisterRequest,
-    Role, RoleSummary, SearchResult, UserProfile, UserSummary,
+    Attachment, ChangePasswordRequest, Channel, DirectConversation, DropConnectionRequest, Embed,
+    EmbedAuthor, EmbedField, EmbedFooter, EmbedMedia, ExternalAuthor, LoginRequest,
+    LoginServerRequest, PasswordResetConsumeRequest, RegisterRequest, Role, RoleSummary,
+    SearchResult, UserProfile, UserSummary,
 };
 pub use read_points::ServerReadPoint;
 pub use resources::{
@@ -226,7 +233,7 @@ pub use data_root::DataRoot;
 pub use last_place::{LastChannel, LastConversation, LastPlace, RememberedPlace};
 pub use registry::Registry;
 pub use registry_record::{SavedAccount, SavedServer, UnixMicros};
-pub use server::{ServerAddress, ServerAddressError, ServerId};
+pub use server::{InvalidServerId, ServerAddress, ServerAddressError, ServerId};
 pub use storage_error::StorageError;
 
 #[cfg(feature = "test-support")]

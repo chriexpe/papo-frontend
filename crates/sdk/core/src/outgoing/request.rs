@@ -149,7 +149,7 @@ fn build_streams(
             item.reference,
             epoch_cancel.clone(),
             Arc::clone(&lease),
-            Arc::clone(&progress),
+            Some(Arc::clone(&progress)),
         );
         attachments.push(StreamedMessageAttachment {
             filename: item.filename,

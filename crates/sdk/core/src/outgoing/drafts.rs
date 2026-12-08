@@ -57,6 +57,8 @@ impl OutgoingService {
             .await
     }
     /// Restores this account/channel's durable draft, including immutable attachments.
+    /// Returned staged attachments remain pinned while a clone is held, even if a newer
+    /// autosave replaces the durable draft before this captured composition is sent.
     /// # Errors
     /// Returns account lifecycle or durable state failures.
     pub async fn draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
@@ -66,12 +68,19 @@ impl OutgoingService {
     pub(super) async fn read_draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
         self.ensure().await?;
         let _guard = self.session.inner.outgoing.serial.lock().await;
-        self.session
+        let mut draft = self
+            .session
             .client
             .inner
             .registry
             .draft_load(self.session.clone(), channel)
-            .await
+            .await?;
+        if let Some(draft) = draft.as_mut() {
+            for attachment in &mut draft.body.message.attachments {
+                *attachment = self.retain_attachment(attachment)?;
+            }
+        }
+        Ok(draft)
     }
     /// FULL commits a draft and returns its new optimistic revision. Empty bodies clear its content.
     /// `expected` rejects concurrent editors; None explicitly replaces the current revision.

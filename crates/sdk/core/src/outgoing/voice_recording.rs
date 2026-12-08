@@ -51,6 +51,14 @@ pub const RECORDING_LEVELS: usize = 600;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecordingId(u64);
 
+impl RecordingId {
+    /// Stable process-local identity for a recording's UI and native host lifetime.
+    #[must_use]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 /// What the client asks a recording to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceRecordingRequest {

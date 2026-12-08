@@ -1,7 +1,7 @@
 //! Owns webhook management and bearer-scoped message calls; token storage belongs to callers.
 
 use crate::{
-    Error, RestClient, Uuid, routes,
+    Error, RestClient, StreamedMessageAttachment, Uuid, routes,
     wire::{
         CreateWebhookRequest, Message, UpdateMessageRequest, UpdateWebhookIdentityRequest, Webhook,
         WebhookListResponse,
@@ -43,6 +43,25 @@ pub struct WebhookMessageRequest {
     pub spoiler_attachments: Option<String>,
     /// Files with their original names.
     pub attachments: Vec<WebhookAttachment>,
+}
+
+/// One consumed webhook multipart attempt with incremental attachment byte sources.
+/// Scoped credentials stay outside this structure and are never included in diagnostics.
+pub struct StreamedWebhookMessageRequest<'a> {
+    /// Optional message text, unchanged.
+    pub content: Option<&'a str>,
+    /// Webhook-scoped idempotency identity, without an automatic retry policy.
+    pub external_message_id: Option<&'a str>,
+    /// Serialized external author object.
+    pub external_author: Option<&'a str>,
+    /// Exact backend reply identity.
+    pub reply_to: Option<&'a str>,
+    /// Serialized authoritative custom embed inputs.
+    pub embeds: Option<&'a str>,
+    /// Serialized zero-based attachment indices, in the final multipart order.
+    pub spoiler_attachments: Option<&'a str>,
+    /// Files streamed once with their final names and exact byte lengths.
+    pub attachments: Vec<StreamedMessageAttachment>,
 }
 
 impl RestClient {
@@ -99,24 +118,65 @@ impl RestClient {
         token: &str,
         request: &WebhookMessageRequest,
     ) -> Result<Message, Error> {
+        let attachments = request
+            .attachments
+            .iter()
+            .map(|attachment| {
+                let bytes = bytes::Bytes::copy_from_slice(&attachment.bytes);
+                StreamedMessageAttachment {
+                    filename: attachment.filename.clone(),
+                    size_bytes: bytes.len() as u64,
+                    stream: Box::pin(futures_util::stream::once(std::future::ready(Ok(bytes)))),
+                }
+            })
+            .collect();
+        self.execute_webhook_streamed(
+            webhook,
+            token,
+            StreamedWebhookMessageRequest {
+                content: request.content.as_deref(),
+                external_message_id: request.external_message_id.as_deref(),
+                external_author: request.external_author.as_deref(),
+                reply_to: request.reply_to.as_deref(),
+                embeds: request.embeds.as_deref(),
+                spoiler_attachments: request.spoiler_attachments.as_deref(),
+                attachments,
+            },
+        )
+        .await
+    }
+
+    /// Sends a single streamed webhook request using only its supplied scoped bearer token.
+    /// File data remains incremental; this does not retry or create a user-message operation.
+    /// # Errors
+    /// Returns transport, backend or decoding failures, as the in-memory counterpart does.
+    pub async fn execute_webhook_streamed(
+        &self,
+        webhook: Uuid,
+        token: &str,
+        request: StreamedWebhookMessageRequest<'_>,
+    ) -> Result<Message, Error> {
         let mut form = reqwest::multipart::Form::new();
         for (name, value) in [
-            ("content", &request.content),
-            ("external_message_id", &request.external_message_id),
-            ("external_author", &request.external_author),
-            ("reply_to", &request.reply_to),
-            ("embeds", &request.embeds),
-            ("spoiler_attachments", &request.spoiler_attachments),
+            ("content", request.content),
+            ("external_message_id", request.external_message_id),
+            ("external_author", request.external_author),
+            ("reply_to", request.reply_to),
+            ("embeds", request.embeds),
+            ("spoiler_attachments", request.spoiler_attachments),
         ] {
             if let Some(value) = value {
-                form = form.text(name, value.clone());
+                form = form.text(name, value.to_owned());
             }
         }
-        for attachment in &request.attachments {
+        for attachment in request.attachments {
             form = form.part(
                 "attachments",
-                reqwest::multipart::Part::bytes(attachment.bytes.clone())
-                    .file_name(attachment.filename.clone()),
+                reqwest::multipart::Part::stream_with_length(
+                    reqwest::Body::wrap_stream(attachment.stream),
+                    attachment.size_bytes,
+                )
+                .file_name(attachment.filename),
             );
         }
         self.anonymous_json(
