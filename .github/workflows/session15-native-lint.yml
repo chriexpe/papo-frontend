@@ -1,0 +1,162 @@
+# Temporary diagnostic workflow for this isolated validation branch only.
+# Keep the maintained SDK workflow check-only; report any formatter patch against this exact head.
+name: Session 15 scoped Android native lint
+'on':
+  push:
+    branches:
+      - feat/session15-native-lint
+permissions:
+  contents: read
+concurrency:
+  group: session15-native-lint
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  native-lint:
+    name: Scoped Android native Clippy (both ABIs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Record exact candidate head before preparation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation/android-native
+          git rev-parse HEAD > validation/android-native/candidate-head.txt
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-linux-android,x86_64-linux-android
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: session15-android-native
+          save-if: ${{ github.ref == 'refs/heads/feat/session15-native-lint' }}
+          cache-on-failure: true
+      - uses: ./.github/actions/install-cargo-ndk
+        with:
+          version: 4.1.2
+      - name: Install host utilities and pinned Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y pkg-config libclang-dev curl xz-utils
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;30.0.16248370"
+          # The reviewed candidate already contains the resolved dependency graph.
+          cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/session15-cargo-metadata.json"
+      - name: Format candidate native Rust before strict validation
+        id: native-format
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --package papo-sdk-android-native
+      - name: Capture exact candidate preparation patches even after a partial formatter failure
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation/android-native
+          git rev-parse HEAD > validation/android-native/candidate-head.txt
+          git diff --binary -- crates/sdk/android-native > validation/android-native/native-rustfmt.patch
+          git diff --binary -- Cargo.lock > validation/android-native/cargo-lock.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-native-lint-preparation
+          path: validation/android-native/**
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Verify and provision the pinned GStreamer Android distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation/native "$GSTREAMER_ROOT_ANDROID"
+          sdk_archive="$RUNNER_TEMP/gstreamer-1.0-android-universal-1.28.7.tar.xz"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 1200 \
+            --proto '=https' --proto-redir '=https' \
+            --output "$sdk_archive" \
+            'https://gstreamer.freedesktop.org/data/pkg/android/1.28.7/gstreamer-1.0-android-universal-1.28.7.tar.xz'
+          printf '%s  %s\n' \
+            'fa914bcf8695af1c6fa1f81db2e8da019a0306a89c2c3e48659438e1654023da' \
+            "$sdk_archive" | sha256sum --check | tee validation/native/gstreamer-checksum.txt
+          # The official universal archive has one top-level folder for each ABI. Only the two
+          # supported SDK ABIs are extracted; the download itself is verified in full.
+          tar --extract --xz --file "$sdk_archive" --directory "$GSTREAMER_ROOT_ANDROID" \
+            --wildcards 'arm64/*' 'x86_64/*'
+          rm "$sdk_archive"
+          for sdk_gst_abi in arm64 x86_64; do
+            test -f "$GSTREAMER_ROOT_ANDROID/$sdk_gst_abi/lib/pkgconfig/gstreamer-webrtc-1.0.pc"
+            sdk_gst_version=$(PKG_CONFIG_PATH= \
+              PKG_CONFIG_LIBDIR="$GSTREAMER_ROOT_ANDROID/$sdk_gst_abi/lib/pkgconfig" \
+              pkg-config --modversion gstreamer-1.0)
+            test "$sdk_gst_version" = '1.28.7'
+            printf '%s %s\n' "$sdk_gst_abi" "$sdk_gst_version" >> validation/native/gstreamer-version.txt
+          done
+        id: gstreamer
+        if: ${{ !cancelled() }}
+      - name: Strict Android native Rust Clippy for both supported ABIs
+        id: native-clippy
+        if: ${{ !cancelled() && steps.gstreamer.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation/native
+          cargo fmt --package papo-sdk-android-native -- --check
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_ALL_STATIC=1 PKG_CONFIG_PATH=
+          sdk_clang="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          sdk_lint_failed=0
+          for sdk_abi in arm64-v8a x86_64; do
+            case "$sdk_abi" in
+              arm64-v8a) sdk_gst_abi=arm64; sdk_clang_target=aarch64-linux-android31 ;;
+              x86_64) sdk_gst_abi=x86_64; sdk_clang_target=x86_64-linux-android31 ;;
+            esac
+            export PAPO_GST_ABI_ROOT="$GSTREAMER_ROOT_ANDROID/$sdk_gst_abi"
+            export PKG_CONFIG_LIBDIR="$PAPO_GST_ABI_ROOT/lib/pkgconfig"
+            PAPO_ANDROID_BUILTINS=$("$sdk_clang" --target="$sdk_clang_target" --rtlib=compiler-rt --print-libgcc-file-name)
+            export PAPO_ANDROID_BUILTINS
+            test -f "$PAPO_ANDROID_BUILTINS"
+            # The Android final image owns a reviewed JNI/ANativeWindow unsafe boundary. Do not apply
+            # the headless workspace's -F unsafe-code gate to this explicitly native package.
+            # This additional pedantic gate owns the native package. Shared dependencies retain
+            # their established policy in the independent workspace/Desktop jobs.
+            set +e
+            cargo ndk -t "$sdk_abi" --platform 31 --link-libcxx-shared \
+              clippy --locked -p papo-sdk-android-native --all-targets --all-features \
+              -- --no-deps -D warnings -W clippy::pedantic \
+              2>&1 | tee "validation/native/clippy-$sdk_abi.txt"
+            sdk_lint_status=${PIPESTATUS[0]}
+            set -e
+            if [[ "$sdk_lint_status" != 0 ]]; then sdk_lint_failed=1; fi
+          done
+          exit "$sdk_lint_failed"
+      - name: Publish scoped native compiler diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-native-lint-diagnostics
+          path: |
+            validation/android-native/**
+            validation/native/**
+          if-no-files-found: warn
+          retention-days: 7
