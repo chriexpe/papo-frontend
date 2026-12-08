@@ -2,17 +2,22 @@ package com.papo.sdk
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.papo.sdk.generated.FfiChannelCapabilitiesState
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiConnectionStatus
+import com.papo.sdk.generated.FfiException
 import com.papo.sdk.generated.FfiGlobalPermissionsState
 import com.papo.sdk.generated.FfiMemberGroupKind
 import com.papo.sdk.generated.FfiProfileItem
 import com.papo.sdk.generated.FfiProofServer
 import com.papo.sdk.generated.FfiServerCapabilitiesState
+import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.directCandidates
 import com.papo.sdk.generated.displayName
 import com.papo.sdk.generated.jumpTargets
 import com.papo.sdk.generated.observeDirectMessages
 import com.papo.sdk.generated.shownAccount
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -183,7 +188,7 @@ class ProjectionBoundaryProofTest {
             val activityImage = own(activity.snapshot())
             val activityView = activityImage.view(listOf(fixtureMember.id))
             assertEquals(listOf(fixtureMember.id), activityView.people.map { it.userId })
-            first.reportTyping(channel)
+            proveTypingAdmission(first, channel)
 
             val candidates = directCandidates(listOf(first, second, first), "member-00000")
             assertEquals(setOf(account, second.account()), candidates.map { it.account }.toSet())
@@ -213,6 +218,55 @@ class ProjectionBoundaryProofTest {
             assertNull(withTimeout(10000) { metadata.next() })
             assertNull(withTimeout(10000) { profiles.next() })
             withContext(Dispatchers.Main) { groupState.close() }
+        }
+    }
+
+    /** The proof waits for this session's current transport; the SDK never replays typing. */
+    private suspend fun proveTypingAdmission(session: FfiSession, channel: String) {
+        val connection = session.observeConnection()
+        var latest: FfiConnectionStatus? = null
+        var attemptedGeneration: ULong? = null
+        var attempts = 0
+        fun diagnostics() =
+            "typing admission: attempts=$attempts attempted=$attemptedGeneration " +
+                "observed=${latest?.generation}/${latest?.state} " +
+                "current=${session.generation()} closed=${session.isClosed()}"
+        try {
+            withTimeout(10000) {
+                while (true) {
+                    val current =
+                        checkNotNull(connection.next()) { "Connection closed; ${diagnostics()}" }
+                    latest = current
+                    if (
+                        current.state !is FfiConnectionState.Online ||
+                            current.generation != session.generation()
+                    ) {
+                        continue
+                    }
+                    attemptedGeneration = current.generation
+                    attempts += 1
+                    try {
+                        session.reportTyping(channel)
+                        return@withTimeout
+                    } catch (failure: FfiException.Superseded) {
+                        // Only a proven newer epoch can invalidate the Online value just read.
+                        // Other typed refusals remain failures, including this one without an
+                        // intervening epoch. This is a bounded proof attempt, not app replay.
+                        if (session.isClosed() || session.generation() <= current.generation) {
+                            failure.addSuppressed(AssertionError(diagnostics()))
+                            throw failure
+                        }
+                        if (attempts >= 3) {
+                            throw AssertionError(diagnostics(), failure)
+                        }
+                    }
+                }
+            }
+        } catch (failure: TimeoutCancellationException) {
+            throw AssertionError(diagnostics(), failure)
+        } finally {
+            connection.cancel()
+            connection.close()
         }
     }
 }

@@ -198,12 +198,30 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
         val started = SystemClock.elapsedRealtimeNanos()
         val report = withTimeout(10000) { withContext(Dispatchers.IO) { client.shutdown() } }
         val elapsed = SystemClock.elapsedRealtimeNanos() - started
+        // Keep the actual report before any assertion can fail. Writer reports retain historical
+        // unacknowledged work too; counts alone cannot identify a shutdown-time persistence fault.
+        val shutdown =
+            JSONObject()
+                .put("elapsed_ns", elapsed)
+                .put("listener_blocked_at_completion", !blocked.isCompleted && unblock.count == 1L)
+                .put("listener_callbacks_before_release", callbacks.get())
+                .put("held_request_admitted", true)
+                .put("held_request_rejected", JSONObject.NULL)
+                .put("client_closed", client.isClosed())
+                .put("session_closed", session.isClosed())
+                .put("reads_drained", report.readsDrained)
+                .put("state_writer_finished", report.state.finished)
+                .put("shared_writer_finished", report.shared.finished)
+                .put("state", report.state.diagnosticSnapshot())
+                .put("shared", report.shared.diagnosticSnapshot())
+        metrics.shutdown = shutdown
         assertTrue(client.isClosed())
         assertTrue(session.isClosed())
         assertFalse(blocked.isCompleted)
         assertEquals(1L, unblock.count)
         assertEquals(1, callbacks.get())
         val rejected = withTimeout(10000) { request.await() }.exceptionOrNull()
+        shutdown.put("held_request_rejected", isAccountClosure(rejected))
         assertTrue(
             "held history did not terminate with account closure",
             isAccountClosure(rejected),
@@ -213,20 +231,16 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
         assertTrue(report.shared.finished)
         assertFalse(report.state.deadlineReached)
         assertFalse(report.shared.deadlineReached)
-        assertTrue(report.state.unpersisted.isEmpty() && report.shared.unpersisted.isEmpty())
-        assertTrue(report.state.failures.isEmpty() && report.shared.failures.isEmpty())
-        metrics.shutdown =
-            JSONObject()
-                .put("elapsed_ns", elapsed)
-                .put("listener_blocked_at_completion", true)
-                .put("listener_callbacks_before_release", callbacks.get())
-                .put("held_request_admitted", true)
-                .put("held_request_rejected", true)
-                .put("client_closed", client.isClosed())
-                .put("session_closed", session.isClosed())
-                .put("reads_drained", report.readsDrained)
-                .put("state_writer_finished", report.state.finished)
-                .put("shared_writer_finished", report.shared.finished)
+        assertTrue(
+            "state writer has unacknowledged work: $shutdown",
+            report.state.unpersisted.isEmpty(),
+        )
+        assertTrue(
+            "shared writer has unacknowledged work: $shutdown",
+            report.shared.unpersisted.isEmpty(),
+        )
+        assertTrue("state writer recorded failures: $shutdown", report.state.failures.isEmpty())
+        assertTrue("shared writer recorded failures: $shutdown", report.shared.failures.isEmpty())
         metrics.sample("shutdown_listener_blocked")
         blocked.cancel()
         assertFalse(blocked.isCompleted)
