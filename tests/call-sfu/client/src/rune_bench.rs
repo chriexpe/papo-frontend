@@ -401,7 +401,14 @@ fn nv12_color(colour: VideoColour, transfer: Transfer) -> Option<(Format, ColorI
         ColourRange::Limited => Format::Nv12Video,
         ColourRange::Unknown => return None,
     };
-    Some((format, ColorInfo { matrix, transfer }))
+    Some((
+        format,
+        ColorInfo {
+            matrix,
+            transfer,
+            ..ColorInfo::default()
+        },
+    ))
 }
 
 #[cfg(test)]

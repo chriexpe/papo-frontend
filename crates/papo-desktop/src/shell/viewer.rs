@@ -146,7 +146,13 @@ impl Shell {
             };
             let image = match fetched {
                 // Full size for zooming; an animation too large to keep streams its frames.
-                Some(data) => Some(decoded(images.load_animated(data.value.bytes)).await),
+                Some(data) => Some(
+                    decoded(images.load_with_limits(
+                        data.value.bytes,
+                        super::media_jobs::streaming_animation_limits(),
+                    ))
+                    .await,
+                ),
                 None => None,
             };
             updates.send(move |shell| {

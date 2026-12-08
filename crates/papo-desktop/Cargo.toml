@@ -21,13 +21,11 @@ path = "src/main.rs"
 synthetic-camera = []
 
 [dependencies]
-# Rune is pre-release and moves daily. It is pinned to one revision, the
-# same as the workspace [patch] table: upstream `dev` plus Papo's fixes on
-# the `papo` branch of chriexpe/rune (or a branch on top of it while a fix is
-# under review).
+# Rune is pre-release and moves daily. It is pinned to one upstream `dev`
+# revision, matching the workspace [patch] table.
 # Rune's default features without `embedded-fonts`: the app registers its own
 # fonts (src/fonts.rs), so Rune's copy of Inter would be dead weight.
-rune = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a", default-features = false, features = [
     "accessibility",
     "dbus",
     "metal-backend",
@@ -37,10 +35,10 @@ rune = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270ed
     "ogg-audio",
     "svg",
 ] }
-rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
+rune-i18n = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 # System notifications (`docs/design.md` §8): the Notification portal in
 # Flatpak, org.freedesktop.Notifications outside it (R-010).
-rune-notify = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 papo-sdk = { path = "../sdk/core" }
 # The rail's per-server badge aggregates (ServerListService::subscribe_badges).
 papo-sdk-ui = { path = "../sdk/ui" }
@@ -70,10 +68,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 unicode-segmentation = "1.13"
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # Code blocks' syntax colours: Rune's highlighter, at Rune's revision.
-rune-highlights = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
+rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 # Liquid glass on the floating surfaces (`docs/design.md` §5): `Fx::lens` bends
 # what is behind a pill at its rim. Rune's own effect layers, at Rune's pin.
-rune-fx = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 # The texture format of Rune's isolated layers, which the glass compositor
 # names to rune-fx; the version Rune locks.
 wgpu = { version = "30.0.1", default-features = false }
@@ -124,7 +122,7 @@ glib-sys = "0.21.5"
 gobject-sys = "0.21.5"
 
 [build-dependencies]
-rune-i18n = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f", features = ["codegen"] }
+rune-i18n = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a", features = ["codegen"] }
 
 [dev-dependencies]
 papo-test-server = { path = "../sdk/test-server" }

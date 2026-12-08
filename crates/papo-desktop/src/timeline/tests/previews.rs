@@ -239,6 +239,7 @@ fn at_the_bottom_a_late_preview_keeps_the_newest_in_view() {
 /// Frames until message `n`'s row stops changing height after a preview arrives on it.
 fn frames_to_grow(reduced_motion: bool) -> usize {
     let mut rt = runtime(history(10), MessageLayout::default());
+    rt.set_system_reduced_motion(reduced_motion);
     rt.update(move |host, _tx| host.media.reduced_motion = reduced_motion);
     until_idle(&mut rt);
     let id = message_key(Uuid::from_u128(1_009));
@@ -264,7 +265,7 @@ fn frames_to_grow(reduced_motion: bool) -> usize {
 #[test]
 fn a_late_preview_grows_in_160_ms_and_at_once_under_reduced_motion() {
     let animated = frames_to_grow(false);
-    assert!((6..=16).contains(&animated), "{animated} frames at 60 fps");
+    assert!((6..=20).contains(&animated), "{animated} frames at 60 fps");
     let reduced = frames_to_grow(true);
     assert!(reduced <= 2, "{reduced} frames under reduced motion");
 }

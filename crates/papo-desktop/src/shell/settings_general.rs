@@ -163,8 +163,7 @@ impl Shell {
         let options = rune::FileDialogOptions {
             title: crate::strings::settings_choose_folder().to_owned(),
             directory: self.general.settings().media_folder(),
-            file_name: None,
-            filters: Vec::new(),
+            ..rune::FileDialogOptions::default()
         };
         tx.open_folder(options, |shell: &mut Shell, answer, tx| {
             let Ok(Some(folder)) = answer else {
