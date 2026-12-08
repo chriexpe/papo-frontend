@@ -195,6 +195,12 @@ fn coalesced_position_waiters_receive_concrete_revocation_error_variants() -> Re
     let fixture = Fixture::new(config(4))?;
     fixture.run(async {
         let session = signed_in(&fixture).await?;
+        let generation = session.generation();
+        // Online precedes the initial overlap and pin requests. Finish that work before
+        // deleting the channel, so this test isolates gateway deletion rather than a
+        // competing REST 404 that correctly reports its distinct NotFound reason.
+        super::fixture::caught_up(&session, generation).await?;
+        assert_eq!(session.generation(), generation);
         let snap = load_history(&session, channel()).await?;
         let msg = msg_id(&snap, 0);
         session
@@ -243,6 +249,7 @@ fn coalesced_position_waiters_receive_concrete_revocation_error_variants() -> Re
             res_rx.changed().await?;
         }
         wait_pos(&mut pos_rx, channel(), None).await?;
+        assert_eq!(session.generation(), generation);
         let follow_up = session
             .save_reading_position(
                 channel(),
