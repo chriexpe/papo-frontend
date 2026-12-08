@@ -36,6 +36,9 @@ pub(crate) struct Shell {
     /// Whether the system asks for reduced motion, as the last view read it: Rune tells only
     /// the view (a change re-runs it), and Animate GIFs and emoji follows it unless set.
     pub(crate) system_reduced_motion: std::cell::Cell<bool>,
+    /// Whether the settings panel last drawn was a server's: its holder keeps that panel's
+    /// place after it closes, so the panel fades out where it was.
+    settings_held_for_server: std::cell::Cell<bool>,
     /// Each channel's lane of draft writes, shared with the bridge's jobs.
     draft_writes: draft_writes::DraftWrites,
     /// A new message's local identity: random in the app, fixed in tests.
@@ -343,6 +346,7 @@ impl Default for Shell {
             composer: Composer::default(),
             emoji_images: crate::emoji_images::EmojiImages::default(),
             system_reduced_motion: std::cell::Cell::new(false),
+            settings_held_for_server: std::cell::Cell::new(false),
             draft_writes: draft_writes::DraftWrites::default(),
             local_ids: papo_sdk::Uuid::new_v4,
             conversations: crate::conversation_settings::ConversationStore::default(),

@@ -159,21 +159,24 @@ fn settings_a_menu_and_the_jump_card_fade_with_their_own_lens_out_of_layers() {
         "the menu paints glass"
     );
 
-    rt.update(|shell, tx| {
-        shell.close_menu();
-        shell.dismiss_settings(tx);
-    });
+    rt.update(|shell, _tx| shell.close_menu());
+    let menu_closing = until_rest(&mut rt);
+    assert_fades(&menu_closing, false, "the menu closing");
+    assert_eq!(glass_isolation(&rt).0, with_settings, "the menu is gone");
+
+    // Settings' holder stays, so the panel is what leaves: it fades out with its own lens.
+    rt.update(Shell::dismiss_settings);
     let closing = until_rest(&mut rt);
-    assert_fades(&closing, false, "Settings and its menu closing");
-    assert_eq!(
-        glass_isolation(&rt).0,
-        before,
-        "Settings and the menu are gone"
-    );
+    assert_fades(&closing, false, "Settings closing");
+    assert_eq!(glass_isolation(&rt).0, before, "Settings is gone");
 
     rt.update(Shell::toggle_jump);
     let jump = until_rest(&mut rt);
     assert_fades(&jump, true, "the jump card opening");
+    rt.update(|shell, _tx| shell.close_jump());
+    let jump_closing = until_rest(&mut rt);
+    assert_fades(&jump_closing, false, "the jump card closing");
+    assert_eq!(glass_isolation(&rt).0, before, "the jump card is gone");
 }
 
 #[test]

@@ -260,3 +260,30 @@ fn a_channel_that_moves_slides_to_its_new_place() {
     let (drawn, target) = tile_of(&rt, random());
     assert!((drawn[1] - target[1]).abs() < 0.5, "it lands");
 }
+
+#[test]
+fn closing_server_settings_fades_the_panel_where_it_was() {
+    let mut rt = lumen(true);
+    click(&mut rt, SERVER_OPTIONS_KEY);
+    for _ in 0..30 {
+        rt.frame(FRAME_S);
+    }
+    let panel = |rt: &Runtime<Shell>| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(crate::settings::SETTINGS_KEY))
+            .map(|element| (element.rect, element.exiting))
+    };
+    let (open, _) = panel(&rt).expect("server settings are open");
+    press(&mut rt, Key::Escape);
+    // Its holder takes Settings' pins at once; the leaving panel stays put as it fades.
+    let mut exiting_frames = 0;
+    while let Some((rect, exiting)) = panel(&rt) {
+        assert!(exiting, "it is leaving");
+        assert_eq!(rect, open, "it fades where it was");
+        exiting_frames += 1;
+        assert!(exiting_frames < 60, "it goes");
+        rt.frame(FRAME_S);
+    }
+    assert!(exiting_frames > 1, "it fades rather than going at once");
+}

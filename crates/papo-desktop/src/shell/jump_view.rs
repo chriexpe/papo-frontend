@@ -9,7 +9,7 @@ use papo_sdk_ui::{JumpKind, JumpTarget};
 use rune::{El, KeyEvent, ScrollSpec, Transition, col, el, icon, row, text, text_input};
 
 use super::Shell;
-use super::jump::{JUMP_FIELD_KEY, target_key};
+use super::jump::{JUMP_FIELD_KEY, Jump, target_key};
 use crate::badges::Badge;
 use crate::channel_pane::{avatar, row_badge};
 use crate::design::{
@@ -24,9 +24,57 @@ const JUMP_WIDTH_PT: f32 = 560.0;
 /// The rows shown before the list scrolls.
 const VISIBLE_ROWS: f32 = 9.0;
 
-/// The open field over the dimmed app; none while it is closed.
-pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
-    let jump = shell.jump.as_ref()?;
+/// The keys of the layer the card opens in, of the column placing it, of the scrim and of
+/// the card.
+const LAYER_KEY: &str = "jump-layer";
+const PLACE_KEY: &str = "jump-place";
+const SCRIM_KEY: &str = "jump-scrim";
+const CARD_KEY: &str = "jump-card";
+
+/// The layer over the whole window, with the card centred near its top, over the dimmed
+/// app, while the field is open.
+///
+/// The layer and the column placing the card stay, open or closed, and never fade: a fading
+/// ancestor would put the glass card in a layer of its own, away from the window behind it.
+/// So the card and the scrim are what come and go, each with its own fade (a removed holder
+/// would hold the card still, then drop it). The card is the modal, so its going gives the
+/// keyboard back: a press outside it closes the field, and so does a wheel outside it, which
+/// then scrolls what is under it, as a popover's does. Closed, the layer holds nothing,
+/// takes no input and is not read.
+pub(super) fn view(shell: &Shell, look: &Look) -> El {
+    let card = shell.jump.as_ref().map(|jump| {
+        card(shell, jump, look)
+            .key(CARD_KEY)
+            .modal(true, Shell::close_jump)
+            .modal_wheel_outside(true)
+    });
+    let place = col()
+        .key(PLACE_KEY)
+        .w_full()
+        .h_full()
+        .items_center()
+        .pt(look.space(SPACE_XXL) * 2.0)
+        .transition(Transition::identity())
+        .children(card);
+    let layer = el()
+        .key(LAYER_KEY)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(Transition::identity());
+    if shell.jump.is_none() {
+        return layer.a11y_hidden().child(place);
+    }
+    layer
+        .child(
+            el().key(SCRIM_KEY)
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(look.palette.scrim)
+                .a11y_hidden(),
+        )
+        .child(place)
+}
+
+/// The card: the field first, then the places found.
+fn card(shell: &Shell, jump: &Jump, look: &Look) -> El {
     let mut field = text_input(&jump.edit, look.font(TYPE_BODY))
         .key(JUMP_FIELD_KEY)
         .label(strings::shortcuts_jump())
@@ -68,7 +116,7 @@ pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
                     .children(rows),
             )
     };
-    let card = col()
+    col()
         .w(JUMP_WIDTH_PT)
         .padding(look.space(SPACE_SM))
         .gap(look.space(SPACE_SM))
@@ -96,34 +144,7 @@ pub(super) fn view(shell: &Shell, look: &Look) -> Option<El> {
                 .fill(look.palette.surface_hover)
                 .child(field),
         )
-        .child(list);
-    // Over the whole window, the card centred near its top. The modal root
-    // keeps full opacity so it never isolates the glass card into an offscreen
-    // layer; the scrim fades as its own sibling behind the card.
-    Some(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .transition(Transition::identity())
-            .modal(false, Shell::close_jump)
-            .on_press(Shell::close_jump)
-            .on_wheel(|shell: &mut Shell, _wheel, _tx| {
-                shell.close_jump();
-                true
-            })
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .fill(look.palette.scrim)
-                    .a11y_hidden(),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .h_full()
-                    .items_center()
-                    .pt(look.space(SPACE_XXL) * 2.0)
-                    .transition(Transition::identity())
-                    .child(card),
-            ),
-    )
+        .child(list)
 }
 
 /// One place: its kind, name and @username, its server, its badge.

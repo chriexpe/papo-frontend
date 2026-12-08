@@ -124,7 +124,7 @@ fn body(shell: &Shell, look: &Look, cx: &mut Cx<Shell>) -> El {
                     app = app.child(super::picker::view(shell, picker, &look, cx));
                 }
                 // Under the menu: a choice's menu opens over the panel.
-                app = app.children(settings_panel(
+                app = app.child(settings_panel(
                     shell,
                     &look,
                     cx.system_dark(),
@@ -211,9 +211,7 @@ fn with_dialogs(
     if let Some(server) = removing {
         app = app.child(remove_server::confirm(&server.name, &look));
     }
-    if let Some(jump) = super::jump_view::view(shell, &look) {
-        app = app.child(jump);
-    }
+    app = app.child(super::jump_view::view(shell, &look));
     if shell.shortcuts_open {
         app = app.child(crate::shortcuts_sheet::view(&look));
     }
@@ -284,16 +282,12 @@ fn hint_look(look: &Look, dark: bool) -> HelpLook {
         .delay(HINT_DELAY_S)
 }
 
-/// How the conversation's rows look, and the message a confirmation
-/// shows.
-/// The settings panel, while it is open.
-fn settings_panel(
-    shell: &Shell,
-    look: &Look,
-    system_dark: bool,
-    reduced_motion: bool,
-) -> Option<El> {
-    let panel = shell.settings.as_ref()?;
+/// The settings panel's holder, with the panel in it while it is open.
+fn settings_panel(shell: &Shell, look: &Look, system_dark: bool, reduced_motion: bool) -> El {
+    let Some(panel) = shell.settings.as_ref() else {
+        // Closed: the panel fades out in the place it was drawn in.
+        return crate::settings::holder(None, shell.settings_held_for_server.get(), look);
+    };
     let server = shell.server_facts();
     let server_pictures = shell.server_settings_pictures();
     let diagnostics = shell.diagnostics_facts();
@@ -329,7 +323,13 @@ fn settings_panel(
         voice: shell.voice_facts(),
         server: server.as_ref(),
     };
-    Some(crate::settings::view(&view, preview, look))
+    let server_settings = view.server.is_some();
+    shell.settings_held_for_server.set(server_settings);
+    crate::settings::holder(
+        Some(crate::settings::view(&view, preview, look)),
+        server_settings,
+        look,
+    )
 }
 
 fn timeline_style(

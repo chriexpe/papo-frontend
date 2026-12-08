@@ -66,7 +66,7 @@ pub(crate) use held::{Held, HeldEvent};
 pub(crate) use ids::{Change, RowId};
 pub(crate) use page_id::PageId;
 pub(crate) use scope::{Scope, ServerTarget};
-pub(crate) use view::view;
+pub(crate) use view::{holder, view};
 
 /// The open panel's element key.
 pub(crate) const SETTINGS_KEY: &str = "settings";

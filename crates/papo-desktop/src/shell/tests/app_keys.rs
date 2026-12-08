@@ -324,3 +324,76 @@ fn ctrl_k_closes_on_a_press_or_a_scroll_outside_and_keeps_a_scroll_on_it() {
     rt.frame(FRAME_S);
     assert!(rt.state.jump.is_none(), "a press outside closes it");
 }
+
+/// Presses and rests the pointer at the middle of the element keyed `key`; returns what the
+/// pointer is over then.
+fn press_at(rt: &mut Runtime<Shell>, key: &str) -> Option<String> {
+    let [x, y, width, height] = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .map(|element| element.rect)
+        .expect("the element is drawn");
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    rt.pointer_move(x, y);
+    rt.frame(FRAME_S);
+    let mut hovered = None;
+    rt.update(|_, tx| hovered = tx.hovered().map(str::to_owned));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME_S);
+    hovered
+}
+
+#[test]
+fn closed_ctrl_k_and_settings_leave_nothing_over_the_window() {
+    let mut rt = three_servers();
+    let general = crate::channel_pane::channel_key("Lumen-general");
+    rt.update(|_, tx| tx.focus(general.clone(), true));
+    rt.frame(FRAME_S);
+    let before = focused(&rt);
+    assert_eq!(before.as_deref(), Some(general.as_str()));
+    key(&mut rt, Key::Command('k'), ctrl());
+    assert!(rt.state.jump.is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    // Past the card's exit fade.
+    rt.frame(1.0);
+    rt.frame(FRAME_S);
+    assert_eq!(focused(&rt), before, "the keyboard goes back");
+    rt.update(Shell::toggle_settings);
+    rt.frame(FRAME_S);
+    rt.update(Shell::dismiss_settings);
+    rt.frame(1.0);
+    rt.frame(FRAME_S);
+    // The channel list lies under where Settings and the card open: the pointer and a press
+    // reach it, and nothing of theirs is read.
+    let row = crate::channel_pane::channel_key("Lumen-dev");
+    assert_eq!(press_at(&mut rt, &row).as_deref(), Some(row.as_str()));
+    assert_eq!(channel(&rt).as_deref(), Some("Lumen-dev"));
+    let tree = tree(&rt);
+    for gone in ["settings-holder", "jump-layer", "jump-place"] {
+        assert!(!tree.contains(gone), "{gone} is read: {tree}");
+    }
+}
+
+#[test]
+fn a_press_outside_ctrl_k_closes_it_and_presses_nothing_under_it() {
+    let mut rt = three_servers();
+    let shown = channel(&rt);
+    key(&mut rt, Key::Command('k'), ctrl());
+    assert!(rt.state.jump.is_some());
+    let row = crate::channel_pane::channel_key("Lumen-chat");
+    let [x, y, width, height] = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(row.as_str()))
+        .map(|element| element.rect)
+        .expect("the row is drawn under the scrim");
+    let (x, y) = (x + width / 2.0, y + height / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(FRAME_S);
+    assert!(rt.state.jump.is_none(), "it closes");
+    assert_eq!(channel(&rt), shown, "the row under it is not pressed");
+}
