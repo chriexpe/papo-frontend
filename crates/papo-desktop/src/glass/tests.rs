@@ -16,7 +16,7 @@ const FRAME_S: f64 = 1.0 / 60.0;
 
 /// How many glass slots the last frame painted, how many of them sat inside an isolated
 /// layer (where the lens has no backdrop and draws black), and how many layers there were.
-pub(crate) fn glass_isolation(rt: &Runtime<Shell>) -> (usize, usize, usize) {
+pub(crate) fn glass_isolation<S>(rt: &Runtime<S>) -> (usize, usize, usize) {
     let frame = painted(rt);
     let isolated = frame.slots.iter().filter(|slot| slot.1).count();
     (frame.slots.len(), isolated, frame.layers)
@@ -24,10 +24,10 @@ pub(crate) fn glass_isolation(rt: &Runtime<Shell>) -> (usize, usize, usize) {
 
 /// The glass of one painted frame.
 #[derive(Debug)]
-struct Painted {
+pub(crate) struct Painted {
     /// Each glass slot's own opacity, as the compositor applies it to its lens, and whether
     /// the slot sits inside an isolated layer.
-    slots: Vec<(f32, bool)>,
+    pub(crate) slots: Vec<(f32, bool)>,
     layers: usize,
 }
 
@@ -38,7 +38,7 @@ impl Painted {
     }
 
     /// Glass fading on its own inside a layer: Rune would have isolated it from the window.
-    fn fading_isolated(&self) -> usize {
+    pub(crate) fn fading_isolated(&self) -> usize {
         self.slots
             .iter()
             .filter(|(opacity, isolated)| *isolated && *opacity < 1.0)
@@ -46,7 +46,8 @@ impl Painted {
     }
 }
 
-fn painted(rt: &Runtime<Shell>) -> Painted {
+/// The glass `rt` painted last (`rt.track_marks` on).
+pub(crate) fn painted<S>(rt: &Runtime<S>) -> Painted {
     let mut depth = 0usize;
     let mut frame = Painted {
         slots: Vec::new(),
@@ -112,7 +113,7 @@ fn until_rest(rt: &mut Runtime<Shell>) -> Vec<Painted> {
 /// (glass inside a fading surface, such as a preview's pills, fades in that surface's layer
 /// over what the surface drew under it); the faintest glass grows (`rising`) or shrinks,
 /// frame by frame; it starts part way and ends at full (or gone).
-fn assert_fades(frames: &[Painted], rising: bool, what: &str) {
+pub(crate) fn assert_fades(frames: &[Painted], rising: bool, what: &str) {
     assert!(
         frames.iter().all(|frame| frame.fading_isolated() == 0),
         "{what}: a fading lens sat in a layer: {frames:?}"

@@ -154,6 +154,24 @@ impl Look {
         })
     }
 
+    /// `theme` at the defaults but with Glass at `glassy`: what the glass tests draw.
+    #[cfg(test)]
+    pub(crate) fn glassy(theme: Theme, glassy: f32) -> Look {
+        Look::with(&LookSpec {
+            theme,
+            accent: Accent::default(),
+            background: Background::default(),
+            scale: Scale::default(),
+            glass: Glass {
+                glassy,
+                ..Glass::default()
+            },
+            font_family: None,
+            mention_hue_degrees: super::colour::MENTION_HIGHLIGHT_HUE_DEGREES,
+            locale: 0,
+        })
+    }
+
     /// `theme` at the defaults but for `scale`: what the spacing tests
     /// draw at the smallest and largest text size and spacing.
     #[cfg(test)]
