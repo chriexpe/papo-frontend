@@ -4,9 +4,11 @@
 
 #[path = "../src/list_diff.rs"]
 mod list_diff;
+#[path = "../src/shared_list_diff.rs"]
+mod shared_list_diff;
 
 use imbl::Vector;
-use std::{cell::Cell, time::Instant};
+use std::{cell::Cell, sync::Arc, time::Instant};
 
 fn main() {
     for rows in [100, 1_000, 10_000] {
@@ -47,5 +49,21 @@ fn main() {
                 diffs.len()
             );
         }
+        // Consecutive publications of one projection share their unchanged rows' Arcs.
+        let shared: Vector<Arc<usize>> = (0..rows).map(Arc::new).collect();
+        let mut moved_out = shared.clone();
+        moved_out.remove(rows / 2);
+        let identity_calls = Cell::new(0_u64);
+        let started = Instant::now();
+        let diffs = shared_list_diff::between_shared(&shared, &moved_out, |item| {
+            identity_calls.set(identity_calls.get() + 1);
+            **item
+        });
+        let elapsed_us = started.elapsed().as_micros();
+        println!(
+            "{{\"schema_version\":1,\"scenario\":\"shared_delete\",\"rows\":{rows},\"identity_calls\":{},\"diffs\":{},\"elapsed_us\":{elapsed_us}}}",
+            identity_calls.get(),
+            diffs.len()
+        );
     }
 }
