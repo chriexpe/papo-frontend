@@ -95,6 +95,54 @@ fn an_article_shows_its_parts_and_its_relayed_picture() {
 }
 
 #[test]
+fn an_image_only_custom_embed_has_a_relayed_picture_without_a_remote_url() {
+    let mut embed = Embed {
+        id: Some(id(51)),
+        source_type: Some("custom".into()),
+        fetch_method: Some("manual".into()),
+        image: Some(EmbedMedia {
+            mime_type: Some("image/png".into()),
+            width: Some(32),
+            height: Some(16),
+            ..Default::default()
+        }),
+        created_at: Some("2026-11-25T10:00:00Z".into()),
+        ..Default::default()
+    };
+    let picture = card(preview(&embed).unwrap()).picture.unwrap();
+    assert_eq!(
+        picture.source,
+        MediaSource::EmbedImage {
+            embed: Uuid::from_u128(51),
+            revision: "2026-11-25T10:00:00Z".into(),
+        }
+    );
+    assert_eq!(picture.mime.as_deref(), Some("image/png"));
+    assert_eq!(picture.size, MediaSize::exact(32, 16));
+    assert_eq!(picture.kind, AttachmentKind::Image);
+
+    // The backend can preserve dimensions for a thumbnail whose media was not stored.
+    embed.thumbnail = Some(media(None, Some(640), Some(480)));
+    let picture = card(preview(&embed).unwrap()).picture.unwrap();
+    assert_eq!(picture.mime.as_deref(), Some("image/png"));
+    assert_eq!(picture.size, MediaSize::exact(32, 16));
+}
+
+#[test]
+fn the_thumbnail_keeps_priority_over_an_embeds_other_image() {
+    let mut embed = article(52);
+    embed.image = Some(media(Some("image/gif"), Some(320), Some(240)));
+    let picture = card(preview(&embed).unwrap()).picture.unwrap();
+    assert_eq!(picture.mime.as_deref(), Some("image/webp"));
+    assert_eq!(picture.size, MediaSize::exact(1536, 1024));
+    assert_eq!(picture.kind, AttachmentKind::Image);
+
+    // Slot priority precedes MIME validation: never label the thumbnail's bytes as a GIF.
+    embed.thumbnail = Some(media(Some("text/plain"), Some(1), Some(1)));
+    assert!(card(preview(&embed).unwrap()).picture.is_none());
+}
+
+#[test]
 fn a_text_only_card_draws_without_a_picture() {
     let mut repository = article(2);
     repository.site_name = Some("GitHub".into());

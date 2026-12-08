@@ -27,6 +27,8 @@ pub struct ChannelListItem {
     pub kind: ChannelKind,
     /// Backend position metadata; does not override the backend's list order.
     pub position: Option<i64>,
+    /// Admitted backend category relationship, without inventing or reordering hierarchy.
+    pub parent_id: Option<Uuid>,
     /// Backend topic metadata.
     pub topic: Option<String>,
     /// Exact backend timestamp string, without reparsing or precision loss.

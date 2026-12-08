@@ -119,15 +119,16 @@ pub fn localize_search(
 /// 01:00) starts the day at the change itself.
 fn local_midnight_us(day: NaiveDate, offsets: &dyn UtcOffsetProvider) -> Option<i64> {
     let wall_us = day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_micros();
-    let offset_us = |at_us: i64| i64::from(offsets.offset_at(at_us).seconds_east()) * US_PER_S;
-    let guess_us = wall_us - offset_us(wall_us);
-    let corrected_us = wall_us - offset_us(guess_us);
-    if offset_us(corrected_us) == offset_us(guess_us) {
+    let offset_us =
+        |at_us: i64| Some(i64::from(offsets.checked_offset_at(at_us)?.seconds_east()) * US_PER_S);
+    let guess_us = wall_us.checked_sub(offset_us(wall_us)?)?;
+    let corrected_us = wall_us.checked_sub(offset_us(guess_us)?)?;
+    if offset_us(corrected_us)? == offset_us(guess_us)? {
         return Some(corrected_us);
     }
     // The offset changes between the two readings: midnight falls in the
     // skipped hour, and the later reading is where the day starts.
-    Some(corrected_us.max(wall_us - offset_us(corrected_us)))
+    Some(corrected_us.max(wall_us.checked_sub(offset_us(corrected_us)?)?))
 }
 
 /// The UTC day of instant `at_us`, as the backend spells it.
