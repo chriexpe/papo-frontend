@@ -7,6 +7,7 @@ use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
 mod attachments;
+mod calls;
 mod composer;
 mod source;
 
