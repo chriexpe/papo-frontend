@@ -59,6 +59,10 @@ impl Operations {
         conversation: Uuid,
         peer: Uuid,
     ) -> Result<DirectAccess, OperationError> {
+        self.session
+            .inner
+            .epochs
+            .validate(self.session.generation())?;
         let image = std::sync::Arc::clone(&self.session.subscribe_resources().borrow());
         if image.blocks.contains(peer) {
             return Ok(DirectAccess::YouBlocked);

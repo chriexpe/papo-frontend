@@ -7,6 +7,35 @@ use papo_sdk::{
 use serde_json::json;
 
 #[test]
+fn a_revoked_operations_handle_cannot_answer_from_cached_block_evidence() -> Result {
+    let f = Fixture::new(papo_test_server::Config::default())?;
+    f.run(async {
+        let (session, other, _) = setup(&f).await?;
+        let peer = other.account().user();
+        let operations = session.operations();
+        let conversation = operations
+            .open_direct_conversation(peer)
+            .await?
+            .value
+            .id
+            .parse()?;
+        operations.block_user(peer).await?;
+        assert_eq!(
+            operations.direct_access(conversation, peer).await?,
+            papo_sdk::operations::social::DirectAccess::YouBlocked,
+        );
+        session.auth().logout().await?;
+        assert!(matches!(
+            operations.direct_access(conversation, peer).await,
+            Err(OperationError::Session(papo_sdk::ClientError::Closed))
+        ));
+        assert!(other.operations().blocked_users().await.is_ok());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
 fn reconnect_during_refresh_keeps_known_server_success() -> Result {
     let f = Fixture::new(papo_test_server::Config::default())?;
     f.run(async {

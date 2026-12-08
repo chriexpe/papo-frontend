@@ -16,6 +16,8 @@ mod personal;
 mod profile_image;
 #[path = "operation_cases/roles.rs"]
 mod roles;
+#[path = "operation_cases/webhook_preparation.rs"]
+mod webhook_preparation;
 
 async fn setup(f: &Fixture) -> Result<(Session, Session, Uuid)> {
     let client = f.client().handle();

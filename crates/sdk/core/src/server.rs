@@ -93,6 +93,26 @@ impl fmt::Debug for ServerAddress {
 pub struct ServerId([u8; 16]);
 
 impl ServerId {
+    /// Reads the canonical 32-character lowercase hexadecimal identity emitted by `Display`.
+    /// This reconstructs an identifier only; it grants no account or server access.
+    /// # Errors
+    /// Returns [`InvalidServerId`] for noncanonical spelling or an incorrect length.
+    pub fn parse(value: &str) -> Result<Self, InvalidServerId> {
+        if value.len() != 32 {
+            return Err(InvalidServerId);
+        }
+        let mut bytes = [0_u8; 16];
+        for (output, pair) in bytes.iter_mut().zip(value.as_bytes().as_chunks::<2>().0) {
+            let digit = |byte: u8| match byte {
+                b'0'..=b'9' => Ok(byte - b'0'),
+                b'a'..=b'f' => Ok(byte - b'a' + 10),
+                _ => Err(InvalidServerId),
+            };
+            *output = (digit(pair[0])? << 4) | digit(pair[1])?;
+        }
+        Ok(Self(bytes))
+    }
+
     /// An all-zero identity for isolated test fixtures that never reach a server.
     #[cfg(feature = "test-support")]
     pub(crate) const fn for_test() -> Self {
@@ -105,6 +125,11 @@ impl ServerId {
         &self.0
     }
 }
+
+/// A value was not the frozen, canonical textual representation of a server identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("invalid server identity")]
+pub struct InvalidServerId;
 
 impl fmt::Display for ServerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

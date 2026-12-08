@@ -1,6 +1,24 @@
 //! Frozen identity vectors and validation contracts; no transport is exercised here.
 
-use super::{ServerAddress, ServerAddressError};
+use super::{ServerAddress, ServerAddressError, ServerId};
+
+#[test]
+fn textual_server_identity_accepts_only_its_canonical_display() {
+    let address = ServerAddress::parse("https://example.invalid/Chat").unwrap();
+    let text = address.id().to_string();
+    assert_eq!(ServerId::parse(&text), Ok(address.id()));
+    for invalid in [
+        text.to_uppercase(),
+        format!(" {text}"),
+        format!("{text} "),
+        format!("{text}0"),
+        text[..31].to_owned(),
+        "gggggggggggggggggggggggggggggggg".to_owned(),
+        "éééééééééééééééé".to_owned(),
+    ] {
+        assert!(ServerId::parse(&invalid).is_err());
+    }
+}
 
 #[test]
 fn server_id_v1_golden_vectors_never_change() {
