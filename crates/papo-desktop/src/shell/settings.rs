@@ -37,7 +37,6 @@ impl Shell {
         {
             self.close_settings();
             tx.focus(SETTINGS_BUTTON_KEY, true);
-            tx.instant();
             return;
         }
         self.close_settings();
@@ -45,7 +44,6 @@ impl Shell {
         self.refresh_showroom();
         self.recording_follows_view();
         tx.focus(SEARCH_KEY, true);
-        tx.instant();
     }
 
     /// Closes the panel; a drag still running is dropped, not saved, and Test microphone
@@ -91,7 +89,6 @@ impl Shell {
         };
         self.close_settings();
         tx.focus(opener, true);
-        tx.instant();
     }
 
     #[cfg(test)]

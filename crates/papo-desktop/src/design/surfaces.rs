@@ -8,7 +8,7 @@
 //! Owns how a surface is built from the look; the look's values are
 //! `look`'s.
 
-use rune::{Color, El, Transition};
+use rune::{Color, El};
 
 use super::look::Look;
 use super::{CHROME_GRADIENT_DEGREES, ChromeFill, PILL_OUTLINE_PT, Theme};
@@ -109,8 +109,12 @@ impl Look {
             // The outline is drawn after the lens (an outline, inset by
             // its width, where a solid surface has its border), so the
             // edge is the same at every Glass value.
+            // The lens fades with the surface (`effect_applies_opacity`), so
+            // the surface's own entrance and exit never isolate it from the
+            // window behind it.
             el.effect(GLASS_MARK)
                 .effect_backdrop(true)
+                .effect_applies_opacity(true)
                 .effect_data(data.pack())
                 .outline(PILL_OUTLINE_PT, -PILL_OUTLINE_PT, palette.line_pill)
         } else {
@@ -120,13 +124,7 @@ impl Look {
         // group (a message row) whose box holds the pointer unless another
         // group is over it there, so the surface is one, and the rows the
         // conversation scrolls under it don't light through it.
-        //
-        // Keep floating surfaces out of Rune's default opacity entrance/exit
-        // transition: while opacity is below 1.0 Rune isolates the surface into
-        // an offscreen `Rgba16Float` layer whose backdrop copy is its own empty
-        // target rather than the window behind it, leaving glass solid until
-        // the spring settles to 1.0 (~0.7 s).
-        self.shadows(el.transition(Transition::identity()).hover_group())
+        self.shadows(el.hover_group())
     }
 
     /// The lift and contact shadows at the depth setting; none at 0.

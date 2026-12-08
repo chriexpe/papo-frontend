@@ -393,14 +393,11 @@ fn head(title: &str, scope: &str, back: Option<PageId>, close: bool, look: &Look
             .max_lines(1),
     )
     .children(close.then(|| {
-        button("settings-close", &X, strings::settings_close()).on_press_tx(
-            |shell: &mut Shell, tx| {
-                if shell.settings_held() {
-                    return;
-                }
-                shell.close_settings();
-                tx.instant();
-            },
-        )
+        button("settings-close", &X, strings::settings_close()).on_press(|shell: &mut Shell| {
+            if shell.settings_held() {
+                return;
+            }
+            shell.close_settings();
+        })
     }))
 }
