@@ -107,6 +107,8 @@ impl ComposerDraft {
     /// admission commit clears only this editor's observed draft revision. If a newer edit
     /// has already landed, this send leaves it alone. Admission failure leaves the draft
     /// available to the editor. After admission, Failed and Unknown belong to the outbox.
+    /// A failure classified [`super::AdmissionFailure::Reconcile`] is settled with
+    /// [`OutgoingService::reconcile_admission`] for the same `local`.
     /// # Errors
     /// Returns stale revision, duplicate operation ID, invalid input, budget or storage failures.
     pub async fn send(
@@ -117,8 +119,10 @@ impl ComposerDraft {
         at: UnixMicros,
     ) -> Result<(), OutgoingError> {
         let writer = self.clone();
+        let attempt = super::admission_failure::AdmissionAttempt::begin(&self.queue.session, local);
         self.queue
             .run(move |queue| async move {
+                let _attempt = attempt;
                 let mut position = writer.position.lock().await;
                 if !position.supersedes(sequence) {
                     let source = EnqueueSource::Kind(Box::new(OperationKind::Message(message)));

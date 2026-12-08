@@ -8,7 +8,10 @@
 
 use std::time::Duration;
 
-use papo_sdk::{DraftBody, MessageTarget, OutgoingError, OutgoingMessage, Session, Uuid};
+use papo_sdk::{
+    AdmissionFailure, AdmissionOutcome, DraftBody, MessageTarget, OutgoingError, OutgoingMessage,
+    Session, Uuid,
+};
 use papo_sdk_ui::display_name;
 use papo_sdk_ui::message_content::{DecodedComposerMentions, decode_composer_mentions};
 use rune::{Cx, Tx};
@@ -228,7 +231,9 @@ fn run_effect(sdk: &Sdk<Shell>, writes: &DraftWrites, effect: Effect, mention: b
                     .writer(key, &session)
                     .send(seq, local, message, now())
                     .await;
-                if let Err(error) = queued {
+                if let Err(error) = queued
+                    && !admitted_anyway(&session, local, &error).await
+                {
                     let failed = Failed {
                         decoded: decode(Some(&session), &text),
                         reply_to,
@@ -324,6 +329,35 @@ struct Failed {
     /// Where the @ switch starts if its reply comes back.
     mention: bool,
     tiles: Vec<Tile>,
+}
+
+/// Whether a send that returned `error` may still be in the outbox, so its text must not come
+/// back to the field: a second Send would then send it twice. A definite refusal comes back at
+/// once; any other failure is settled by its identity `local` first.
+///
+/// When settling itself fails, the cause decides. A storage failure leaves a writer that admits
+/// nothing more in this process, so a second Send cannot duplicate: the text comes back rather
+/// than being lost (the stored draft holds it only up to the last autosave). A closed session has
+/// no field to come back to, so it stays out.
+pub(super) async fn admitted_anyway(session: &Session, local: Uuid, error: &OutgoingError) -> bool {
+    if error.admission_failure() == AdmissionFailure::NotAdmitted {
+        return false;
+    }
+    match session.outgoing().reconcile_admission(local).await {
+        Ok(AdmissionOutcome::NotAdmitted) => false,
+        Ok(_) => {
+            log::info!("a send that failed ({error}) is in the outbox; it stays there");
+            true
+        }
+        Err(OutgoingError::Session(closed)) => {
+            log::warn!("a failed send ({error}) could not be settled ({closed}); not restored");
+            true
+        }
+        Err(settling) => {
+            log::warn!("a failed send ({error}) could not be settled ({settling}); restored");
+            false
+        }
+    }
 }
 
 /// The SDK did not queue `text`: it goes back in the field. A send refused

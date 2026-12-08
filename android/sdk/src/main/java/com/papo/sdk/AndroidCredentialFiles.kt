@@ -20,6 +20,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -36,10 +37,13 @@ import javax.crypto.spec.GCMParameterSpec
 internal class AndroidCredentialFiles
 private constructor(
     private val directory: File,
+    /** This owner's entry in [owners], fixed at open so close removes exactly it. */
+    private val ownerPath: String,
     private val alias: String,
     private val ownerChannel: FileChannel,
     private val ownerLock: FileLock,
 ) : CredentialBackend {
+    private val closed = AtomicBoolean()
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     override fun read(key: FfiSecretKey): ByteArray? {
@@ -123,10 +127,15 @@ private constructor(
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         try {
             ownerLock.release()
         } finally {
-            ownerChannel.close()
+            try {
+                ownerChannel.close()
+            } finally {
+                synchronized(owners) { owners.remove(ownerPath) }
+            }
         }
     }
 
@@ -204,30 +213,45 @@ private constructor(
             val profile = digest(profileId.toByteArray(Charsets.UTF_8))
             val directory = File(noBackupDirectory, "papo-sdk-credentials-v1/$profile")
             Files.createDirectories(directory.toPath())
-            val channel =
-                FileChannel.open(
-                    File(directory, "owner.lock").toPath(),
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE,
-                )
+            // Refuse a second owner in this process before opening another channel on the lock
+            // file: closing any channel on it releases every lock this process holds there.
+            val path = directory.canonicalPath
+            synchronized(owners) {
+                if (!owners.add(path)) throw FfiSecretStoreException.Unavailable()
+            }
             try {
-                val lock =
-                    try {
-                        channel.tryLock()
-                    } catch (_: OverlappingFileLockException) {
-                        null
-                    } ?: throw FfiSecretStoreException.Unavailable()
-                return AndroidCredentialFiles(
-                    directory,
-                    "$packageName.papo-sdk.credentials.v1.$profile",
-                    channel,
-                    lock,
-                )
+                val channel =
+                    FileChannel.open(
+                        File(directory, "owner.lock").toPath(),
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                    )
+                try {
+                    val lock =
+                        try {
+                            channel.tryLock()
+                        } catch (_: OverlappingFileLockException) {
+                            null
+                        } ?: throw FfiSecretStoreException.Unavailable()
+                    return AndroidCredentialFiles(
+                        directory,
+                        path,
+                        "$packageName.papo-sdk.credentials.v1.$profile",
+                        channel,
+                        lock,
+                    )
+                } catch (failure: Exception) {
+                    channel.close()
+                    throw failure
+                }
             } catch (failure: Exception) {
-                channel.close()
+                synchronized(owners) { owners.remove(path) }
                 throw failure
             }
         }
+
+        /** Profile directories this process owns; another process is fenced by the file lock. */
+        private val owners = HashSet<String>()
 
         private fun identity(key: FfiSecretKey): ByteArray {
             val bytes = ByteArrayOutputStream()

@@ -6,7 +6,7 @@ pub use attachment_service::{AttachmentInspection, ExportInspection};
 mod admission_failure;
 mod attachment_edit;
 mod composer;
-pub use admission_failure::AdmissionFailure;
+pub use admission_failure::{AdmissionFailure, AdmissionOutcome};
 pub use composer::ComposerDraft;
 mod content;
 pub(crate) mod dispatch;
@@ -307,6 +307,8 @@ pub(crate) struct AccountQueue {
     cancel_requested: std::sync::Mutex<Option<Uuid>>,
     /// Messages committed while a file is still copying, shown as Preparing; see `preparing`.
     preparing: std::sync::Mutex<std::collections::BTreeMap<Uuid, preparing::Preparing>>,
+    /// Admission attempts still running, for `reconcile_admission`.
+    admissions: admission_failure::Admissions,
     initialized: AtomicBool,
     running: AtomicBool,
     wake: Notify,
@@ -329,6 +331,7 @@ impl Default for AccountQueue {
             in_flight: std::sync::Mutex::new(None),
             cancel_requested: std::sync::Mutex::new(None),
             preparing: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            admissions: admission_failure::Admissions::default(),
             initialized: AtomicBool::new(false),
             running: AtomicBool::new(false),
             wake: Notify::new(),

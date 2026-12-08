@@ -1,6 +1,8 @@
 //! Public durable outgoing/draft behavior over loopback; process-kill gates are a separate Linux suite.
 
 #![cfg(feature = "test-support")]
+#[path = "outgoing_cases/admission.rs"]
+mod admission;
 #[path = "outgoing_cases/anonymize.rs"]
 mod anonymize;
 #[path = "outgoing_cases/anonymize_media.rs"]

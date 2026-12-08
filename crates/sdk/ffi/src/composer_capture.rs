@@ -9,7 +9,7 @@ use std::sync::{
 use papo_sdk_ui::sdk;
 
 use crate::{
-    composer::{FfiAdmissionFailure, FfiComposer, FfiComposerError},
+    composer::{FfiAdmissionFailure, FfiAdmissionOutcome, FfiComposer, FfiComposerError},
     error::FfiError,
     identity::parse_uuid,
     outgoing_errors::FfiOutgoingError,
@@ -18,6 +18,7 @@ use crate::{
 
 struct Submission {
     composer: sdk::ComposerDraft,
+    outgoing: sdk::OutgoingService,
     sequence: u64,
     local: sdk::Uuid,
     message: sdk::OutgoingMessage,
@@ -51,6 +52,7 @@ impl FfiComposer {
         Ok(Arc::new(FfiComposerSubmission {
             inner: Mutex::new(Some(Submission {
                 composer: self.inner.clone(),
+                outgoing: self.outgoing.clone(),
                 sequence,
                 local,
                 message,
@@ -111,6 +113,24 @@ impl FfiComposerSubmission {
             .send(sequence, local, message, at)
             .await
             .map_err(Into::into)
+    }
+
+    /// Settles a `Reconcile` admission, or a canceled `admit`, by this ticket's local ID: waits
+    /// for any attempt still running in the SDK, then reads the outbox. `NotAdmitted` permits
+    /// the same restoration as a definite rejection; `Admitted` hands recovery to the outbox.
+    /// # Errors
+    /// Returns Closed after release or session closure, or a storage failure. Neither proves an
+    /// outcome: keep the ticket and do not restore.
+    pub async fn reconcile(&self) -> Result<FfiAdmissionOutcome, FfiOutgoingError> {
+        let (outgoing, local) = {
+            let guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let capture = guard.as_ref().ok_or(FfiError::Closed)?;
+            (capture.outgoing.clone(), capture.local)
+        };
+        Ok(outgoing.reconcile_admission(local).await?.into())
     }
 
     /// Fresh independent foreign wrappers for restoration after a definite rejection.

@@ -137,6 +137,7 @@ mod registry_projection;
 mod server_badges;
 mod server_list;
 mod server_metadata;
+mod shared_list_diff;
 pub use server_badges::{
     AccountBadges, BadgeAggregate, ServerBadgesSnapshot, ServerBadgesStream,
     ServerBadgesSubscription, ServerBadgesUpdate,

@@ -148,16 +148,23 @@ impl FfiSession {
 #[derive(uniffi::Object)]
 pub struct FfiSessionChanges {
     inner: Watch<()>,
+    /// The client whose session map this watches; its shutdown ends the observation.
+    client: sdk::ClientHandle,
 }
 
 #[uniffi::export]
 impl FfiSessionChanges {
-    /// Waits for a coalesced session-map wakeup; `false` means the watch closed.
+    /// Waits for a coalesced session-map wakeup; `false` means the watch closed or the client
+    /// shut down. The SDK's session map wakes once at shutdown and never closes its watch.
     ///
     /// # Errors
     /// Returns `Busy` when another pull on this subscription is still pending.
     pub async fn next(&self) -> Result<bool, FfiError> {
-        Ok(self.inner.next().await?.is_some())
+        if self.client.is_closed() {
+            return Ok(false);
+        }
+        let woke = self.inner.next().await?.is_some();
+        Ok(woke && !self.client.is_closed())
     }
     /// Stops this wakeup observer without removing any account or session.
     pub fn cancel(&self) {
@@ -171,6 +178,26 @@ impl FfiClient {
     pub fn observe_session_changes(&self) -> Arc<FfiSessionChanges> {
         Arc::new(FfiSessionChanges {
             inner: Watch::new(self.handle.subscribe_session_changes()),
+            client: self.handle.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Session-change observation across client shutdown, against a loopback backend.
+
+    use crate::test_support::{Harness, TestResult};
+    use papo_sdk_ui::sdk;
+
+    #[test]
+    fn session_changes_end_when_the_client_shuts_down() -> TestResult {
+        let h = Harness::open(sdk::ClientConfig::default())?;
+        let changes = h.client.observe_session_changes();
+        h.client.shutdown()?;
+        // The shutdown wakeup ends the observation instead of leaving a pull waiting forever.
+        assert!(!h.run(changes.next())??);
+        assert!(!h.run(changes.next())??);
+        Ok(())
     }
 }

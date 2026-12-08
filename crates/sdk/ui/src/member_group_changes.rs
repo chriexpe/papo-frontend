@@ -1,7 +1,8 @@
 //! Incremental member-pane delivery for consumers that cannot share Rust vector storage.
 //!
 //! The existing member-group projection owns order, presence and Arc reuse. This adapter only
-//! translates consecutive observed listings through the shared identity-aware diff algorithm.
+//! translates consecutive observed listings through the shared identity-aware diff algorithm,
+//! walking the rows both listings share by pointer so a sparse presence change stays sparse work.
 
 use crate::{ListedMember, MemberGroups, MemberGroupsSubscription, MemberListing};
 use eyeball_im::VectorDiff;
@@ -81,7 +82,7 @@ impl MemberGroupsSubscription {
                         values: after.clone(),
                     }]
                 } else {
-                    crate::list_diff::between(before, after, |row| row.member.id)
+                    crate::shared_list_diff::between_shared(before, after, |row| row.member.id)
                 }
             };
             let update = MemberGroupUpdate {

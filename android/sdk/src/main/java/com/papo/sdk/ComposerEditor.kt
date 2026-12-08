@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.papo.sdk.generated.FfiAdmissionFailure
+import com.papo.sdk.generated.FfiAdmissionOutcome
 import com.papo.sdk.generated.FfiComposer
 import com.papo.sdk.generated.FfiComposerException
 import com.papo.sdk.generated.FfiComposerSave
@@ -89,6 +90,9 @@ sealed interface ComposerAdmission {
     ) : ComposerAdmission
 
     data class Reconcile(val localId: String, val reason: FfiOutgoingException) : ComposerAdmission
+
+    /** Settled by [ComposerEditor.reconcile]: nothing entered the outbox under this localId. */
+    data class NotAdmitted(val localId: String, val restored: Boolean) : ComposerAdmission
 }
 
 /**
@@ -185,30 +189,63 @@ class ComposerEditor<Editor>(
             ComposerAdmission.Admitted(submission.localId)
         } catch (failure: FfiComposerException.Rejected) {
             if (failure.disposition == FfiAdmissionFailure.NOT_ADMITTED) {
-                val restored = sequence == submission.sequence
-                if (restored) {
-                    advance()
-                    // The original editor retains text/selection/IME facts; the captured SDK
-                    // payload supplies fresh attachment wrappers for any tiles disposed on clear.
-                    val payload = submission.snapshot()
-                    value =
-                        try {
-                            restore(submission.original, payload)
-                        } catch (failure: Throwable) {
-                            try {
-                                payload.releaseAttachmentSources()
-                            } catch (cleanup: Throwable) {
-                                failure.addSuppressed(cleanup)
-                            }
-                            throw failure
-                        }
-                    submission.close()
-                }
-                ComposerAdmission.Refused(submission.localId, failure.reason, restored)
+                ComposerAdmission.Refused(
+                    submission.localId,
+                    failure.reason,
+                    restoreUnedited(submission),
+                )
             } else {
                 ComposerAdmission.Reconcile(submission.localId, failure.reason)
             }
         }
+    }
+
+    /**
+     * Settles a Reconcile result, or an admit whose caller was cancelled, through the SDK outbox by
+     * the ticket's exact localId; the SDK first waits for any attempt still running. NotAdmitted
+     * restores exactly as a definite refusal does. Admitted speaks for the localId, not for this
+     * ticket's payload, and closes the ticket: recovery belongs to the outbox. A failure propagates
+     * and keeps the ticket open, because it proves nothing.
+     */
+    @MainThread
+    suspend fun reconcile(submission: ComposerSubmission<Editor>): ComposerAdmission {
+        require(submission.owner === owner) { "composer submission belongs to another editor" }
+        check(submission.started) { "only a started composer submission can be reconciled" }
+        return when (submission.native.reconcile()) {
+            FfiAdmissionOutcome.ADMITTED -> {
+                submission.close()
+                ComposerAdmission.Admitted(submission.localId)
+            }
+            FfiAdmissionOutcome.NOT_ADMITTED ->
+                ComposerAdmission.NotAdmitted(submission.localId, restoreUnedited(submission))
+        }
+    }
+
+    /**
+     * Puts the submission back if the user has not edited since its clear, closing the ticket.
+     * Otherwise the ticket keeps the original payload for the caller.
+     */
+    private fun restoreUnedited(submission: ComposerSubmission<Editor>): Boolean {
+        if (sequence != submission.sequence) {
+            return false
+        }
+        advance()
+        // The original editor retains text/selection/IME facts; the captured SDK payload supplies
+        // fresh attachment wrappers for any tiles disposed on clear.
+        val payload = submission.snapshot()
+        value =
+            try {
+                restore(submission.original, payload)
+            } catch (failure: Throwable) {
+                try {
+                    payload.releaseAttachmentSources()
+                } catch (cleanup: Throwable) {
+                    failure.addSuppressed(cleanup)
+                }
+                throw failure
+            }
+        submission.close()
+        return true
     }
 
     private fun advance(): ULong {

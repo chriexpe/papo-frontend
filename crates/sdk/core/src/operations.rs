@@ -36,8 +36,9 @@ pub enum OperationError {
     #[error(transparent)]
     Image(#[from] crate::ImageError),
     /// Attachment staging or transformation failed before any request was dispatched.
+    /// Lifecycle failures during preparation arrive as `Session` instead.
     #[error(transparent)]
-    Attachment(#[from] crate::OutgoingError),
+    Attachment(crate::OutgoingError),
     /// A caller's pending staging/preparation ended before an upload could be admitted.
     #[error("attachment staging failed ({0:?})")]
     Staging(crate::StagingFailure),
