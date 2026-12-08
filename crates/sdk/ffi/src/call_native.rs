@@ -30,17 +30,6 @@ impl FfiVideoDestination {
         self.inner.as_ref()
     }
 
-    /// Wraps a real native destination without exposing raw pointers or pixel payloads.
-    #[must_use]
-    pub fn from_native(inner: Arc<dyn sdk::VideoDestination>) -> Arc<Self> {
-        Arc::new(Self {
-            inner,
-            owner: None,
-            released: None,
-            closed: AtomicBool::new(false),
-        })
-    }
-
     /// A platform Surface bound to an exact call. The native writer publishes `true` only
     /// after releasing its operating-system window; a revoke or failed writer is not drain.
     #[must_use]
