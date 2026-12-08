@@ -95,6 +95,7 @@ fn exercise(surface: Surface, window_focused: bool) {
     let key = rt.state.tabs.shown().unwrap().key;
     assert!(rt.state.tabs.shown().unwrap().tracker.at_bottom());
     assert_eq!(*rt.state.seen.borrow(), window_focused.then_some(key));
+    let prior_focus = focused(&rt);
     surface.open(&mut rt);
     assert!(surface.is_open(&rt.state), "{surface:?} opened");
     assert_eq!(*rt.state.seen.borrow(), None, "{surface:?} opening");
@@ -144,9 +145,17 @@ fn exercise(surface: Surface, window_focused: bool) {
         report.ids.contains(&message_id(6)),
         "{surface:?} newly exposed row"
     );
-    if matches!(surface, Surface::Emoji | Surface::Gif) {
-        assert_eq!(focused(&rt).as_deref(), Some(COMPOSER_KEY));
-    }
+    let expected_focus = match surface {
+        Surface::Settings => crate::settings::SETTINGS_BUTTON_KEY.to_owned(),
+        Surface::Provider => crate::timeline::rows::message_part_key(player_key(&rt).message),
+        Surface::Members | Surface::Emoji | Surface::Gif => COMPOSER_KEY.to_owned(),
+        Surface::CallCard => prior_focus.expect("the modal opens from a focused conversation"),
+    };
+    assert_eq!(
+        focused(&rt).as_deref(),
+        Some(expected_focus.as_str()),
+        "{surface:?} restores focus"
+    );
 }
 
 #[test]
