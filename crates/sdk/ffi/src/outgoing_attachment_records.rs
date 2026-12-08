@@ -29,16 +29,13 @@ pub struct FfiObservedAttachment {
 impl From<&sdk::OutgoingAttachment> for FfiObservedAttachment {
     fn from(value: &sdk::OutgoingAttachment) -> Self {
         let (availability, size_bytes) = match value.content() {
-            sdk::OutgoingAttachmentContent::Staged(file) => (
-                FfiAttachmentAvailability::Staged,
-                Some(file.size_bytes()),
-            ),
+            sdk::OutgoingAttachmentContent::Staged(file) => {
+                (FfiAttachmentAvailability::Staged, Some(file.size_bytes()))
+            }
             sdk::OutgoingAttachmentContent::Pending(_) => {
                 (FfiAttachmentAvailability::Pending, None)
             }
-            sdk::OutgoingAttachmentContent::Released => {
-                (FfiAttachmentAvailability::Released, None)
-            }
+            sdk::OutgoingAttachmentContent::Released => (FfiAttachmentAvailability::Released, None),
             _ => (FfiAttachmentAvailability::Unsupported, None),
         };
         Self {

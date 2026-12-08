@@ -411,16 +411,17 @@ impl Registry {
         let session = session.clone();
         let lease = self.lease.clone();
         let account = session.account();
-        runtime.spawn_blocking(move || {
-            let (_guard, _token, _lease) = (guard, token, lease);
-            if session.is_closed() {
-                return Err(OutgoingError::Session(ClientError::Closed));
-            }
-            let mut reader = BufReader::new(files::open_source(&root, account, source)?);
-            work(&mut reader)
-        })
-        .await
-        .map_err(|_| OutgoingError::InvalidData)?
+        runtime
+            .spawn_blocking(move || {
+                let (_guard, _token, _lease) = (guard, token, lease);
+                if session.is_closed() {
+                    return Err(OutgoingError::Session(ClientError::Closed));
+                }
+                let mut reader = BufReader::new(files::open_source(&root, account, source)?);
+                work(&mut reader)
+            })
+            .await
+            .map_err(|_| OutgoingError::InvalidData)?
     }
 }
 

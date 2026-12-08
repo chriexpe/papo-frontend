@@ -1,6 +1,6 @@
 //! Sanitized typed boundary failures; the SDK retains retry, uncertainty and authorization policy.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 mod credential;
 mod request;
@@ -148,7 +148,9 @@ pub enum FfiStorageFailure {
 }
 
 impl From<sdk::StorageError> for FfiError {
-    fn from(value: sdk::StorageError) -> Self { Self::from(&value) }
+    fn from(value: sdk::StorageError) -> Self {
+        Self::from(&value)
+    }
 }
 
 impl From<&sdk::StorageError> for FfiError {
@@ -158,9 +160,15 @@ impl From<&sdk::StorageError> for FfiError {
             E::ProfileInUse => return Self::ProfileInUse,
             E::RuntimeContext => return Self::RuntimeContext,
             E::NewerSchema { found } => FfiStorageFailure::NewerSchema { found: *found },
-            E::Io(error) => FfiStorageFailure::Io { kind: error.kind().into() },
-            E::Sqlite(error) => FfiStorageFailure::Sqlite { code: error.sqlite_error().map(|error| error.extended_code) },
-            E::Worker(error) => FfiStorageFailure::Worker { reason: error.into() },
+            E::Io(error) => FfiStorageFailure::Io {
+                kind: error.kind().into(),
+            },
+            E::Sqlite(error) => FfiStorageFailure::Sqlite {
+                code: error.sqlite_error().map(|error| error.extended_code),
+            },
+            E::Worker(error) => FfiStorageFailure::Worker {
+                reason: error.into(),
+            },
             E::InvalidState => FfiStorageFailure::InvalidState,
             E::NotFound => FfiStorageFailure::NotFound,
             E::InvalidOrder => FfiStorageFailure::InvalidOrder,
@@ -172,7 +180,9 @@ impl From<&sdk::StorageError> for FfiError {
 }
 
 impl From<sdk::ClientError> for FfiError {
-    fn from(value: sdk::ClientError) -> Self { Self::from(&value) }
+    fn from(value: sdk::ClientError) -> Self {
+        Self::from(&value)
+    }
 }
 
 impl From<&sdk::ClientError> for FfiError {
@@ -188,16 +198,29 @@ impl From<&sdk::ClientError> for FfiError {
             E::Unverified => return Self::Unverified,
             E::Timeout => return Self::Timeout,
             E::Storage(error) => return error.into(),
-            E::Secret(reason) => return Self::Credential { reason: (*reason).into() },
-            E::Api(reason) => return Self::Request { reason: reason.into() },
+            E::Secret(reason) => {
+                return Self::Credential {
+                    reason: (*reason).into(),
+                };
+            }
+            E::Api(reason) => {
+                return Self::Request {
+                    reason: reason.into(),
+                };
+            }
             E::Identity => FfiClientFailure::Identity,
             E::ResourceData => FfiClientFailure::ResourceData,
-            E::ResourceRejected(value) => FfiClientFailure::ResourceRejected { group: value.group.into(), fault: value.fault.into() },
+            E::ResourceRejected(value) => FfiClientFailure::ResourceRejected {
+                group: value.group.into(),
+                fault: value.fault.into(),
+            },
             E::ProfileLimit => FfiClientFailure::ProfileLimit,
             E::ReconcileOverflow => FfiClientFailure::ReconcileOverflow,
             E::ReconcileRequired => FfiClientFailure::ReconcileRequired,
             E::HistoryLayout => FfiClientFailure::HistoryLayout,
-            E::Cache(reason) => FfiClientFailure::Cache { reason: reason.into() },
+            E::Cache(reason) => FfiClientFailure::Cache {
+                reason: reason.into(),
+            },
             E::InvalidAuth => FfiClientFailure::InvalidAuth,
             E::SignedOut => FfiClientFailure::SignedOut,
             E::Configuration => FfiClientFailure::Configuration,

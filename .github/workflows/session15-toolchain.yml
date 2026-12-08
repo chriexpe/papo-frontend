@@ -58,3 +58,16 @@ jobs:
           path: ${{ runner.temp }}/session15-compiler.log
           if-no-files-found: ignore
           retention-days: 7
+      - name: Check foreign component independently for complete boundary diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p papo-ffi --all-targets --all-features -- -D warnings 2>&1 | tee "$RUNNER_TEMP/session15-ffi-clippy.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session15-ffi-clippy
+          path: ${{ runner.temp }}/session15-ffi-clippy.log
+          if-no-files-found: ignore
+          retention-days: 7

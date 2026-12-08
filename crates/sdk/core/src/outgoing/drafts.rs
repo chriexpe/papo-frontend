@@ -68,7 +68,8 @@ impl OutgoingService {
     pub(super) async fn read_draft(&self, channel: Uuid) -> Result<Option<Draft>, OutgoingError> {
         self.ensure().await?;
         let _guard = self.session.inner.outgoing.serial.lock().await;
-        let mut draft = self.session
+        let mut draft = self
+            .session
             .client
             .inner
             .registry

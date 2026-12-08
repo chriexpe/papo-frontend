@@ -28,7 +28,10 @@ impl OutgoingService {
             let OperationKind::Message(message) = operation.kind.as_ref() else {
                 return Err(OutgoingError::NotFound);
             };
-            let attachment = message.attachments.get(index).ok_or(OutgoingError::NotFound)?;
+            let attachment = message
+                .attachments
+                .get(index)
+                .ok_or(OutgoingError::NotFound)?;
             this.retain_attachment(attachment)
         })
         .await

@@ -1,7 +1,7 @@
 //! Authentication translation for one SDK attempt/incarnation; Kotlin never coordinates renewal.
 
 use crate::{error::FfiError, session::FfiSession, subscription::Watch};
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 use std::sync::Arc;
 
 /// Authentication readiness, independent of whether the gateway socket is connected.
@@ -216,7 +216,11 @@ impl FfiAuth {
     /// Consumes an explicit backend password-reset token; neither token nor password is retained here.
     /// # Errors
     /// Returns typed reset-policy, backend or lifecycle failures.
-    pub async fn password_reset(&self, token: String, password: String) -> Result<(), FfiAuthError> {
+    pub async fn password_reset(
+        &self,
+        token: String,
+        password: String,
+    ) -> Result<(), FfiAuthError> {
         self.inner
             .password_reset(sdk::PasswordResetConsumeRequest { token, password })
             .await?;

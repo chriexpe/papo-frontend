@@ -1,6 +1,6 @@
 //! Credential failure translation; generation allocation and uncertain-write recovery stay in the SDK.
 
-use papo_sdk_ui::sdk as sdk;
+use papo_sdk_ui::sdk;
 
 /// Sanitized result of a platform credential operation or its read-back fence.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -62,8 +62,12 @@ impl From<sdk::secret::SecretError> for FfiCredentialError {
     fn from(value: sdk::secret::SecretError) -> Self {
         use sdk::secret::SecretError as E;
         match value {
-            E::Failure(reason) => Self::Failure { reason: reason.into() },
-            E::Uncertain(reason) => Self::Uncertain { reason: reason.into() },
+            E::Failure(reason) => Self::Failure {
+                reason: reason.into(),
+            },
+            E::Uncertain(reason) => Self::Uncertain {
+                reason: reason.into(),
+            },
             E::Superseded => Self::Superseded,
             E::Busy => Self::Busy,
             E::UnknownAccount => Self::UnknownAccount,
@@ -72,4 +76,3 @@ impl From<sdk::secret::SecretError> for FfiCredentialError {
         }
     }
 }
-

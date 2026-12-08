@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use papo_sdk_ui::sdk;
 
-use crate::{
-    identity::FfiAccountId, message::FfiMessage, outgoing_payload::FfiOperationKind,
-};
+use crate::{identity::FfiAccountId, message::FfiMessage, outgoing_payload::FfiOperationKind};
 
 /// The SDK's durable operation state; admission and backend delivery are separate facts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -114,7 +112,10 @@ impl From<&sdk::Operation> for FfiOperation {
             failure: value.failure.map(Into::into),
             message_id: value.message_id.map(|id| id.to_string()),
             history_projected: value.history_projected,
-            message: value.message.as_ref().map(|message| FfiMessage::from_arc(Arc::clone(message))),
+            message: value
+                .message
+                .as_ref()
+                .map(|message| FfiMessage::from_arc(Arc::clone(message))),
             created_at_us: value.created_at_us,
         }
     }
@@ -168,7 +169,9 @@ impl From<sdk::OutgoingFault> for FfiOutgoingFault {
 /// Projects only progress from its coherent source snapshot, without translating operation payloads.
 pub(crate) fn upload_progress(value: &sdk::OutgoingSnapshot) -> Option<FfiUploadProgress> {
     value.upload_progress.map(|progress| {
-        let attachments = value.operations.iter()
+        let attachments = value
+            .operations
+            .iter()
             .find(|operation| operation.id == progress.operation_id)
             .and_then(|operation| match operation.kind.as_ref() {
                 sdk::OperationKind::Message(message) => Some(progress.per_attachment(message)),
@@ -211,7 +214,11 @@ impl From<&sdk::OutgoingSnapshot> for FfiOutgoingSnapshot {
         Self {
             account: value.account.map(Into::into),
             version: value.version,
-            operations: value.operations.iter().map(|operation| operation.as_ref().into()).collect(),
+            operations: value
+                .operations
+                .iter()
+                .map(|operation| operation.as_ref().into())
+                .collect(),
             upload_progress: upload_progress(value),
             fault: value.fault.map(Into::into),
         }
