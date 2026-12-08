@@ -5,7 +5,7 @@
 //! Owns their look; the draft is the panel's (`SettingsPanel::emoji_draft`), choosing, adding
 //! and deleting are the shell's (`shell/server_settings_emoji.rs`).
 
-use rune::{El, TextEdit, col, el, icon, row, text, text_input};
+use rune::{El, TextEdit, col, el, icon, row, text};
 
 use super::RowId;
 use super::chip::{Tone, chip, idle_chip};
@@ -20,6 +20,7 @@ use crate::design::{
 use crate::icons::{PLUS, X};
 use crate::image_editor::cut::cut_picture;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// Add emoji's picture slot, in points.
@@ -53,7 +54,7 @@ pub(super) fn form(
         .border(FIELD_OUTLINE_PT, look.palette.line_strong)
         .child(colon(look))
         .child(
-            text_input(name, look.font(TYPE_BODY))
+            text_field(name, look.font(TYPE_BODY))
                 .key(format!("{}-field", id.key()))
                 .single_line()
                 .grow(1.0)

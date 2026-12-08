@@ -5,7 +5,7 @@
 
 use papo_sdk::AccountId;
 use papo_sdk_ui::{EmojiCategory, EmojiLanguage};
-use rune::{El, KeyEvent, TextStyle, col, icon, row, text, text_input};
+use rune::{El, KeyEvent, TextStyle, col, icon, row, text};
 
 use super::{CELL_GAP_PT, COLUMNS, EmojiChoice, EmojiPicker, Section, block_key, section_key};
 use crate::design::{
@@ -17,6 +17,7 @@ use crate::emoji_images::{EmojiKey, EmojiLooks, emoji_square};
 use crate::icons::{BALL, BULB, CAR, CLOCK, CUP, FLAG, HEART, LEAF, SEARCH, SMILE, X};
 use crate::picker::Frame;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 mod grid;
@@ -85,7 +86,7 @@ fn cell_side(width: f32, padding: f32) -> f32 {
 /// panel's; ✕ clears it.
 fn search(picker: &EmojiPicker, look: &Look, padding: f32) -> El {
     let radius = Look::nested_radius(look.radius(RADIUS_PILL), padding);
-    let mut field = text_input(&picker.search, look.font(TYPE_BODY))
+    let mut field = text_field(&picker.search, look.font(TYPE_BODY))
         .key(EMOJI_SEARCH_KEY)
         .label(strings::picker_search_emoji())
         .grow(1.0)

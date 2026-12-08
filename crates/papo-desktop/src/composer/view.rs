@@ -8,7 +8,7 @@
 //! to the shell.
 
 use papo_sdk::Uuid;
-use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text, text_input};
+use rune::{El, KeyEvent, PillStyle, Transition, auto_grow, col, icon, row, text};
 
 use super::Composer;
 use super::bars::bar;
@@ -24,6 +24,7 @@ use crate::design::{
 use crate::emoji_images::{EmojiKey, EmojiLooks, EmojiPlace, inline_image};
 use crate::icons::{CHECK, GIF, SEND, SMILE};
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::replies::OriginalText;
 
@@ -200,7 +201,7 @@ fn field(
     let style = composer.field_style(look);
     let (chip, ink) = (look.palette.accent_soft, look.palette.link);
     let plain = look.palette.text_primary;
-    let mut field = text_input(edit, look.font(TYPE_BODY))
+    let mut field = text_field(edit, look.font(TYPE_BODY))
         .key(COMPOSER_KEY)
         .label(strings::composer_label())
         // A long link or word breaks at the field's edge instead of running

@@ -6,7 +6,7 @@
 //! Owns the form's look and input; checking and sending are the shell's
 //! (`Shell::settings_password_save`).
 
-use rune::{El, Key, KeyEvent, TextEdit, col, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, col, row, text};
 
 use super::chip::{Tone, chip};
 use super::{PasswordForm, PasswordProblem, RowId};
@@ -16,6 +16,7 @@ use crate::design::{
     TYPE_SMALL_MEDIUM,
 };
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The fields' element keys.
@@ -123,7 +124,7 @@ fn field(form: &PasswordForm, which: Which, waiting: bool, look: &Look) -> El {
             Shell::settings_repeat_password_mut,
         ),
     };
-    let input = text_input(edit, look.font(TYPE_BODY))
+    let input = text_field(edit, look.font(TYPE_BODY))
         .key(key)
         .single_line()
         .secure()

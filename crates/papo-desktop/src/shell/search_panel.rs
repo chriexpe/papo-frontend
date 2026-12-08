@@ -8,7 +8,7 @@
 
 use papo_sdk::{FilterValue, SearchProblem};
 use papo_sdk_ui::{SearchCount, SearchResults};
-use rune::{Cx, El, KeyEvent, col, el, icon, row, text, text_input};
+use rune::{Cx, El, KeyEvent, col, el, icon, row, text};
 
 use super::Shell;
 use super::search::{
@@ -21,6 +21,7 @@ use crate::design::{
     FOCUS_RING_PT, HEADER_PILL_HEIGHT, Look, PILL_BUTTON_PT, PILL_ICON_PT, RADIUS_PILL, SPACE_LG,
     SPACE_MD, SPACE_SM, SPACE_XL, Surfaces, TYPE_BODY, TYPE_SMALL,
 };
+use crate::shell::call_keys::text_field;
 use crate::strings;
 use crate::timeline::Style;
 
@@ -168,7 +169,7 @@ fn head(
         .search_draft()
         .map(|draft| field_spans(&draft, look))
         .unwrap_or_default();
-    let mut field = text_input(&search.edit, look.font(TYPE_BODY))
+    let mut field = text_field(&search.edit, look.font(TYPE_BODY))
         .key(SEARCH_FIELD_KEY)
         .label(strings::search_title())
         .grow(1.0)

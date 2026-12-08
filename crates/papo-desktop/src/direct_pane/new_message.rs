@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use papo_sdk_ui::DirectCandidate;
-use rune::{El, GrowthSpec, KeyEvent, ScrollSpec, col, icon, row, text, text_input};
+use rune::{El, GrowthSpec, KeyEvent, ScrollSpec, col, icon, row, text};
 
 use crate::channel_pane::pill_button_radius;
 use crate::design::{
@@ -18,6 +18,7 @@ use crate::design::{
 };
 use crate::icons::NEW_MESSAGE;
 use crate::person_avatar::person_avatar;
+use crate::shell::call_keys::text_field;
 use crate::shell::{FIND_FIELD_KEY, NEW_MESSAGE_BUTTON_KEY, Shell, candidate_key};
 use crate::strings;
 
@@ -52,7 +53,7 @@ pub(super) fn new_message_button(open: bool, look: &Look) -> El {
 pub(crate) fn body(shell: &Shell, look: &Look) -> Option<El> {
     let picker = shell.shown_dm_picker()?;
     let found = &picker.found;
-    let mut field = text_input(&picker.edit, look.font(TYPE_BODY))
+    let mut field = text_field(&picker.edit, look.font(TYPE_BODY))
         .key(FIND_FIELD_KEY)
         .label(strings::direct_find())
         .w_full()

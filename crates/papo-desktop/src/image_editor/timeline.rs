@@ -15,9 +15,7 @@
 
 use papo_sdk::TrimRange;
 use papo_sdk_ui::Waveform;
-use rune::{
-    Color, Drag, El, KeyEvent, NativeSurface, SurfaceFit, col, el, icon, row, text, text_input,
-};
+use rune::{Color, Drag, El, KeyEvent, NativeSurface, SurfaceFit, col, el, icon, row, text};
 
 use super::state::DIALOG_WIDTH_PT;
 use super::trim::{Handle, TrimEdit, format_time, share_of};
@@ -31,6 +29,7 @@ use crate::design::{
 };
 use crate::icons::{PAUSE, PLAY};
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The timeline's element key: the stage's keys and drags.
@@ -368,7 +367,7 @@ fn field(edit: &TrimEdit, which: Handle, look: &Look) -> El {
                 Shell::editor_trim_end_mut,
             ),
         };
-    let input = text_input(text_edit, look.font(TYPE_SMALL).mono())
+    let input = text_field(text_edit, look.font(TYPE_SMALL).mono())
         .key(key)
         .label(label)
         .grow(1.0)

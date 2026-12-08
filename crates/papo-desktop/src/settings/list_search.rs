@@ -4,13 +4,14 @@
 //!
 //! Owns the field's look; the text is the panel's (`SettingsPanel::list_search`).
 
-use rune::{El, TextEdit, icon, row, text_input};
+use rune::{El, TextEdit, icon, row};
 
 use super::RowId;
 use crate::design::settings::{ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING};
 use crate::design::{Look, ROW_ICON_PT, SPACE_MD, TYPE_BODY};
 use crate::icons::SEARCH;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 
 pub(super) fn view(id: RowId, edit: &TextEdit, placeholder: &str, look: &Look) -> El {
     row()
@@ -24,7 +25,7 @@ pub(super) fn view(id: RowId, edit: &TextEdit, placeholder: &str, look: &Look) -
         .role("search")
         .child(icon(&SEARCH, ROW_ICON_PT).color(look.palette.text_muted))
         .child(
-            text_input(edit, look.font(TYPE_BODY))
+            text_field(edit, look.font(TYPE_BODY))
                 .key(format!("{}-field", id.key()))
                 .single_line()
                 .grow(1.0)

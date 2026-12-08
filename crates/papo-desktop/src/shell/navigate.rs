@@ -131,12 +131,6 @@ impl Shell {
         if matches!(key.key, Key::Modifier { .. }) {
             return self.call_modifier_key(key, tx);
         }
-        // Rune skips the window's capture while an input method composes; a key pressed then
-        // that no field or control took comes here (`shell/call_keys.rs`). Any other key the
-        // capture already passed, and passes again.
-        if self.call_key_down(key, tx) {
-            return true;
-        }
         // The open picker holds the keyboard: only the app's own keys (its tabs' among them)
         // reach past it.
         if self.picker.is_some() {

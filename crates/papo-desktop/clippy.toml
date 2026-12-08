@@ -10,3 +10,9 @@ allow-panic-in-tests = true
 # Proper names that `doc_markdown` would otherwise want in backticks. ".."
 # keeps Clippy's default list.
 doc-valid-idents = ["WebSocket", "WebView", "WebView2", "WebKitGTK", "WKWebView", "GStreamer", "WebRTC", "UniFFI", "XWayland", "KWallet", "KeePassXC", "NetworkManager", "JetBrains", "SemiBold", "OKLab", "WebKit", "WebViews", "GLib", "GObject", "GObjects", "WPEPlatform", "YouTube", ".."]
+
+# Every text field hears the call's keys before its editor (`shell::call_keys::text_field`):
+# Rune keeps a key pressed mid-composition from the window's capture.
+disallowed-methods = [
+    { path = "rune::text_input", reason = "make text fields with shell::call_keys::text_field, which hears the call's keys" },
+]

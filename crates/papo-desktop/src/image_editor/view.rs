@@ -8,9 +8,7 @@
 //!
 //! Pure: drawn from the open editor; input goes to the shell.
 
-use rune::{
-    El, Icon, Image, KeyEvent, SurfaceFit, Transition, col, el, icon, row, text, text_input,
-};
+use rune::{El, Icon, Image, KeyEvent, SurfaceFit, Transition, col, el, icon, row, text};
 
 use super::stage::{controls, stage};
 use super::state::{DIALOG_WIDTH_PT, Editor, Use};
@@ -26,6 +24,7 @@ use crate::design::{
 use crate::icons::{ANONYMOUS, RENAMED, SHUFFLE};
 use crate::settings::switch;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 mod note;
@@ -147,7 +146,7 @@ fn header(editor: &Editor, title: &str, look: &Look) -> El {
             .grow(1.0)
             .min_w(0.0)
     } else {
-        text_input(&editor.name, look.font(TYPE_BODY))
+        text_field(&editor.name, look.font(TYPE_BODY))
             .key(EDITOR_NAME_KEY)
             .label(strings::editor_file_name())
             .grow(1.0)

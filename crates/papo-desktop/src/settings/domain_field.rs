@@ -6,13 +6,14 @@
 //! Owns the field's look and input; adding is the shell's
 //! (`Shell::settings_trust_typed`).
 
-use rune::{El, Key, KeyEvent, TextEdit, row, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, row};
 
 use super::chip::{Tone, chip};
 use crate::design::settings::{ROW_INSET_PT, ROW_MIN_HEIGHT, ROW_PADDING};
 use crate::design::{Look, SPACE_LG, TYPE_BODY};
 use crate::settings::RowId;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The field's element key.
@@ -37,7 +38,7 @@ pub(super) fn view(domain: &TextEdit, look: &Look) -> El {
         .gap(look.space(SPACE_LG))
         .center_y()
         .child(
-            text_input(domain, look.font(TYPE_BODY))
+            text_field(domain, look.font(TYPE_BODY))
                 .key(DOMAIN_FIELD_KEY)
                 .grow(1.0)
                 .min_w(0.0)

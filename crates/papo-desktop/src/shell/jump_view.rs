@@ -6,7 +6,7 @@
 //! jump does is `jump`'s.
 
 use papo_sdk_ui::{JumpKind, JumpTarget};
-use rune::{El, KeyEvent, ScrollSpec, Transition, col, el, icon, row, text, text_input};
+use rune::{El, KeyEvent, ScrollSpec, Transition, col, el, icon, row, text};
 
 use super::Shell;
 use super::jump::{JUMP_FIELD_KEY, Jump, target_key};
@@ -17,6 +17,7 @@ use crate::design::{
     SPACE_SM, SPACE_XXL, Surfaces, TYPE_BODY, TYPE_CAPTION, TYPE_SMALL,
 };
 use crate::person_avatar::person_avatar;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 /// The card's width, in points.
@@ -75,7 +76,7 @@ pub(super) fn view(shell: &Shell, look: &Look) -> El {
 
 /// The card: the field first, then the places found.
 fn card(shell: &Shell, jump: &Jump, look: &Look) -> El {
-    let mut field = text_input(&jump.edit, look.font(TYPE_BODY))
+    let mut field = text_field(&jump.edit, look.font(TYPE_BODY))
         .key(JUMP_FIELD_KEY)
         .label(strings::shortcuts_jump())
         .w_full()

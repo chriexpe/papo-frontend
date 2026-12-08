@@ -1,15 +1,16 @@
 //! The shell's side of the call's keys (`call_keys`): what feeds them, when push to talk is
 //! armed, and binding the key the Push to talk key row heard.
 //!
-//! The keys reach the shell from the window, never from elements: Rune's window-wide capture
-//! hears every press before anything with focus, inside a modal or not, and every release that
-//! is not an input method's ([`hear_call_keys`]). Two keys arrive elsewhere: a modifier key
-//! alone reaches only the window's own `on_key` (`App::modifier_keys`), and a key pressed while
-//! an input method composes skips the capture, so the window's `on_key` hears it once no field
-//! or control took it (`shell/navigate.rs`). Losing the keyboard lets a held key go.
+//! The keys reach the shell from the window: Rune's window-wide capture hears every press
+//! before anything with focus, inside a modal or not, and every release that is not an input
+//! method's ([`hear_call_keys`]). A modifier key alone reaches only the window's own `on_key`
+//! (`App::modifier_keys`). A key pressed while an input method composes skips the capture and
+//! goes to the field, whose editor takes the keys it edits with (Home, End, Backspace, with
+//! Alt or Super too), so every text field hears the call's keys first itself ([`text_field`]),
+//! inside any modal. Losing the keyboard lets a held key go.
 
 use papo_sdk::InputMode;
-use rune::{App, Key, KeyEvent, Tx};
+use rune::{App, El, Key, KeyEvent, TextEdit, TextStyle, Tx};
 
 use super::Shell;
 use crate::call::Event;
@@ -23,6 +24,22 @@ pub(crate) fn hear_call_keys(app: App<Shell>) -> App<Shell> {
     app.on_key_capture(Shell::call_key_down)
         .on_key_up_capture(Shell::call_key_up)
         .modifier_keys()
+}
+
+/// A text field, as Rune's `text_input` draws it, that hears the call's keys before its
+/// editor: Rune keeps a key pressed mid-composition from the window's capture, so without this
+/// a push-to-talk chord on a key the field edits with (Alt+Home) would move its caret instead.
+/// Outside a composition the capture took the key already, and one it passed passes here too.
+/// Every text field is made here (`clippy.toml` refuses Rune's own).
+pub(crate) fn text_field(edit: &TextEdit, style: TextStyle) -> El {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place a text field is made, with the call's keys"
+    )]
+    let field = rune::text_input(edit, style);
+    field.on_key_preview(|shell: &mut Shell, key: &KeyEvent, tx: &mut Tx| {
+        shell.call_key_down(key, tx)
+    })
 }
 
 impl Shell {

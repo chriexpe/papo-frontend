@@ -5,7 +5,7 @@
 //! Owns how each control looks and what assistive technology hears; which
 //! controls a step shows, and what pressing them does, is the screen's.
 
-use rune::{El, LiveRegion, LoopSpec, TextEdit, TextStyle, col, el, icon, row, text, text_input};
+use rune::{El, LiveRegion, LoopSpec, TextEdit, TextStyle, col, el, icon, row, text};
 
 use crate::design::{
     BUTTON_DISABLED_OPACITY, FIELD_BUSY_OPACITY, FIELD_BUTTON_HEIGHT_PT, FIELD_HEIGHT_PT,
@@ -14,6 +14,7 @@ use crate::design::{
 };
 use crate::icons::SPINNER;
 use crate::shell::Shell;
+use crate::shell::call_keys::text_field;
 use crate::strings;
 
 use super::{Line, LineAction, Tone};
@@ -104,7 +105,7 @@ pub(crate) fn password_field(
 }
 
 fn input(field: &Field, look: &Look) -> El {
-    let input = text_input(field.edit, look.font(TYPE_BODY))
+    let input = text_field(field.edit, look.font(TYPE_BODY))
         .key(field.key)
         .label(field.label)
         .single_line()
