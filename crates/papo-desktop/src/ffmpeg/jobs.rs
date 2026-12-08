@@ -14,6 +14,8 @@ use papo_sdk::{
 };
 use std::ffi::OsString;
 use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -109,6 +111,19 @@ pub(crate) fn export(
         return Err(ExportFailure::Unsupported);
     }
     let passes = args::passes(job.kind);
+    // Pass one writes exactly two x264 statistics files (text and mbtree), through temporary
+    // names renamed at completion. Pass two only reads them. Use a fresh private directory
+    // with a fixed name so even an unlink failure cannot stack more logs on a later attempt.
+    let logs = (passes == 2)
+        .then(|| {
+            tempfile::Builder::new()
+                .prefix("x264-passes")
+                .rand_bytes(0)
+                .tempdir_in(job.scratch)
+        })
+        .transpose()
+        .map_err(|e| ExportFailure::Io(e.kind()))?;
+    let passlog = logs.as_ref().map(|dir| dir.path().join("x264"));
     let deadline = deadline(kept_us);
     for pass in 1..=passes {
         let arguments = match job.kind {
@@ -123,7 +138,7 @@ pub(crate) fn export(
                     index,
                     video.display_width >= video.display_height,
                     pass_number,
-                    &job.scratch.join("x264"),
+                    passlog.as_deref().unwrap_or(job.scratch),
                     threads(),
                 )
             }
@@ -138,6 +153,12 @@ pub(crate) fn export(
                 );
             }
         };
+        let writing_logs = passes == 2 && pass == 1;
+        let limit = if writing_logs {
+            work_file_limit(job)?
+        } else {
+            job.max_bytes
+        };
         Run {
             tool: &tools.ffmpeg,
             args: arguments,
@@ -147,8 +168,17 @@ pub(crate) fn export(
             redact: redact(&[job.source, job.output, job.scratch]),
             nice: tools.nice.as_deref(),
         }
-        .run()
-        .map_err(run_failure)?;
+        .run_with_limit(Some(limit))
+        .map_err(|error| match error {
+            RunError::Io(std::io::ErrorKind::FileTooLarge) if writing_logs => {
+                ExportFailure::Io(std::io::ErrorKind::QuotaExceeded)
+            }
+            RunError::Io(std::io::ErrorKind::FileTooLarge) => ExportFailure::OverLimit,
+            other => run_failure(other),
+        })?;
+    }
+    if let Some(logs) = logs {
+        logs.close().map_err(|e| ExportFailure::Io(e.kind()))?;
     }
     let written = std::fs::metadata(job.output)
         .map_err(|error| ExportFailure::Io(error.kind()))?
@@ -383,6 +413,20 @@ fn deadline(kept_us: u64) -> Duration {
 fn probe_failure(error: ProbeError) -> ExportFailure {
     log::debug!("a probe's output was not usable: {error:?}");
     ExportFailure::Unsupported
+}
+
+#[cfg(unix)]
+fn work_file_limit(job: &ExportJob<'_>) -> Result<u64, ExportFailure> {
+    let block = std::fs::metadata(job.scratch)
+        .map_err(|e| ExportFailure::Io(e.kind()))?
+        .blksize()
+        .max(1);
+    Ok((job.max_work_bytes / 2 / block) * block)
+}
+
+#[cfg(not(unix))]
+fn work_file_limit(_: &ExportJob<'_>) -> Result<u64, ExportFailure> {
+    Err(ExportFailure::Unavailable)
 }
 
 fn run_failure(error: RunError) -> ExportFailure {

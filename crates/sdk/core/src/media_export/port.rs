@@ -11,11 +11,17 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+/// Peak total bytes the SDK reserves for an export's auxiliary files, in addition to its output.
+pub const MAX_EXPORT_WORK_BYTES: u64 = 32 * 1024 * 1024;
+
 /// The platform's media exporter.
 ///
 /// It reads only the local file it is given (no network, no other files the source names) and
 /// writes only `job.output` and inside `job.scratch`; the SDK made both private and removes them
-/// afterwards. Every call returns soon after `stop` says so, leaving no process behind.
+/// afterwards. The exporter enforces both limits while it writes, including writes by native
+/// subprocesses. It owns its auxiliary files through cancellation, failure and successful
+/// completion. A later step can reuse the job's scratch directory. Every call returns soon
+/// after `stop` says so, leaving no process or auxiliary files behind.
 pub trait MediaExporter: Send + Sync {
     /// What it can do here (its tools and encoders present). Cheap after the first call.
     fn capabilities(&self) -> ExportCapabilities;
@@ -36,7 +42,8 @@ pub trait MediaExporter: Send + Sync {
     ///
     /// # Errors
     /// [`ExportFailure::OverLimit`] once the output passes `job.max_bytes` (the job stops
-    /// there), [`ExportFailure::Stopped`] when `stop` said so, and why else it failed.
+    /// there), [`ExportFailure::Io`] with [`std::io::ErrorKind::QuotaExceeded`] when auxiliary
+    /// work exceeds `job.max_work_bytes`, and [`ExportFailure::Stopped`] when `stop` said so.
     fn export(
         &self,
         job: &ExportJob<'_>,
@@ -80,6 +87,8 @@ pub struct ExportJob<'a> {
     /// The output may not pass this many bytes; past it the job stops with
     /// [`ExportFailure::OverLimit`].
     pub max_bytes: u64,
+    /// Maximum simultaneous auxiliary file allocation under `scratch`, across all passes.
+    pub max_work_bytes: u64,
 }
 
 impl<'a> ExportJob<'a> {
@@ -100,6 +109,7 @@ impl<'a> ExportJob<'a> {
             range,
             kind,
             max_bytes,
+            max_work_bytes: MAX_EXPORT_WORK_BYTES,
         }
     }
 }

@@ -16,6 +16,8 @@ use super::progress::{self, Progress};
 use super::records::{self, Tail};
 use std::ffi::OsString;
 use std::io::{BufReader, Read};
+#[cfg(unix)]
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -69,7 +71,12 @@ pub(super) enum RunError {
 
 impl Run<'_> {
     /// Runs the tool to its end; the captured stdout when asked for.
-    pub(super) fn run(mut self) -> Result<Vec<u8>, RunError> {
+    pub(super) fn run(self) -> Result<Vec<u8>, RunError> {
+        self.run_with_limit(None)
+    }
+
+    /// Installs the kernel's per-file size limit before the encoder can open any files.
+    pub(super) fn run_with_limit(mut self, limit: Option<u64>) -> Result<Vec<u8>, RunError> {
         if (self.stopped)() {
             return Err(RunError::Stopped);
         }
@@ -89,6 +96,15 @@ impl Run<'_> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(limit) = limit {
+            #[cfg(unix)]
+            limit_writes(&mut command, limit);
+            #[cfg(not(unix))]
+            {
+                let _ = limit;
+                return Err(RunError::Io(std::io::ErrorKind::Unsupported));
+            }
+        }
         let mut child = Owned(
             command
                 .spawn()
@@ -120,6 +136,10 @@ impl Run<'_> {
         let (status, captured) = result?;
         if status.success() {
             return Ok(captured);
+        }
+        #[cfg(unix)]
+        if limit.is_some() && status.signal() == Some(libc::SIGXFSZ) {
+            return Err(RunError::Io(std::io::ErrorKind::FileTooLarge));
         }
         let lines = tail
             .map(|tail| tail.lines().map(str::to_owned).collect())
@@ -212,6 +232,50 @@ impl Run<'_> {
     }
 }
 
+/// Limit only this child. Keep any lower inherited hard limit. A full file signals the
+/// supervisor via SIGXFSZ and must never generate a core file in the profile.
+#[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "install async-signal-safe resource limits between fork and exec"
+)]
+fn limit_writes(command: &mut Command, bytes: u64) {
+    // SAFETY: the post-fork child only uses signal/resource syscalls and stack storage.
+    // sigemptyset initializes the signal set before it is passed to the next calls.
+    unsafe {
+        command.pre_exec(move || {
+            let mut size = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_FSIZE, &raw mut size) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let cap = libc::rlim_t::try_from(u128::from(bytes)).unwrap_or(libc::RLIM_INFINITY);
+            size.rlim_cur = cap.min(size.rlim_cur);
+            size.rlim_max = size.rlim_cur;
+            let core = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // The app or its launcher may have ignored or masked this signal. The adapter
+            // distinguishes a kernel quota refusal from an ordinary codec failure by it.
+            let mut signals = std::mem::MaybeUninit::uninit();
+            if libc::sigemptyset(signals.as_mut_ptr()) == -1
+                || libc::sigaddset(signals.as_mut_ptr(), libc::SIGXFSZ) == -1
+                || libc::signal(libc::SIGXFSZ, libc::SIG_DFL) == libc::SIG_ERR
+                || libc::sigprocmask(libc::SIG_UNBLOCK, signals.as_ptr(), std::ptr::null_mut())
+                    == -1
+                || libc::setrlimit(libc::RLIMIT_CORE, &raw const core) == -1
+                || libc::setrlimit(libc::RLIMIT_FSIZE, &raw const size) == -1
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Polls the child until it exits, its job is stopped or its deadline passes.
 fn wait_with(
     child: &mut Owned,
@@ -279,10 +343,17 @@ pub(super) fn trusted_tool(name: &str) -> Option<PathBuf> {
         .find(|path| is_executable(path))
 }
 
+#[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+// This adapter needs Unix child file limits. Leave export capability absent elsewhere.
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]

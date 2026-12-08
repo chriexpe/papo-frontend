@@ -4273,6 +4273,7 @@ dependencies = [
  "icu_properties",
  "image",
  "imbl",
+ "libc",
  "libloading",
  "log",
  "oo7",

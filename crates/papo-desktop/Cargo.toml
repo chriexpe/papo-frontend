@@ -114,6 +114,10 @@ env_logger = "0.11"
 # the same binary with players off (§15.7), and its display, view and toplevel are subclassed
 # through GObject. All three are the versions Cargo.lock already holds (ash and GStreamer use
 # them); Linux only, where WPE is the WebView.
+[target.'cfg(unix)'.dependencies]
+# File-size limits for the child encoder's pass logs and output.
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8.9"
 glib-sys = "0.21.5"

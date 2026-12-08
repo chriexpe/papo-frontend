@@ -221,14 +221,7 @@ impl Inputs {
         // One correction at most, always from the original.
         for attempt in 0..2 {
             remove_output(output)?;
-            let job = ExportJob {
-                source,
-                output,
-                scratch: work,
-                range: current.range,
-                kind: current.kind,
-                max_bytes: room,
-            };
+            let job = ExportJob::new(source, output, work, current.range, current.kind, room);
             let attempt_progress = if attempt == 0 {
                 progress.clone()
             } else {
