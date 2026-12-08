@@ -38,6 +38,9 @@ pub mod composer_capture;
 pub mod composer_content;
 pub mod connection;
 pub mod content;
+/// Explicit integration fixture; absent from production libraries.
+#[cfg(feature = "integration-proof")]
+pub mod credential_proof;
 pub mod direct;
 pub mod discovery;
 pub mod disk;
@@ -120,6 +123,19 @@ pub mod people_records;
 pub mod pins;
 pub mod prepared_attachment;
 pub mod presentation_media;
+/// Loopback fixture exposing the real production services to generated consumers.
+#[cfg(feature = "integration-proof")]
+pub mod production_proof;
+#[cfg(feature = "integration-proof")]
+mod production_proof_controls;
+#[cfg(feature = "integration-proof")]
+mod production_proof_hold;
+#[cfg(feature = "integration-proof")]
+mod production_proof_search;
+#[cfg(feature = "integration-proof")]
+mod production_proof_seed;
+#[cfg(feature = "integration-proof")]
+mod production_proof_services;
 pub mod reaction_records;
 pub mod reactions;
 pub mod reactors;

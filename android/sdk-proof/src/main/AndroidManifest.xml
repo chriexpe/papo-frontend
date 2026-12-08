@@ -1,3 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="SDK integration proof" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="SDK integration proof">
+        <provider
+            android:name="com.papo.sdk.ProofSourceProvider"
+            android:authorities="io.github.chriexpe.papo.sdkproof.source"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
 </manifest>

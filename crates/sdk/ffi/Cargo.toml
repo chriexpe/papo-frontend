@@ -11,7 +11,7 @@ crate-type = ["lib", "cdylib"]
 
 [features]
 bindgen = ["uniffi/cli"]
-integration-proof = []
+integration-proof = ["dep:papo-test-server", "dep:tempfile", "papo-sdk-ui/test-support", "tokio/rt-multi-thread"]
 
 [[bin]]
 name = "papo-sdk-bindgen"
@@ -20,6 +20,8 @@ required-features = ["bindgen"]
 
 [dependencies]
 papo-sdk-ui = { path = "../ui" }
+papo-test-server = { path = "../test-server", optional = true }
+tempfile = { version = "3", optional = true }
 uniffi = "=0.32.2"
 thiserror = "2"
 eyeball-im = "=0.9.1"
