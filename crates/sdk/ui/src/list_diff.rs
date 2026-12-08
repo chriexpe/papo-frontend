@@ -12,6 +12,16 @@ pub(crate) fn between<T: Clone + PartialEq, K: Ord>(
     next: &Vector<T>,
     identity: impl Fn(&T) -> K,
 ) -> Vec<VectorDiff<T>> {
+    between_by(previous, next, identity, PartialEq::eq)
+}
+
+/// Reuses the same edit algorithm for immutable SDK rows whose exact Arc is their revision.
+pub(crate) fn between_by<T: Clone, K: Ord>(
+    previous: &Vector<T>,
+    next: &Vector<T>,
+    identity: impl Fn(&T) -> K,
+    same: impl Fn(&T, &T) -> bool,
+) -> Vec<VectorDiff<T>> {
     let positions: BTreeMap<_, _> = previous
         .iter()
         .enumerate()
@@ -57,7 +67,7 @@ pub(crate) fn between<T: Clone + PartialEq, K: Ord>(
             .get(index)
             .is_some_and(|item| identity(item) == identity(value))
         {
-            if current[index] != *value {
+            if !same(&current[index], value) {
                 current.set(index, value.clone());
                 diffs.push(VectorDiff::Set {
                     index,

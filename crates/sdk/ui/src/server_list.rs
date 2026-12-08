@@ -30,10 +30,22 @@ pub fn shown_account<'a>(
     accounts: impl IntoIterator<Item = &'a SavedAccount>,
     server: ServerId,
 ) -> Option<&'a SavedAccount> {
+    shown_account_by(accounts, server, |account| (account.id, account.active))
+}
+
+/// Applies the shared selected-account fallback to another lightweight projection of saved rows.
+/// `identity` supplies only the account ID and active flag; credential metadata is never required.
+#[must_use]
+pub fn shown_account_by<T>(
+    accounts: impl IntoIterator<Item = T>,
+    server: ServerId,
+    mut identity: impl FnMut(&T) -> (AccountId, bool),
+) -> Option<T> {
     let mut first = None;
     for account in accounts {
-        if account.id.server() == server {
-            if account.active {
+        let (id, active) = identity(&account);
+        if id.server() == server {
+            if active {
                 return Some(account);
             }
             first.get_or_insert(account);

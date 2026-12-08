@@ -23,6 +23,9 @@ pub struct ExpressionItem {
     pub name: String,
     /// GIF encoded source; sticker sources resolve through the current emoji metadata page by ID.
     pub media: Option<MediaSource>,
+    /// Original provider metadata for staging this exact saved GIF through the durable sender.
+    /// The picker must not reconstruct it from a preview URL or a translated title.
+    pub gif: Option<Gif>,
 }
 /// Durable expression presentation without native picker, decoder or animation ownership.
 #[derive(Clone, Default)]
@@ -84,6 +87,7 @@ fn gif(value: &Gif) -> ExpressionItem {
         id: ExpressionId::Gif(value.id.clone()),
         name: value.title.clone(),
         media: Some(MediaSource::External(value.url.clone())),
+        gif: Some(value.clone()),
     }
 }
 fn sticker(value: &Sticker) -> ExpressionItem {
@@ -91,6 +95,7 @@ fn sticker(value: &Sticker) -> ExpressionItem {
         id: ExpressionId::Sticker(value.id),
         name: value.name.clone(),
         media: None,
+        gif: None,
     }
 }
 fn view(snapshot: &ExpressionSnapshot) -> ExpressionLibraryView {

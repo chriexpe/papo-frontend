@@ -11,6 +11,7 @@ fn channel(id: u128) -> Arc<ChannelListItem> {
         name: None,
         kind: papo_sdk::ChannelKind::Text,
         position: None,
+        parent_id: None,
         topic: None,
         created_at: None,
         unread: None,

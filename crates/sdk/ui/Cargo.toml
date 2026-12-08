@@ -6,6 +6,10 @@ rust-version = "1.99"
 license = "AGPL-3.0-or-later"
 publish = false
 
+[features]
+# Explicit fixture support; production builds keep SDK test ports unavailable.
+test-support = ["papo-sdk/test-support"]
+
 [dependencies]
 papo-sdk = { path = "../core" }
 # Reuse the locked parser only; date boundaries use a client-supplied UTC offset, not a clock or tz database.
