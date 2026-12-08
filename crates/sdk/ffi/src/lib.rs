@@ -6,21 +6,53 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod activity;
 pub mod admission;
 pub mod auth;
+pub mod av_error;
+pub mod badges;
+pub mod capabilities;
+pub mod channels;
 pub mod client;
 pub mod client_config;
+pub mod composer_content;
+pub mod connection;
+pub mod content;
+pub mod direct;
+pub mod discovery;
+pub mod embed_fields;
 pub mod error;
+pub mod export_error;
+pub mod history_records;
 pub mod identity;
+pub mod image_error;
 pub mod io_error;
+pub mod last_place;
+pub mod link_previews;
+pub mod list_diff;
+pub mod media_source;
+pub mod member_groups;
+pub mod message;
+pub mod message_fields;
+pub mod outgoing_errors;
+pub mod people;
+pub mod people_records;
+pub mod presentation_media;
+pub mod reading;
+pub mod reading_positions;
+pub mod registry;
 pub mod secret;
+pub mod server_lists;
+pub mod server_metadata;
 pub mod session;
 pub mod shutdown;
 pub mod storage_errors;
 mod subscription;
+pub mod text_range;
 /// Explicit integration fixture; absent from production libraries.
 #[cfg(feature = "integration-proof")]
 pub mod timeline_proof;
+pub mod waveform;
 
 pub use client::FfiClient;
 pub use client_config::{FfiClientConfig, ffi_client_config};
