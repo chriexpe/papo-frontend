@@ -45,16 +45,15 @@ opt-level = 3
 # dependency's [patch], so every app that builds Rune repeats Rune's table.
 # All of them, and papo-desktop's `rune` and `rune-i18n`, name the same
 # revision; a bump changes them together (Rune's root Cargo.toml at the new
-# revision lists what to patch). The revision is upstream `dev` plus the
-# fixes Papo needs before upstream lands them, on the `papo` branch of
-# chriexpe/rune (or a branch on top of it while a fix is under review); each
-# fix's commit says when it can go.
+# revision lists what to patch). The revision is pinned directly to upstream
+# `anomalyco/rune` `dev`.
 [patch.crates-io]
-winit = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-sctk-adwaita = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-parley_engine = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-wgpu-hal = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-naga = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-accesskit_atspi_common = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-accesskit_windows = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
-accesskit_macos = { git = "https://github.com/chriexpe/rune", rev = "7f93b0cb63b0958a8270eda1598c6a9bf93abf6f" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }

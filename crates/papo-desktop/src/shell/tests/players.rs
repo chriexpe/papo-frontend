@@ -114,8 +114,10 @@ pub(super) fn with_youtube() -> Runtime<Shell> {
 }
 
 pub(super) fn settle(rt: &mut Runtime<Shell>) {
-    for _ in 0..4 {
-        rt.frame(FRAME_S);
+    for frame in 0..60 {
+        if !rt.frame(FRAME_S) && frame >= 3 {
+            break;
+        }
     }
 }
 
@@ -186,7 +188,7 @@ fn space_asks_for_a_site_not_allowed_and_enter_plays_once() {
     assert_eq!(
         opened(),
         vec![
-            "open 1 youtube https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1 muted=false size=436x245"
+            "open 1 youtube https://www.youtube.com/embed/aqz-KE-bpKQ?autoplay=1 muted=false size=395x222"
         ]
     );
     assert!(matches!(

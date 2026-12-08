@@ -154,6 +154,12 @@ async fn read(
     decode(job, held.value.bytes, images, scale, cancelled).await
 }
 
+/// Decode limits for animations: keep small animations eagerly decoded in memory and stream
+/// frames on demand once the decoded frame set would exceed 4 MiB.
+pub(super) const fn streaming_animation_limits() -> rune::ImageLimits {
+    rune::ImageLimits::new().with_stream_animations_over(4 * 1024 * 1024)
+}
+
 /// Decodes `bytes`, `job`'s picture, at the job's box; an animation only when it is one.
 async fn decode(
     job: Job,
@@ -163,7 +169,9 @@ async fn decode(
     cancelled: &watch::Receiver<bool>,
 ) -> Read {
     let image = match job.fetch {
-        Fetch::Animation => images.load_scaled_animated(bytes, job.box_pt, scale),
+        Fetch::Animation => {
+            images.load_scaled_with_limits(bytes, job.box_pt, scale, streaming_animation_limits())
+        }
         Fetch::Thumbnail | Fetch::Original => images.load_scaled(bytes, job.box_pt, scale),
     };
     let Some(image) = decoded_cancellable(image, cancelled).await else {

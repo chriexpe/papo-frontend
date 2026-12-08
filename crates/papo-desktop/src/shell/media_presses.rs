@@ -191,7 +191,7 @@ impl Shell {
             title: strings::menu_save_as().to_owned(),
             directory: self.general.settings().media_folder(),
             file_name: Some(saving.name.clone()),
-            filters: Vec::new(),
+            ..FileDialogOptions::default()
         };
         // What is saved is kept, not looked up again: the conversation may change while the
         // dialog is open.

@@ -78,6 +78,7 @@ pub(crate) fn rune_colour(colour: VideoColour, height_px: u32) -> (Format, Color
         ColorInfo {
             matrix,
             transfer: Transfer::Srgb,
+            ..ColorInfo::default()
         },
     )
 }

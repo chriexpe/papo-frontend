@@ -88,7 +88,12 @@ pub(super) async fn moving(
         reason = "DECODE_MAX_PX is a small whole number"
     )]
     let side_pt = DECODE_MAX_PX as f32 / scale.max(1.0);
-    let image = images.load_scaled_animated(bytes, side_pt, scale.max(1.0));
+    let image = images.load_scaled_with_limits(
+        bytes,
+        side_pt,
+        scale.max(1.0),
+        super::media_jobs::streaming_animation_limits(),
+    );
     while !image.is_ready() {
         tokio::time::sleep(DECODE_POLL).await;
     }

@@ -123,9 +123,10 @@ const INTER_ASCENT: f32 = 1984.0 / 2048.0;
 const INTER_DESCENT: f32 = 494.0 / 2048.0;
 
 /// How far a custom emoji stays inside its line box at the top and at the bottom, in points:
-/// Rune rounds an inline image's box to device pixels, which could otherwise push past the
-/// line's edge by half a pixel and grow it (§9: a line does not grow).
-const EMOJI_INSET_PT: f32 = 0.5;
+/// Parley quantizes font ascent and half-leading separately to device pixels while Rune keeps
+/// fractional inline-image metrics, so up to ~1 px (1 pt at 1×) of headroom above the baseline
+/// can be lost to quantization; staying 1 pt inside keeps the line from growing (§9).
+const EMOJI_INSET_PT: f32 = 1.0;
 
 /// A custom emoji's box in a line of `font` (§9): its height and how far it reaches below the
 /// baseline, in points. Inline it fills the line box, so a line does not grow; in a jumbo
