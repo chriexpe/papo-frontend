@@ -104,7 +104,10 @@ class ComposerBoundaryProofTest {
             assertTrue(outcome is ComposerAdmission.Reconcile)
             assertFalse(duplicate.isClosed)
             assertEquals("new typing", duplicate.snapshot().content)
-            duplicate.close()
+            // The SDK settles it by identity: the outbox holds localId, so nothing comes back.
+            val settled = withContext(Dispatchers.Main) { editor.reconcile(duplicate) }
+            assertEquals(ComposerAdmission.Admitted(localId), settled)
+            assertTrue(duplicate.isClosed)
             assertEquals("", editor.value)
             assertEquals(localId, duplicate.localId)
             assertEquals(1uL, proof.requestCounts(FfiProofServer.PRIMARY).outgoingRequests)
