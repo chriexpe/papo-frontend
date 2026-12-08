@@ -34,6 +34,12 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e6
     "native-file-dialog",
     "ogg-audio",
     "svg",
+    # X11 windows, and XWayland where a session has no Wayland: upstream made
+    # them a feature (the fork always built them).
+    "x11",
+    # Adwaita frames on Wayland compositors that draw no decorations (GNOME),
+    # without a title in them, as the fork built them.
+    "wayland-csd-frame",
 ] }
 rune-i18n = { git = "https://github.com/anomalyco/rune", rev = "4b84c8bbf28fae5a517e664e49d7aac341456a0a" }
 # System notifications (`docs/design.md` §8): the Notification portal in
