@@ -2,11 +2,14 @@
 //! row's offset from the viewport's top in points (never a scroll offset),
 //! or the newest message while the list follows its bottom.
 //!
-//! Rune keeps a virtual list's reader in place itself but does not hand
-//! that anchor to the app (`docs/rune-patches.md` R-016), so [`Tracker`]
-//! reads it from layout reports: each mounted message row's top, the
-//! viewport's top, the visible rows and whether the bottom shows. The SDK
-//! keeps the durable copy (`ReadingPosition`); this module converts.
+//! [`Tracker`] reads it from layout reports: each mounted message's top and
+//! bottom, the viewport's top, the visible rows and whether the bottom
+//! shows. Rune's own anchor (`Tx::read_anchor`) is not this one: it names
+//! the first row crossing the viewport's top, at the row's outer top, where
+//! the reader is at the first message showing below the header pills, at
+//! the message's own top (`timeline/tests/reading.rs`). The same reports say
+//! which rows show between the pills for read receipts (`Tracker::seen`).
+//! The SDK keeps the durable copy (`ReadingPosition`); this module converts.
 
 use std::collections::HashMap;
 
