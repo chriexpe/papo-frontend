@@ -58,6 +58,7 @@ tasks.named("preBuild") { dependsOn(generateProofBindings) }
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("androidx.annotation:annotation:1.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
     androidTestImplementation("androidx.compose.runtime:runtime")
