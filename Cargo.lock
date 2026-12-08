@@ -4425,9 +4425,13 @@ dependencies = [
 name = "papo-ffi"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "eyeball-im",
+ "futures-util",
  "papo-sdk-ui",
  "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
  "uniffi",
 ]
 

@@ -1,0 +1,10 @@
+[bindings.kotlin]
+package_name = "com.papo.sdk.generated"
+android = true
+generate_immutable_records = true
+kotlin_target_version = "2.2.10"
+
+[bindings.kotlin.custom_types.SecretBytes]
+type_name = "com.papo.sdk.SecretBytes"
+lift = "com.papo.sdk.SecretBytes({})"
+lower = "{}.copyBytes()"

@@ -23,6 +23,10 @@ papo-sdk-ui = { path = "../ui" }
 uniffi = "=0.32.2"
 thiserror = "2"
 eyeball-im = { version = "=0.9.1", optional = true }
+futures-util = "0.3"
+tokio = { version = "1", features = ["sync", "macros"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
 
 [lints]
 workspace = true
