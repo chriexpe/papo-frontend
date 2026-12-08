@@ -19,6 +19,7 @@
 
 mod coverage;
 mod pump;
+mod reader;
 mod staging;
 
 use super::{
@@ -49,8 +50,8 @@ pub struct MediaStream {
 
 /// What the reader and the download share.
 struct Shared {
-    /// The owning SDK executor. Public reads may be polled by a foreign executor.
-    executor: tokio::runtime::Handle,
+    /// File reads outlive a stopped download or client without retaining either owner.
+    reader: reader::FileReader,
     /// The file's length, when known: a whole answer without a length leaves it out.
     total_bytes: Option<u64>,
     state: Mutex<State>,
@@ -105,9 +106,14 @@ impl MediaStream {
     }
 
     /// The bytes `[offset, offset + length)`, cut at the file's end, once they are written; an
-    /// empty answer past the end.
+    /// empty answer past the end. Already-written bytes remain readable after the client shuts
+    /// down, including from a foreign executor. Shutdown still stops downloads and missing bytes
+    /// return their stopped-download failure.
+    /// Retained local reads after runtime shutdown use short-lived file workers, bounded to two
+    /// concurrent reads process-wide, and therefore pay thread-start cost.
     /// # Errors
-    /// Returns the download's failure, or unavailable when it ended before these bytes.
+    /// Returns the download's failure, unavailable when it ended before these bytes or the file
+    /// cannot be read, and `TaskStopped` when a file worker cannot start or fails.
     pub async fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, MediaError> {
         let asked_end = offset.saturating_add(length as u64);
         let mut end = self
@@ -150,7 +156,7 @@ impl MediaStream {
                     wanted.read_at = end;
                     wanted.waiting_at = None;
                 });
-                return self.read_written(path, offset, end).await;
+                return self.shared.reader.read(&self.shared, path, offset, end).await;
             }
             self.shared
                 .wanted
@@ -159,27 +165,6 @@ impl MediaStream {
                 return Err(MediaError::TaskStopped);
             }
         }
-    }
-
-    /// Reads written bytes from `path`; the file may have moved to its content path meanwhile.
-    async fn read_written(
-        &self,
-        path: PathBuf,
-        offset: u64,
-        end: u64,
-    ) -> Result<Vec<u8>, MediaError> {
-        let shared = Arc::clone(&self.shared);
-        self.shared
-            .executor
-            .spawn_blocking(move || match staging::read_at(&path, offset, end) {
-                Err(MediaError::Unavailable) => {
-                    let moved = shared.lock().path.clone();
-                    staging::read_at(&moved, offset, end)
-                }
-                read => read,
-            })
-            .await
-            .map_err(|_| MediaError::TaskStopped)?
     }
 }
 
@@ -267,7 +252,7 @@ async fn held(
     coverage.insert(0, total);
     Ok(Some(MediaStream {
         shared: Arc::new(Shared {
-            executor: tokio::runtime::Handle::current(),
+            reader: reader::FileReader::new(),
             total_bytes: Some(total),
             state: Mutex::new(State {
                 coverage,
@@ -287,7 +272,7 @@ async fn held(
 /// A stream's state before its download starts, with a stop that the stream's drop fires.
 fn shared(total_bytes: Option<u64>, partial: staging::Partial) -> (Arc<Shared>, CancellationToken) {
     let shared = Arc::new(Shared {
-        executor: tokio::runtime::Handle::current(),
+        reader: reader::FileReader::new(),
         total_bytes,
         state: Mutex::new(State {
             coverage: Coverage::default(),
@@ -309,7 +294,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_read_can_be_polled_without_an_ambient_tokio_executor() {
+    fn written_bytes_outlive_the_owner_runtime_without_an_ambient_tokio_executor() {
         use std::{
             future::Future,
             pin::pin,
@@ -336,19 +321,30 @@ mod tests {
                 _stop: None,
             }
         };
-        assert!(tokio::runtime::Handle::try_current().is_err());
-        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
-        let mut context = Context::from_waker(&waker);
-        let mut read = pin!(stream.read(0, 4));
-        loop {
-            match read.as_mut().poll(&mut context) {
-                Poll::Ready(bytes) => {
-                    assert_eq!(bytes.expect("read"), b"data");
-                    break;
+        let read = || {
+            assert!(tokio::runtime::Handle::try_current().is_err());
+            let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+            let mut context = Context::from_waker(&waker);
+            let mut read = pin!(stream.read(0, 4));
+            loop {
+                match read.as_mut().poll(&mut context) {
+                    Poll::Ready(bytes) => {
+                        assert_eq!(bytes.expect("read"), b"data");
+                        break;
+                    }
+                    Poll::Pending => std::thread::park(),
                 }
-                Poll::Pending => std::thread::park(),
             }
-        }
+        };
+        read();
+        drop(runtime);
+        read();
+        let path = stream.shared.lock().path.clone();
+        drop(stream);
+        assert!(
+            !path.exists(),
+            "completed reads release the partial before delivery"
+        );
     }
 
     #[tokio::test]

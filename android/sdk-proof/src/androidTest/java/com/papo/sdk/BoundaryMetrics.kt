@@ -4,6 +4,8 @@ import android.os.Build
 import android.os.Debug
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiConnectionStatus
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,6 +13,9 @@ import org.json.JSONObject
 /** Numeric fixture measurements only. No account IDs, paths, payloads, credentials or raw URLs. */
 internal class BoundaryMetrics {
     private val samples = JSONArray()
+    private val connections = JSONArray()
+    private var omittedConnections = 0L
+    private val started = SystemClock.elapsedRealtimeNanos()
     private val baseline = resources()
     private var pending: JSONObject? = null
     var complete = false
@@ -30,6 +35,37 @@ internal class BoundaryMetrics {
 
     fun progress(name: String, value: Boolean) {
         pending?.put(name, value)
+    }
+
+    /** Coalesced observations on the test coroutine's dispatcher; slot is zero or one, never an ID. */
+    fun connection(slot: Int, status: FfiConnectionStatus) {
+        if (connections.length() == 128) {
+            omittedConnections += 1
+            return
+        }
+        val state = status.state
+        val label =
+            when (state) {
+                FfiConnectionState.Connecting -> "connecting"
+                FfiConnectionState.Online -> "online"
+                is FfiConnectionState.Backoff -> "backoff"
+                FfiConnectionState.Offline -> "offline"
+                FfiConnectionState.Unsupported -> "unsupported"
+            }
+        connections.put(
+            JSONObject()
+                .put("account_slot", slot)
+                .put("elapsed_from_start_ns", SystemClock.elapsedRealtimeNanos() - started)
+                .put("generation", status.generation.toLong())
+                .put("state", label)
+                .put("completed_samples", samples.length())
+                .put("phase", pending?.optString("scenario") ?: JSONObject.NULL)
+                .put(
+                    "retry_after_ms",
+                    if (state is FfiConnectionState.Backoff) state.retryAfterMs.toLong()
+                    else JSONObject.NULL,
+                )
+        )
     }
 
     fun record(name: String, started: Long, rows: Int = 0, bytes: Long = 0) {
@@ -59,6 +95,12 @@ internal class BoundaryMetrics {
                     foreignCredentialThreads ?: JSONObject.NULL,
                 )
                 .put("unfinished_phase", pending ?: JSONObject.NULL)
+                .put("connection_observations", connections)
+                .put("connection_observations_omitted", omittedConnections)
+                .put(
+                    "connection_scope",
+                    "at most 128 coalesced state/generation observations on the original two sessions; no complete transition-journal claim",
+                )
                 .put("samples", samples)
                 .put(
                     "scope",
@@ -74,7 +116,11 @@ internal class BoundaryMetrics {
                 )
                 .put(
                     "call_scope",
-                    "real SDK call controls and loopback signaling with fixture media port; no physical device timing",
+                    "current-session shared voice readiness measured separately before one join; real SDK controls and loopback signaling with fixture media port, no physical device timing",
+                )
+                .put(
+                    "media_scope",
+                    "bounded encoded reads and SDK staging; logout proof covers bytes read before logout, not continued network authority for an unread tail",
                 )
                 .put(
                     "not_measured",

@@ -93,14 +93,14 @@ pub(crate) fn create(
         .name("papo-sdk-surface".into())
         .spawn(move || {
             run_writer(
-                writer,
-                wake,
+                &writer,
+                &wake,
                 window,
                 Drained {
                     signal: released,
                     _slot: slot,
                 },
-            )
+            );
         })
         .map_err(|_| "native surface worker unavailable")?;
     Ok(FfiVideoDestination::for_call(
@@ -111,8 +111,8 @@ pub(crate) fn create(
 }
 
 fn run_writer<W: PresentWindow>(
-    writer: Arc<CpuVideoDestination>,
-    wake: Arc<Wake>,
+    writer: &CpuVideoDestination,
+    wake: &Wake,
     window: W,
     drained: Drained,
 ) {
@@ -121,7 +121,7 @@ fn run_writer<W: PresentWindow>(
     let _drained = drained;
     let mut window = window;
     while !writer.is_revoked() {
-        wake.wait(&writer);
+        wake.wait(writer);
         if writer.is_revoked() {
             break;
         }
@@ -187,7 +187,9 @@ mod tests {
         };
         let owned = Arc::clone(&native);
         let window = WindowDrop(Arc::clone(&dropped));
-        let worker = thread::spawn(move || run_writer(owned, wake, window, drained));
+        let worker = thread::spawn(move || {
+            run_writer(&owned, &wake, window, drained);
+        });
         assert!(!*observed.borrow());
         native.revoke();
         observed

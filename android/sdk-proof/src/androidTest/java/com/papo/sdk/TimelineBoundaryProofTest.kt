@@ -179,18 +179,32 @@ class TimelineBoundaryProofTest {
             var retained = 0
             while (messageIds(state).none { it == id }) {
                 val event = checkNotNull(observer.next())
-                assertTrue("timeline closed before the authored message arrived", event is FfiTimelineEvent.Update)
+                assertTrue(
+                    "timeline closed before the authored message arrived",
+                    event is FfiTimelineEvent.Update,
+                )
                 val update = event as FfiTimelineEvent.Update
                 withContext(Dispatchers.Main) {
                     val previous = state.rows.items.filterIsInstance<FfiTimelineItem.Message>()
                     state.apply(TimelineDelivery.Change(update))
-                    if (update.diffs.isNotEmpty() && update.diffs.none { it is FfiTimelineDiff.Reset }) {
-                        val replacements = update.diffs.flatMap { it.suppliedMessages() }.map { it.id }.toSet()
-                        val current = state.rows.items.filterIsInstance<FfiTimelineItem.Message>().associateBy { it.id }
+                    if (
+                        update.diffs.isNotEmpty() &&
+                            update.diffs.none { it is FfiTimelineDiff.Reset }
+                    ) {
+                        val replacements =
+                            update.diffs.flatMap { it.suppliedMessages() }.map { it.id }.toSet()
+                        val current =
+                            state.rows.items
+                                .filterIsInstance<FfiTimelineItem.Message>()
+                                .associateBy { it.id }
                         for (row in previous) {
                             val remaining = current[row.id]
                             if (remaining != null && row.id !in replacements) {
-                                assertSame("an untouched row was reconstructed by Kotlin", row, remaining)
+                                assertSame(
+                                    "an untouched row was reconstructed by Kotlin",
+                                    row,
+                                    remaining,
+                                )
                                 retained++
                             }
                         }

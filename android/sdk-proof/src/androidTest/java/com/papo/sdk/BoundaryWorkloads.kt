@@ -10,14 +10,38 @@ import com.papo.sdk.generated.FfiTimelineDiff
 import com.papo.sdk.generated.FfiTimelineEvent
 import com.papo.sdk.generated.FfiTimelineItem
 import com.papo.sdk.generated.FfiTimelineReadingEvent
+import com.papo.sdk.generated.FfiVoiceCapability
 import com.papo.sdk.generated.defaultCallSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+
+/** Observe the original session on the test dispatcher; no new transport or retry owner. */
+internal fun CoroutineScope.captureConnectionObservations(
+    session: FfiSession,
+    metrics: BoundaryMetrics,
+    slot: Int,
+): Job =
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        val observer = session.observeConnection()
+        try {
+            while (true) {
+                val status = observer.next() ?: break
+                metrics.connection(slot, status)
+            }
+        } finally {
+            observer.cancel()
+            observer.close()
+        }
+    }
 
 /** Real gateway arrivals exercise both independent production projection streams. */
 internal suspend fun ProductionProofScope.measureTimelineUpdates(
@@ -171,11 +195,17 @@ internal suspend fun ProductionProofScope.measureCallControls(
     session: FfiSession,
     metrics: BoundaryMetrics,
 ) {
+    val channel = proof.voiceChannel(FfiProofServer.PRIMARY)
+    val readiness = metrics.start("sdk_call_readiness_fixture_media_port")
+    // Login's earlier Online image does not admit a call after unrelated workloads/reconnects.
+    // Await the same session's shared readiness; a persistent outage still fails this deadline.
+    val generation = withTimeout(10000) { session.awaitVoiceReadiness(channel, metrics) }
+    metrics.record("sdk_call_readiness_fixture_media_port", readiness)
     val started = metrics.start("sdk_call_join_with_fixture_media_port")
+    metrics.progress("ready_generation", generation.toLong())
+    metrics.progress("current_session_generation", session.generation().toLong())
     val call =
-        own(session.joinCall(proof.voiceChannel(FfiProofServer.PRIMARY), defaultCallSettings())) {
-            it.leave()
-        }
+        own(session.joinCall(channel, defaultCallSettings())) { it.leave() }
     val observer = own(call.subscribe()) { it.cancel() }
     try {
         withTimeout(10000) {
@@ -215,6 +245,42 @@ internal suspend fun ProductionProofScope.measureCallControls(
     } finally {
         call.leave()
         observer.cancel()
+    }
+}
+
+/** Consume shared permission/generation facts, then attempt admission once without a join retry. */
+private suspend fun FfiSession.awaitVoiceReadiness(
+    channel: String,
+    metrics: BoundaryMetrics,
+): ULong {
+    val observer = subscribeCalls()
+    try {
+        var images = 0L
+        while (true) {
+            val view = checkNotNull(observer.next()) { "fixture call view closed before readiness" }
+            try {
+                images += 1
+                metrics.progress("call_view_deliveries", images)
+                metrics.progress("call_view_generation", view.generation.toLong())
+                val current = generation()
+                metrics.progress("current_session_generation", current.toLong())
+                if (view.generation != current) continue
+                when (view.voiceAccess.firstOrNull { it.channelId == channel }?.capability) {
+                    FfiVoiceCapability.ALLOWED -> return view.generation
+                    FfiVoiceCapability.DENIED,
+                    FfiVoiceCapability.NOT_VOICE_CHANNEL ->
+                        error("fixture voice channel is not joinable in the shared call view")
+                    FfiVoiceCapability.UNKNOWN,
+                    null -> Unit
+                }
+            } finally {
+                view.active?.close()
+                view.rooms.forEach { it.close() }
+            }
+        }
+    } finally {
+        observer.cancel()
+        observer.close()
     }
 }
 

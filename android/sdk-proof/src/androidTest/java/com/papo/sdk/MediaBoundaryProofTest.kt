@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.papo.sdk.generated.FfiException
+import com.papo.sdk.generated.FfiMediaStream
 import com.papo.sdk.generated.FfiProofServer
 import com.papo.sdk.generated.FfiStagingOutcome
 import java.io.File
@@ -19,25 +20,20 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MediaBoundaryProofTest {
     @Test(timeout = 60000)
-    fun admittedEncodedStreamRemainsBoundedAfterAccountLogout() = runBlocking {
+    fun coveredEncodedBytesRemainBoundedAfterAccountLogout() = runBlocking {
         withProductionProof {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             val size = 2 * 1024 * 1024
             val source = proof.mediaSource(FfiProofServer.PRIMARY, size.toUInt())
             val stream = own(session.mediaStream(source)) { it.release() }
+            // Admission starts a download; logout preserves covered bytes, not its unread tail.
+            // The SDK's paused-reader regression separately requires missing bytes to fail.
+            verifyEncodedBytes(stream, size)
             val auth = own(session.auth())
             auth.logout()
             assertTrue(session.isClosed())
-            var offset = 0
-            while (offset < size) {
-                val chunk = stream.read(offset.toULong(), 65536u)
-                assertTrue(chunk.isNotEmpty() && chunk.size <= 65536)
-                assertEquals((offset % 251).toByte(), chunk.first())
-                assertEquals(((offset + chunk.lastIndex) % 251).toByte(), chunk.last())
-                offset += chunk.size
-            }
-            assertEquals(size, offset)
+            verifyEncodedBytes(stream, size)
             assertTrue(runCatching { session.mediaStream(source) }.isFailure)
             assertTrue(runCatching { stream.read(0uL, 262145u) }.isFailure)
         }
@@ -80,5 +76,17 @@ class MediaBoundaryProofTest {
         } finally {
             withContext(Dispatchers.IO) { sourceFile.delete() }
         }
+    }
+
+    private suspend fun verifyEncodedBytes(stream: FfiMediaStream, size: Int) {
+        var offset = 0
+        while (offset < size) {
+            val chunk = stream.read(offset.toULong(), 65536u)
+            assertTrue(chunk.isNotEmpty() && chunk.size <= 65536)
+            assertEquals((offset % 251).toByte(), chunk.first())
+            assertEquals(((offset + chunk.lastIndex) % 251).toByte(), chunk.last())
+            offset += chunk.size
+        }
+        assertEquals(size, offset)
     }
 }

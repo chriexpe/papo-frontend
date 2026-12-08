@@ -26,7 +26,7 @@ pub extern "system" fn Java_com_papo_sdk_NativeSurfaceProof_nativeOffer(
     destination: jlong,
     bright: jboolean,
 ) -> jboolean {
-    if destination == 0 || (destination as u64 & 1) != 0 {
+    if destination == 0 || (destination.cast_unsigned() & 1) != 0 {
         let _ = env.throw_new(
             "java/lang/IllegalArgumentException",
             "invalid native destination capability",
@@ -36,7 +36,7 @@ pub extern "system" fn Java_com_papo_sdk_NativeSurfaceProof_nativeOffer(
     let offered = catch_unwind(|| {
         // The private Kotlin hook transfers exactly the clone created by callWithHandle.
         // Consume it before initialization checks or any other fallible native operation.
-        let handle = Handle::from_raw_unchecked(destination as u64);
+        let handle = Handle::from_raw_unchecked(destination.cast_unsigned());
         let destination =
             <FfiVideoDestination as FfiConverterArc<papo_ffi::UniFfiTag>>::try_lift(handle)
                 .map_err(|_| "invalid native destination capability")?;
