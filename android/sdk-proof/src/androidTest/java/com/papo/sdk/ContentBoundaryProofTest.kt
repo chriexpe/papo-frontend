@@ -31,6 +31,7 @@ import com.papo.sdk.generated.encodeComposerMentions
 import com.papo.sdk.generated.formatSelection
 import com.papo.sdk.generated.parseMessageContent
 import com.papo.sdk.generated.safeMessageLink
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -132,17 +133,16 @@ class ContentBoundaryProofTest {
             val before = session.historyDiagnostics()
             assertTrue(before.pinnedChannels > 0uL)
             val source = own(timeline.observeSourceMessage(row.message)) { it.cancel() }
-            val initial = own(withTimeout(10000) { checkNotNull(source.next()) })
-            assertEquals(row.id, initial.snapshot().id)
+            // The retained row is the initial image; this SDK observer waits for replacements.
             timeline.release()
-            assertNull(withTimeout(10000) { observer.next() })
+            assertNull(contentPhase("timeline observation release") { observer.next() })
             proof.editMessage(
                 FfiProofServer.PRIMARY,
                 row.id,
                 "observed after the window was released",
             )
             val edited =
-                withTimeout(10000) {
+                contentPhase("timeline source replacement after window release") {
                     var value = own(checkNotNull(source.next()))
                     while (value.snapshot().content != "observed after the window was released") {
                         value = own(checkNotNull(source.next()))
@@ -153,13 +153,13 @@ class ContentBoundaryProofTest {
             assertEquals(saved, session.readingPosition(channel))
             assertNotNull(edited.snapshot().editedAt)
             source.cancel()
-            assertNull(withTimeout(10000) { source.next() })
+            assertNull(contentPhase("timeline source cancellation") { source.next() })
             session.saveReadingPosition(channel, null)
             assertNull(session.readingPosition(channel))
             val trimmed = session.trimHistory()
             assertTrue(trimmed.work.publications >= before.work.publications)
             val disk = own(client.observeDisk()) { it.cancel() }
-            assertNotNull(withTimeout(10000) { disk.next() })
+            assertNotNull(contentPhase("initial disk observation") { disk.next() })
             val report = client.diskUsage()
             assertEquals(report.allocatedBytes, report.ordinaryBytes + report.outgoingBytes)
             assertTrue(report.stagingBytes <= report.outgoingBytes)
@@ -169,7 +169,7 @@ class ContentBoundaryProofTest {
                 maintained.ordinaryBytes + maintained.outgoingBytes,
             )
             disk.cancel()
-            assertNull(withTimeout(10000) { disk.next() })
+            assertNull(contentPhase("disk observation cancellation") { disk.next() })
         }
     }
 
@@ -200,7 +200,10 @@ class ContentBoundaryProofTest {
             val foreignDraft = runCatching { other.search(draft, FfiTimeZone.Fixed(0)) }
             assertTrue(foreignDraft.exceptionOrNull() is FfiSearchException.InvalidData)
             val status = own(search.subscribe()) { it.cancel() }
-            val page = own(withTimeout(10000) { search.search(draft, FfiTimeZone.Fixed(0)) })
+            val page =
+                own(
+                    contentPhase("first search page") { search.search(draft, FfiTimeZone.Fixed(0)) }
+                )
             val results = own(page.results())
             val first = results.snapshot()
             first.items.forEach { own(it) }
@@ -208,7 +211,7 @@ class ContentBoundaryProofTest {
             assertEquals(100, first.items.size)
             assertTrue(first.count is FfiSearchCount.AtLeast)
             val cursor = own(checkNotNull(first.next))
-            val continuation = own(withTimeout(10000) { search.page(cursor) })
+            val continuation = own(contentPhase("search continuation") { search.page(cursor) })
             val appended = results.append(continuation)
             appended.items.forEach { own(it) }
             assertEquals(1, appended.items.size)
@@ -235,7 +238,7 @@ class ContentBoundaryProofTest {
             val hydration = own(search.hydrate(hit)) { it.cancel() }
             val authority = own(hydration.source())
             val hydrated: FfiMessage =
-                withTimeout(10000) {
+                contentPhase("detached message hydration") {
                     var update = hydration.nextBatch()
                     while (update is FfiDetachedMessageUpdate.Pending) update =
                         hydration.nextBatch()
@@ -245,15 +248,25 @@ class ContentBoundaryProofTest {
             assertEquals(target.messageId, hydrated.snapshot().id)
             val source = own(authority.observe(hydrated)) { it.cancel() }
             search.release()
-            assertNull(withTimeout(10000) { status.next() })
+            assertNull(contentPhase("search observation release") { status.next() })
             assertTrue(authority.isCurrent())
-            assertEquals(
-                target.messageId,
-                own(withTimeout(10000) { checkNotNull(source.next()) }).snapshot().id,
-            )
+            // Hydration supplies the initial image. A real embed event updates that held source
+            // without admitting the detached result into chronological history or reading state.
+            val title = "observed after the search was released"
+            proof.setMessageEmbedTitle(FfiProofServer.PRIMARY, target.messageId, title)
+            val updated =
+                contentPhase("detached embed replacement after search release") {
+                    var value = own(checkNotNull(source.next()))
+                    while (value.snapshot().embeds?.singleOrNull()?.title != title) {
+                        value = own(checkNotNull(source.next()))
+                    }
+                    value
+                }
+            assertEquals(target.messageId, updated.snapshot().id)
+            assertEquals(hydrated.snapshot().content, updated.snapshot().content)
             assertNull(session.readingPosition(channel))
             source.cancel()
-            assertNull(withTimeout(10000) { source.next() })
+            assertNull(contentPhase("detached source cancellation") { source.next() })
         }
     }
 
@@ -262,7 +275,7 @@ class ContentBoundaryProofTest {
         channel: String,
     ): FfiTimeline {
         repeat(3) {
-            withTimeout(10000) { proof.waitOnline(session) }
+            contentPhase("content timeline online") { proof.waitOnline(session) }
             val generation = session.generation()
             try {
                 return own(
@@ -288,7 +301,7 @@ class ContentBoundaryProofTest {
     }
 
     private suspend fun ProductionProofScope.assertNewestUnavailable(timeline: FfiTimeline) =
-        withTimeout(10000) {
+        contentPhase("newest editable publication") {
             // The action refreshes shared evidence. If that advances the stamp, capture and apply
             // its next atomic image; an obsolete stamp is never relabeled as current by the test.
             while (true) {
@@ -308,5 +321,12 @@ class ContentBoundaryProofTest {
                     yield()
                 }
             }
+        }
+
+    private suspend fun <Value> contentPhase(phase: String, work: suspend () -> Value): Value =
+        try {
+            withTimeout(10000) { work() }
+        } catch (failure: TimeoutCancellationException) {
+            throw AssertionError("content proof timed out during $phase", failure)
         }
 }

@@ -1,5 +1,8 @@
 //! Profile-wide outgoing admission crosses stream copies, outbox references and export scratch.
 
+#[path = "profile_budget/oversized_export.rs"]
+mod oversized_export;
+
 use super::export_video::{both, exporting, fixture as clip, message_with, video};
 use super::*;
 use papo_sdk::{AttachmentEdit, DataRoot, SizeChoice, StagingFailure};
@@ -65,103 +68,9 @@ fn a_held_export_and_a_smaller_copy_share_the_profile_allowance() -> Result {
     f.finish()
 }
 
-fn mp4_padding(total: u32) -> Vec<u8> {
-    // Drop the fixture's out-of-container phone trailer, so the new box is part of the movie.
-    let tagged = clip("tagged.mp4");
-    let mut bytes = tagged
-        .strip_suffix(b"SEFHSAMSUNG-TRAILER-GPS-SECRET-48.8584N")
-        .unwrap()
-        .to_vec();
-    let padding = total - u32::try_from(bytes.len()).unwrap();
-    bytes.extend(padding.to_be_bytes());
-    bytes.extend(b"free");
-    bytes
-}
-
 #[test]
 fn an_oversized_source_leaves_room_to_clean_and_promote_a_large_export() -> Result {
-    let (mut f, exporter) = exporting(both())?;
-    let input = 300 * MIB;
-    let output = 90 * MIB;
-    f.config.disk.staging_bytes = input + 157 * MIB;
-    f.reopen()?;
-    f.run(async {
-        let (session, _) = signed_in(&f).await?;
-        let queue = session.outgoing();
-        let header = mp4_padding(u32::try_from(input)?);
-        let stream = Cursor::new(header.clone())
-            .chain(std::io::repeat(7))
-            .take(input);
-        let original = queue.stage_attachment(stream).await?;
-        let mut encoded = mp4_padding(u32::try_from(output)?);
-        encoded.resize(usize::try_from(output)?, 8);
-        exporter.probe_as(video(2_000_000, input));
-        exporter.then_write(encoded);
-        let edit = AttachmentEdit {
-            size: SizeChoice::FitTo {
-                max_bytes: 100 * MIB,
-            },
-            anonymize: papo_sdk::Anonymize::Required,
-            ..Default::default()
-        };
-        let prepared = queue.prepare_attachment(original.clone(), edit)?;
-        let result = match prepared.ready().await {
-            Ok(result) => result,
-            Err(why) => {
-                let context =
-                    export_allocation_context(&f, &session, &original, exporter.jobs().len()).await;
-                return Err(format!("{why:?}; {context}").into());
-            }
-        };
-        assert_eq!(result.size_bytes(), output);
-        assert_eq!(exporter.jobs().len(), 1);
-        let mut original_prefix = vec![0; header.len()];
-        queue
-            .open_staged(&original)
-            .await?
-            .read_exact(&mut original_prefix)?;
-        assert_eq!(original_prefix, header);
-        let mut cleaned_prefix = vec![0; original_prefix.len()];
-        queue
-            .open_staged(&result)
-            .await?
-            .read_exact(&mut cleaned_prefix)?;
-        assert!(!super::export_video::contains(
-            &cleaned_prefix,
-            super::export_video::SECRET
-        ));
-        let report = f.client().handle().disk_usage().await?;
-        assert_eq!(report.outgoing_bytes, input + output);
-        assert_eq!(report.staging_bytes, input);
-        Ok::<_, Box<dyn std::error::Error>>(())
-    })??;
-    f.finish()
-}
-
-/// Measures only after a failure; an unavailable measurement never hides the original cause.
-async fn export_allocation_context(
-    fixture: &Fixture,
-    session: &Session,
-    source: &papo_sdk::StagedAttachment,
-    jobs: usize,
-) -> String {
-    let physical = match session.outgoing().open_staged(source).await {
-        Ok(file) => fs2::FileExt::allocated_size(&file).ok(),
-        Err(_) => None,
-    };
-    let outgoing = fixture
-        .client()
-        .handle()
-        .disk_usage()
-        .await
-        .ok()
-        .map(|report| report.outgoing_bytes);
-    format!(
-        "export_jobs={jobs}, source_logical_bytes={}, source_physical_bytes={physical:?}, \
-         configured_cap_bytes={}, measured_outgoing_bytes={outgoing:?}",
-        source.size_bytes(),
-        fixture.config.disk.staging_bytes,
-    )
+    oversized_export::exercise_export()
 }
 
 #[test]

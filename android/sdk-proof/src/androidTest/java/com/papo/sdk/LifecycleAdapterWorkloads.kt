@@ -25,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -138,12 +139,16 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
     session: FfiSession,
     metrics: LifecycleResourceMetrics,
 ) = coroutineScope {
-    metrics.phase = "admitting_blocked_listener_and_history"
+    metrics.phase = "installing_uncached_history_barrier"
     val entered = CompletableDeferred<Unit>()
     val unblock = CountDownLatch(1)
     val callbacks = AtomicInteger()
-    val hold = own(proof.holdHistory(FfiProofServer.PRIMARY, 0u)) { it.release() }
-    val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
+    // Only the first two fixture channels have messages. Login can already fetch their unread
+    // heads, so Live on either may use proven cache without making the request this case holds.
+    // This empty channel has no head and has never been opened by the observer-only workloads.
+    val channelIndex = 2u
+    val channel = proof.channelIds(FfiProofServer.PRIMARY)[channelIndex.toInt()]
+    val hold = own(proof.holdHistory(FfiProofServer.PRIMARY, channelIndex)) { it.release() }
     val blocked =
         async(Dispatchers.Default) {
             session.channelDeliveries().collect {
@@ -165,10 +170,27 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
             }
         }
     }
+    val admitted = async { hold.waitStarted() }
     try {
+        metrics.phase = "awaiting_blocked_listener"
         withTimeout(10000) {
-            entered.await()
-            hold.waitStarted()
+            select {
+                entered.onAwait {}
+                request.onAwait {
+                    it.getOrThrow()
+                    error("uncached history completed before its fixture barrier")
+                }
+                blocked.onAwait { error("application listener completed before admission") }
+            }
+            metrics.phase = "awaiting_uncached_history_admission"
+            select {
+                admitted.onAwait {}
+                request.onAwait {
+                    it.getOrThrow()
+                    error("uncached history completed before its fixture barrier")
+                }
+                blocked.onAwait { error("application listener completed before admission") }
+            }
         }
         assertFalse(request.isCompleted)
         assertFalse(blocked.isCompleted)
@@ -215,6 +237,7 @@ internal suspend fun ProductionProofScope.measureBlockedListenerShutdown(
             withTimeout(10000) {
                 blocked.cancelAndJoin()
                 request.cancelAndJoin()
+                admitted.cancelAndJoin()
             }
         }
     }

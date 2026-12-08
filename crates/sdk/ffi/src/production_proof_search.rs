@@ -57,4 +57,34 @@ impl FfiProductionProof {
         })
         .await
     }
+
+    /// Replaces a fixture message's embeds through the existing typed gateway update.
+    /// Detached viewers retain their original message while the SDK applies this embed change.
+    ///
+    /// # Errors
+    /// Rejects a title above 16 KiB, a missing/invalid message, or a closed/failed fixture.
+    pub async fn set_message_embed_title(
+        &self,
+        server: FfiProofServer,
+        message_id: String,
+        title: String,
+    ) -> Result<(), FfiError> {
+        if title.len() > 16 * 1024 {
+            return Err(FfiError::InvalidInput);
+        }
+        self.with_server(server, move |server| async move {
+            server
+                .set_message_embeds(
+                    &message_id,
+                    vec![sdk::Embed {
+                        source_type: Some("custom".into()),
+                        title: Some(title),
+                        ..sdk::Embed::default()
+                    }],
+                )
+                .await
+                .map_err(failure)
+        })
+        .await
+    }
 }

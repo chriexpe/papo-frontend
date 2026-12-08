@@ -46,6 +46,16 @@ await `client.waitForSession(account)` for the particular account required by th
 restoring or unavailable account must not prevent another account from becoming usable. `Online`
 does not mean that every history page, unread count or read upload is current.
 
+Before opening a timeline, subscribe to `session.observeCapabilities(channelId)` on the retained
+session. `FfiTimelineException.History` preserves `Unverified` and `AccessUnknown`; keep that unknown
+state and await a subsequent publication before a UI retry. This shared capability stream wakes on
+resource or connection changes even when its projected values are equal, matching Desktop's
+original-session resource/connection watch. A capability value is an affordance, not an admission
+grant: the timeline operation still decides whether it can open. Closure or retirement ends that
+owner's pending opening. Do not replace its session or retry unrelated errors. History diagnostic
+counters are measurements; the proof APK's initial catch-up barrier uses them only to establish a
+deterministic test scenario, not to coordinate production readiness.
+
 Retain the exact returned session for a screen's lifetime. An old session or call handle cannot be
 replaced by a fresh lookup inside an adapter. On navigation/account replacement, cancel and join the
 old collection, release its active capabilities, then establish the new owner.
@@ -181,17 +191,45 @@ GStreamer/JNI platform integration.
 bash scripts/papo-sdk-emulator-test.sh
 ```
 
-The runner requires all selected instrumentation cases and a newly generated measurement report.
+The runner requires all selected instrumentation cases and two newly generated measurement reports.
 It removes stale reports before running. `sdk-boundary-metrics.json` contains actual elapsed times,
 projection row counts, encoded payload bytes and sampled process/JVM/native heap/thread counts.
 Workloads include large snapshots, incremental timeline/member/channel changes, independent reading
 overlays, repeated account observations, SDK call controls through the fixture media port, and
 bounded encoded streaming/staging. Call measurements do not claim physical media latency.
-The report identifies measurements it does not make; empty discovery and incomplete reports fail
-the gate. Timing values are recorded rather than compared with invented device-independent limits.
 
-Final-image debug/release builds for both ABIs, JNI symbol/Surface retirement, physical microphone
-and camera ownership, MediaProjection permission/lifecycle behavior, and prolonged resource/power
-measurements remain distinct platform acceptance requirements. Production Compose migration,
-foreground service/PiP integration and activation of SDK push belong to their approved later scope.
-The R5 gate still applies before production SDK push is enabled.
+`sdk-lifecycle-metrics.json` records observer retirement separately: two warmup batches and six
+measured batches each create, cancel and close 32 sets of four generated observers. It samples
+process/JVM thread counts, JVM/native heap use and process PSS after retirement, reporting sampled
+extrema and trends across the six measured batches. These observations include allocator retention;
+the workload uses no forced garbage collection and establishes neither peak allocation nor a
+long-duration leak bound. The same case exercises actual `LifecycleRegistry` start/stop/restart,
+checks that the previous collector joins before a new baseline, and verifies that a closed state
+ignores a late delivery. SDK shutdown must complete with an admitted request held by the fixture
+and an application listener still blocked. The report distinguishes that SDK completion from the
+later release and joining of the listener's own code.
+
+Both reports identify their measurement limits. Empty discovery, incomplete reports and failed
+ownership assertions fail the gate. Timings and resource trends are recorded for review without
+invented device-independent latency or allocator-return thresholds. The execution ledger records
+which source revision passed each gate; authored workload code alone is not measurement evidence.
+
+### Final native image
+
+Completed CI evidence includes debug/release production builds and ELF/AAR inspection for both
+supported ABIs, plus strict native-package Clippy for both ABIs. The dedicated
+[:sdk-native-proof APK](../sdk-native-proof/README.md) has also executed on an Android API 35
+x86_64 emulator. Its package contains one final `libpapo_sdk_android.so`; the production AARs
+exclude the proof fixture and fixed-frame hook.
+
+That runtime case exercises native-services bootstrap, generated/JNI handle conversion, a real
+Surface's pixel readback, replacement and exact-call-attempt fencing, and actual native window
+retirement. It uses loopback signaling, a fixture media port and a fixed Rust-generated frame.
+Arm64 was built and inspected; that Surface execution was x86_64. Build/package/runtime evidence
+and the subsequent scoped lint result have distinct source revisions, recorded in the execution
+ledger rather than combined into an unqualified green run.
+
+Physical microphone and camera ownership, encoded call transport, MediaProjection permission and
+lifecycle behavior, and prolonged resource/power measurements remain platform acceptance work.
+Production Compose migration, foreground service/PiP integration and activation of SDK push belong
+to their approved later scope. The R5 gate still applies before production SDK push is enabled.
