@@ -94,6 +94,16 @@ pub(crate) fn editor_anonymize() -> &'static str {
     text!("editor.anonymize")
 }
 
+/// The editor's Spoiler switch.
+pub(crate) fn editor_spoiler() -> &'static str {
+    text!("editor.spoiler")
+}
+
+/// What Spoiler does.
+pub(crate) fn editor_spoiler_sub() -> &'static str {
+    text!("editor.spoiler_sub")
+}
+
 /// What Anonymize keeps.
 pub(crate) fn editor_anonymize_sub() -> &'static str {
     text!("editor.anonymize_sub")
@@ -154,6 +164,11 @@ pub(crate) fn editor_cancel() -> &'static str {
 /// "Save".
 pub(crate) fn editor_save() -> &'static str {
     text!("editor.save")
+}
+
+/// A tile sent as a spoiler, spoken.
+pub(crate) fn tray_spoiler() -> &'static str {
+    text!("tray.spoiler")
 }
 
 /// A tile's anonymized mark, spoken.

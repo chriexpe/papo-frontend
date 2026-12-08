@@ -103,8 +103,12 @@ pub(crate) fn album(
 /// How a picture sits in its box beyond its pixels.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Layer {
-    /// Sensitive and not revealed yet: blurred, with the `eye-off` mark over it (a spoiler).
+    /// Hidden and not revealed yet (a spoiler, or sensitive): blurred, with the `eye-off` mark
+    /// over it.
     pub(crate) hidden: bool,
+    /// Something else holds its centre (an upload's ring): hidden, it is blurred without the
+    /// mark.
+    pub(crate) unmarked: bool,
     /// The viewer shows it now: the box stays, the picture is the viewer's.
     pub(crate) in_viewer: bool,
     /// The id the viewer's picture shares with it, so the viewer grows out of this box and
@@ -144,7 +148,7 @@ pub(crate) fn painted(
         }
         cell = cell.child(picture);
     }
-    if layer.hidden {
+    if layer.hidden && !layer.unmarked {
         cell = cell.child(hidden_mark());
     }
     cell

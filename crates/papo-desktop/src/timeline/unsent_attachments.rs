@@ -90,6 +90,7 @@ pub(super) fn attachments<S: TimelineHost>(unsent: &Unsent<'_>, look: &Look) -> 
             size_bytes: Some(attachment.size_bytes())
                 .filter(|size| *size > 0)
                 .or(file.size_bytes),
+            spoiler: attachment.spoiler(),
             file,
             upload,
         })
@@ -123,6 +124,8 @@ pub(super) struct Item<'a> {
     pub(super) size_bytes: Option<u64>,
     pub(super) file: &'a UnsentFile,
     pub(super) upload: Upload,
+    /// Sent as a spoiler: its picture shows hidden, as readers will see it.
+    pub(super) spoiler: bool,
 }
 
 /// Each attachment's upload: its share of the message's progress while it

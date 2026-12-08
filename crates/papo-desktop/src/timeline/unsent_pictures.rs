@@ -63,10 +63,18 @@ pub(super) fn album<S: TimelineHost>(
 }
 
 /// `cell` showing `item`'s picture, with the "GIF" badge on a GIF; a video's first frame with
-/// its length.
+/// its length. A spoiler's picture is hidden, as readers will see it, and its video's frame
+/// stays out.
 fn picture(cell: El, item: &Item<'_>, fit: MediaFit, look: &Look) -> El {
-    let cell = painted(cell, item.file.shown(), fit, Layer::default(), look);
-    match (&item.file.kind, &item.file.video) {
+    let layer = Layer {
+        hidden: item.spoiler,
+        // The upload's ring holds the centre until it is done.
+        unmarked: !matches!(item.upload, Upload::Done),
+        ..Layer::default()
+    };
+    let cell = painted(cell, item.file.shown(), fit, layer, look);
+    let video = item.file.video.as_ref().filter(|_| !item.spoiler);
+    match (&item.file.kind, video) {
         (TileKind::Gif, _) => cell.child(gif_badge(look)),
         (TileKind::Video, Some(video)) => {
             let surface_fit = match fit {

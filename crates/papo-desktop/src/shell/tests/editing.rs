@@ -82,7 +82,7 @@ fn a_tile_going_anonymized_shows_and_says_both_marks() {
         };
         let _ = shell
             .composer
-            .tile_edited(key, id, "praia.jpg".to_owned(), edit);
+            .tile_edited(key, id, "praia.jpg".to_owned(), edit, false);
     });
     rt.frame(FRAME_S);
     let tree = tree(&rt);
@@ -104,7 +104,9 @@ fn a_device_default_marks_only_what_the_sdk_cleans() {
             ..AttachmentEdit::default()
         };
         for id in &ids {
-            let _ = shell.composer.tile_edited(key, *id, String::new(), default);
+            let _ = shell
+                .composer
+                .tile_edited(key, *id, String::new(), default, false);
         }
         let _ = shell
             .composer
@@ -235,4 +237,46 @@ fn a_video_the_sdk_cleans_offers_anonymize_with_its_own_words() {
         tree.contains("Only the video, under a random name"),
         "{tree}"
     );
+}
+
+#[test]
+fn the_spoiler_switch_saves_on_the_tile_which_shows_says_and_sends_it() {
+    let mut rt = editing_last();
+    assert!(
+        tree(&rt).contains("\"editor-spoiler\""),
+        "the editor offers Spoiler: {}",
+        tree(&rt)
+    );
+    rt.update(|shell, _tx| shell.editor_toggle_spoiler());
+    rt.frame(FRAME_S);
+    key_with(&mut rt, Key::Enter, ctrl());
+    assert!(rt.state.editor.is_none());
+    let last = |rt: &Runtime<Shell>| {
+        let (_, draft) = rt.state.composer.shown().expect("a draft");
+        let tile = draft.tray.tiles().last().expect("the document");
+        (
+            tile.spoiler,
+            tile.outgoing().spoiler(),
+            tile.stored().map(|stored| stored.spoiler()),
+        )
+    };
+    let (tile_spoiler, sent_spoiler, stored_spoiler) = last(&rt);
+    assert!(tile_spoiler, "saved on the tile");
+    assert!(sent_spoiler, "it goes as a spoiler");
+    assert_eq!(stored_spoiler, Some(true), "a draft keeps it");
+    let spoken = tree(&rt);
+    assert!(spoken.contains("relatório.pdf"), "{spoken}");
+    assert!(spoken.contains(", spoiler"), "the tile says it: {spoken}");
+    // Opened again, the switch is on; off and saved, it goes plain.
+    key_with(&mut rt, Key::Enter, Mods::default());
+    assert!(
+        rt.state
+            .editor
+            .as_ref()
+            .is_some_and(|open| open.editor.spoiler)
+    );
+    rt.update(|shell, _tx| shell.editor_toggle_spoiler());
+    key_with(&mut rt, Key::Enter, ctrl());
+    let (tile_spoiler, sent_spoiler, _) = last(&rt);
+    assert!(!tile_spoiler && !sent_spoiler);
 }

@@ -25,6 +25,7 @@ pub(super) fn tile(shell: &mut Shell, name: &str, kind: TileKind) -> Tile {
         video: None,
         inspection: crate::composer::tray::Inspection::Pending,
         edit: papo_sdk::AttachmentEdit::default(),
+        spoiler: false,
         typed_name: None,
         prepared: None,
     }

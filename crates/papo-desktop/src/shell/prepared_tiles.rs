@@ -65,8 +65,8 @@ impl Shell {
         let Some(tile) = self.composer.tile(key, id) else {
             return;
         };
-        let (name, edit) = (tile.name.clone(), tile.original_edit());
-        let effects = self.composer.tile_edited(key, id, name, edit);
+        let (name, edit, spoiler) = (tile.name.clone(), tile.original_edit(), tile.spoiler);
+        let effects = self.composer.tile_edited(key, id, name, edit, spoiler);
         self.run_composer(effects, Some(tx));
     }
 }

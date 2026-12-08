@@ -63,6 +63,7 @@ impl Shell {
             // Sent as it was recorded unless edited: its `audio_` name is what makes the other
             // clients draw it as audio (B-029).
             edit: AttachmentEdit::default(),
+            spoiler: false,
             typed_name: None,
             prepared: None,
         };
