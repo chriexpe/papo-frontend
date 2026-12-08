@@ -12,11 +12,25 @@ import org.json.JSONObject
 internal class BoundaryMetrics {
     private val samples = JSONArray()
     private val baseline = resources()
+    private var pending: JSONObject? = null
     var complete = false
-    var foreignCredentialCallbacks = 0L
-    var foreignCredentialThreads = 0
+    var foreignCredentialCallbacks: Long? = null
+    var foreignCredentialThreads: Int? = null
 
-    fun start(): Long = SystemClock.elapsedRealtimeNanos()
+    fun start(scenario: String, iteration: Int? = null): Long {
+        pending = JSONObject().put("scenario", scenario)
+        iteration?.let { pending?.put("iteration", it) }
+        return SystemClock.elapsedRealtimeNanos()
+    }
+
+    /** Fixture counters and state only; never include the target identity or row contents. */
+    fun progress(name: String, value: Long) {
+        pending?.put(name, value)
+    }
+
+    fun progress(name: String, value: Boolean) {
+        pending?.put(name, value)
+    }
 
     fun record(name: String, started: Long, rows: Int = 0, bytes: Long = 0) {
         val elapsed = SystemClock.elapsedRealtimeNanos() - started
@@ -28,6 +42,7 @@ internal class BoundaryMetrics {
                 .put("encoded_payload_bytes", bytes)
                 .put("resources_after", resources())
         )
+        pending = null
     }
 
     fun write() {
@@ -38,8 +53,12 @@ internal class BoundaryMetrics {
                 .put("supported_abis", JSONArray(Build.SUPPORTED_ABIS.toList()))
                 .put("resource_baseline", baseline)
                 .put("resource_after_close", resources())
-                .put("credential_callback_count", foreignCredentialCallbacks)
-                .put("credential_callback_threads_seen", foreignCredentialThreads)
+                .put("credential_callback_count", foreignCredentialCallbacks ?: JSONObject.NULL)
+                .put(
+                    "credential_callback_threads_seen",
+                    foreignCredentialThreads ?: JSONObject.NULL,
+                )
+                .put("unfinished_phase", pending ?: JSONObject.NULL)
                 .put("samples", samples)
                 .put(
                     "scope",

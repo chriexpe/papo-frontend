@@ -31,6 +31,10 @@ pub struct FfiProofRequestCounts {
     pub history_rows: u64,
     /// Authentication refresh requests received by this server.
     pub refresh_requests: u64,
+    /// Lightweight member-list page requests received by this server.
+    pub member_list_requests: u64,
+    /// Targeted member-summary requests received by this server.
+    pub member_summary_requests: u64,
 }
 
 #[uniffi::export]
@@ -266,29 +270,30 @@ impl FfiProductionProof {
         .await
     }
 
-    /// Emits a new lightweight member through the real typed gateway contract.
+    /// Emits a new lightweight member through the real typed gateway contract and returns its ID.
+    /// Consumers wait for that exact identity; an unrelated roster reset is not an acknowledgement.
     ///
     /// # Errors
     /// Rejects an index above 10,000 and preserves fixture closure, task failure or server rejection.
-    pub async fn add_member(&self, server: FfiProofServer, index: u32) -> Result<(), FfiError> {
+    pub async fn add_member(&self, server: FfiProofServer, index: u32) -> Result<String, FfiError> {
         if index > 10_000 {
             return Err(FfiError::InvalidInput);
         }
+        let id = papo_sdk_ui::sdk::Uuid::from_u128(
+            0x6000_0000_0000_4000_8000_0000_0000_0000 + u128::from(index),
+        )
+        .to_string();
         self.with_server(server, move |server| async move {
             server
                 .set_profile(papo_sdk_ui::sdk::UserProfile {
-                    id: Some(
-                        papo_sdk_ui::sdk::Uuid::from_u128(
-                            0x6000_0000_0000_4000_8000_0000_0000_0000 + u128::from(index),
-                        )
-                        .to_string(),
-                    ),
-                    username: Some(format!("boundary-added-{index:05}")),
+                    id: Some(id.clone()),
+                    username: Some(format!("joined-{index:05}")),
                     created_at: Some(CREATED_AT.into()),
                     ..Default::default()
                 })
                 .await
-                .map_err(failure)
+                .map_err(failure)?;
+            Ok(id)
         })
         .await
     }
@@ -304,6 +309,7 @@ impl FfiProductionProof {
         self.with_server(server, move |server| async move {
             let outgoing = server.outgoing_request_counts().await;
             let reads = server.read_request_counts().await;
+            let members = server.member_request_counts().await;
             Ok(FfiProofRequestCounts {
                 outgoing_requests: outgoing.requests,
                 accepted_messages: outgoing.accepted,
@@ -313,8 +319,78 @@ impl FfiProductionProof {
                 history_pages: reads.history_pages as u64,
                 history_rows: reads.history_rows as u64,
                 refresh_requests: server.refresh_requests().await,
+                member_list_requests: members.list_requests,
+                member_summary_requests: members.summary_requests,
             })
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        people::FfiMemberDiff,
+        production_proof::FfiProofConfig,
+        test_support::{MemorySecrets, TestResult},
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn every_join_reaches_the_large_roster_foreign_observer() -> TestResult {
+        let directory = tempfile::tempdir()?;
+        let proof = FfiProductionProof::open(
+            directory.path().to_string_lossy().into_owned(),
+            FfiProofConfig {
+                messages_per_channel: 1,
+                members: 512,
+                channels: 128,
+            },
+            Arc::new(MemorySecrets::default()),
+        )?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+            let session = proof.login(FfiProofServer::Primary).await?;
+            proof.wait_online(Arc::clone(&session)).await?;
+            let mut resources = session.inner.subscribe_resources();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while resources.borrow_and_update().members.len() < 513 {
+                    resources.changed().await?;
+                }
+                Ok::<_, tokio::sync::watch::error::RecvError>(())
+            })
+            .await??;
+            let observer = session.observe_members();
+            assert_eq!(observer.snapshot().items.len(), 513);
+            for index in 9_000..9_008 {
+                let id = proof.add_member(FfiProofServer::Primary, index).await?;
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        let update = observer.next().await?.ok_or(FfiError::Closed)?;
+                        if update.diffs.iter().any(|diff| match diff {
+                            FfiMemberDiff::Append { values } | FfiMemberDiff::Reset { values } => {
+                                values.iter().any(|value| value.id == id)
+                            }
+                            FfiMemberDiff::PushFront { value }
+                            | FfiMemberDiff::PushBack { value }
+                            | FfiMemberDiff::Insert { value, .. }
+                            | FfiMemberDiff::Set { value, .. } => value.id == id,
+                            _ => false,
+                        }) {
+                            return Ok::<_, FfiError>(());
+                        }
+                    }
+                })
+                .await
+                .map_err(|_| format!("member publication timed out at fixture index {index}"))??;
+            }
+            observer.cancel();
+            Ok(())
+        });
+        proof.shutdown()?;
+        result
     }
 }

@@ -112,9 +112,9 @@ fn projected_operations_carry_metadata_and_preview_ownership_is_explicit() -> Te
         },
     };
     let h = Harness::open(sdk::ClientConfig::default())?;
-    let session = h.login("ffi-projection-owner")?;
+    let session = h.login("ffi-projection")?;
     h.run(async {
-        let (channel, channel_id) = text_channel(&h, &session, "ffi-projection-owner").await?;
+        let (channel, channel_id) = text_channel(&h, &session, "ffi-projection").await?;
         let input = session.begin_attachment_input()?;
         let pending = input.pending();
         input.write(b"explicit preview owner".to_vec()).await?;

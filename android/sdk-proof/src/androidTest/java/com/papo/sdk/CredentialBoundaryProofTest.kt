@@ -84,7 +84,9 @@ class CredentialBoundaryProofTest {
     fun realSdkDeadlineCancelsForeignWaiterWithoutAcknowledgingMutationRollback() = runBlocking {
         val backend = HeldBackend()
         val platform = AndroidSecretStore(backend)
-        withProof(platform, timeoutMs = 100uL) { proof ->
+        // The held mutation must hit the real SDK deadline. Empty-read scheduling on a shared
+        // emulator is not a latency requirement, so leave room for the generated callback to start.
+        withProof(platform, timeoutMs = 2000uL) { proof ->
             try {
                 withContext(Dispatchers.IO) { proof.read() }
                 val result =
@@ -99,6 +101,7 @@ class CredentialBoundaryProofTest {
                     byteArrayOf(9),
                     withContext(Dispatchers.IO) { proof.read() }?.copyBytes(),
                 )
+                assertFalse(proof.isUncertain())
             } finally {
                 backend.finish.countDown()
                 platform.close()

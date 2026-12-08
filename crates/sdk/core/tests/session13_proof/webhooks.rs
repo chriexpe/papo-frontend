@@ -3,11 +3,11 @@
 use super::{PNG, Result, id, is_problem};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use papo_api::wire::{
-    CreateEmojiRequest, CreateWebhookRequest, EmbedInput, EmbedMediaInput, ExternalAuthor,
+    CreateEmojiRequest, CreateWebhookRequest, EmbedInput, EmbedMediaInput, ExternalAuthor, Message,
     UpdateWebhookIdentityRequest,
 };
 use papo_sdk::{
-    AttachmentEdit, OutgoingAttachment, OutgoingMessage, Session, Uuid,
+    AttachmentEdit, MediaSource, OutgoingAttachment, OutgoingMessage, Session, Uuid,
     operations::webhooks::WebhookMessage,
 };
 
@@ -106,27 +106,16 @@ async fn prove_streamed_message(owner: &Session, webhook: Uuid, token: String) -
     );
     let author = foreign.external_author.as_ref().ok_or("foreign identity")?;
     assert_eq!(author.id.as_deref(), Some("synthetic-foreign-id"));
-    assert!(foreign.embeds.as_ref().is_some_and(|embeds| {
-        embeds
-            .iter()
-            .any(|embed| embed.title.as_deref() == Some("synthetic confirmed embed"))
-    }));
-    assert!(
-        foreign
-            .embeds
-            .as_ref()
-            .is_some_and(|embeds| embeds.iter().any(|embed| {
-                embed
-                    .image
-                    .as_ref()
-                    .is_some_and(|image| image.url.is_some())
-            })),
-        "the renamed staged image still resolves its authored embed reference"
-    );
+    prove_embed_image(owner, &foreign).await?;
     let attachments = foreign
         .attachments
         .as_ref()
         .ok_or("uploaded attachment metadata")?;
+    assert_eq!(
+        attachments.len(),
+        1,
+        "embed-only media is not duplicated in the tray"
+    );
     assert!(attachments.iter().any(|attachment| {
         attachment.original_file_name.as_deref() == Some("spoiler.txt")
             && attachment.spoiler == Some(true)
@@ -142,6 +131,57 @@ async fn prove_streamed_message(owner: &Session, webhook: Uuid, token: String) -
         "scoped uploads do not create ordinary outgoing operations"
     );
     id(foreign.id.as_deref())
+}
+
+async fn prove_embed_image(owner: &Session, message: &Message) -> Result {
+    let embed = message
+        .embeds
+        .as_ref()
+        .and_then(|embeds| {
+            embeds
+                .iter()
+                .find(|embed| embed.title.as_deref() == Some("synthetic confirmed embed"))
+        })
+        .ok_or("authored embed was not returned")?;
+    let image = embed
+        .image
+        .as_ref()
+        .ok_or("authored embed image was not stored")?;
+    let expected = BASE64.decode(PNG)?;
+    assert_eq!(embed.source_type.as_deref(), Some("custom"));
+    assert_eq!(image.mime_type.as_deref(), Some("image/png"));
+    assert_eq!(image.size_bytes, Some(i64::try_from(expected.len())?));
+    // Upload dimensions are optional backend evidence. Preserve unknown dimensions instead
+    // of requiring the server to probe a raster merely because its MIME is an image.
+    if let Some(width) = image.width {
+        assert_eq!(width, 1);
+    }
+    if let Some(height) = image.height {
+        assert_eq!(height, 1);
+    }
+    // The pinned backend keeps attachment-backed MediaSHA private and returns no image URL.
+    // Its authorized embed endpoint relays the original blob, including image-only embeds.
+    assert!(image.url.is_none());
+    let picture = owner
+        .media()
+        .fetch(MediaSource::EmbedImage {
+            embed: id(embed.id.as_deref())?,
+            revision: embed
+                .fetched_at
+                .as_ref()
+                .or(embed.created_at.as_ref())
+                .ok_or("authored embed revision was not returned")?
+                .clone(),
+        })
+        .await?
+        .value;
+    assert_eq!(picture.content_type.as_deref(), Some("image/png"));
+    assert_eq!(
+        picture.bytes.as_ref(),
+        expected.as_slice(),
+        "the renamed staged image resolves to its exact original bytes through the SDK relay"
+    );
+    Ok(())
 }
 
 async fn prove_revoke_and_denial(

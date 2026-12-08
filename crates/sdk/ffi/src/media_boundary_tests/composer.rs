@@ -17,7 +17,7 @@ fn composer_captures_own_their_files_before_tile_disposal_and_admit_only_once() 
         },
     };
     let h = Harness::open(sdk::ClientConfig::default())?;
-    let session = h.login("ffi-composer-capture")?;
+    let session = h.login("ffi-capture")?;
     h.run(async {
         let (channel, _) = text_channel(&h, &session, "ffi-capture").await?;
         let input = session.begin_attachment_input()?;

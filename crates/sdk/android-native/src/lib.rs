@@ -1,4 +1,4 @@
-//! Final Android native image: generated UniFFI symbols, the SDK and GStreamer live together.
+//! Final Android native image: generated `UniFFI` symbols, the SDK and `GStreamer` live together.
 //! JNI handles are private adapter transport: each is a cloned generated handle consumed once.
 //! No engine registry, independent SDK image, decoded frame array or domain JSON crosses JNI.
 mod destination;
@@ -53,9 +53,11 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(
             return Err("native media tools unavailable");
         }
         let factory = Arc::new(papo_call::GstreamerMediaFactory::default());
-        let mut config = papo_sdk::ClientConfig::default();
-        config.media_engine = Some(factory.clone());
-        config.voice_recorder = Some(factory);
+        let config = papo_sdk::ClientConfig {
+            media_engine: Some(factory.clone()),
+            voice_recorder: Some(factory),
+            ..Default::default()
+        };
         Ok(FfiNativeServices::from_sdk(config))
     });
     match result {
@@ -77,8 +79,8 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(
     }
 }
 
-/// Consumes a generated FfiCall clone before any JNI conversion; the returned generated
-/// destination clone is owned by Kotlin. Domain binding remains the typed FfiCall method.
+/// Consumes a generated `FfiCall` clone before any JNI conversion; the returned generated
+/// destination clone is owned by Kotlin. Domain binding remains the typed `FfiCall` method.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeCreateDestination(
     mut env: JNIEnv<'_>,

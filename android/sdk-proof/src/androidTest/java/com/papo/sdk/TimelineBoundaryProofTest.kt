@@ -1,15 +1,20 @@
 package com.papo.sdk
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.papo.sdk.generated.FfiException
 import com.papo.sdk.generated.FfiHistoryClosedReason
+import com.papo.sdk.generated.FfiHistoryFailure
 import com.papo.sdk.generated.FfiProofServer
+import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.FfiTimeZone
+import com.papo.sdk.generated.FfiTimeline
 import com.papo.sdk.generated.FfiTimelineConfig
 import com.papo.sdk.generated.FfiTimelineDiff
 import com.papo.sdk.generated.FfiTimelineEvent
 import com.papo.sdk.generated.FfiTimelineException
 import com.papo.sdk.generated.FfiTimelineItem
 import com.papo.sdk.generated.FfiTimelineOpen
+import com.papo.sdk.generated.FfiTimelineSubscription
 import com.papo.sdk.generated.FfiVisibilityContinuity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -25,45 +30,36 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TimelineBoundaryProofTest {
     @Test(timeout = 60000)
-    fun actualSdkDiffsRetainNativeRowsAndLagRecoversWithTheCanonicalReset() = runBlocking {
+    fun ordinarySdkDiffsRetainUntouchedRowsAndLagRecoversWithTheCanonicalReset() = runBlocking {
         withProductionProof {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val timeline =
-                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(1u))) {
-                    it.release()
-                }
+            val timeline = openLiveTimeline(session, channel, 32u, "incremental owner")
+            val lagTimeline = openLiveTimeline(session, channel, 1u, "lag owner")
             val fast = own(timeline.subscribe()) { it.cancel() }
-            val slow = own(timeline.subscribe()) { it.cancel() }
+            // Both lag subscriptions share one capacity-1 publisher. Driving one causes actual
+            // queued publications for the other, without relying on background polling.
+            val lagDriver = own(lagTimeline.subscribe()) { it.cancel() }
+            val slow = own(lagTimeline.subscribe()) { it.cancel() }
             val fastState = TimelineState()
+            val lagState = TimelineState()
             val slowState = TimelineState()
             withContext(Dispatchers.Main) {
                 fastState.apply(TimelineDelivery.Initial(fast.snapshot()))
+                lagState.apply(TimelineDelivery.Initial(lagDriver.snapshot()))
                 slowState.apply(TimelineDelivery.Initial(slow.snapshot()))
             }
-            val anchor = fastState.rows.items.filterIsInstance<FfiTimelineItem.Message>().first()
+            var retainedIncrementalRows = 0
 
             repeat(4) {
                 val latest = proof.publishMessages(FfiProofServer.PRIMARY, 0u, 1u).single()
-                withTimeout(10000) {
-                    while (
-                        fastState.rows.items.none {
-                            it is FfiTimelineItem.Message && it.id == latest
-                        }
-                    ) {
-                        val next = checkNotNull(fast.next())
-                        withContext(Dispatchers.Main) {
-                            fastState.apply(TimelineDelivery.Change(next))
-                        }
-                    }
-                }
+                retainedIncrementalRows += applyThroughMessage(fast, fastState, latest)
+                applyThroughMessage(lagDriver, lagState, latest)
             }
-            assertSame(
-                anchor,
-                fastState.rows.items.filterIsInstance<FfiTimelineItem.Message>().first {
-                    it.id == anchor.id
-                },
+            assertTrue(
+                "the generated boundary must exercise an actual incremental publication",
+                retainedIncrementalRows > 0,
             )
             val recovered = withTimeout(10000) { checkNotNull(slow.next()) }
             assertTrue(recovered is FfiTimelineEvent.Update)
@@ -85,14 +81,8 @@ class TimelineBoundaryProofTest {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val first =
-                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) {
-                    it.release()
-                }
-            val second =
-                own(session.openTimeline(channel, FfiTimelineOpen.Live, config(8u))) {
-                    it.release()
-                }
+            val first = openLiveTimeline(session, channel, 8u, "first evidence owner")
+            val second = openLiveTimeline(session, channel, 8u, "second evidence owner")
             val firstObserver = own(first.subscribe()) { it.cancel() }
             val wrong = firstObserver.snapshot()
             val id = wrong.items.filterIsInstance<FfiTimelineItem.Message>().first().id
@@ -109,10 +99,7 @@ class TimelineBoundaryProofTest {
             val original = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(original)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
-            val timeline =
-                own(original.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) {
-                    it.release()
-                }
+            val timeline = openLiveTimeline(original, channel, 4u, "original account")
             val observer = own(timeline.subscribe()) { it.cancel() }
             val lateOriginalImage = TimelineDelivery.Initial(observer.snapshot())
             val retiredState = TimelineState()
@@ -137,10 +124,7 @@ class TimelineBoundaryProofTest {
                 FfiHistoryClosedReason.ACCOUNT_CLOSED,
                 (closure as FfiTimelineEvent.Closed).reason,
             )
-            val fresh =
-                own(replacement.openTimeline(channel, FfiTimelineOpen.Live, config(4u))) {
-                    it.release()
-                }
+            val fresh = openLiveTimeline(replacement, channel, 4u, "replacement account")
             val freshImage = own(fresh.subscribe()) { it.cancel() }.snapshot()
             val replacementState = TimelineState()
             withContext(Dispatchers.Main) {
@@ -155,6 +139,77 @@ class TimelineBoundaryProofTest {
             }
         }
     }
+
+    /** A read admitted across a real epoch change can be retried on the same live session. */
+    private suspend fun ProductionProofScope.openLiveTimeline(
+        session: FfiSession,
+        channel: String,
+        capacity: UInt,
+        phase: String,
+    ): FfiTimeline {
+        var last: FfiTimelineException.History? = null
+        repeat(3) {
+            withTimeout(10000) { proof.waitOnline(session) }
+            val admittedGeneration = session.generation()
+            try {
+                return own(session.openTimeline(channel, FfiTimelineOpen.Live, config(capacity))) {
+                    it.release()
+                }
+            } catch (failure: FfiTimelineException.History) {
+                val error = (failure.reason as? FfiHistoryFailure.Session)?.error
+                if (error !is FfiException.Superseded) throw failure
+                // Do not turn revocation, an unchanged epoch, or another history failure into
+                // success. The old observer's exact AccountClosed assertion stays separate.
+                if (session.isClosed() || session.generation() <= admittedGeneration) {
+                    throw AssertionError("$phase: superseded without a newer live epoch", failure)
+                }
+                last = failure
+            }
+        }
+        throw AssertionError("$phase: timeline opening crossed three consecutive epochs", last)
+    }
+
+    /** Applies real ordered batches and checks identity only for rows the batch did not replace. */
+    private suspend fun applyThroughMessage(
+        observer: FfiTimelineSubscription,
+        state: TimelineState,
+        id: String,
+    ): Int =
+        withTimeout(10000) {
+            var retained = 0
+            while (messageIds(state).none { it == id }) {
+                val event = checkNotNull(observer.next())
+                assertTrue("timeline closed before the authored message arrived", event is FfiTimelineEvent.Update)
+                val update = event as FfiTimelineEvent.Update
+                withContext(Dispatchers.Main) {
+                    val previous = state.rows.items.filterIsInstance<FfiTimelineItem.Message>()
+                    state.apply(TimelineDelivery.Change(update))
+                    if (update.diffs.isNotEmpty() && update.diffs.none { it is FfiTimelineDiff.Reset }) {
+                        val replacements = update.diffs.flatMap { it.suppliedMessages() }.map { it.id }.toSet()
+                        val current = state.rows.items.filterIsInstance<FfiTimelineItem.Message>().associateBy { it.id }
+                        for (row in previous) {
+                            val remaining = current[row.id]
+                            if (remaining != null && row.id !in replacements) {
+                                assertSame("an untouched row was reconstructed by Kotlin", row, remaining)
+                                retained++
+                            }
+                        }
+                    }
+                }
+            }
+            retained
+        }
+
+    private fun FfiTimelineDiff.suppliedMessages(): List<FfiTimelineItem.Message> =
+        when (this) {
+            is FfiTimelineDiff.Append -> values
+            is FfiTimelineDiff.PushFront -> listOf(value)
+            is FfiTimelineDiff.PushBack -> listOf(value)
+            is FfiTimelineDiff.Insert -> listOf(value)
+            is FfiTimelineDiff.Set -> listOf(value)
+            is FfiTimelineDiff.Reset -> values
+            else -> emptyList()
+        }.filterIsInstance<FfiTimelineItem.Message>()
 
     private fun config(capacity: UInt) =
         FfiTimelineConfig(
