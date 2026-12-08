@@ -44,7 +44,7 @@ pub(super) fn measure(root: &DataRoot, budget: DiskBudget) -> Result<DiskReport,
     let outgoing = root.path().join("outgoing");
     walk(&outgoing, &mut |path, bytes, len| {
         // Published sendable blobs share their digest namespace with durable outbox rows.
-        // Only oversized originals, active temp files and export work are strictly transient.
+        // Report identifiable staging files as a subset. Every outgoing file is protected.
         if len > crate::MAX_ATTACHMENT_BYTES
             || path
                 .file_name()

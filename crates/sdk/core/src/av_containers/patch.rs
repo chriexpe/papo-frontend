@@ -126,6 +126,19 @@ impl Patch {
         stream::copy_range(src, out, at, self.end)
     }
 
+    /// Applies the same sealed edits directly to a private, unpublished exporter result.
+    pub(super) fn apply_to_private_file(&self, file: &mut std::fs::File) -> Result<(), AvError> {
+        for edit in &self.edits {
+            stream::seek(file, edit.at)?;
+            match &edit.change {
+                Change::Replace(bytes) => stream::write_all(file, bytes)?,
+                Change::Zero(length) => stream::zeros(file, *length)?,
+            }
+        }
+        file.set_len(self.end)
+            .map_err(|error| stream::source_error(&error))
+    }
+
     /// True when applying the patch to `src` (`total` bytes long) would change nothing.
     pub(super) fn satisfied<R: Read + Seek>(
         &self,

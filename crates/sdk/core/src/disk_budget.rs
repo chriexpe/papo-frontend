@@ -12,10 +12,9 @@ use std::{sync::Arc, time::Duration};
 /// Profile-wide physical disk allocation ceiling, never multiplied by account count.
 #[derive(Clone, Copy, Debug)]
 pub struct DiskBudget {
-    /// Database/sidecar, encoded media and ordinary durable outgoing allocation.
-    /// Oversized editable originals and scratch have their own allowance.
+    /// Ordinary allocation for databases, sidecars, shared media and profile infrastructure.
     pub bytes: u64,
-    /// Additional profile allowance for transient attachment sources and export scratch.
+    /// Independent profile allowance for all outgoing blobs, transient copies and export scratch.
     pub staging_bytes: u64,
     /// Minimum interval between automatic pressure checks; explicit trim calls are immediate.
     pub maintenance_interval: Duration,
@@ -37,20 +36,22 @@ impl Default for DiskBudget {
 /// Actual allocated filesystem bytes and work counters; no message/URL/account identifiers.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct DiskReport {
-    /// Configured global ceiling.
+    /// Configured ceiling for ordinary allocation.
     pub budget_bytes: u64,
     /// Physical allocation for databases, sidecars and encoded files, counted once.
     pub allocated_bytes: u64,
+    /// Physical allocation charged to ordinary media/history pressure. Excludes all outgoing files.
+    pub ordinary_bytes: u64,
     /// Database files plus exact WAL/SHM/journal sidecars, including state.sqlite.
     pub database_bytes: u64,
     /// Shared encoded media files, including staging/orphans.
     pub media_bytes: u64,
-    /// Durable outgoing blobs, protected from cache eviction.
+    /// All physical outgoing allocation, including temporary copies and export scratch.
     pub outgoing_bytes: u64,
     /// Physical bytes of the outgoing bucket used by in-progress copies, oversized originals
     /// and export work directories. Included in both `outgoing_bytes` and `allocated_bytes`.
     pub staging_bytes: u64,
-    /// Configured additional allowance for transient sources and scratch.
+    /// Configured profile-wide allowance for the complete outgoing bucket.
     pub staging_budget_bytes: u64,
     /// Protected profile lock and filesystem-security migration marker allocation.
     pub profile_bytes: u64,
@@ -64,7 +65,7 @@ pub struct DiskReport {
     pub max_history_rows_per_turn: usize,
     /// True if a reader blocked a truncating checkpoint during this maintenance burst.
     pub reclaim_blocked: bool,
-    /// True when the measured profile remains above the budget; never reported as success below budget.
+    /// True when ordinary allocation remains above its configured ceiling.
     pub pressure: bool,
 }
 
@@ -76,13 +77,11 @@ impl DiskReport {
             .and_then(|n| n.checked_add(self.outgoing_bytes))
             .and_then(|n| n.checked_add(self.profile_bytes))
             .ok_or(DiskError::Measurement)?;
-        // The separate allowance only covers staged bytes actually present. Ordinary
-        // durable files still count, and the total profile has a finite physical ceiling.
-        self.pressure = self
+        self.ordinary_bytes = self
             .allocated_bytes
-            .checked_sub(self.staging_bytes.min(self.staging_budget_bytes))
-            .ok_or(DiskError::Measurement)?
-            > self.budget_bytes;
+            .checked_sub(self.outgoing_bytes)
+            .ok_or(DiskError::Measurement)?;
+        self.pressure = self.ordinary_bytes > self.budget_bytes;
         Ok(())
     }
 }

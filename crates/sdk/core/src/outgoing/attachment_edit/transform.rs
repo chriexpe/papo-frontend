@@ -61,34 +61,6 @@ impl Registry {
     }
 }
 
-impl Registry {
-    /// An export's staged output, cleaned when `edit` anonymizes and verified either way: the
-    /// keep-list's privacy check when cleaned, its structure check otherwise.
-    pub(in crate::outgoing) async fn verify_or_clean(
-        &self,
-        session: &Session,
-        exported: &StagedAttachment,
-        container: crate::MediaContainer,
-        edit: AttachmentEdit,
-    ) -> Result<StagedAttachment, OutgoingError> {
-        if edit.anonymize.is_on() {
-            let (staged, _) = self
-                .transform_staged(session, exported, edit, Route::Media(container), None)
-                .await?;
-            return Ok(staged);
-        }
-        let source = Reference {
-            digest: *exported.digest(),
-            size_bytes: exported.size_bytes(),
-        };
-        self.read_staged(session, source, move |reader| {
-            Ok(av_containers::verify(container, reader, Check::Structure)?)
-        })
-        .await?;
-        Ok(exported.clone())
-    }
-}
-
 /// What a blocking worker needs to stage passes.
 struct Passes {
     root: std::path::PathBuf,
@@ -170,7 +142,7 @@ impl Passes {
         let (reference, (serial, pin)) = files::stage_stream(
             &self.root,
             self.session.account(),
-            None,
+            files::SourceGate::for_session(&self.root, &self.session, false),
             abandoned,
             || {},
             |sink| fill(&mut reader, sink),

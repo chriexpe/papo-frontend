@@ -190,6 +190,7 @@ fn is_final(failure: StagingFailure) -> bool {
         StagingFailure::Export(ExportError::Failed(
             ExportFailure::Stopped | ExportFailure::Io(_) | ExportFailure::TimedOut,
         )) | StagingFailure::Cancelled
+            | StagingFailure::Budget
             | StagingFailure::Storage
             | StagingFailure::Unreadable(_)
     )

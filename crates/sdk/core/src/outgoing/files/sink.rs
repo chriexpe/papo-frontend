@@ -2,7 +2,7 @@
 //! source's gate, `source`) and cancellation on every write. Publishing the finished file is
 //! `files`'.
 
-use super::{MAX_FILE_BYTES, OutgoingError, source::SourceGate};
+use super::{OutgoingError, source::SourceGate};
 use crate::{ClientError, StorageError};
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,19 +21,18 @@ pub(super) enum SinkStop {
 
 /// The staged file being written: hashes every byte, enforces the 100 MiB ceiling and honours
 /// cancellation on each write, so a transform streams into staging without a second copy.
-pub(super) struct StagingSink<C: FnMut() -> bool, N: FnMut()> {
+pub(super) struct StagingSink<'a, C: FnMut() -> bool, N: FnMut()> {
     pub(super) file: std::io::BufWriter<File>,
     pub(super) hasher: Sha256,
     pub(super) total_bytes: u64,
     pub(super) cancelled: C,
     pub(super) copied_chunk: N,
     pub(super) stop: Option<SinkStop>,
-    /// A caller's source that may grow past the attachment limit if it is a video; `None` holds
-    /// every write to [`MAX_FILE_BYTES`].
-    pub(super) gate: Option<SourceGate>,
+    /// Profile reservation for these bytes, including this file’s per-input size policy.
+    pub(super) gate: &'a mut SourceGate,
 }
 
-impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
+impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<'_, C, N> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if (self.cancelled)() {
             return Err(self.fail(SinkStop::Cancelled));
@@ -43,14 +42,11 @@ impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
             .total_bytes
             .checked_add(added)
             .ok_or_else(|| self.fail(SinkStop::TooLarge))?;
-        let admitted = match self.gate.as_mut() {
-            Some(gate) => {
-                gate.observe(bytes);
-                gate.admit(self.total_bytes, total)
-                    .map_err(|error| self.fail(SinkStop::Storage(error.kind())))?
-            }
-            None => total <= MAX_FILE_BYTES,
-        };
+        self.gate.observe(bytes);
+        let admitted = self
+            .gate
+            .admit(self.total_bytes, total)
+            .map_err(|error| self.fail(SinkStop::Storage(error.kind())))?;
         if !admitted {
             return Err(self.fail(SinkStop::TooLarge));
         }
@@ -68,7 +64,7 @@ impl<C: FnMut() -> bool, N: FnMut()> Write for StagingSink<C, N> {
     }
 }
 
-impl<C: FnMut() -> bool, N: FnMut()> StagingSink<C, N> {
+impl<C: FnMut() -> bool, N: FnMut()> StagingSink<'_, C, N> {
     fn fail(&mut self, stop: SinkStop) -> std::io::Error {
         self.stop = Some(stop);
         std::io::Error::other("staging sink stopped")
@@ -79,6 +75,7 @@ impl<C: FnMut() -> bool, N: FnMut()> StagingSink<C, N> {
         self.stop.map(|stop| match stop {
             SinkStop::Cancelled => ClientError::Closed.into(),
             SinkStop::TooLarge => OutgoingError::InvalidInput,
+            SinkStop::Storage(ErrorKind::QuotaExceeded) => OutgoingError::Budget,
             SinkStop::Storage(kind) => {
                 OutgoingError::Storage(StorageError::from(std::io::Error::from(kind)))
             }

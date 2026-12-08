@@ -53,6 +53,8 @@ pub(crate) enum Refused {
     TooMuchTogether,
     /// A folder was offered.
     Folder,
+    /// The outgoing storage allowance cannot admit another copy.
+    StorageBudget,
     /// A file could not be read.
     Unreadable { name: String },
     /// An image the SDK cannot clean (HEIC, TIFF, RAW) while Anonymize is

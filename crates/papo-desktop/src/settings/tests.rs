@@ -203,6 +203,9 @@ fn without_an_account_there_is_no_connection_to_show() {
 fn the_media_cache_shows_its_measured_size() {
     let facts = DiagnosticsFacts {
         storage_usage: Some(crate::diagnostics::StorageUsage {
+            total: 340 * 1024 * 1024,
+            ordinary: 20 * 1024 * 1024,
+            outgoing: 320 * 1024 * 1024,
             media: 13_002_342,
             staging: 300 * 1024 * 1024,
             staging_budget: 2 * 1024 * 1024 * 1024,
@@ -213,7 +216,11 @@ fn the_media_cache_shows_its_measured_size() {
     assert_eq!(sub_of(&rows, RowId::Cache).as_deref(), Some("12.4 MB used"));
     assert_eq!(
         sub_of(&rows, RowId::AttachmentStaging).as_deref(),
-        Some("300 MB of 2 GB used")
+        Some("320 MB of 2 GB used · 300 MB in temporary files and editable originals")
+    );
+    assert_eq!(
+        sub_of(&rows, RowId::ProfileStorage).as_deref(),
+        Some("340 MB total · 20 MB charged to the cache budget")
     );
     assert_eq!(crate::strings::size(1000), "1 KB");
     assert_eq!(crate::strings::size(2_684_354_560), "2.5 GB");

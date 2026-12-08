@@ -14,8 +14,8 @@ use super::{
     ClientError, OutgoingError, StagedAttachment, files::Reference, persistence::data_root,
 };
 use crate::{
-    AttachmentEdit, ExportFailure, ExportProgress, ExportStop, MediaContainer, Registry, Session,
-    TrimGrid, TrimRange, av_containers, video_plan::ExportRefusal,
+    AttachmentEdit, ExportFailure, ExportProgress, ExportStop, Registry, Session, TrimGrid,
+    TrimRange, video_plan::ExportRefusal,
 };
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -113,95 +113,39 @@ impl Registry {
             staging_budget: session.client.inner.config.disk.staging_bytes,
         };
         let lease = self.lease.clone();
-        // The slot's permit stays until the output is staged; the hold on the account's files
-        // goes with the job, since staging takes its own (a second read hold could wait behind
-        // a shutdown waiting for this one).
-        let (permit, active) = guard;
-        let (produced, output) = tokio::task::spawn_blocking(move || {
-            let (_lease, _active) = (lease, active);
-            let produced = inputs.produce()?;
-            let output = match &produced.output {
-                Some(path) => Some(
-                    std::fs::File::open(path)
-                        .map_err(|error| ExportError::Failed(ExportFailure::Io(error.kind())))?,
-                ),
-                None => None,
+        let session = session.clone();
+        let source_bytes = original.size_bytes();
+        let root = inputs.root.clone();
+        let stopped = inputs.stop.clone();
+        tokio::task::spawn_blocking(move || {
+            // Keep the export slot, account file lifetime and profile lease through publication.
+            let (_guard, _token, _lease) = (guard, token, lease);
+            let mut produced = inputs.produce()?;
+            let mut report = produced.report;
+            report.source_bytes = source_bytes;
+            let staged = if let Some(path) = produced.output.as_ref() {
+                let (file, (_serial, pin)) = super::files::promote_export(
+                    &root,
+                    session.account(),
+                    path,
+                    edit.anonymize.is_on(),
+                    &mut produced.reservation,
+                    || stopped.is_stopped(),
+                    |name| super::file_io::publish_pinned(&session, name),
+                )?;
+                Some(StagedAttachment::with_pin(
+                    session.account(),
+                    file.digest,
+                    file.size_bytes,
+                    pin,
+                ))
+            } else {
+                None
             };
-            Ok::<_, ExportError>((produced, output))
+            Ok(Exported { staged, report })
         })
         .await
-        .map_err(|_| OutgoingError::InvalidData)??;
-        let mut report = produced.report;
-        report.source_bytes = original.size_bytes();
-        let Some(output) = output else {
-            drop((permit, token, produced));
-            return Ok(Exported {
-                staged: None,
-                report,
-            });
-        };
-        // The slot stays held until the output is staged: the next export waits for it.
-        let staged = self.adopt(session, produced, output, edit).await;
-        drop((permit, token));
-        Ok(Exported {
-            staged: Some(staged?),
-            report,
-        })
-    }
-
-    /// Stages an export's output through the 100 MiB sink, then cleans it when anonymizing and
-    /// verifies it: structure always, the keep-list when anonymized.
-    async fn adopt(
-        &self,
-        session: &Session,
-        produced: run::Produced,
-        output: std::fs::File,
-        edit: AttachmentEdit,
-    ) -> Result<StagedAttachment, OutgoingError> {
-        let exported = self
-            .stage_reader(session, output, uuid::Uuid::nil())
-            .await
-            .map_err(|error| match error {
-                // Past the sink's ceiling: the measured file never fits.
-                OutgoingError::InvalidInput => ExportError::Failed(ExportFailure::OverLimit).into(),
-                other => other,
-            })?;
-        // The scratch copy goes once its bytes are staged, off the async workers.
-        let _ = tokio::task::spawn_blocking(move || drop(produced)).await;
-        let container = self
-            .read_staged(
-                session,
-                Reference {
-                    digest: *exported.digest(),
-                    size_bytes: exported.size_bytes(),
-                },
-                |reader| {
-                    av_containers::recognise(reader)?
-                        .ok_or(ExportError::Failed(ExportFailure::BadOutput).into())
-                },
-            )
-            .await?;
-        self.finish_export(session, &exported, container, edit)
-            .await
-    }
-
-    /// Cleans `exported` when anonymizing, and verifies what is sent.
-    async fn finish_export(
-        &self,
-        session: &Session,
-        exported: &StagedAttachment,
-        container: MediaContainer,
-        edit: AttachmentEdit,
-    ) -> Result<StagedAttachment, OutgoingError> {
-        if !matches!(container, MediaContainer::Mp4 | MediaContainer::Matroska) {
-            return Err(ExportError::Failed(ExportFailure::BadOutput).into());
-        }
-        let clean = AttachmentEdit {
-            anonymize: edit.anonymize,
-            ..AttachmentEdit::default()
-        };
-        self.verify_or_clean(session, exported, container, clean)
-            .await
+        .map_err(|_| OutgoingError::InvalidData)?
     }
 }
 

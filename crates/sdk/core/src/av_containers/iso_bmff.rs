@@ -55,7 +55,7 @@ pub(super) fn recognised<R: Read + Seek>(src: &mut R) -> Result<bool, AvError> {
     Ok(top_level_header(src, first.end, total)?.is_some_and(|next| known(&next.kind)))
 }
 
-fn patch<R: BufRead + Seek>(src: &mut R) -> Result<Patch, AvError> {
+pub(super) fn patch<R: BufRead + Seek>(src: &mut R) -> Result<Patch, AvError> {
     let total = stream::length(src)?;
     let mut patch = Patch::new(total);
     let mut movie = None;

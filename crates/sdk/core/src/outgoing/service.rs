@@ -158,10 +158,10 @@ impl OutgoingService {
     /// account removal or client shutdown until `read()` returns; callers should supply bounded
     /// local file readers or sources that unblock promptly.
     /// # Errors
-    /// Returns [`OutgoingError::InvalidInput`] above 100 MiB (above 1 GiB for a video, which
-    /// may be staged to be trimmed or fitted under the limit, within the configured staging allowance
-    /// (2 GiB by default); [`StagedAttachment::needs_preparation`]), [`OutgoingError::Source`] on reader
-    /// failure, or account/storage failures.
+    /// Returns [`OutgoingError::InvalidInput`] above 100 MiB, or above 1 GiB for an editable
+    /// video ([`StagedAttachment::needs_preparation`]). Returns [`OutgoingError::Budget`] when
+    /// the profile's shared outgoing allowance is exhausted, [`OutgoingError::Source`] on reader
+    /// failure, or account/storage failures (including insufficient filesystem headroom).
     pub async fn stage_attachment<R>(&self, reader: R) -> Result<StagedAttachment, OutgoingError>
     where
         R: std::io::Read + Send + 'static,

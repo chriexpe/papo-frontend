@@ -111,6 +111,21 @@ pub(crate) fn clean<R: BufRead + Seek>(
     }
 }
 
+/// Applies an export container's canonical keep-list to a private scratch file before hashing
+/// or publication. The caller proves the file has no other links and verifies the result.
+pub(crate) fn clean_private_export(
+    container: MediaContainer,
+    file: &mut std::fs::File,
+) -> Result<(), AvError> {
+    let mut reader = std::io::BufReader::new(&mut *file);
+    let patch = match container {
+        MediaContainer::Mp4 => iso_bmff::patch(&mut reader)?,
+        MediaContainer::Matroska => ebml::patch(&mut reader)?,
+        _ => return Err(AvError::Unsupported(UnsupportedMedia::Container)),
+    };
+    patch.apply_to_private_file(file)
+}
+
 /// Walks a prepared file of `container` and proves what `check` asks.
 pub(crate) fn verify<R: BufRead + Seek>(
     container: MediaContainer,

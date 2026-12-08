@@ -103,9 +103,8 @@ pub(crate) struct ClientInner {
     /// The one heavy export (`MediaExporter`) the client runs at a time, across accounts, so
     /// re-encoding never competes with itself for the CPU.
     pub outgoing_export: Arc<tokio::sync::Semaphore>,
-    /// Bytes of oversized sources and export scratch space this client is still writing,
-    /// beyond what is already on disk ([`crate::outgoing`]'s source budget).
-    pub outgoing_source_reserved: Arc<std::sync::Mutex<u64>>,
+    /// The profile-wide ledger of published outgoing files, active copies and export scratch.
+    pub outgoing_source_reserved: Arc<std::sync::Mutex<crate::outgoing::Reservations>>,
     pub media: crate::media::MediaStore,
     pub push: crate::notifications::push::PushState,
     pub background: crate::background::BackgroundState,
@@ -194,7 +193,7 @@ impl Client {
                 outgoing_staging: Arc::new(tokio::sync::Semaphore::new(2)),
                 outgoing_collection: Arc::new(tokio::sync::Semaphore::new(1)),
                 outgoing_export: Arc::new(tokio::sync::Semaphore::new(1)),
-                outgoing_source_reserved: Arc::new(std::sync::Mutex::new(0)),
+                outgoing_source_reserved: Arc::default(),
                 call_lease: Arc::new(crate::calls::ClientCallLease::default()),
                 voice_recording: crate::outgoing::RecordingSlot::default(),
             }),

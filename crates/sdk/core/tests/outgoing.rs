@@ -22,6 +22,8 @@ mod fixture;
 mod lifecycle;
 #[path = "outgoing_cases/preparing.rs"]
 mod preparing;
+#[path = "outgoing_cases/profile_budget.rs"]
+mod profile_budget;
 #[path = "outgoing_cases/reactions.rs"]
 mod reactions;
 #[path = "outgoing_cases/recording.rs"]

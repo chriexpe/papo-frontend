@@ -225,6 +225,9 @@ impl Shell {
                     StagingFailure::TooLarge => {
                         self.refuse(Refusal::Attach(Refused::TooLarge { name }), tx);
                     }
+                    StagingFailure::Budget => {
+                        self.refuse(Refusal::Attach(Refused::StorageBudget), tx);
+                    }
                     StagingFailure::Cancelled => {}
                     _ => self.refuse(Refusal::Attach(Refused::Unreadable { name }), tx),
                 }

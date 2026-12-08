@@ -41,6 +41,9 @@ impl Link {
 /// Profile allocations shown in Diagnostics, from a single physical usage report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StorageUsage {
+    pub(crate) total: u64,
+    pub(crate) ordinary: u64,
+    pub(crate) outgoing: u64,
     pub(crate) media: u64,
     pub(crate) staging: u64,
     pub(crate) staging_budget: u64,
@@ -50,6 +53,9 @@ pub(crate) struct StorageUsage {
 pub(crate) async fn storage_usage(client: ClientHandle) -> Option<StorageUsage> {
     match client.disk_usage().await {
         Ok(report) => Some(StorageUsage {
+            total: report.allocated_bytes,
+            ordinary: report.ordinary_bytes,
+            outgoing: report.outgoing_bytes,
             media: report.media_bytes,
             staging: report.staging_bytes,
             staging_budget: report.staging_budget_bytes,

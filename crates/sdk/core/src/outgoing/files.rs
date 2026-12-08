@@ -1,12 +1,15 @@
 //! Durable account-owned attachment staging, streaming verification and reference-based collection; SQL acknowledgement lives in persistence.
 
+mod promotion;
+pub(super) use promotion::promote_export;
+mod reservation;
+pub(crate) use reservation::Reservations;
+pub(super) use reservation::SourceReservation;
 mod sink;
 mod source;
 mod verify;
 use sink::StagingSink;
-pub(super) use source::{
-    EXPORT_ROOM_BYTES, MAX_SOURCE_BYTES, SourceGate, SourceReservation, blob_path,
-};
+pub(super) use source::{EXPORT_ROOM_BYTES, MAX_SOURCE_BYTES, SourceGate, blob_path};
 pub(super) use verify::{open_for_upload, open_source, verify, verify_staged_metadata};
 
 use super::{
@@ -103,7 +106,7 @@ fn harden_account_directories(root: &Path, directory: &Path) -> Result<(), Stora
 }
 
 /// Streams what `fill` writes into a private temporary file, hashing incrementally and enforcing
-/// the 100 MiB ceiling during writing (or `gate`'s, for a caller's source that may be an
+/// the 100 MiB ceiling during writing (or the editable-video ceiling for a caller's source that may be an
 /// oversized video) before syncing and atomically publishing `<sha256>`.
 /// A sink failure (cancellation, ceiling, storage) wins over whatever error `fill` reports.
 ///
@@ -113,7 +116,7 @@ fn harden_account_directories(root: &Path, directory: &Path) -> Result<(), Stora
 pub(super) fn stage_stream<P>(
     root: &Path,
     account: AccountId,
-    gate: Option<SourceGate>,
+    mut gate: SourceGate,
     mut cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
     fill: impl FnOnce(&mut dyn Write) -> Result<(), OutgoingError>,
@@ -128,6 +131,7 @@ pub(super) fn stage_stream<P>(
     let mut temp_guard = TempFileGuard::new(temp_path.clone());
     let temp_file = crate::private_fs::new_staged_temp_file(&temp_path)?;
 
+    gate.reservation.track(&temp_path);
     let mut sink = StagingSink {
         file: std::io::BufWriter::with_capacity(COPY_BUFFER_BYTES, temp_file),
         hasher: Sha256::new(),
@@ -135,7 +139,7 @@ pub(super) fn stage_stream<P>(
         cancelled: &mut cancelled,
         copied_chunk,
         stop: None,
-        gate,
+        gate: &mut gate,
     };
     let filled = fill(&mut sink);
     if let Some(error) = sink.stop_error() {
@@ -152,34 +156,28 @@ pub(super) fn stage_stream<P>(
         .into_inner()
         .map_err(|error| StorageError::from(error.into_error()))?;
 
-    let digest: [u8; 32] = hasher.finalize().into();
-    let name = digest_hex(&digest);
-    let final_path = directory.join(&name);
-    temp_file.sync_all().map_err(StorageError::from)?;
-    let published = publish(&name);
     let reference = Reference {
-        digest,
+        digest: hasher.finalize().into(),
         size_bytes: total_bytes,
     };
-
-    if existing_matches(&final_path, digest, total_bytes)? {
-        drop(temp_file);
-        // Drop temp_guard to unlink the duplicate temporary copy without touching final_path.
-        drop(temp_guard);
-        #[cfg(unix)]
-        sync_directories(root, &directory)?;
-        return Ok((reference, published));
-    }
-
+    temp_file.sync_all().map_err(StorageError::from)?;
+    let charge = reservation::charge(
+        &temp_path,
+        &temp_file.metadata().map_err(StorageError::from)?,
+    )
+    .map_err(StorageError::from)?;
+    gate.seal(charge)?;
     drop(temp_file);
-    #[cfg(windows)]
-    if fs::symlink_metadata(&final_path).is_ok() {
-        fs::remove_file(&final_path).map_err(StorageError::from)?;
-    }
-    fs::rename(&temp_path, &final_path).map_err(StorageError::from)?;
+    let published = promotion::publish(
+        root,
+        &directory,
+        &temp_path,
+        reference,
+        &mut gate.reservation,
+        charge,
+        publish,
+    )?;
     temp_guard.disarm();
-    #[cfg(unix)]
-    sync_directories(root, &directory)?;
     Ok((reference, published))
 }
 
@@ -210,15 +208,23 @@ pub(super) fn stage_reader<R: Read>(
     cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
 ) -> Result<Reference, OutgoingError> {
-    stage_reader_published(root, account, None, reader, cancelled, copied_chunk, |_| ())
-        .map(|(reference, ())| reference)
+    stage_reader_published(
+        root,
+        account,
+        SourceGate::new(root, std::sync::Arc::default(), u64::MAX, false),
+        reader,
+        cancelled,
+        copied_chunk,
+        |_| (),
+    )
+    .map(|(reference, ())| reference)
 }
 
 /// Streams a reader into staging through [`stage_stream`], holding what `publish` returns.
 pub(super) fn stage_reader_published<R: Read, P>(
     root: &Path,
     account: AccountId,
-    gate: Option<SourceGate>,
+    gate: SourceGate,
     mut reader: R,
     cancelled: impl FnMut() -> bool,
     copied_chunk: impl FnMut(),
@@ -269,7 +275,7 @@ fn existing_matches(path: &Path, digest: [u8; 32], size_bytes: u64) -> Result<bo
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-    Ok(verify::hash_file(&mut file, &mut || false)? == Some((digest, size_bytes)))
+    Ok(verify::hash_file(&mut file, size_bytes, &mut || false)? == Some((digest, size_bytes)))
 }
 
 #[cfg(unix)]

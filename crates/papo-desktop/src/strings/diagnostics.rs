@@ -50,14 +50,24 @@ pub(crate) fn settings_cache() -> &'static str {
     text!("settings.cache")
 }
 
-/// Space used by temporary attachment originals and exports.
+/// The complete profile and its ordinary pressure bucket.
+pub(crate) fn settings_profile_storage() -> &'static str {
+    text!("settings.profile_storage")
+}
+
+/// The profile total includes both ordinary and protected allocation.
+pub(crate) fn settings_profile_usage(total: &str, ordinary: &str) -> String {
+    template!("settings.profile_usage", "total" => total, "ordinary" => ordinary)
+}
+
+/// Space used by all outgoing files.
 pub(crate) fn settings_attachment_staging() -> &'static str {
     text!("settings.attachment_staging")
 }
 
-/// The staging allocation and its configured allowance.
-pub(crate) fn settings_staging_usage(used: &str, budget: &str) -> String {
-    template!("settings.staging_usage", "used" => used, "budget" => budget)
+/// Total outgoing allocation, its configured allowance and the temporary subset.
+pub(crate) fn settings_staging_usage(used: &str, budget: &str, staging: &str) -> String {
+    template!("settings.staging_usage", "used" => used, "budget" => budget, "staging" => staging)
 }
 
 /// "Clear media cache".

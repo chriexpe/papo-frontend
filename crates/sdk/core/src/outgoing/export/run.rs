@@ -23,7 +23,7 @@ pub(super) struct Produced {
     /// The file written; `None` when the original is sent as it is.
     pub(super) output: Option<PathBuf>,
     pub(super) report: PreparedReport,
-    _reservation: SourceReservation,
+    pub(super) reservation: SourceReservation,
 }
 
 impl Produced {
@@ -40,9 +40,9 @@ impl Produced {
         };
         Self {
             _scratch: scratch,
+            reservation,
             output,
             report,
-            _reservation: reservation,
         }
     }
 }
@@ -58,18 +58,21 @@ pub(super) struct Inputs {
     pub(super) grid: Option<TrimGrid>,
     pub(super) stop: ExportStop,
     pub(super) progress: ExportProgress,
-    pub(super) reserved: std::sync::Arc<std::sync::Mutex<u64>>,
+    pub(super) reserved: std::sync::Arc<std::sync::Mutex<files::Reservations>>,
     pub(super) staging_budget: u64,
 }
 
 impl Inputs {
     /// Probes, plans and runs until an output fits.
-    pub(super) fn produce(self) -> Result<Produced, ExportError> {
+    pub(super) fn produce(self) -> Result<Produced, crate::OutgoingError> {
         files::verify_staged_metadata(&self.root, self.account, self.source)
             .map_err(|_| ExportError::Failed(ExportFailure::Io(std::io::ErrorKind::NotFound)))?;
         let staging = crate::DataRoot::new(&self.root).outgoing_files(self.account);
         let source = files::blob_path(&staging, &self.source.digest);
         let mut reservation = SourceReservation::new(std::sync::Arc::clone(&self.reserved));
+        let scratch = ScratchJob::create(&self.root, self.account)
+            .map_err(|_| ExportError::Failed(ExportFailure::Io(std::io::ErrorKind::Other)))?;
+        reservation.track(scratch.path());
         if !reservation
             .take(
                 &self.root,
@@ -79,14 +82,10 @@ impl Inputs {
             )
             .map_err(io_failure)?
         {
-            return Err(ExportError::Failed(ExportFailure::Io(
-                std::io::ErrorKind::StorageFull,
-            )));
+            return Err(crate::OutgoingError::Budget);
         }
-        let scratch = ScratchJob::create(&self.root, self.account)
-            .map_err(|_| ExportError::Failed(ExportFailure::Io(std::io::ErrorKind::Other)))?;
         if self.stop.is_stopped() {
-            return Err(ExportError::Failed(ExportFailure::Stopped));
+            return Err(ExportError::Failed(ExportFailure::Stopped).into());
         }
         let capabilities = self.exporter.capabilities();
         let facts = match self.exporter.probe(&source, &self.stop) {
@@ -111,7 +110,7 @@ impl Inputs {
                     .because(Some(NotCompacted::Unavailable));
                 return Ok(Produced::of(scratch, None, ran, reservation));
             }
-            Err(failure) => return Err(ExportError::Failed(failure)),
+            Err(failure) => return Err(ExportError::Failed(failure).into()),
         };
         let plan = match self.grid {
             Some(grid) => audio_plan(&facts, &self.edit, grid, capabilities)?,

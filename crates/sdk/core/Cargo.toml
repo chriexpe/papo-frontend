@@ -43,6 +43,9 @@ log = "0.4"
 # Safe cross-platform allocated disk-byte measurement, including sparse SQLite files.
 fs2 = "=0.4.3"
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
 [dev-dependencies]
 papo-test-server = { path = "../test-server" }
 tempfile = "3"
