@@ -1,0 +1,312 @@
+package com.papo.sdk
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.papo.sdk.generated.FfiBlock
+import com.papo.sdk.generated.FfiDateOrder
+import com.papo.sdk.generated.FfiDateWords
+import com.papo.sdk.generated.FfiDetachedMessageUpdate
+import com.papo.sdk.generated.FfiException
+import com.papo.sdk.generated.FfiHistoryFailure
+import com.papo.sdk.generated.FfiMessage
+import com.papo.sdk.generated.FfiPairClosing
+import com.papo.sdk.generated.FfiProofServer
+import com.papo.sdk.generated.FfiReadingPosition
+import com.papo.sdk.generated.FfiSearchCalendar
+import com.papo.sdk.generated.FfiSearchCount
+import com.papo.sdk.generated.FfiSearchException
+import com.papo.sdk.generated.FfiSearchScope
+import com.papo.sdk.generated.FfiSelectionFormat
+import com.papo.sdk.generated.FfiSession
+import com.papo.sdk.generated.FfiSnippet
+import com.papo.sdk.generated.FfiTextChangeSource
+import com.papo.sdk.generated.FfiTextRange
+import com.papo.sdk.generated.FfiTimeZone
+import com.papo.sdk.generated.FfiTimeline
+import com.papo.sdk.generated.FfiTimelineConfig
+import com.papo.sdk.generated.FfiTimelineException
+import com.papo.sdk.generated.FfiTimelineItem
+import com.papo.sdk.generated.FfiTimelineOpen
+import com.papo.sdk.generated.analyzeComposer
+import com.papo.sdk.generated.encodeComposerMentions
+import com.papo.sdk.generated.formatSelection
+import com.papo.sdk.generated.parseMessageContent
+import com.papo.sdk.generated.safeMessageLink
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ContentBoundaryProofTest {
+    @Test(timeout = 60000)
+    fun sharedContentAndComposerCoordinatesRoundTripThroughGeneratedKotlin() = runBlocking {
+        withProductionProof {
+            val session = own(proof.login(FfiProofServer.PRIMARY))
+            proof.waitOnline(session)
+            val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
+            proofChannels(session, channel)
+            val member = proofMembers(session).first { it.username == "member-00000" }
+            val wire = "🦀 @mention(<@${member.id}>)"
+            val decoded = session.decodeComposerMentions(wire)
+            assertEquals("🦀 @member-00000", decoded.text)
+            assertEquals(3uL, decoded.bindings.single().range.start)
+            assertEquals(wire, encodeComposerMentions(decoded.text, decoded.bindings))
+            val analysis =
+                analyzeComposer(decoded.text, decoded.text.length.toULong(), decoded.bindings)
+            assertTrue(analysis.preview.isNotEmpty())
+            assertNull(analysis.mention)
+            assertTrue(
+                session.mentionSuggestions(channel, "member-00000").any {
+                    it.username == member.username
+                }
+            )
+            val brokenCaret = runCatching { analyzeComposer("🦀", 1uL, emptyList()) }
+            assertTrue(brokenCaret.exceptionOrNull() is FfiException.InvalidInput)
+
+            val formatted =
+                formatSelection("🦀 olá", FfiTextRange(3uL, 6uL), FfiSelectionFormat.Bold)
+            assertEquals("🦀 **olá**", formatted.text)
+            assertEquals(
+                "olá",
+                formatted.text.substring(
+                    formatted.selection.start.toInt(),
+                    formatted.selection.end.toInt(),
+                ),
+            )
+            val content =
+                own(parseMessageContent("- one\n- two\n\n**safe** [link](https://example.invalid)"))
+            assertEquals(
+                2,
+                content.blocks().filterIsInstance<FfiBlock.ListBlock>().single().items.size,
+            )
+            assertTrue(safeMessageLink("https://example.invalid"))
+            assertFalse(safeMessageLink("javascript:alert(1)"))
+            val pairs = own(FfiPairClosing())
+            val paired = checkNotNull(pairs.change("", "`", 1uL, FfiTextChangeSource.TYPING))
+            assertEquals("``", paired.text)
+            assertEquals(1uL, paired.caretUtf16)
+            pairs.reset()
+            assertNull(pairs.skipCloser("``", 1uL))
+        }
+    }
+
+    @Test(timeout = 60000)
+    fun messageSourceOutlivesItsWindowWithoutChangingSavedReadingOrDiskAuthority() = runBlocking {
+        withProductionProof {
+            val session = own(proof.login(FfiProofServer.PRIMARY))
+            proof.waitOnline(session)
+            val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
+            val timeline = openContentTimeline(session, channel)
+            val observer = own(timeline.subscribe()) { it.cancel() }
+            val image = observer.snapshot()
+            own(image.stamp)
+            val messages = image.items.filterIsInstance<FfiTimelineItem.Message>()
+            messages.forEach {
+                own(it.message)
+                own(it.content)
+            }
+            val row = messages.first()
+            assertEquals(row.id, row.message.snapshot().id)
+            assertTrue(row.message.snippet(row.content) is FfiSnippet.Text)
+            assertTrue(row.message.linkPreviews().isEmpty())
+            assertNull(row.message.favoriteGif())
+            val attention = session.messageAttention(row.message, row.reply)
+            assertFalse(
+                attention.mentionsYou || attention.mentionsEveryone || attention.repliesToYou
+            )
+            val presentation = session.messagePresentation(row.message, null)
+            assertFalse(presentation.actions.edit)
+            assertTrue(presentation.actions.reply)
+            assertTrue(presentation.reactions.isEmpty())
+            assertNewestUnavailable(timeline)
+
+            val saved = FfiReadingPosition(row.id, 37)
+            session.saveReadingPosition(channel, saved)
+            assertEquals(saved, session.readingPosition(channel))
+            val before = session.historyDiagnostics()
+            assertTrue(before.pinnedChannels > 0uL)
+            val source = own(timeline.observeSourceMessage(row.message)) { it.cancel() }
+            val initial = own(withTimeout(10000) { checkNotNull(source.next()) })
+            assertEquals(row.id, initial.snapshot().id)
+            timeline.release()
+            assertNull(withTimeout(10000) { observer.next() })
+            proof.editMessage(
+                FfiProofServer.PRIMARY,
+                row.id,
+                "observed after the window was released",
+            )
+            val edited =
+                withTimeout(10000) {
+                    var value = own(checkNotNull(source.next()))
+                    while (value.snapshot().content != "observed after the window was released") {
+                        value = own(checkNotNull(source.next()))
+                    }
+                    value
+                }
+            assertEquals(row.id, edited.snapshot().id)
+            assertEquals(saved, session.readingPosition(channel))
+            assertNotNull(edited.snapshot().editedAt)
+            source.cancel()
+            assertNull(withTimeout(10000) { source.next() })
+            session.saveReadingPosition(channel, null)
+            assertNull(session.readingPosition(channel))
+            val trimmed = session.trimHistory()
+            assertTrue(trimmed.work.publications >= before.work.publications)
+            val disk = own(client.observeDisk()) { it.cancel() }
+            assertNotNull(withTimeout(10000) { disk.next() })
+            val report = client.diskUsage()
+            assertEquals(report.allocatedBytes, report.ordinaryBytes + report.outgoingBytes)
+            assertTrue(report.stagingBytes <= report.outgoingBytes)
+            val maintained = client.trimDisk()
+            assertEquals(
+                maintained.allocatedBytes,
+                maintained.ordinaryBytes + maintained.outgoingBytes,
+            )
+            disk.cancel()
+            assertNull(withTimeout(10000) { disk.next() })
+        }
+    }
+
+    @Test(timeout = 60000)
+    fun detachedSearchPagesAndHydrationKeepExactSurfaceAndAccountIdentity() = runBlocking {
+        withProductionProof {
+            val session = own(proof.login(FfiProofServer.PRIMARY))
+            proof.waitOnline(session)
+            val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
+            proofChannels(session, channel)
+            val ids = proof.prepareSearch(FfiProofServer.PRIMARY, 0u, 101u)
+            val search = own(session.openSearch()) { it.release() }
+            val other = own(session.openSearch()) { it.release() }
+            val calendar =
+                FfiSearchCalendar("2026-01-01", FfiDateOrder.DAY_FIRST, FfiDateWords.ENGLISH)
+            val raw = "🦀 during:today"
+            val dated = own(search.read(raw, FfiSearchScope.Channel(channel), calendar))
+            assertNull(dated.snapshot().problem)
+            val date = dated.snapshot().filters.single()
+            assertEquals(
+                "during:",
+                raw.substring(date.keywordRange.start.toInt(), date.keywordRange.end.toInt()),
+            )
+            assertTrue(dated.dateSuggestions(raw.length.toULong()).isNotEmpty())
+            val draft =
+                own(search.read("representative", FfiSearchScope.Channel(channel), calendar))
+            assertNull(draft.snapshot().problem)
+            val foreignDraft = runCatching { other.search(draft, FfiTimeZone.Fixed(0)) }
+            assertTrue(foreignDraft.exceptionOrNull() is FfiSearchException.InvalidData)
+            val status = own(search.subscribe()) { it.cancel() }
+            val page = own(withTimeout(10000) { search.search(draft, FfiTimeZone.Fixed(0)) })
+            val results = own(page.results())
+            val first = results.snapshot()
+            first.items.forEach { own(it) }
+            assertEquals(session.account(), first.account)
+            assertEquals(100, first.items.size)
+            assertTrue(first.count is FfiSearchCount.AtLeast)
+            val cursor = own(checkNotNull(first.next))
+            val continuation = own(withTimeout(10000) { search.page(cursor) })
+            val appended = results.append(continuation)
+            appended.items.forEach { own(it) }
+            assertEquals(1, appended.items.size)
+            assertEquals(101uL, (appended.count as FfiSearchCount.Exact).count)
+            assertNull(appended.next)
+            assertTrue(
+                runCatching { results.append(continuation) }.exceptionOrNull()
+                    is FfiSearchException.InvalidData
+            )
+
+            val hit = first.items.first()
+            val target = search.target(hit)
+            assertEquals(session.account(), target.account)
+            assertEquals(channel, target.channelId)
+            assertEquals(ids.last(), target.messageId)
+            assertTrue(
+                runCatching { other.target(hit) }.exceptionOrNull()
+                    is FfiSearchException.InvalidData
+            )
+            val detached = hit.snapshot()
+            own(detached.message)
+            own(detached.content)
+            assertNull(detached.message.snapshot().attachments)
+            val hydration = own(search.hydrate(hit)) { it.cancel() }
+            val authority = own(hydration.source())
+            val hydrated: FfiMessage =
+                withTimeout(10000) {
+                    var update = hydration.nextBatch()
+                    while (update is FfiDetachedMessageUpdate.Pending) update =
+                        hydration.nextBatch()
+                    assertTrue(update is FfiDetachedMessageUpdate.Ready)
+                    own((update as FfiDetachedMessageUpdate.Ready).message)
+                }
+            assertEquals(target.messageId, hydrated.snapshot().id)
+            val source = own(authority.observe(hydrated)) { it.cancel() }
+            search.release()
+            assertNull(withTimeout(10000) { status.next() })
+            assertTrue(authority.isCurrent())
+            assertEquals(
+                target.messageId,
+                own(withTimeout(10000) { checkNotNull(source.next()) }).snapshot().id,
+            )
+            assertNull(session.readingPosition(channel))
+            source.cancel()
+            assertNull(withTimeout(10000) { source.next() })
+        }
+    }
+
+    private suspend fun ProductionProofScope.openContentTimeline(
+        session: FfiSession,
+        channel: String,
+    ): FfiTimeline {
+        repeat(3) {
+            withTimeout(10000) { proof.waitOnline(session) }
+            val generation = session.generation()
+            try {
+                return own(
+                    session.openTimeline(
+                        channel,
+                        FfiTimelineOpen.Live,
+                        FfiTimelineConfig(20u, 8u, FfiTimeZone.Fixed(0)),
+                    )
+                ) {
+                    it.release()
+                }
+            } catch (failure: FfiTimelineException.History) {
+                val reason = (failure.reason as? FfiHistoryFailure.Session)?.error
+                if (
+                    reason !is FfiException.Superseded ||
+                        session.isClosed() ||
+                        session.generation() <= generation
+                )
+                    throw failure
+            }
+        }
+        throw AssertionError("content proof opening crossed three consecutive epochs")
+    }
+
+    private suspend fun ProductionProofScope.assertNewestUnavailable(timeline: FfiTimeline) =
+        withTimeout(10000) {
+            // The action refreshes shared evidence. If that advances the stamp, capture and apply
+            // its next atomic image; an obsolete stamp is never relabeled as current by the test.
+            while (true) {
+                val observer = own(timeline.subscribe()) { it.cancel() }
+                val image = observer.snapshot()
+                own(image.stamp)
+                image.items.filterIsInstance<FfiTimelineItem.Message>().forEach {
+                    own(it.message)
+                    own(it.content)
+                }
+                try {
+                    assertNull(timeline.newestEditable(image.stamp))
+                    retire(observer)
+                    break
+                } catch (_: FfiTimelineException.StaleSnapshot) {
+                    retire(observer)
+                    yield()
+                }
+            }
+        }
+}

@@ -156,7 +156,11 @@ impl MediaStream {
                     wanted.read_at = end;
                     wanted.waiting_at = None;
                 });
-                return self.shared.reader.read(&self.shared, path, offset, end).await;
+                return self
+                    .shared
+                    .reader
+                    .read(&self.shared, path, offset, end)
+                    .await;
             }
             self.shared
                 .wanted

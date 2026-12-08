@@ -61,15 +61,15 @@ impl FileReader {
         let _worker = std::thread::Builder::new()
             .name("papo-media-read".into())
             .spawn(move || {
+                let _permit = permit;
+                let _capacity = capacity;
                 if reply.is_closed() {
                     return;
                 }
                 let result = read_written(&shared, &path, offset, end);
-                // A completed read no longer owns the partial file or its capacity. In particular,
-                // dropping the last stream immediately after delivery must remove its partial.
+                // Delivery releases the file before the caller can drop the last stream. Capacity
+                // stays with this worker through delivery, including a cancelled awaiting future.
                 drop(shared);
-                drop(permit);
-                drop(capacity);
                 let _ = reply.send(result);
             })
             .map_err(|_| MediaError::TaskStopped)?;

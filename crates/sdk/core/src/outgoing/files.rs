@@ -166,7 +166,7 @@ pub(super) fn stage_stream<P>(
         &temp_file.metadata().map_err(StorageError::from)?,
     )
     .map_err(StorageError::from)?;
-    gate.seal(charge)?;
+    gate.seal(total_bytes, charge)?;
     drop(temp_file);
     let published = promotion::publish(
         root,

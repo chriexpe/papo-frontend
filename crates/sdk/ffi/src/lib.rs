@@ -131,7 +131,11 @@ mod production_proof_controls;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
 #[cfg(feature = "integration-proof")]
+mod production_proof_search;
+#[cfg(feature = "integration-proof")]
 mod production_proof_seed;
+#[cfg(feature = "integration-proof")]
+mod production_proof_services;
 pub mod reaction_records;
 pub mod reactions;
 pub mod reactors;
