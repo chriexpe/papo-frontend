@@ -28,26 +28,40 @@ android {
 // The loopback server and fixed native sample are never a production release variant.
 androidComponents.beforeVariants { it.enable = it.buildType == "debug" }
 
-val generateNativeProofBindings = tasks.register<Exec>("generateNativeProofBindings") {
-    workingDir(rootProject.file(".."))
-    inputs.files(rootProject.file("../Cargo.toml"), rootProject.file("../Cargo.lock"))
-    inputs.files(fileTree(rootProject.file("../crates/sdk")) {
-        include("**/Cargo.toml", "**/build.rs", "**/src/**", "**/uniffi.toml")
-    })
-    inputs.files(fileTree(rootProject.file("../crates/papo-call")))
-    inputs.file(rootProject.file("../scripts/papo-sdk-android.sh"))
-    outputs.dir(nativeDirectory)
-    outputs.dir(generatedDirectory)
-    commandLine(
-        "bash", "scripts/papo-sdk-android.sh", "debug",
-        nativeDirectory.absolutePath, generatedDirectory.absolutePath,
-        "x86_64", "integration-proof",
-    )
-    doFirst {
-        environment("ANDROID_NDK_HOME", androidComponents.sdkComponents.sdkDirectory.get().asFile
-            .resolve("ndk/${android.ndkVersion}").absolutePath)
+val generateNativeProofBindings =
+    tasks.register<Exec>("generateNativeProofBindings") {
+        workingDir(rootProject.file(".."))
+        inputs.files(rootProject.file("../Cargo.toml"), rootProject.file("../Cargo.lock"))
+        inputs.files(
+            fileTree(rootProject.file("../crates/sdk")) {
+                include("**/Cargo.toml", "**/build.rs", "**/src/**", "**/uniffi.toml")
+            }
+        )
+        inputs.files(fileTree(rootProject.file("../crates/papo-call")))
+        inputs.file(rootProject.file("../scripts/papo-sdk-android.sh"))
+        outputs.dir(nativeDirectory)
+        outputs.dir(generatedDirectory)
+        commandLine(
+            "bash",
+            "scripts/papo-sdk-android.sh",
+            "debug",
+            nativeDirectory.absolutePath,
+            generatedDirectory.absolutePath,
+            "x86_64",
+            "integration-proof",
+        )
+        doFirst {
+            environment(
+                "ANDROID_NDK_HOME",
+                androidComponents.sdkComponents.sdkDirectory
+                    .get()
+                    .asFile
+                    .resolve("ndk/${android.ndkVersion}")
+                    .absolutePath,
+            )
+        }
     }
-}
+
 tasks.named("preBuild") { dependsOn(generateNativeProofBindings) }
 
 dependencies {
@@ -61,17 +75,24 @@ dependencies {
 }
 
 val nativeProofFormatter by configurations.creating
-dependencies { nativeProofFormatter("com.facebook:ktfmt:0.64:with-dependencies") { isTransitive = false } }
+
+dependencies {
+    nativeProofFormatter("com.facebook:ktfmt:0.64:with-dependencies") { isTransitive = false }
+}
+
 val nativeProofKotlinSources = fileTree("src") { include("**/*.kt") } + files("build.gradle.kts")
+
 listOf("formatSdkNativeProof", "checkSdkNativeProofFormatting").forEach { taskName ->
     tasks.register<JavaExec>(taskName) {
         classpath = nativeProofFormatter
         mainClass.set("com.facebook.ktfmt.cli.Main")
         inputs.files(nativeProofKotlinSources)
         doFirst {
-            args = listOf("--kotlinlang-style") +
-                (if (taskName.startsWith("check")) listOf("--dry-run", "--set-exit-if-changed") else emptyList()) +
-                nativeProofKotlinSources.files.sortedBy { it.path }.map { it.absolutePath }
+            args =
+                listOf("--kotlinlang-style") +
+                    (if (taskName.startsWith("check")) listOf("--dry-run", "--set-exit-if-changed")
+                    else emptyList()) +
+                    nativeProofKotlinSources.files.sortedBy { it.path }.map { it.absolutePath }
         }
     }
 }

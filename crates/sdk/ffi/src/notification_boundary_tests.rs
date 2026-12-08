@@ -80,7 +80,7 @@ fn old_notification_owner_cannot_retarget_a_new_login_of_the_same_account() -> T
         assert!(matches!(
             notifications.current_target(&target),
             Err(FfiNotificationError::Session {
-                cause: FfiError::Closed
+                reason: FfiError::Closed
             })
         ));
         Ok::<_, Box<dyn std::error::Error>>(())

@@ -31,7 +31,9 @@ fun FfiOutgoingMessage.releaseAttachmentSources() {
             is FfiAttachmentPayload.Pending -> retire(payload.file) { payload.file.release() }
             is FfiAttachmentPayload.Prepared -> retire(payload.file) { payload.file.release() }
             is FfiAttachmentPayload.Snapshot -> retire(payload.file) { payload.file.release() }
-            is FfiAttachmentPayload.Observed, FfiAttachmentPayload.Released, FfiAttachmentPayload.Unsupported -> Unit
+            is FfiAttachmentPayload.Observed,
+            FfiAttachmentPayload.Released,
+            FfiAttachmentPayload.Unsupported -> Unit
         }
     }
     first?.let { throw it }

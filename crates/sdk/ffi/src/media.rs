@@ -269,7 +269,7 @@ mod tests {
         assert!(matches!(
             read.await,
             Err(FfiMediaError::Boundary {
-                cause: FfiError::Closed
+                reason: FfiError::Closed
             })
         ));
     }

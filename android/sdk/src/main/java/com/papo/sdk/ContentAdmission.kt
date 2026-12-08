@@ -14,8 +14,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /** Platform source failures carry no URI, path, provider message or credential details. */
@@ -34,8 +34,9 @@ sealed class ContentAdmissionException : Exception() {
  * temporary Android attachment cache, transport, or second quota. The caller owns the returned
  * pending handle and can await it or include it in an SDK draft/outgoing operation.
  *
- * Provider reads run off the UI/native runtime. Cancellation requests thread interruption; a provider
- * that ignores it can delay actual source release. It never keeps a native callback thread blocked.
+ * Provider reads run off the UI/native runtime. Cancellation requests thread interruption; a
+ * provider that ignores it can delay actual source release. It never keeps a native callback thread
+ * blocked.
  */
 suspend fun FfiSession.stageContent(
     resolver: ContentResolver,
@@ -62,9 +63,14 @@ suspend fun FfiSession.stageContent(
             pending = input.pending()
             // A provider may ignore thread interruption. This independent cancellation path can
             // still stop SDK staging promptly without claiming that the Android read/FD drained.
-            val cancelInput = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-                try { awaitCancellation() } finally { input.cancel() }
-            }
+            val cancelInput =
+                launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        input.cancel()
+                    }
+                }
             try {
                 // Keep the resource reachable even when coroutine dispatch discards a completed
                 // open result because the caller was canceled at that exact boundary.
@@ -101,7 +107,9 @@ suspend fun FfiSession.stageContent(
     }
 }
 
-/** Translate only platform calls. Native typed admission errors and coroutine cancellation survive. */
+/**
+ * Translate only platform calls. Native typed admission errors and coroutine cancellation survive.
+ */
 private suspend fun <Value> providerCall(opening: Boolean, work: () -> Value): Value =
     try {
         runInterruptible { work() }

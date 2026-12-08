@@ -12,7 +12,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
- * Serial, bounded platform work. Cancellation abandons a waiter, never an already executing mutation.
+ * Serial, bounded platform work. Cancellation abandons a waiter, never an already executing
+ * mutation.
  *
  * A later read runs after every older admitted mutation either finished or was skipped before it
  * started. The owner's lock is released only when the worker actually terminates; a deadline cannot

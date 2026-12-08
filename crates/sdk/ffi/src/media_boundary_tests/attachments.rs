@@ -176,7 +176,7 @@ fn projected_operations_carry_metadata_and_preview_ownership_is_explicit() -> Te
         assert!(matches!(
             rejected,
             Err(FfiOutgoingError::Boundary {
-                cause: FfiError::InvalidInput | FfiError::Unsupported
+                reason: FfiError::InvalidInput | FfiError::Unsupported
             })
         ));
         let captured = outgoing.capture_attachment(local.to_string(), 0).await?;

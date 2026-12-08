@@ -60,19 +60,19 @@ pub enum FfiOutgoingError {
     /// Durable storage failed while admitting or changing the operation.
     Storage {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("session failed")]
     /// The exact account session can no longer perform the operation.
     Session {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("boundary admission failed")]
     /// The foreign representation or owned capability cannot be admitted.
     Boundary {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("unrecognized outgoing failure")]
     /// A future SDK value that this binding cannot interpret.
@@ -80,7 +80,7 @@ pub enum FfiOutgoingError {
 }
 impl From<FfiError> for FfiOutgoingError {
     fn from(cause: FfiError) -> Self {
-        Self::Boundary { cause }
+        Self::Boundary { reason: cause }
     }
 }
 impl From<sdk::OutgoingError> for FfiOutgoingError {
@@ -112,10 +112,10 @@ impl From<&sdk::OutgoingError> for FfiOutgoingError {
                 reason: (*reason).into(),
             },
             sdk::OutgoingError::Storage(cause) => Self::Storage {
-                cause: cause.into(),
+                reason: cause.into(),
             },
             sdk::OutgoingError::Session(cause) => Self::Session {
-                cause: cause.into(),
+                reason: cause.into(),
             },
             _ => Self::Unrecognized,
         }

@@ -68,13 +68,14 @@ class LifecycleBoundaryProofTest {
             val unblock = CountDownLatch(1)
             val callbacks = AtomicInteger()
             coroutineScope {
-                val blocked = async(Dispatchers.Default) {
-                    first.channelDeliveries().collect {
-                        callbacks.incrementAndGet()
-                        entered.complete(Unit)
-                        unblock.await() // Deliberately noncooperative native presentation code.
+                val blocked =
+                    async(Dispatchers.Default) {
+                        first.channelDeliveries().collect {
+                            callbacks.incrementAndGet()
+                            entered.complete(Unit)
+                            unblock.await() // Deliberately noncooperative native presentation code.
+                        }
                     }
-                }
                 try {
                     withTimeout(10000) { entered.await() }
                     val observer = own(second.observeChannels()) { it.cancel() }
@@ -83,11 +84,21 @@ class LifecycleBoundaryProofTest {
                         assertSame(Looper.getMainLooper(), Looper.myLooper())
                         state.apply(ChannelDelivery.Initial(observer.snapshot()))
                     }
-                    assertTrue(proof.renameChannel(FfiProofServer.SECONDARY, 0u, "changed while listener blocked"))
+                    assertTrue(
+                        proof.renameChannel(
+                            FfiProofServer.SECONDARY,
+                            0u,
+                            "changed while listener blocked",
+                        )
+                    )
                     withTimeout(10000) {
-                        while (state.rows.items.none { it.name == "changed while listener blocked" }) {
+                        while (
+                            state.rows.items.none { it.name == "changed while listener blocked" }
+                        ) {
                             val update = checkNotNull(observer.next())
-                            withContext(Dispatchers.Main) { state.apply(ChannelDelivery.Change(update)) }
+                            withContext(Dispatchers.Main) {
+                                state.apply(ChannelDelivery.Change(update))
+                            }
                         }
                     }
                     blocked.cancel()
@@ -108,9 +119,10 @@ class LifecycleBoundaryProofTest {
             val session = own(proof.login(FfiProofServer.PRIMARY))
             proof.waitOnline(session)
             supervisorScope {
-                val failed = async(Dispatchers.Default) {
-                    session.channelDeliveries().collect { throw ListenerFailure() }
-                }
+                val failed =
+                    async(Dispatchers.Default) {
+                        session.channelDeliveries().collect { throw ListenerFailure() }
+                    }
                 val result = runCatching { withTimeout(10000) { failed.await() } }
                 assertTrue(result.exceptionOrNull() is ListenerFailure)
             }

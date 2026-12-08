@@ -20,8 +20,9 @@ class AndroidSecretStore internal constructor(private val files: CredentialBacke
     FfiSecretStore, AutoCloseable {
     private val executor = CredentialExecutor(files::close)
 
-    override suspend fun read(key: FfiSecretKey): FfiSecretRead =
-        executor.execute { FfiSecretRead(files.read(key)?.let(::SecretBytes), settled = true) }
+    override suspend fun read(key: FfiSecretKey): FfiSecretRead = executor.execute {
+        FfiSecretRead(files.read(key)?.let(::SecretBytes), settled = true)
+    }
 
     override suspend fun write(key: FfiSecretKey, value: SecretBytes) {
         executor.execute {
@@ -75,7 +76,8 @@ class AndroidSecretStore internal constructor(private val files: CredentialBacke
                 return checkNotNull(opened)
             } catch (failure: Exception) {
                 // withContext may discard a successfully opened resource when the waiting caller
-                // is canceled during dispatch back. Retain it here until the owner lock is released.
+                // is canceled during dispatch back. Retain it here until the owner lock is
+                // released.
                 withContext(NonCancellable + Dispatchers.IO) {
                     opened?.let {
                         it.close()

@@ -36,19 +36,19 @@ pub enum FfiMediaError {
     /// The SDK could not read or update media storage metadata.
     Storage {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("media session failed")]
     /// The exact account session can no longer authorize this read.
     Session {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("media boundary capability unavailable")]
     /// The foreign capability was released or the read arguments are invalid.
     Boundary {
         /// Original typed storage, session or boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     #[error("unrecognized media failure")]
     /// A future SDK value that this binding cannot interpret.
@@ -56,7 +56,7 @@ pub enum FfiMediaError {
 }
 impl From<FfiError> for FfiMediaError {
     fn from(cause: FfiError) -> Self {
-        Self::Boundary { cause }
+        Self::Boundary { reason: cause }
     }
 }
 impl From<sdk::MediaError> for FfiMediaError {
@@ -77,10 +77,10 @@ impl From<sdk::MediaError> for FfiMediaError {
                 _ => Self::Unrecognized,
             },
             sdk::MediaError::Storage(cause) => Self::Storage {
-                cause: sdk::StorageError::from(cause).into(),
+                reason: sdk::StorageError::from(cause).into(),
             },
             sdk::MediaError::Session(cause) => Self::Session {
-                cause: cause.as_ref().into(),
+                reason: cause.as_ref().into(),
             },
             _ => Self::Unrecognized,
         }

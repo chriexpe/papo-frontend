@@ -37,13 +37,13 @@ pub enum FfiOperationError {
     #[error("operation outcome unknown")]
     Unknown {
         /// Failure that prevented a definite acknowledgment or rejection.
-        cause: FfiError,
+        reason: FfiError,
     },
     /// Pre-dispatch lifecycle failure or definite backend rejection.
     #[error("operation session failed")]
     Session {
         /// Original sanitized SDK failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     /// Attachment staging or transformation failed before dispatch.
     #[error("attachment preparation failed")]
@@ -61,7 +61,7 @@ pub enum FfiOperationError {
     #[error("operation boundary rejected input")]
     Boundary {
         /// Typed boundary failure.
-        cause: FfiError,
+        reason: FfiError,
     },
     /// The SDK supplied an error this binding does not yet represent.
     #[error("unsupported operation failure")]
@@ -77,10 +77,10 @@ impl From<sdk::OperationError> for FfiOperationError {
                 reason: reason.into(),
             },
             sdk::OperationError::Unknown(cause) => Self::Unknown {
-                cause: cause.into(),
+                reason: cause.into(),
             },
             sdk::OperationError::Session(cause) => Self::Session {
-                cause: cause.into(),
+                reason: cause.into(),
             },
             sdk::OperationError::Attachment(reason) => Self::Attachment {
                 reason: reason.into(),
@@ -93,8 +93,8 @@ impl From<sdk::OperationError> for FfiOperationError {
     }
 }
 impl From<FfiError> for FfiOperationError {
-    fn from(cause: FfiError) -> Self {
-        Self::Boundary { cause }
+    fn from(reason: FfiError) -> Self {
+        Self::Boundary { reason }
     }
 }
 
