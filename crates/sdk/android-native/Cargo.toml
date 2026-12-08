@@ -1,0 +1,35 @@
+[package]
+name = "papo-sdk-android-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+license = "AGPL-3.0-or-later"
+description = "One Android image for the typed SDK bindings and native media ownership"
+
+[lib]
+name = "papo_sdk_android"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Only the dedicated instrumentation APK enables a loopback SDK fixture and native sample input.
+integration-proof = ["papo-ffi/integration-proof", "papo-call/test-support"]
+
+[dependencies]
+papo-ffi = { path = "../ffi" }
+papo-sdk = { path = "../core" }
+papo-call = { path = "../../papo-call" }
+gstreamer = "0.24"
+jni = "0.21.1"
+uniffi = "=0.32.2"
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-sys = { version = "0.6", features = ["nativewindow"] }
+
+[dev-dependencies]
+papo-sdk = { path = "../core", features = ["test-support"] }
+papo-test-server = { path = "../test-server" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

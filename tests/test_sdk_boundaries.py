@@ -96,6 +96,24 @@ class DependencyTests(unittest.TestCase):
         graph = metadata({"papo-sdk": [("helper", None)], "helper": [("gpui", "dev")]})
         self.assertEqual(CHECK.dependency_violations(graph), [])
 
+    def test_optional_foreign_backend_requires_the_explicit_proof_feature(self):
+        graph = metadata({"papo-ffi": [("papo-test-server", None)]})
+        ffi = next(package for package in graph["packages"] if package["name"] == "papo-ffi")
+        ffi["dependencies"] = [{"name": "papo-test-server", "kind": None, "optional": True}]
+        ffi["features"] = {"integration-proof": ["dep:papo-test-server"]}
+        self.assertEqual(CHECK.dependency_violations(graph), [])
+        for feature in ["default", "bindgen", "shipping"]:
+            with self.subTest(feature=feature):
+                ffi["features"][feature] = ["integration-proof"]
+                self.assertTrue(CHECK.dependency_violations(graph))
+                del ffi["features"][feature]
+        ffi["dependencies"][0]["optional"] = False
+        self.assertTrue(CHECK.dependency_violations(graph))
+
+    def test_foreign_proof_cannot_hide_transitive_native_dependencies(self):
+        graph = metadata({"papo-ffi": [("helper", None)], "helper": [("papo-test-server", None)]})
+        self.assertTrue(CHECK.dependency_violations(graph))
+
     def test_test_only_loopback_backend_is_allowed(self):
         graph = metadata({"papo-sdk": [("papo-test-server", "dev")]})
         self.assertEqual(CHECK.dependency_violations(graph), [])
