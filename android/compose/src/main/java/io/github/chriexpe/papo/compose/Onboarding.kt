@@ -24,11 +24,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.Action
 
 private val Blue = Color(0xFF0A84FF)
 
@@ -39,6 +37,7 @@ internal fun Welcome(
     clearError: () -> Unit,
     onDemo: () -> Unit,
     onRecovery: () -> Unit,
+    notice: String = "",
     onConnect: (String) -> Unit,
 ) {
     Box(Modifier.fillMaxSize().imePadding()) {
@@ -100,6 +99,7 @@ internal fun Welcome(
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (notice.isNotBlank()) Text(notice, Modifier.padding(top = 16.dp))
             Spacer(Modifier.height(40.dp))
             AddServerForm(opening, error, showHeading = false, onConnect = onConnect)
             TextButton(onClick = onRecovery, Modifier.align(Alignment.CenterHorizontally)) {
@@ -133,7 +133,7 @@ internal fun Welcome(
 }
 
 @Composable
-private fun BrandMark() {
+internal fun BrandMark() {
     Box(
         Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(Blue),
         contentAlignment = Alignment.Center,
@@ -201,141 +201,5 @@ internal fun AddServerForm(
 }
 
 @Composable
-internal fun Authentication(
-    server: ServerState,
-    appError: String,
-    onBack: () -> Unit,
-    onSwitch: () -> Unit,
-    onRecovery: () -> Unit,
-    command: (Action) -> Unit,
-) {
-    var username by rememberSaveable(server.url) { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var register by rememberSaveable(server.url) { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize()
-            .imePadding()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp)
-            .verticalScrollCompat(),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        BrandMark()
-        Spacer(Modifier.height(32.dp))
-        Text(
-            if (server.locked) ui(R.string.a_little_privacy)
-            else if (server.screen == "needs_server") ui(R.string.make_it_yours)
-            else ui(R.string.welcome_to_1_s, server.name),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            server.url,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 12.dp),
-        )
-        if (server.screen == "starting") {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 20.dp))
-            Text(
-                ui(R.string.connecting_to_your_server),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            if (!server.locked)
-                OutlinedTextField(
-                    username,
-                    { username = it },
-                    label = {
-                        Text(
-                            if (server.screen == "needs_server") ui(R.string.server_name)
-                            else ui(R.string.username)
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !server.busy,
-                    shape = RoundedCornerShape(16.dp),
-                )
-            if (server.screen != "needs_server")
-                OutlinedTextField(
-                    password,
-                    { password = it },
-                    label = {
-                        Text(
-                            if (server.locked) ui(R.string.server_password)
-                            else ui(R.string.password)
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    enabled = !server.busy,
-                    shape = RoundedCornerShape(16.dp),
-                )
-            val error = appError.ifBlank { server.error }
-            if (error.isNotBlank())
-                Text(
-                    error,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-            Button(
-                onClick = {
-                    when {
-                        server.locked -> command(Action.Unlock(password))
-                        server.screen == "needs_server" -> command(Action.CreateServer(username))
-                        else ->
-                            command(
-                                if (register) Action.Register(username, password)
-                                else Action.Login(username, password)
-                            )
-                    }
-                    password = ""
-                },
-                enabled =
-                    !server.busy &&
-                        (if (server.locked) password.isNotBlank()
-                        else if (server.screen == "needs_server") username.isNotBlank()
-                        else username.isNotBlank() && password.isNotBlank()),
-                modifier = Modifier.fillMaxWidth().padding(top = 24.dp).heightIn(min = 52.dp),
-            ) {
-                if (server.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else
-                    Text(
-                        if (server.locked) ui(R.string.unlock_server)
-                        else if (server.screen == "needs_server") ui(R.string.create_server)
-                        else if (register) ui(R.string.create_account) else ui(R.string.sign_in)
-                    )
-            }
-            if (!server.locked && server.screen == "auth")
-                TextButton(
-                    onClick = { register = !register },
-                    Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(
-                        if (register) ui(R.string.already_have_an_account_sign_in)
-                        else ui(R.string.new_here_create_an_account)
-                    )
-                }
-        }
-        if (server.screen == "auth" && !server.locked)
-            TextButton(onClick = onRecovery, Modifier.align(Alignment.CenterHorizontally)) {
-                Text(ui(R.string.use_a_recovery_link))
-            }
-        TextButton(
-            onClick = onSwitch,
-            Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp),
-        ) {
-            Text(ui(R.string.connect_to_another_server))
-        }
-        TextButton(onClick = onBack, Modifier.align(Alignment.CenterHorizontally)) {
-            Text(ui(R.string.your_servers))
-        }
-    }
-}
-
-@Composable
-private fun Modifier.verticalScrollCompat(): Modifier =
+internal fun Modifier.verticalScrollCompat(): Modifier =
     this.then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))

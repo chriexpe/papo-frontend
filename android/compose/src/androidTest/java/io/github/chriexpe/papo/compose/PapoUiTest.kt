@@ -5849,7 +5849,7 @@ class PapoUiTest {
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalHaze provides dev.chrisbanes.haze.HazeState()
                     ) {
-                        AccountRecovery(
+                        LegacyAccountRecovery(
                             "papo-reset://passwordchange/test_token?server=https://example.test",
                             "http://127.0.0.1:9",
                             {},
@@ -5868,6 +5868,175 @@ class PapoUiTest {
             .onNodeWithTag("recovery-error")
             .assertTextEquals("Select the server this recovery link belongs to")
         compose.onNodeWithTag("account-recovery").assertExists()
+    }
+
+    @Test
+    fun sdkSignInFormKeepsFailureVisibleAndClearsSubmittedPassword() {
+        var submitted: Pair<String, String>? = null
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    AuthenticationForm(
+                        identity = "first-account",
+                        name = "Test community",
+                        address = "https://example.invalid",
+                        fields = SignInFields.ACCOUNT,
+                        busy = false,
+                        error = "The username or password was not accepted.",
+                        registration = false,
+                        onRegistration = {},
+                        onBack = {},
+                        onSwitch = {},
+                        onRecovery = {},
+                        onSubmit = { username, password -> submitted = username to password },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("sign-in-username").performTextInput("reader")
+        compose.onNodeWithTag("sign-in-password").performTextInput("FixturePassword!")
+        compose.onNodeWithTag("sign-in-submit").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("reader" to "FixturePassword!", submitted) }
+        assertEquals(
+            "",
+            compose
+                .onNodeWithTag("sign-in-password")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText]
+                .text,
+        )
+        compose.onNodeWithText("The username or password was not accepted.").assertExists()
+    }
+
+    @Test
+    fun sdkUnknownPushCleanupOnlyRunsAfterAnExplicitAction() {
+        var retries = 0
+        var forgets = 0
+        val job =
+            com.papo.sdk.generated.FfiRemovalJob(
+                id = 9L,
+                target =
+                    com.papo.sdk.generated.FfiRemovalTarget.Account(
+                        com.papo.sdk.generated.FfiAccountId(
+                            "00000000000000000000000000000000",
+                            "00000000-0000-0000-0000-000000000001",
+                        )
+                    ),
+                step = com.papo.sdk.generated.FfiRemovalStep.REMOTE_PUSH,
+                failure = null,
+                mode = com.papo.sdk.generated.FfiRemovalMode.SIGN_OUT,
+                push = com.papo.sdk.generated.FfiPushCleanupStatus.UNKNOWN,
+                pushFailure = null,
+            )
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    RemovalProgress(
+                        job,
+                        false,
+                        "",
+                        onRetryLocal = { error("Wrong retry") },
+                        onRetryPush = { retries++ },
+                        onForget = { forgets++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(ui(R.string.sdk_cleanup_unknown)).assertExists()
+        compose.onNodeWithText(ui(R.string.sdk_cleanup_removed)).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, retries)
+            assertEquals(0, forgets)
+        }
+        compose.onNodeWithText(ui(R.string.sdk_retry_cleanup)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(0, forgets)
+        }
+        compose.onNodeWithText(ui(R.string.sdk_forget_locally)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, retries)
+            assertEquals(1, forgets)
+        }
+    }
+
+    @Test
+    fun sdkLocalRemovalFailureDoesNotOfferRemoteReplayWhileSecretsAreUnsettled() {
+        var localRetries = 0
+        val job =
+            com.papo.sdk.generated.FfiRemovalJob(
+                id = 12L,
+                target =
+                    com.papo.sdk.generated.FfiRemovalTarget.Server(
+                        "00000000000000000000000000000000"
+                    ),
+                step = com.papo.sdk.generated.FfiRemovalStep.SECRETS,
+                failure = com.papo.sdk.generated.FfiRemovalFailure.SECRET_UNCERTAIN,
+                mode = com.papo.sdk.generated.FfiRemovalMode.PERMANENT,
+                push = com.papo.sdk.generated.FfiPushCleanupStatus.UNKNOWN,
+                pushFailure = null,
+            )
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    RemovalProgress(
+                        job,
+                        false,
+                        "",
+                        onRetryLocal = { localRetries++ },
+                        onRetryPush = { error("Remote retry before local cleanup") },
+                        onForget = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(ui(R.string.sdk_local_cleanup_failed)).assertExists()
+        compose.onNodeWithText(ui(R.string.sdk_retry_cleanup)).assertDoesNotExist()
+        compose.onNodeWithText(ui(R.string.sdk_forget_locally)).assertDoesNotExist()
+        compose.onNodeWithText(ui(R.string.retry)).performClick()
+        compose.runOnIdle { assertEquals(1, localRetries) }
+    }
+
+    @Test
+    fun sdkUnconfirmedProvisioningOffersReadOnlyDiscoveryWithoutClaimingSignIn() {
+        var checks = 0
+        var signIns = 0
+        val outcome =
+            com.papo.sdk.generated.FfiServerSetupOutcome(
+                serverId = "00000000000000000000000000000000",
+                result =
+                    com.papo.sdk.generated.FfiServerSetupResult.Unknown(
+                        com.papo.sdk.generated.FfiException.Timeout()
+                    ),
+                credentials = com.papo.sdk.generated.FfiSetupCredentialCleanup.UNCONFIRMED,
+            )
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    ServerSetupOutcome(
+                        outcome,
+                        configured = false,
+                        busy = false,
+                        error = "",
+                        onBack = {},
+                        onCheck = { checks++ },
+                        onContinue = { signIns++ },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(ui(R.string.sdk_setup_unknown)).assertExists()
+        compose.onNodeWithText(ui(R.string.sdk_setup_cleanup_unconfirmed)).assertExists()
+        compose.onNodeWithText(ui(R.string.sdk_continue_to_sign_in)).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, checks)
+            assertEquals(0, signIns)
+        }
+        compose.onNodeWithText(ui(R.string.sdk_check_server)).performClick()
+        compose.runOnIdle {
+            assertEquals(1, checks)
+            assertEquals(0, signIns)
+        }
     }
 }
 
