@@ -1,0 +1,8 @@
+<resources>
+    <string name="sdk_recording_starting">Iniciando o microfone…</string>
+    <string name="sdk_recording_finishing">Finalizando a gravação…</string>
+    <string name="sdk_recording_busy">O microfone está ocupado.</string>
+    <string name="sdk_recording_in_call">Uma chamada está usando o microfone.</string>
+    <string name="sdk_recording_no_room">Não há espaço suficiente para uma gravação.</string>
+    <string name="sdk_recording_failed">Não foi possível finalizar esta gravação.</string>
+</resources>

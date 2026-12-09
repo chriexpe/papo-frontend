@@ -1,0 +1,8 @@
+<resources>
+    <string name="sdk_recording_starting">Starting microphone…</string>
+    <string name="sdk_recording_finishing">Finishing recording…</string>
+    <string name="sdk_recording_busy">The microphone is busy.</string>
+    <string name="sdk_recording_in_call">A call is using the microphone.</string>
+    <string name="sdk_recording_no_room">There is not enough room for a recording.</string>
+    <string name="sdk_recording_failed">Unable to finish this recording.</string>
+</resources>
