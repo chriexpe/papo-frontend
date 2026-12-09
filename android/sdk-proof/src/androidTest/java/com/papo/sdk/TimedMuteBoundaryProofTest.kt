@@ -94,7 +94,8 @@ class TimedMuteBoundaryProofTest {
                 proof.waitOnline(replacement)
                 val stale = runCatching {
                     afterExpiry.setChannelMute(channels[1], null)
-                }.exceptionOrNull()
+                }
+                    .exceptionOrNull()
                 assertTrue(stale is FfiNotificationException.Session)
                 assertTrue(
                     (stale as FfiNotificationException.Session).reason is FfiException.Closed
