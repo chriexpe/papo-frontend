@@ -115,7 +115,7 @@ impl DatabaseWriter {
     }
 
     /// Run a trusted cache transaction on the shared writer. The existing execution
-    /// boundary rolls back callbacks exceeding 500 changed rows or the turn deadline.
+    /// boundary rolls back callbacks exceeding 500 changed rows or the runaway cutoff.
     /// Callbacks must not block or issue transaction, schema or PRAGMA statements.
     pub(crate) async fn cache_write<T, E, F>(&self, callback: F) -> Result<T, E>
     where

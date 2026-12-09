@@ -164,7 +164,7 @@ pub(super) fn run(shared: &Shared, open: &mut HashMap<u64, OpenConnection>) {
             let result = super::execution::run(
                 &mut connection.connection,
                 &mut command.job,
-                shared.config.turn_budget,
+                shared.config.runaway_cutoff,
                 shared.durable,
             );
             connection.last_used = Instant::now();
