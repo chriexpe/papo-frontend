@@ -235,7 +235,10 @@ impl ServerListService {
     /// Makes one explicit remote-cleanup attempt for the original pending account job.
     /// # Errors
     /// Forwards missing job, unfinished local purge, credential/storage and logout failures.
-    pub async fn retry_push_cleanup(&self, job_id: i64) -> Result<papo_sdk::removal::PushCleanupStatus, ClientError> {
+    pub async fn retry_push_cleanup(
+        &self,
+        job_id: i64,
+    ) -> Result<papo_sdk::removal::PushCleanupStatus, ClientError> {
         self.handle.retry_push_cleanup(job_id).await
     }
 

@@ -44,7 +44,8 @@ fn load(tx: &Transaction<'_>, account: AccountId) -> Result<ExpressionSnapshot, 
             "sticker" => snapshot
                 .favorite_stickers
                 .push(serde_json::from_slice(&bytes).map_err(|_| ExpressionError::InvalidData)?),
-            "owned_gif" => snapshot.favorite_owned_gifs
+            "owned_gif" => snapshot
+                .favorite_owned_gifs
                 .push(serde_json::from_slice(&bytes).map_err(|_| ExpressionError::InvalidData)?),
             _ => return Err(ExpressionError::InvalidData),
         }
@@ -64,12 +65,14 @@ fn load(tx: &Transaction<'_>, account: AccountId) -> Result<ExpressionSnapshot, 
         let (kind, payload) = entry?;
         match kind.as_str() {
             "gif" => {
-                let gif: super::Gif = serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?;
+                let gif: super::Gif =
+                    serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?;
                 snapshot.recent_gifs.push(gif.clone());
                 snapshot.recents.push(RecentGif::Provider(gif));
             }
             "owned_gif" => snapshot.recents.push(RecentGif::Owned(
-                serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?)),
+                serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?,
+            )),
             _ => return Err(ExpressionError::InvalidData),
         }
     }

@@ -1,20 +1,32 @@
 //! FULL-committed push admission and stale-write fences. No provider token enters these rows.
 
 use super::record::{Answer, Attempt, Fence, Mutation, Phase, Registration};
-use crate::{AccountId, Registry, ServerId, StorageError, secret::{CredentialGeneration, SecretKey}};
+use crate::{
+    AccountId, Registry, ServerId, StorageError,
+    secret::{CredentialGeneration, SecretKey},
+};
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
 
 const COLUMNS: &str = "id,user_id,credential_generation,token_fingerprint,phase,fence,attempt";
 
 impl Registry {
-    pub(crate) async fn push_records(&self, server: ServerId) -> Result<Vec<Registration>, StorageError> {
+    pub(crate) async fn push_records(
+        &self,
+        server: ServerId,
+    ) -> Result<Vec<Registration>, StorageError> {
         let lease = Arc::clone(&self.lease);
-        Ok(self.readers.query(self.path.clone(), move |tx| {
-            let _lease = lease;
-            tx.prepare(&format!("SELECT {COLUMNS} FROM push_registrations WHERE server_id=? ORDER BY id"))?
-                .query_map([server.as_bytes()], |row| decode(server, row))?.collect()
-        }).await?)
+        Ok(self
+            .readers
+            .query(self.path.clone(), move |tx| {
+                let _lease = lease;
+                tx.prepare(&format!(
+                    "SELECT {COLUMNS} FROM push_registrations WHERE server_id=? ORDER BY id"
+                ))?
+                .query_map([server.as_bytes()], |row| decode(server, row))?
+                .collect()
+            })
+            .await?)
     }
 
     /// The caller already fenced and retained the exact protected token. Visibility is checked
@@ -137,29 +149,44 @@ impl Registry {
         Ok(self.removal_job_id(account).await?.is_some())
     }
 
-    pub(crate) async fn removal_job_id(&self, account: AccountId) -> Result<Option<i64>, StorageError> {
+    pub(crate) async fn removal_job_id(
+        &self,
+        account: AccountId,
+    ) -> Result<Option<i64>, StorageError> {
         let lease = Arc::clone(&self.lease);
-        Ok(self.readers.query(self.path.clone(), move |tx| {
-            let _lease = lease;
-            Ok(tx.query_row(
-                "SELECT id FROM removal_jobs WHERE server_id=?1 AND user_id=?2",
-                params![account.server().as_bytes(),account.user().as_bytes()], |row| row.get(0),
-            ).optional()?)
-        }).await?)
+        Ok(self
+            .readers
+            .query(self.path.clone(), move |tx| {
+                let _lease = lease;
+                tx.query_row(
+                    "SELECT id FROM removal_jobs WHERE server_id=?1 AND user_id=?2",
+                    params![account.server().as_bytes(), account.user().as_bytes()],
+                    |row| row.get(0),
+                )
+                .optional()
+            })
+            .await?)
     }
 }
 
 fn decode(server: ServerId, row: &rusqlite::Row<'_>) -> rusqlite::Result<Registration> {
-    let user = papo_api::Uuid::from_slice(&row.get::<_,Vec<u8>>(1)?)
+    let user = papo_api::Uuid::from_slice(&row.get::<_, Vec<u8>>(1)?)
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let generation = u64::try_from(row.get::<_,i64>(2)?).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let fingerprint = row.get::<_,Vec<u8>>(3)?.try_into().map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let generation =
+        u64::try_from(row.get::<_, i64>(2)?).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let fingerprint = row
+        .get::<_, Vec<u8>>(3)?
+        .try_into()
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
     Ok(Registration {
         id: row.get(0)?,
-        key: SecretKey::new(AccountId::new(server,user),CredentialGeneration::new(generation)),
+        key: SecretKey::new(
+            AccountId::new(server, user),
+            CredentialGeneration::new(generation),
+        ),
         fingerprint,
-        phase: row.get::<_,i64>(4)?.try_into()?,
-        fence: row.get::<_,i64>(5)?.try_into()?,
+        phase: row.get::<_, i64>(4)?.try_into()?,
+        fence: row.get::<_, i64>(5)?.try_into()?,
         attempt: row.get(6)?,
     })
 }

@@ -12,7 +12,7 @@ mod tests;
 /// Host-supplied token metadata. Intentionally has no Debug/Serialize implementation in the SDK.
 #[derive(Clone)]
 pub struct PushDevice {
-    /// Provider token; retained only in the generation-qualified platform SecretStore, never SDK files or diagnostics.
+    /// Provider token; retained only in the generation-qualified platform `SecretStore`, never SDK files or diagnostics.
     pub token: String,
     /// Actual backend platform string (android/ios).
     pub platform: String,
@@ -34,7 +34,7 @@ impl PushDevice {
         let mut request = self.delete_body()?;
         request.app_id = Some(self.app_id.clone());
         request.platform = Some(self.platform.clone());
-        request.device_name = self.device_name.clone();
+        request.device_name.clone_from(&self.device_name);
         request.provider = Some(self.provider.clone());
         Ok(request)
     }
@@ -51,18 +51,25 @@ impl PushDevice {
     }
 
     fn normalized(mut self) -> Result<Self, NotificationError> {
-        if self.token.trim() != self.token { return Err(NotificationError::InvalidData); }
+        if self.token.trim() != self.token {
+            return Err(NotificationError::InvalidData);
+        }
         self.device_name = self.device_name.map(|name| name.trim().to_owned());
-        if self.provider.is_empty() { self.provider = "fcm".into(); }
-        if self.token.is_empty() || self.token.len() > 1024
-            || self.device_name.as_ref().is_some_and(|name| name.len() > 32)
+        if self.provider.is_empty() {
+            self.provider = "fcm".into();
+        }
+        if self.token.is_empty()
+            || self.token.len() > 1024
+            || self
+                .device_name
+                .as_ref()
+                .is_some_and(|name| name.len() > 32)
         {
             return Err(NotificationError::InvalidData);
         }
         self.put_body()?;
         Ok(self)
     }
-
 }
 /// Remote ownership outcome, never a claim of real FCM delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,10 +103,16 @@ impl NotificationService {
     /// # Errors
     /// Returns malformed metadata, closed ownership, credential/storage failures or definite rejection.
     /// An admitted write with no established answer returns Unknown and is never replayed automatically.
-    pub async fn register_push(&self, device: PushDevice) -> Result<PushRegistration, NotificationError> {
+    pub async fn register_push(
+        &self,
+        device: PushDevice,
+    ) -> Result<PushRegistration, NotificationError> {
         let device = device.normalized()?;
         let session = self.session.clone();
-        self.session.client.dispatch(async move { Ok(commands::register(&session, device).await) }).await?
+        self.session
+            .client
+            .dispatch(async move { Ok(commands::register(&session, device).await) })
+            .await?
     }
 
     /// Explicitly removes this account's tracked registration. No tracked entry is Unknown,
@@ -108,17 +121,26 @@ impl NotificationService {
     /// Returns closed/stale ownership, credential/storage failures or definite backend rejection.
     pub async fn unregister_push(&self) -> Result<PushRegistration, NotificationError> {
         let session = self.session.clone();
-        self.session.client.dispatch(async move { Ok(commands::unregister(&session, None).await) }).await?
+        self.session
+            .client
+            .dispatch(async move { Ok(commands::unregister(&session, None).await) })
+            .await?
     }
 
     /// Explicit owner-scoped cleanup using an exact host token, including after restart.
     /// # Errors
     /// Returns malformed metadata, closed ownership, credential/storage or definite backend failure.
     /// A replay cannot remove an older unresolved write's token-reuse fence.
-    pub async fn unregister_push_device(&self, device: PushDevice) -> Result<PushRegistration, NotificationError> {
+    pub async fn unregister_push_device(
+        &self,
+        device: PushDevice,
+    ) -> Result<PushRegistration, NotificationError> {
         device.delete_body()?;
         let session = self.session.clone();
-        self.session.client.dispatch(async move { Ok(commands::unregister(&session, Some(device)).await) }).await?
+        self.session
+            .client
+            .dispatch(async move { Ok(commands::unregister(&session, Some(device)).await) })
+            .await?
     }
 }
 
@@ -126,15 +148,29 @@ pub(crate) use commands::delete;
 
 pub(crate) fn answer(response: &Result<(), ClientError>, deletion: bool) -> record::Answer {
     use papo_api::{Error as Api, ProblemKind};
-    if response.is_ok() || deletion && matches!(response,
+    if response.is_ok()
+        || deletion
+            && matches!(response,
         Err(ClientError::Api(Api::Problem { status: 404, problem })) if problem.kind() == ProblemKind::NotFound)
     {
         return record::Answer::Acknowledged;
     }
     match response {
         Err(ClientError::Api(Api::NotDispatched)) => record::Answer::NotDispatched,
-        Err(ClientError::Api(Api::Problem { status: 400..=499, .. } | Api::Http { status: 400..=499 }))
-            if !matches!(response, Err(ClientError::Api(Api::Problem { status: 408, .. } | Api::Http { status: 408 }))) => record::Answer::Rejected,
+        Err(ClientError::Api(
+            Api::Problem {
+                status: 400..=499, ..
+            }
+            | Api::Http { status: 400..=499 },
+        )) if !matches!(
+            response,
+            Err(ClientError::Api(
+                Api::Problem { status: 408, .. } | Api::Http { status: 408 }
+            ))
+        ) =>
+        {
+            record::Answer::Rejected
+        }
         _ => record::Answer::Unknown,
     }
 }

@@ -1,6 +1,9 @@
 //! Removal journal persistence; external cleanup is executed by the step runner.
 
-use super::{PushCleanupFailure, PushCleanupStatus, RemovalFailureKind, RemovalJob, RemovalJobs, RemovalMode, RemovalStep, RemovalTarget};
+use super::{
+    PushCleanupFailure, PushCleanupStatus, RemovalFailureKind, RemovalJob, RemovalJobs,
+    RemovalMode, RemovalStep, RemovalTarget,
+};
 use crate::secret::{CredentialGeneration, SecretKey};
 use crate::{AccountId, ServerAddress, StorageError};
 use rusqlite::{OptionalExtension, params};
@@ -43,26 +46,32 @@ impl RemovalJobs {
         status: PushCleanupStatus,
         failure: Option<PushCleanupFailure>,
     ) -> Result<(), StorageError> {
-        self.registry.writer.write(move |tx| {
-            let (failure, http_status) = failure.map_or((None,None), |value| {
-                let (code,status) = value.encode();
-                (Some(code),status)
-            });
-            if tx.execute(
+        self.registry
+            .writer
+            .write(move |tx| {
+                let (failure, http_status) = failure.map_or((None, None), |value| {
+                    let (code, status) = value.encode();
+                    (Some(code), status)
+                });
+                if tx.execute(
                 "UPDATE removal_jobs SET push_state=?1,push_failure=?2,push_status=?3 WHERE id=?4",
                 params![status as i64,failure,http_status,id],
             )? != 1 { return Err(StorageError::NotFound); }
-            Ok(())
-        }).await
+                Ok(())
+            })
+            .await
     }
 
     pub(crate) async fn complete_logout(&self, id: i64) -> Result<(), StorageError> {
-        self.registry.writer.write(move |tx| {
-            if tx.execute("UPDATE removal_jobs SET logout_done=1 WHERE id=?",[id])? != 1 {
-                return Err(StorageError::NotFound);
-            }
-            Ok(())
-        }).await
+        self.registry
+            .writer
+            .write(move |tx| {
+                if tx.execute("UPDATE removal_jobs SET logout_done=1 WHERE id=?", [id])? != 1 {
+                    return Err(StorageError::NotFound);
+                }
+                Ok(())
+            })
+            .await
     }
 
     /// The explicit abandonment decision is one FULL commit. Secrets are erased by the

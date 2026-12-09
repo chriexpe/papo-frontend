@@ -270,7 +270,9 @@ impl OutgoingAttachment {
         self.owned_gif.as_ref()
     }
 
-    pub(crate) fn owned_gif_origin_mut(&mut self) -> Option<&mut crate::expressions::owned::Origin> {
+    pub(crate) fn owned_gif_origin_mut(
+        &mut self,
+    ) -> Option<&mut crate::expressions::owned::Origin> {
         self.owned_gif.as_mut()
     }
 

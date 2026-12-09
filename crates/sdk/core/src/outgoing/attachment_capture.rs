@@ -51,12 +51,22 @@ impl OutgoingService {
                 let pin = self.session.inner.outgoing.pin_staged(staged.digest_hex());
                 let mut retained = attachment.clone();
                 retained.set_staged(staged.clone().pinned(pin));
-                self.session.client.inner.media.retain_owned(&self.session, std::slice::from_mut(&mut retained)).await?;
+                self.session
+                    .client
+                    .inner
+                    .media
+                    .retain_owned(&self.session, std::slice::from_mut(&mut retained))
+                    .await?;
                 Ok(retained)
             }
             OutgoingAttachmentContent::Pending(_) => {
                 let mut retained = attachment.clone();
-                self.session.client.inner.media.retain_owned(&self.session, std::slice::from_mut(&mut retained)).await?;
+                self.session
+                    .client
+                    .inner
+                    .media
+                    .retain_owned(&self.session, std::slice::from_mut(&mut retained))
+                    .await?;
                 Ok(retained)
             }
             _ => Err(OutgoingError::NotFound),

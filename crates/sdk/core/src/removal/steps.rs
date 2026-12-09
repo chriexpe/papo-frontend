@@ -1,7 +1,8 @@
 //! Idempotent cleanup steps; the journal alone acknowledges their completion.
 
 use super::{
-    RemovalFailureKind as Failure, RemovalJob, RemovalJobs, RemovalMode, RemovalStep as Step, RemovalTarget,
+    RemovalFailureKind as Failure, RemovalJob, RemovalJobs, RemovalMode, RemovalStep as Step,
+    RemovalTarget,
 };
 use crate::secret::{SecretError, SecretFailure};
 use crate::{AccountId, StorageError};

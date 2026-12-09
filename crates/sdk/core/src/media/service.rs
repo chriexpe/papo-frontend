@@ -77,7 +77,9 @@ impl MediaService {
                     MediaSource::Emoji { .. } => {
                         return missing_emoji(&session, &epoch, &source).await;
                     }
-                    MediaSource::ServerIcon | MediaSource::OwnedGif(_) => return Err(MediaError::Unavailable),
+                    MediaSource::ServerIcon | MediaSource::OwnedGif(_) => {
+                        return Err(MediaError::Unavailable);
+                    }
                     _ => {}
                 }
                 let waiting = join(&session, &epoch, &source)?;
