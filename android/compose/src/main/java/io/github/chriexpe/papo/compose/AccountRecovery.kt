@@ -5,20 +5,14 @@ import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import io.github.chriexpe.papo.core.RecoveryReceipt
 import io.github.chriexpe.papo.core.recoverAccount
 import io.github.chriexpe.papo.core.recoveryServer
@@ -27,157 +21,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal fun isRecoveryIntent(raw: String): Boolean = runCatching {
-    val uri = android.net.Uri.parse(raw)
-    uri.scheme == "papo-reset" && uri.host == "passwordchange" ||
-        uri.scheme == "https" &&
-            uri.host == "papo.cyberasilo.online" &&
-            uri.path.orEmpty().startsWith("/passwordchange/")
-}
-    .getOrDefault(false)
-
-/**
- * Tokens and passwords deliberately use remember, never saved instance state, preferences,
- * navigation arguments or the diagnostic action stream.
- */
+/** UI-only adapter for the legacy entry and its interaction tests; delete at E10. */
 @Composable
-internal fun AccountRecovery(initialLink: String, initialServer: String, onDismiss: () -> Unit) {
-    var link by remember { mutableStateOf(initialLink) }
-    var server by remember { mutableStateOf(initialServer) }
-    var password by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var success by remember { mutableStateOf(false) }
-    val hint = remember(link) { runCatching { recoveryServer(link) }.getOrNull() }
-    val scope = rememberCoroutineScope()
-    Dialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties =
-            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-    ) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
-                Modifier.fillMaxSize()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .testTag("account-recovery")
-            ) {
-                SettingsHeader(ui(R.string.account_recovery), onDismiss, enabled = !busy)
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    if (success) {
-                        Icon(Icons.Outlined.CheckCircle, null)
-                        Text(
-                            ui(R.string.password_updated),
-                            style = MaterialTheme.typography.headlineSmall,
-                        )
-                        Text(ui(R.string.recovery_completed_description))
-                        Button(onClick = onDismiss) { Text(ui(R.string.back_to_sign_in)) }
-                    } else {
-                        Text(ui(R.string.use_the_single_use_link_provided_by_your_server_owner))
-                        OutlinedTextField(
-                            link,
-                            {
-                                link = it
-                                error = ""
-                            },
-                            Modifier.fillMaxWidth().testTag("recovery-link"),
-                            label = { Text(ui(R.string.recovery_link)) },
-                            enabled = !busy,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            isError = link.isNotBlank() && hint == null,
-                        )
-                        if (!hint.isNullOrBlank())
-                            Text(
-                                ui(R.string.this_link_belongs_to_1_s, hint),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        OutlinedTextField(
-                            server,
-                            {
-                                server = it
-                                error = ""
-                            },
-                            Modifier.fillMaxWidth().testTag("recovery-server"),
-                            label = { Text(ui(R.string.server_address)) },
-                            enabled = !busy,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        )
-                        Text(
-                            ui(R.string.recovery_server_confirmation),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedTextField(
-                            password,
-                            { password = it },
-                            Modifier.fillMaxWidth().testTag("recovery-password"),
-                            label = { Text(ui(R.string.new_password)) },
-                            singleLine = true,
-                            enabled = !busy,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        )
-                        OutlinedTextField(
-                            confirmation,
-                            { confirmation = it },
-                            Modifier.fillMaxWidth().testTag("recovery-confirmation"),
-                            label = { Text(ui(R.string.confirm_password)) },
-                            singleLine = true,
-                            enabled = !busy,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            isError = confirmation.isNotBlank() && password != confirmation,
-                        )
-                        if (error.isNotBlank())
-                            Text(
-                                error,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.testTag("recovery-error"),
-                            )
-                        Button(
-                            enabled =
-                                !busy &&
-                                    hint != null &&
-                                    server.isNotBlank() &&
-                                    password.isNotEmpty() &&
-                                    password == confirmation,
-                            onClick = {
-                                busy = true
-                                error = ""
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            recoverAccount(server.trim(), link.trim(), password)
-                                        }
-                                        password = ""
-                                        confirmation = ""
-                                        link = ""
-                                        success = true
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        error = recoveryFailure(e)
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("recover-account"),
-                        ) {
-                            if (busy)
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Text(ui(R.string.reset_password))
-                        }
-                    }
-                }
-            }
-        }
-    }
+internal fun LegacyAccountRecovery(
+    initialLink: String,
+    initialServer: String,
+    onDismiss: () -> Unit,
+) {
+    RecoveryForm(
+        initialLink,
+        initialServer,
+        serverHint = { runCatching { recoveryServer(it) }.getOrNull() },
+        recover = { server, link, password ->
+            withContext(Dispatchers.IO) { recoverAccount(server, link, password) }
+        },
+        failureText = ::recoveryFailure,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

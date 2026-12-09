@@ -185,7 +185,7 @@ fun PapoApp(
             ExternalLinkHost(model::offerRecovery) {
                 val recoveryLink by model.recoveryLink.collectAsStateWithLifecycle()
                 if (recoveryLink != null)
-                    AccountRecovery(
+                    LegacyAccountRecovery(
                         recoveryLink!!,
                         state.active?.url?.takeUnless { it.startsWith("demo:") }.orEmpty(),
                         model::consumeRecovery,
@@ -352,7 +352,7 @@ fun PapoApp(
                             server.screen != "chat" &&
                                 tab !in listOf("Servers", "GlobalDirect", "GlobalNotifications")
                         ) {
-                            Authentication(
+                            LegacyAuthentication(
                                 server,
                                 state.error,
                                 onBack = { tab = "Servers" },
