@@ -21,10 +21,8 @@ fn ordinary_physical_pressure_refuses_acquisition_without_evicting_an_owned_favo
             session.expressions().acquire_owned_gif(candidate, "too-much.gif".into()).await,
             Err(OwnedGifError::Capacity { budget_bytes: 1, allocated_bytes }) if allocated_bytes > 1
         ));
-        assert_eq!(
-            session.expressions().snapshot().await?.favorite_owned_gifs,
-            [original.clone()]
-        );
+        let favorites = session.expressions().snapshot().await?.favorite_owned_gifs;
+        assert_eq!(favorites.as_slice(), std::slice::from_ref(&original));
         session.media().clear_cache().await?;
         assert!(f.client().handle().trim_disk().await?.pressure);
         assert_eq!(read(&session, &original).await?, gif(41));
@@ -110,13 +108,9 @@ fn validation_rejects_truncated_or_non_gif_bytes_before_publishing_metadata() ->
                 .await,
             Err(OwnedGifError::InvalidInput)
         ));
-        assert!(
-            session
-                .expressions()
-                .snapshot()
-                .await?
-                .favorite_owned_gifs
-                .is_empty()
+        assert_eq!(
+            session.expressions().snapshot().await?.favorite_owned_gifs,
+            [] as [papo_sdk::OwnedGif; 0]
         );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;

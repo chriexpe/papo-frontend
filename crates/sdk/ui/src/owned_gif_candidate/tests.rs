@@ -99,7 +99,7 @@ fn provider_giphy_keeps_its_existing_path_and_missing_or_oversized_sources_are_n
         embeds: Some(vec![provider, no_revision]),
         ..Default::default()
     };
-    assert!(owned_gif_candidates(&message).is_empty());
+    assert_eq!(owned_gif_candidates(&message), [] as [OwnedGifCandidate; 0]);
 }
 
 #[test]

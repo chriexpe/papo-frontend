@@ -211,12 +211,7 @@ fn reopening_an_interrupted_cleanup_publishes_unknown_without_replaying_it() {
     fixture.reopen();
     fixture.runtime().block_on(async {
         assert_eq!(
-            fixture
-                .storage()
-                .removals()
-                .pending()
-                .await
-                .unwrap(),
+            fixture.storage().removals().pending().await.unwrap(),
             [] as [crate::removal::RemovalJob; 0]
         );
         let record = fixture

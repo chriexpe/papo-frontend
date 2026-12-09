@@ -159,8 +159,8 @@ async fn acquire(
                 let mut saved =
                     persistence::existing_digest(tx, session.account(), &origin.digest)?
                         .unwrap_or_else(|| origin.clone());
-                saved.pin = origin.pin.clone();
-                saved.captured_session = origin.captured_session.clone();
+                saved.pin.clone_from(&origin.pin);
+                saved.captured_session.clone_from(&origin.captured_session);
                 persistence::favorite(tx, &saved, true)
             })?
         })

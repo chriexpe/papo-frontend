@@ -205,7 +205,7 @@ pub(super) fn favorite(
     Ok(origin.gif.clone())
 }
 
-/// The existing journal's MediaRefs step calls this while the stopped account holds media exclusion.
+/// The existing journal's `MediaRefs` step calls this while the stopped account holds media exclusion.
 pub(crate) async fn remove_account_refs(
     registry: &Registry,
     account: AccountId,

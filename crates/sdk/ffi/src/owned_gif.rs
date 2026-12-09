@@ -92,6 +92,7 @@ pub struct FfiOwnedGifCandidate {
 #[uniffi::export]
 impl FfiMessage {
     /// Lists shared uploaded/relayed GIF candidates without granting access or retaining bytes.
+    #[must_use]
     pub fn owned_gif_candidates(&self) -> Vec<FfiOwnedGifCandidate> {
         ui::owned_gif_candidates(&self.inner)
             .into_iter()
