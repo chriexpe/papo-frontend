@@ -54,6 +54,7 @@ pub use emoji_catalog::{
 mod expressions;
 pub use expressions::{
     CatalogPage, ExpressionError, ExpressionService, ExpressionSnapshot, Gif, GiphyConfig, Sticker,
+    MAX_OWNED_GIF_FAVORITES, OwnedGif, OwnedGifError, OwnedGifSource, RecentGif,
 };
 pub use expressions::{ExpressionFault, ExpressionUpdate};
 mod media;

@@ -10,6 +10,7 @@ mod files;
 mod flights;
 mod index;
 mod inline_pictures;
+mod owned;
 mod pins;
 #[cfg(test)]
 mod race_tests;
@@ -35,13 +36,17 @@ pub use ranges::MediaRange;
 pub use save::{MediaSave, SaveFailure, SaveProgress, SaveState, SaveTarget};
 pub use service::MediaService;
 pub use stream::MediaStream;
+pub(crate) use pins::ReadPin as OwnedMediaPin;
 
-/// A remote representation. A local digest is deliberately not a retrieval capability.
+/// An account-mediated remote representation or durably owned GIF.
+/// A local digest is deliberately not a retrieval capability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MediaSource {
     /// Opaque backend media identifier, distinct from the local SHA-256 digest.
     Blob(String),
+    /// A durably retained GIF belonging to this account; it never causes a network fetch.
+    OwnedGif(crate::Uuid),
     /// The server's icon. It comes inside the server's metadata, which every connection reads,
     /// so that read keeps it (and removes it when the server has none); it is never downloaded
     /// on its own, so an icon lost here (evicted, damaged, cache cleared) returns with the next
@@ -202,9 +207,11 @@ impl From<StorageError> for MediaError {
 pub(crate) struct MediaStore {
     pub(crate) root: DataRoot,
     pub(crate) writer: DatabaseWriter,
+    registry: crate::Registry,
     gate: Arc<Mutex<()>>,
     lease: Arc<crate::data_root::ProfileLease>,
     fetches: Arc<tokio::sync::Semaphore>,
+    owned_acquisitions: Arc<tokio::sync::Semaphore>,
     flights: flights::Flights,
     refreshes: refreshes::Refreshes,
     reads: Arc<tokio::sync::Semaphore>,
@@ -226,9 +233,11 @@ impl MediaStore {
         Ok(Self {
             root: storage.root().clone(),
             writer,
+            registry: storage.registry(),
             gate: Arc::default(),
             lease: Arc::clone(&storage.registry().lease),
             fetches: Arc::new(tokio::sync::Semaphore::new(2)),
+            owned_acquisitions: Arc::new(tokio::sync::Semaphore::new(2)),
             flights: flights::Flights::default(),
             refreshes: refreshes::Refreshes::default(),
             reads: Arc::new(tokio::sync::Semaphore::new(2)),

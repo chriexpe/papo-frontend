@@ -242,6 +242,7 @@ fn finalize_sent(
     )?;
     let mut kind: OperationKind = decode(&bytes)?;
     crate::expressions::confirmed(tx, account, &kind)?;
+    crate::expressions::owned::release_owner(tx, account, "operation", local)?;
     if let OperationKind::Message(message) = &mut kind {
         for file in &mut message.attachments {
             file.release();
@@ -307,6 +308,7 @@ fn discard_operation(
         ],
     )?;
     tx.execute(CLEAR_DISCARDED_PAYLOAD_SQL, [local.as_bytes()])?;
+    crate::expressions::owned::release_owner(tx, account, "operation", local)?;
     tx.execute(
         COMPACT_DISCARDED_SQL,
         params![account.server().as_bytes(), account.user().as_bytes()],

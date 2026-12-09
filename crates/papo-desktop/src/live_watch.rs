@@ -216,6 +216,7 @@ fn favorite_gifs(update: &ExpressionLibraryUpdate) -> Option<HashSet<String>> {
                 .filter_map(|item| match &item.id {
                     papo_sdk_ui::ExpressionId::Gif(id) => Some(id.clone()),
                     papo_sdk_ui::ExpressionId::Sticker(_) => None,
+                    papo_sdk_ui::ExpressionId::OwnedGif(_) => None,
                 })
                 .collect(),
         ),

@@ -173,7 +173,7 @@ impl MediaStream {
 }
 
 impl MediaService {
-    /// Opens a whole video (`Attachment`, `EmbedVideo` or `Blob`) for reading by ranges: from
+    /// Opens whole encoded media (`Attachment`, `EmbedVideo`, `Blob` or retained `OwnedGif`) for reading by ranges: from
     /// this account's held file, else downloading as it is read. Disk first, like `fetch`.
     /// Admission happens when opening the stream. Bytes already available to that
     /// stream remain readable across later access changes. New opens and promotion
@@ -184,7 +184,7 @@ impl MediaService {
     pub async fn stream(&self, source: MediaSource) -> Result<Generated<MediaStream>, MediaError> {
         if !matches!(
             source,
-            MediaSource::Attachment(_) | MediaSource::EmbedVideo(_) | MediaSource::Blob(_)
+            MediaSource::Attachment(_) | MediaSource::EmbedVideo(_) | MediaSource::Blob(_) | MediaSource::OwnedGif(_)
         ) {
             return Err(MediaError::InvalidData);
         }
@@ -192,6 +192,9 @@ impl MediaService {
             let value = loop {
                 if let Some(stream) = held(&session, &epoch, &source).await? {
                     break stream;
+                }
+                if matches!(source, MediaSource::OwnedGif(_)) {
+                    return Err(MediaError::Unavailable);
                 }
                 match session.client.inner.media.flights.join(
                     session.account(),

@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::storage_error::StorageError;
 
-pub(crate) const VERSION: i64 = 9;
+pub(crate) const VERSION: i64 = 10;
 
 #[cfg(test)]
 #[path = "state_v9_tests.rs"]
@@ -76,6 +76,12 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         transaction.pragma_update(None, "user_version", 9)?;
         transaction.commit()?;
     }
+    if version < 10 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("state_owned_gifs.sql"))?;
+        transaction.pragma_update(None, "user_version", 10)?;
+        transaction.commit()?;
+    }
     // A committed Sending may have crossed the socket boundary, even before its first byte.
     connection.execute(
         "UPDATE operations SET state='Unknown' WHERE state='Sending'",
@@ -117,6 +123,8 @@ mod tests {
                 "drafts",
                 "emoji_catalog",
                 "expression_favorites",
+                "expression_media",
+                "expression_media_refs",
                 "expression_recent",
                 "expression_usage",
                 "last_channels",

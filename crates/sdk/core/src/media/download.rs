@@ -42,7 +42,7 @@ pub(super) async fn download(
                     .await?
             }
             // The server's metadata read keeps the icon; an emoji comes with its server's list.
-            MediaSource::ServerIcon | MediaSource::External(_) | MediaSource::Emoji { .. } => {
+            MediaSource::ServerIcon | MediaSource::OwnedGif(_) | MediaSource::External(_) | MediaSource::Emoji { .. } => {
                 return Err(MediaError::Unavailable);
             }
         };

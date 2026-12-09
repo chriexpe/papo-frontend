@@ -77,7 +77,7 @@ impl OutgoingService {
             .await?;
         if let Some(draft) = draft.as_mut() {
             for attachment in &mut draft.body.message.attachments {
-                *attachment = self.retain_attachment(attachment)?;
+                *attachment = self.retain_attachment(attachment).await?;
             }
         }
         Ok(draft)
@@ -160,6 +160,7 @@ impl Registry {
         expected: Option<u64>,
     ) -> Result<u64, OutgoingError> {
         body.message.validate_draft()?;
+        session.client.inner.media.retain_owned(&session, &mut body.message.attachments).await?;
         let inputs = files::detach_inputs(&mut body.message.attachments, session.account())?;
         let (references, _) = self.prepare_attachments(&session, inputs, channel).await?;
         self.writer
@@ -183,6 +184,7 @@ impl Registry {
                         encode(&references)?
                     ],
                 )?;
+                crate::expressions::owned::retain_owner(tx, account, "draft", channel, &body.message.attachments)?;
                 u64::try_from(next_revision).map_err(|_| OutgoingError::InvalidData)
             })
             .await
@@ -214,7 +216,7 @@ pub(super) fn clear_captured(
     local: Uuid,
 ) -> Result<(), OutgoingError> {
     // Clear only the captured revision; a newer draft is unrelated device-owned work.
-    tx.execute(
+    let changed = tx.execute(
         DRAFT_CLEAR_CAPTURED_SQL,
         params![
             account.server().as_bytes(),
@@ -222,6 +224,11 @@ pub(super) fn clear_captured(
             local.as_bytes()
         ],
     )?;
+    if changed != 0 {
+        let channel: Vec<u8> = tx.query_row("SELECT channel_id FROM operations WHERE local_id=?1", [local.as_bytes()], |row| row.get(0))?;
+        let channel = Uuid::from_slice(&channel).map_err(|_| OutgoingError::InvalidData)?;
+        crate::expressions::owned::release_owner(tx, account, "draft", channel)?;
+    }
     Ok(())
 }
 

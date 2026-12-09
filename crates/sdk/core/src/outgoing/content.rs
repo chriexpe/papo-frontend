@@ -76,6 +76,9 @@ pub struct OutgoingAttachment {
     /// MP4). Never stored, as `prepared`.
     #[serde(skip)]
     prepared_report: Option<std::sync::Arc<std::sync::OnceLock<super::PreparedReport>>>,
+    /// Private selected-expression provenance; the ordinary staged payload remains its send source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owned_gif: Option<crate::expressions::owned::Origin>,
 }
 
 impl OutgoingAttachment {
@@ -92,6 +95,7 @@ impl OutgoingAttachment {
             spoiler: false,
             prepared: None,
             prepared_report: None,
+            owned_gif: None,
         }
     }
 
@@ -105,6 +109,7 @@ impl OutgoingAttachment {
             spoiler: false,
             prepared: None,
             prepared_report: None,
+            owned_gif: None,
         }
     }
 
@@ -119,6 +124,7 @@ impl OutgoingAttachment {
             spoiler: false,
             prepared: None,
             prepared_report: None,
+            owned_gif: None,
         }
     }
 
@@ -139,6 +145,7 @@ impl OutgoingAttachment {
             spoiler: false,
             prepared: Some(edit),
             prepared_report: Some(prepared.report_cell()),
+            owned_gif: None,
         })
     }
 
@@ -256,6 +263,19 @@ impl OutgoingAttachment {
 
     pub(super) fn release(&mut self) {
         self.content = OutgoingAttachmentContent::Released;
+        self.owned_gif = None;
+    }
+
+    pub(crate) fn owned_gif_origin(&self) -> Option<&crate::expressions::owned::Origin> {
+        self.owned_gif.as_ref()
+    }
+
+    pub(crate) fn owned_gif_origin_mut(&mut self) -> Option<&mut crate::expressions::owned::Origin> {
+        self.owned_gif.as_mut()
+    }
+
+    pub(crate) fn set_owned_gif_origin(&mut self, origin: crate::expressions::owned::Origin) {
+        self.owned_gif = Some(origin);
     }
 }
 

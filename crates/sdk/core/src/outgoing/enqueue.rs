@@ -125,6 +125,9 @@ impl Registry {
             }
         };
         kind.validate()?;
+        if let OperationKind::Message(message) = &mut kind {
+            session.client.inner.media.retain_owned(&session, &mut message.attachments).await?;
+        }
         // Generation-bound commands cannot outlive admission. Durable messages can wait
         // for their files, whether captured from a draft or submitted directly.
         if expected_generation.is_none()
@@ -191,6 +194,9 @@ impl Registry {
                             attachment_bytes
                         ],
                     )?;
+                    if let OperationKind::Message(message) = &kind {
+                        crate::expressions::owned::retain_owner(tx, account, "operation", local, &message.attachments)?;
+                    }
                     capture.admit(tx, account, channel, local)
                 };
                 if let Some(generation) = expected_generation {

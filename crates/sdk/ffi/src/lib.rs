@@ -53,6 +53,8 @@ pub mod export_facts;
 pub mod export_inspection;
 pub mod export_plan;
 pub mod expressions;
+pub mod owned_gif;
+pub mod owned_gif_error;
 pub mod gif_favorite;
 pub mod history_diagnostics;
 pub mod history_records;
@@ -130,6 +132,8 @@ pub mod production_proof;
 mod production_proof_controls;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
+#[cfg(feature = "integration-proof")]
+mod production_proof_owned_gifs;
 #[cfg(feature = "integration-proof")]
 mod production_proof_push;
 #[cfg(feature = "integration-proof")]

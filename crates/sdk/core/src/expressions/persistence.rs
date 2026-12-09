@@ -1,6 +1,6 @@
 //! FULL expression mutations and atomic confirmed-send bookkeeping; provider transport lives separately.
 
-use super::{ExpressionError, ExpressionSnapshot};
+use super::{ExpressionError, ExpressionSnapshot, RecentGif};
 use crate::{
     AccountId, OperationKind, Session, outgoing::OutgoingError, registry::visible_account,
 };
@@ -29,7 +29,7 @@ fn load(tx: &Transaction<'_>, account: AccountId) -> Result<ExpressionSnapshot, 
                      WHERE server_id=?1
                      AND user_id=?2
                      ORDER BY used_order DESC
-                     LIMIT 256",
+                     LIMIT 384",
     )?;
     let entries = favorites.query_map(
         params![account.server().as_bytes(), account.user().as_bytes()],
@@ -44,11 +44,13 @@ fn load(tx: &Transaction<'_>, account: AccountId) -> Result<ExpressionSnapshot, 
             "sticker" => snapshot
                 .favorite_stickers
                 .push(serde_json::from_slice(&bytes).map_err(|_| ExpressionError::InvalidData)?),
+            "owned_gif" => snapshot.favorite_owned_gifs
+                .push(serde_json::from_slice(&bytes).map_err(|_| ExpressionError::InvalidData)?),
             _ => return Err(ExpressionError::InvalidData),
         }
     }
     let mut recents = tx.prepare(
-        "SELECT payload
+        "SELECT kind,payload
                      FROM expression_recent
                      WHERE server_id=?1
                      AND user_id=?2
@@ -57,11 +59,19 @@ fn load(tx: &Transaction<'_>, account: AccountId) -> Result<ExpressionSnapshot, 
     )?;
     for entry in recents.query_map(
         params![account.server().as_bytes(), account.user().as_bytes()],
-        |row| row.get::<_, Vec<u8>>(0),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
     )? {
-        snapshot
-            .recent_gifs
-            .push(serde_json::from_slice(&entry?).map_err(|_| ExpressionError::InvalidData)?);
+        let (kind, payload) = entry?;
+        match kind.as_str() {
+            "gif" => {
+                let gif: super::Gif = serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?;
+                snapshot.recent_gifs.push(gif.clone());
+                snapshot.recents.push(RecentGif::Provider(gif));
+            }
+            "owned_gif" => snapshot.recents.push(RecentGif::Owned(
+                serde_json::from_slice(&payload).map_err(|_| ExpressionError::InvalidData)?)),
+            _ => return Err(ExpressionError::InvalidData),
+        }
     }
     let mut usage = tx.prepare(
         "SELECT id,count
@@ -154,7 +164,7 @@ pub(super) async fn favorite(
         .await
 }
 
-fn next_order(tx: &Transaction<'_>, table: &str) -> Result<i64, rusqlite::Error> {
+pub(super) fn next_order(tx: &Transaction<'_>, table: &str) -> Result<i64, rusqlite::Error> {
     tx.query_row(
         &format!("SELECT coalesce(max(used_order),0)+1 FROM {table}"),
         [],
@@ -179,7 +189,7 @@ pub(crate) fn confirmed(
                 tx.execute(
                     "INSERT INTO expression_recent(server_id,user_id,id,payload,used_order)
                      VALUES(?1,?2,?3,?4,?5)
-                     ON CONFLICT(server_id,user_id,id)
+                     ON CONFLICT(server_id,user_id,kind,id)
                      DO UPDATE SET payload=excluded.payload,used_order=excluded.used_order",
                     params![
                         account.server().as_bytes(),
@@ -189,8 +199,9 @@ pub(crate) fn confirmed(
                         order
                     ],
                 )?;
-                prune(tx, account, "expression_recent", 64)?;
+                super::owned::trim_recents(tx, account)?;
             }
+            super::owned::confirm(tx, account, &message.attachments)?;
         }
         OperationKind::Reaction {
             emoji_id,
