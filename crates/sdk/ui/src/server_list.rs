@@ -224,12 +224,30 @@ impl ServerListService {
         self.handle.remove_account(account).await
     }
 
-    /// Requests SDK retry of unfinished removal jobs; progress is observable.
+    /// Requests SDK retry of unfinished local removal jobs; remote Unknown is not replayed.
     ///
     /// # Errors
     /// Forwards SDK retry, persistence and closed-client errors unchanged.
     pub async fn retry_removals(&self) -> Result<(), ClientError> {
         self.handle.retry_removals().await
+    }
+
+    /// Makes one explicit remote-cleanup attempt for the original pending account job.
+    /// # Errors
+    /// Forwards missing job, unfinished local purge, credential/storage and logout failures.
+    pub async fn retry_push_cleanup(
+        &self,
+        job_id: i64,
+    ) -> Result<papo_sdk::removal::PushCleanupStatus, ClientError> {
+        self.handle.retry_push_cleanup(job_id).await
+    }
+
+    /// Explicitly abandons remote cleanup and removes the account locally. Unproven old
+    /// writes retain only non-secret token fences; the UI must not promise remote erasure.
+    /// # Errors
+    /// Forwards missing job or durable failures; local platform cleanup failures stay observable.
+    pub async fn forget_removal_locally(&self, job_id: i64) -> Result<(), ClientError> {
+        self.handle.forget_removal_locally(job_id).await
     }
 
     /// Selects an active account for `server`, or clears its selection with `None`.

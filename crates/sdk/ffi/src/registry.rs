@@ -1,6 +1,7 @@
 //! Saved identity and recoverable removal translation; SDK UI owns observable registry lists.
 
 use crate::identity::FfiAccountId;
+use crate::removal::{FfiPushCleanupFailure, FfiPushCleanupStatus, FfiRemovalMode};
 use papo_sdk_ui::sdk;
 
 /// Non-secret saved server identity in the SDK's durable display order.
@@ -63,6 +64,8 @@ pub enum FfiRemovalStep {
     StateRows,
     /// Remove the hidden registry identity and completed cleanup job atomically.
     Finalize,
+    /// Local private cleanup is complete; remote recovery retains only restricted credentials.
+    RemotePush,
     /// The SDK supplied a step this binding does not yet represent.
     Unsupported,
 }
@@ -103,6 +106,12 @@ pub struct FfiRemovalJob {
     pub step: FfiRemovalStep,
     /// Last failure, cleared only after a successful retry.
     pub failure: Option<FfiRemovalFailure>,
+    /// Permanent removal or sign-out's existing saved-account/cache policy.
+    pub mode: FfiRemovalMode,
+    /// Actual remote push cleanup evidence, independent of local progress.
+    pub push: FfiPushCleanupStatus,
+    /// Last sanitized remote refusal, if any.
+    pub push_failure: Option<FfiPushCleanupFailure>,
 }
 
 impl From<&sdk::SavedServer> for FfiSavedServer {
@@ -149,6 +158,7 @@ impl From<&sdk::removal::RemovalJob> for FfiRemovalJob {
                 S::MediaRefs => FfiRemovalStep::MediaRefs,
                 S::StateRows => FfiRemovalStep::StateRows,
                 S::Finalize => FfiRemovalStep::Finalize,
+                S::RemotePush => FfiRemovalStep::RemotePush,
                 _ => FfiRemovalStep::Unsupported,
             },
             failure: value.failure.map(|reason| match reason {
@@ -163,6 +173,9 @@ impl From<&sdk::removal::RemovalJob> for FfiRemovalJob {
                 F::FileTask => FfiRemovalFailure::FileTask,
                 _ => FfiRemovalFailure::Unsupported,
             }),
+            mode: value.mode.into(),
+            push: value.push.into(),
+            push_failure: value.push_failure.map(Into::into),
         }
     }
 }

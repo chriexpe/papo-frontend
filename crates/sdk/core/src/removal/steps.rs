@@ -1,7 +1,8 @@
 //! Idempotent cleanup steps; the journal alone acknowledges their completion.
 
 use super::{
-    RemovalFailureKind as Failure, RemovalJob, RemovalJobs, RemovalStep as Step, RemovalTarget,
+    RemovalFailureKind as Failure, RemovalJob, RemovalJobs, RemovalMode, RemovalStep as Step,
+    RemovalTarget,
 };
 use crate::secret::{SecretError, SecretFailure};
 use crate::{AccountId, StorageError};
@@ -24,6 +25,11 @@ impl RemovalJobs {
                 self.mark(job.id, job.step, Some(Failure::Canceled)).await?;
                 return Ok(());
             }
+            if job.step == Step::RemotePush
+                && (!job.push.permits_local_finalization() || !job.logout_done)
+            {
+                return Ok(());
+            }
             let result = match job.step {
                 Step::StopSession => tokio::select! {
                     () = self.cancel.cancelled() => Err(Failure::Canceled),
@@ -43,6 +49,7 @@ impl RemovalJobs {
                     self.delete_state(account).await?;
                     Ok(())
                 }
+                Step::RemotePush => Ok(()),
                 Step::Finalize => return self.finalize(job).await,
             };
             if let Err(failure) = result {
@@ -50,11 +57,17 @@ impl RemovalJobs {
                 return Ok(());
             }
             job.step = match job.step {
-                Step::StopSession => Step::Secrets,
-                Step::Secrets => Step::Cache,
+                Step::StopSession if job.mode == RemovalMode::SignOut => Step::RemotePush,
+                Step::StopSession => Step::Cache,
+                Step::Secrets => {
+                    self.registry.forget_push(key).await?;
+                    Step::Finalize
+                }
                 Step::Cache => Step::MediaRefs,
                 Step::MediaRefs => Step::StateRows,
-                Step::StateRows | Step::Finalize => Step::Finalize,
+                Step::StateRows => Step::RemotePush,
+                Step::RemotePush => Step::Secrets,
+                Step::Finalize => Step::Finalize,
             };
             self.mark(job.id, job.step, None).await?;
         }

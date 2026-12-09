@@ -208,21 +208,21 @@ fn rejected_push_transfer_preserves_known_owner_and_server_failures_are_unknown(
                 .notifications()
                 .register_push(device("synthetic-token"))
                 .await?,
-            PushRegistration::Unknown
+            PushRegistration::TokenFenced
         );
         assert_eq!(
             second
                 .notifications()
                 .unregister_push_device(device("synthetic-token"))
                 .await?,
-            PushRegistration::Removed
+            PushRegistration::Unknown
         );
         assert_eq!(
             second
                 .notifications()
                 .register_push(device("synthetic-token"))
                 .await?,
-            PushRegistration::Registered
+            PushRegistration::TokenFenced
         );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;

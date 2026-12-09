@@ -38,6 +38,7 @@ pub use nickname::is_stated as nickname_is_stated;
 mod client;
 mod client_error;
 mod client_handle;
+mod client_removal;
 mod connection;
 mod connection_driver;
 mod discovery;

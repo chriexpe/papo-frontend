@@ -380,7 +380,7 @@ fn push_ownership_transfers_and_old_account_cannot_unregister_new_owner() -> Res
 }
 
 #[test]
-fn policy_survives_restart_and_host_token_can_be_removed_without_local_ownership() -> Result {
+fn policy_and_protected_registration_survive_restart_without_a_fresh_host_token() -> Result {
     let mut f = Fixture::new(papo_test_server::Config::default())?;
     let (account, channel) = f.run(async {
         let (first, _, channel) = setup(&f).await?;
@@ -409,7 +409,7 @@ fn policy_survives_restart_and_host_token_can_be_removed_without_local_ownership
         );
         assert_eq!(
             session.notifications().unregister_push().await?,
-            PushRegistration::Unknown
+            PushRegistration::Removed
         );
         assert_eq!(
             session

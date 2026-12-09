@@ -41,9 +41,9 @@ fn stored(client: &Client, store: &ScriptedSecretStore, session: &Session) -> Re
         .cloned()
         .ok_or("account saved")?;
     Ok(store
-        .snapshot(SecretKey::new(account.id, account.credential_generation))
+        .credential_snapshot(SecretKey::new(account.id, account.credential_generation))?
         .ok_or("credential stored")?
-        .expose()
+        .expose_bytes()
         .to_vec())
 }
 

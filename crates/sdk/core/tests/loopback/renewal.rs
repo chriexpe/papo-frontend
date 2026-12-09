@@ -177,12 +177,14 @@ fn an_expired_but_renewable_saved_session_restores_without_a_password() -> Resul
         assert_eq!(session.auth().state(), AuthState::Ready);
         assert_eq!(fixture.server().refresh_requests().await, 1);
         assert_eq!(fixture.server().whoami_requests().await - who_before, 1);
+        // Restore reads once. Persisting the rotation reads the same protected envelope
+        // again so any retained push recovery survives without a second secret owner.
         assert_eq!(
             fixture
                 .store
                 .calls(papo_sdk::secret::test_store::Operation::Read)
                 - reads_before,
-            1
+            2
         );
         let renewed = stored(&fixture, &session)?;
         assert!(

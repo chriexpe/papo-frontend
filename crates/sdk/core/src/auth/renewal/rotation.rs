@@ -15,7 +15,9 @@ use tokio::sync::MutexGuard;
 
 use super::{Refusal, Standing, Trigger};
 use crate::{
-    AuthState, ClientError, Generation, Session, auth::deadline::Deadline, secret::SecretValue,
+    AuthState, ClientError, Generation, Session,
+    auth::{credential_owner::CredentialOwner, deadline::Deadline},
+    secret::SecretValue,
 };
 
 type Slot<'a> = MutexGuard<'a, Option<crate::auth::credentials::Jar>>;
@@ -41,44 +43,54 @@ enum Unchanged {
 }
 
 pub(super) async fn rotate(session: &Session, trigger: Trigger) -> Result<(), ClientError> {
-    let inner = &session.inner;
+    rotate_owner(&CredentialOwner::for_session(session), trigger).await
+}
+
+/// The one rotation algorithm serves live sessions and restricted removal credentials.
+pub(crate) async fn rotate_owner(
+    owner: &CredentialOwner<'_>,
+    trigger: Trigger,
+) -> Result<(), ClientError> {
+    let credentials = owner.credentials;
     let mut slot = tokio::select! {
         biased;
-        () = inner.root.cancelled() => return Err(ClientError::Closed),
-        slot = inner.credentials.jar.lock() => slot,
+        () = owner.cancel.cancelled() => return Err(ClientError::Closed),
+        slot = credentials.jar.lock() => slot,
     };
     // Logout stops the driver before deleting the credential and then waits for this gate:
     // a rotation not started by then never starts, so it cannot store a deleted credential.
-    if inner.driver_cancel.is_cancelled() {
+    if owner.closed() {
         return Err(ClientError::Closed);
     }
-    let clock = &session.client.inner.config.clock;
-    if !inner.credentials.renewal.needed(trigger, clock.now()) {
+    let clock = &owner.client.inner.config.clock;
+    if !credentials.renewal.needed(trigger, clock.now()) {
         return Ok(());
     }
-    let generation = inner.epochs.current().generation;
-    if let Some(rotated) = inner.credentials.renewal.unsaved() {
-        save(session, &rotated).await?;
-        inner.credentials.renewal.set_standing(Standing::Settled);
-        return verify(session, &mut slot, generation, &rotated).await;
+    let generation = owner
+        .session
+        .map(|session| session.inner.epochs.current().generation);
+    if let Some(rotated) = credentials.renewal.unsaved() {
+        save(owner, &rotated).await?;
+        credentials.renewal.set_standing(Standing::Settled);
+        return verify(owner, &mut slot, generation, &rotated).await;
     }
     let shared = slot
         .as_ref()
-        .is_some_and(|jar| jar.verified_at == Some(generation));
+        .is_some_and(|jar| generation.is_some() && jar.verified_at == generation);
     let rest = match slot.as_ref() {
         Some(jar) if shared || jar.verified_at.is_none() => jar.rest.clone(),
-        _ => crate::auth::stored_transport(session, &inner.root).await?,
+        _ => owner.stored_transport(owner.cancel).await?,
     };
-    session
+    owner
         .client
         .inner
         .registry
-        .set_rotation_pending(inner.account, true)
+        .set_rotation_pending(owner.account, true)
         .await?;
     let mut retried = false;
     let answer = loop {
         let before = rest.credential_snapshot()?;
-        let answer = refresh(session, &rest, retried).await?;
+        let answer = refresh(owner, &rest, retried).await?;
         let after = rest.credential_snapshot()?;
         if after.has_session() && !after.same_session(&before) {
             break answer;
@@ -93,7 +105,7 @@ pub(super) async fn rotate(session: &Session, trigger: Trigger) -> Result<(), Cl
             retried = true;
             continue;
         }
-        return unchanged(session, &mut slot, shared, retried, error);
+        return unchanged(owner, &mut slot, shared, retried, error);
     };
     let now = clock.now();
     let expires_at = answer
@@ -102,30 +114,26 @@ pub(super) async fn rotate(session: &Session, trigger: Trigger) -> Result<(), Cl
         .and_then(|answer| answer.connection.as_ref()?.expires_at.as_deref())
         .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
         .map(SystemTime::from);
-    inner
-        .credentials
+    credentials
         .renewal
         .rotated(deadline_of(&rest, expires_at, now), now);
-    if let Err(error) = save(session, &rest).await {
+    if let Err(error) = save(owner, &rest).await {
         // The new cookie lives in `rest` (and the slot, when shared) until a retry stores it;
         // the mark stays set, so a start before then refreshes the replaced one first.
-        inner
-            .credentials
-            .renewal
-            .set_standing(Standing::Unsaved(rest));
+        credentials.renewal.set_standing(Standing::Unsaved(rest));
         return Err(error);
     }
-    verify(session, &mut slot, generation, &rest).await
+    verify(owner, &mut slot, generation, &rest).await
 }
 
 /// Sends one refresh on `rest`; a retry has a shorter deadline. Only removal or shutdown
 /// abandons it (the outer `Err`).
 async fn refresh(
-    session: &Session,
+    owner: &CredentialOwner<'_>,
     rest: &papo_api::RestClient,
     retry: bool,
 ) -> Result<Result<papo_api::wire::RefreshResponse, ClientError>, ClientError> {
-    let request_timeout = session.client.inner.config.request_timeout;
+    let request_timeout = owner.client.inner.config.request_timeout;
     let deadline = request_timeout.min(if retry {
         RETRY_DEADLINE
     } else {
@@ -133,7 +141,7 @@ async fn refresh(
     });
     tokio::select! {
         biased;
-        () = session.inner.root.cancelled() => Err(ClientError::Closed),
+        () = owner.cancel.cancelled() => Err(ClientError::Closed),
         answer = tokio::time::timeout(deadline, rest.refresh()) => Ok(match answer {
             Ok(answer) => answer.map_err(ClientError::Api),
             Err(_) => Err(ClientError::Timeout),
@@ -142,24 +150,23 @@ async fn refresh(
 }
 
 /// Stores `rest`'s cookie, then clears the rotation mark.
-async fn save(session: &Session, rest: &papo_api::RestClient) -> Result<(), ClientError> {
+async fn save(owner: &CredentialOwner<'_>, rest: &papo_api::RestClient) -> Result<(), ClientError> {
     let snapshot = rest.credential_snapshot()?;
-    session
-        .inner
+    owner
         .credentials
         .write_secret(
-            &session.client.inner.secrets,
+            &owner.client.inner.secrets,
             SecretValue::new(snapshot.expose_bytes().to_vec()),
-            &session.inner.root,
+            owner.cancel,
         )
         .await?;
     // A mark left set costs the next start one refresh before it presents the cookie,
     // which the backend answers with this same token; nothing to undo here.
-    let _ = session
+    let _ = owner
         .client
         .inner
         .registry
-        .set_rotation_pending(session.inner.account, false)
+        .set_rotation_pending(owner.account, false)
         .await;
     Ok(())
 }
@@ -179,26 +186,32 @@ fn deadline_of(
 
 /// Confirms the rotated cookie still belongs to this account before reporting success.
 async fn verify(
-    session: &Session,
+    owner: &CredentialOwner<'_>,
     slot: &mut Slot<'_>,
-    generation: Generation,
+    generation: Option<Generation>,
     rest: &papo_api::RestClient,
 ) -> Result<(), ClientError> {
     let who = tokio::select! {
         biased;
-        () = session.inner.root.cancelled() => return Err(ClientError::Closed),
-        who = session.client.inner.request(rest.whoami()) => who,
+        () = owner.cancel.cancelled() => return Err(ClientError::Closed),
+        who = owner.client.inner.request(rest.whoami()) => who,
     };
     let result = match who {
         Ok(who)
-            if who.id.as_deref().and_then(|id| id.parse().ok())
-                == Some(session.account().user()) =>
+            if who.id.as_deref().and_then(|id| id.parse().ok()) == Some(owner.account.user()) =>
         {
-            if session.inner.epochs.validate(generation).is_ok() {
+            if let (Some(session), Some(generation)) = (owner.session, generation)
+                && session.inner.epochs.validate(generation).is_ok()
+            {
                 crate::notifications::backend::remember(&session.inner, generation, who.settings)?;
                 super::report_refusals(session, rest);
                 **slot = Some(crate::auth::credentials::Jar {
                     verified_at: Some(generation),
+                    rest: rest.clone(),
+                });
+            } else if owner.session.is_none() {
+                **slot = Some(crate::auth::credentials::Jar {
+                    verified_at: None,
                     rest: rest.clone(),
                 });
             }
@@ -208,11 +221,15 @@ async fn verify(
         Err(error) => Err(error),
     };
     match &result {
-        Ok(()) => recovered(session),
-        Err(ClientError::Identity) => deny(session, Refusal::Identity),
+        Ok(()) => {
+            if let Some(session) = owner.session {
+                recovered(session);
+            }
+        }
+        Err(ClientError::Identity) => deny_owner(owner, Refusal::Identity),
         Err(error) if super::is_rejection(error) => {
             if let ClientError::Api(refusal) = error {
-                deny(session, Refusal::Refresh(refusal.clone()));
+                deny_owner(owner, Refusal::Refresh(refusal.clone()));
             }
         }
         Err(_) => {}
@@ -240,13 +257,13 @@ fn recovered(session: &Session) {
 /// Settles a refresh that left the jar's token unchanged. `retried` means an earlier
 /// attempt's outcome was unknown: a retry that did not rotate cannot undo that.
 fn unchanged(
-    session: &Session,
+    owner: &CredentialOwner<'_>,
     slot: &mut Slot<'_>,
     shared: bool,
     retried: bool,
     error: ClientError,
 ) -> Result<(), ClientError> {
-    let inner = &session.inner;
+    let credentials = owner.credentials;
     let verdict = match classify(&error) {
         Unchanged::NotRotated if retried => Unchanged::Unknown,
         verdict => verdict,
@@ -258,18 +275,20 @@ fn unchanged(
             // start sends it only to refresh, until signing in again replaces it.
             **slot = None;
             if let ClientError::Api(refusal) = &error {
-                deny(session, Refusal::Refresh(refusal.clone()));
+                deny_owner(owner, Refusal::Refresh(refusal.clone()));
             }
         }
         Unchanged::NotRotated => {}
         Unchanged::Unknown => {
-            inner.credentials.renewal.set_standing(Standing::Uncertain);
+            credentials.renewal.set_standing(Standing::Uncertain);
             if shared {
                 // This generation's consumers hold the jar with the possibly replaced cookie;
                 // ending the generation stops them inside the grace minute. The next one
                 // refreshes before presenting anything.
                 **slot = None;
-                end_generation(session);
+                if let Some(session) = owner.session {
+                    end_generation(session);
+                }
             }
         }
     }
@@ -299,12 +318,14 @@ fn classify(error: &ClientError) -> Unchanged {
 
 /// Renewal is refused: stops the generation, whose sockets and requests carry a cookie
 /// the server no longer takes, and asks for signing in again.
-fn deny(session: &Session, refusal: Refusal) {
-    session
-        .inner
+fn deny_owner(owner: &CredentialOwner<'_>, refusal: Refusal) {
+    owner
         .credentials
         .renewal
         .set_standing(Standing::Denied(refusal));
+    let Some(session) = owner.session else {
+        return;
+    };
     // Logout or removal is ending the session; its state is theirs to publish.
     if session.inner.driver_cancel.is_cancelled() {
         return;

@@ -257,7 +257,7 @@ fn a_refusal_after_a_lost_rotation_stays_safe_across_restarts() -> Result {
 }
 
 #[test]
-fn a_late_logout_cannot_delete_a_signed_in_replacement() -> Result {
+fn logout_cleanup_fences_replacement_until_original_completion() -> Result {
     let (mut fixture, _) = clocked(Config::default())?;
     let account = fixture.run(async {
         let server = add_server(&fixture).await?;
@@ -269,13 +269,47 @@ fn a_late_logout_cannot_delete_a_signed_in_replacement() -> Result {
         let auth = original.auth();
         let logout = tokio::spawn(async move { auth.logout().await });
         held.wait_started().await?;
-        let replacement =
-            super::fixture::login(&fixture.client().handle().auth(server)?, "replacement").await?;
-        held.release();
-        let _superseded = logout.await?;
         assert!(original.is_closed());
+        let handle = fixture.client().handle();
+        let job_id = handle
+            .subscribe_registry()
+            .borrow()
+            .removals
+            .first()
+            .ok_or("pending original sign-out")?
+            .id;
+        let auth = handle.auth(server)?;
+        assert!(matches!(
+            auth.login(
+                LoginRequest {
+                    username: "replacement".into(),
+                    password: password(0),
+                },
+                papo_sdk::UnixMicros(0),
+            )
+            .await,
+            Err(papo_sdk::ClientError::RemovalPending { job_id: actual }) if actual == job_id
+        ));
+        held.release();
+        logout.await??;
+        assert!(original.is_closed());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
+        let replacement = super::fixture::login(&auth, "replacement").await?;
         online(&replacement).await?;
         replacement.auth().connected_devices().await?;
+        let protected = super::renewal::stored(&fixture, &replacement)?
+            .ok_or("replacement credential was not stored")?;
+        assert!(matches!(
+            original.auth().logout().await,
+            Err(papo_sdk::ClientError::Closed)
+        ));
+        assert!(super::renewal::same_cookie(
+            super::renewal::stored(&fixture, &replacement)?.as_ref(),
+            Some(&protected)
+        ));
         Ok::<_, Box<dyn std::error::Error>>(replacement.account())
     })??;
     fixture.reopen()?;

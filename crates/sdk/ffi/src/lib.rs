@@ -140,6 +140,8 @@ mod production_proof_hold;
 #[cfg(feature = "integration-proof")]
 pub mod production_proof_provisioning;
 #[cfg(feature = "integration-proof")]
+mod production_proof_push;
+#[cfg(feature = "integration-proof")]
 mod production_proof_search;
 #[cfg(feature = "integration-proof")]
 mod production_proof_seed;
@@ -155,6 +157,7 @@ pub mod reading_positions;
 pub mod recording;
 pub mod recording_state;
 pub mod registry;
+pub mod removal;
 pub mod search;
 pub mod search_draft;
 pub mod search_hydration;

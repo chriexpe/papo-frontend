@@ -113,12 +113,18 @@ impl RestClient {
     /// # Errors
     /// Returns transport or backend errors.
     pub async fn register_push_device(&self, request: &PushDeviceRequest) -> Result<(), Error> {
-        self.response(
-            self.route_request(&routes::PUT_USERS_ME_PUSH_DEVICE, &[])?
-                .json(request),
-        )
-        .await
-        .map(|_| ())
+        let response = self
+            .response(
+                self.route_request(&routes::PUT_USERS_ME_PUSH_DEVICE, &[])?
+                    .json(request),
+            )
+            .await?;
+        if response.status() != reqwest::StatusCode::NO_CONTENT {
+            return Err(Error::Http {
+                status: response.status().as_u16(),
+            });
+        }
+        Ok(())
     }
 
     /// Removes the authenticated user's push device identified by its token; `app_id` is
@@ -126,12 +132,18 @@ impl RestClient {
     /// # Errors
     /// Returns transport or backend errors.
     pub async fn delete_push_device(&self, request: &PushDeviceRequest) -> Result<(), Error> {
-        self.response(
-            self.route_request(&routes::DELETE_USERS_ME_PUSH_DEVICE, &[])?
-                .json(request),
-        )
-        .await
-        .map(|_| ())
+        let response = self
+            .response(
+                self.route_request(&routes::DELETE_USERS_ME_PUSH_DEVICE, &[])?
+                    .json(request),
+            )
+            .await?;
+        if response.status() != reqwest::StatusCode::NO_CONTENT {
+            return Err(Error::Http {
+                status: response.status().as_u16(),
+            });
+        }
+        Ok(())
     }
 }
 

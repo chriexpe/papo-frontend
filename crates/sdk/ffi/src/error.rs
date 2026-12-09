@@ -31,6 +31,12 @@ pub enum FfiError {
     /// The saved account has not been freshly verified by this SDK client.
     #[error("account not verified")]
     Unverified,
+    /// Normal account access has ended while its original cleanup job remains pending.
+    #[error("account cleanup pending")]
+    RemovalPending {
+        /// Original durable job for explicit recovery or local forget.
+        job_id: i64,
+    },
     /// The required capability or platform service is unavailable.
     #[error("capability unavailable")]
     Unavailable,
@@ -196,6 +202,7 @@ impl From<&sdk::ClientError> for FfiError {
             E::Superseded => return Self::Superseded,
             E::NotFound => return Self::NotFound,
             E::Unverified => return Self::Unverified,
+            E::RemovalPending { job_id } => return Self::RemovalPending { job_id: *job_id },
             E::Timeout => return Self::Timeout,
             E::Storage(error) => return error.into(),
             E::Secret(reason) => {

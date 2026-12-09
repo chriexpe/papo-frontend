@@ -29,69 +29,16 @@ impl AuthService {
             })
             .await
     }
-    /// Revokes the remote cookie, deletes the local secret, then revokes all account handles.
-    /// Local sign-out is attempted even if the remote request fails; uncertainty is never hidden.
+    /// Revokes normal access immediately and performs recoverable push cleanup before erasing
+    /// the credential. Pending/Unknown cleanup never leaves an ordinary signed-in session alive.
+    /// Saved-account/cache semantics remain distinct from permanent removal.
     /// # Errors
-    /// Returns backend or credential failures; an uncertain deletion requires read-back on reuse.
+    /// Returns `RemovalPending` with its durable job identity when remote cleanup cannot be
+    /// established, or a typed local/remote logout failure. The registry exposes recovery state.
     pub async fn logout(&self) -> Result<(), ClientError> {
+        self.validate(None)?;
         let session = self.session.clone().ok_or(ClientError::SignedOut)?;
-        let this = self.clone();
-        self.client
-            .dispatch(async move {
-                let serial = session.inner.auth_serial.lock().await;
-                this.validate(None)?;
-                let _ = session.inner.calls.end_active(
-                    crate::CallEndReason::LoggedOut,
-                    Some(&this.client.inner.runtime),
-                );
-                session
-                    .inner
-                    .notifications
-                    .push_closing
-                    .store(true, std::sync::atomic::Ordering::Release);
-                session.inner.driver_cancel.cancel();
-                let epoch = session.inner.epochs.current();
-                let remote = tokio::select! {
-                    biased;
-                    () = session.inner.root.cancelled() => return Err(ClientError::Closed),
-                    () = epoch.cancel.cancelled() => Err(ClientError::Superseded),
-                    result = tokio::time::timeout(
-                        this.client.inner.config.request_timeout,
-                        this.revoke_remote(&session, &epoch),
-                    ) => result.unwrap_or(Err(ClientError::Timeout)),
-                };
-                drop(serial);
-                // Reauthentication can reuse the same keyring slot. Check ownership under
-                // the same mutation lock that installs its replacement, after remote I/O.
-                let _registry = this.client.inner.mutation.lock().await;
-                if !this
-                    .client
-                    .inner
-                    .pool
-                    .get(session.account())
-                    .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &session.inner))
-                {
-                    return Err(ClientError::Closed);
-                }
-                let deleted = super::forget_credential(&session).await;
-                this.client.inner.pool.stop_if_current(&session.inner).await;
-                deleted.and(remote)
-            })
-            .await
-    }
-
-    async fn revoke_remote(
-        &self,
-        session: &crate::Session,
-        epoch: &crate::generation::Epoch,
-    ) -> Result<(), ClientError> {
-        let push = crate::notifications::push::unregister_known(session).await;
-        let rest = self.transport(Some(epoch)).await?;
-        let remote = self.client.inner.request(rest.logout()).await;
-        match push {
-            Ok(crate::PushRegistration::Unknown) | Err(_) => Err(ClientError::Timeout),
-            _ => remote,
-        }
+        self.client.sign_out(session).await
     }
 
     /// Lists connected devices with the generation that requested them.

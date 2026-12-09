@@ -1,4 +1,4 @@
-//! Verifies history tuples and multipart embed uploads against the pinned backend and PostgreSQL.
+//! Verifies history tuples, embed uploads and push ownership against the pinned backend and PostgreSQL.
 //! Run only through the isolated loopback proof harness, never against a user server.
 
 use papo_api::{
@@ -6,6 +6,8 @@ use papo_api::{
     wire::{CreateChannelRequest, CreateServerRequest, LoginRequest, RegisterRequest},
 };
 
+#[path = "postgres_push/mod.rs"]
+mod postgres_push;
 #[path = "postgres_upload/mod.rs"]
 mod postgres_upload;
 
@@ -84,6 +86,7 @@ async fn pinned_backend_preserves_history_tuples_and_multipart_embed_references(
     }
     reverse_at_interior_boundary(&client, channel, &expected).await;
     postgres_upload::verify(&client).await;
+    postgres_push::verify(&client).await;
 }
 
 async fn reverse_at_interior_boundary(client: &RestClient, channel: Uuid, expected: &[String]) {
