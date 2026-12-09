@@ -56,7 +56,10 @@ pub(super) fn prove(address: &str, password: &str) -> Result {
     assert!(setup.is_consumed());
     let registry = client.handle().subscribe_registry();
     assert_eq!(registry.borrow().servers, [] as [papo_sdk::SavedServer; 0]);
-    assert_eq!(registry.borrow().accounts, [] as [papo_sdk::SavedAccount; 0]);
+    assert_eq!(
+        registry.borrow().accounts,
+        [] as [papo_sdk::SavedAccount; 0]
+    );
     assert_eq!(store.calls(Operation::Write), 0);
     let report = client.shutdown()?;
     assert!(report.reads_drained && report.state.finished && report.shared.finished);

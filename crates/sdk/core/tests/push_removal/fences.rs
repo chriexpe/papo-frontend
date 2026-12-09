@@ -69,7 +69,10 @@ fn unknown_retains_its_fence_across_restart_retry_forget_and_server_readdition()
             PushRegistration::Registered
         );
         handle.remove_server(account.server()).await?;
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         assert!(
             fixture
                 .server()
@@ -109,7 +112,10 @@ fn unexpected_success_status_is_uncertain_for_registration_and_cleanup() -> Resu
             handle.retry_removals().await?;
             assert_eq!(attempts(&fixture)?, before);
             handle.forget_removal_locally(job.id).await?;
-            assert!(handle.subscribe_registry().borrow().removals.is_empty());
+            assert_eq!(
+                handle.subscribe_registry().borrow().removals,
+                [] as [papo_sdk::removal::RemovalJob; 0]
+            );
             Ok::<_, Box<dyn std::error::Error>>(())
         })??;
         fixture.finish()?;
@@ -155,7 +161,10 @@ fn an_unknown_registration_fence_covers_a_different_account_after_forget() -> Re
             PushRegistration::Registered
         );
         handle.remove_server(original.account().server()).await?;
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()

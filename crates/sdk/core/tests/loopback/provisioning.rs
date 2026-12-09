@@ -49,7 +49,10 @@ pub(super) async fn prepared(fixture: &Fixture) -> Result<papo_sdk::ServerSetup>
 pub(super) fn nothing_persisted(fixture: &Fixture) {
     let registry = fixture.client().handle().subscribe_registry();
     assert_eq!(registry.borrow().servers, [] as [papo_sdk::SavedServer; 0]);
-    assert_eq!(registry.borrow().accounts, [] as [papo_sdk::SavedAccount; 0]);
+    assert_eq!(
+        registry.borrow().accounts,
+        [] as [papo_sdk::SavedAccount; 0]
+    );
     assert_eq!(fixture.store.calls(Operation::Write), 0);
     assert_eq!(fixture.store.calls(Operation::Read), 0);
 }
@@ -131,9 +134,8 @@ fn new_owner_setup_preserves_private_defaults_and_requires_separate_sign_in() ->
             "omitted visibility reaches the backend unchanged"
         );
         let auth = handle.auth(added.id)?;
-        let error = match auth.login(credentials(), UnixMicros(0)).await {
-            Ok(_) => return Err("private access must precede ordinary sign-in".into()),
-            Err(error) => error,
+        let Err(error) = auth.login(credentials(), UnixMicros(0)).await else {
+            return Err("private access must precede ordinary sign-in".into());
         };
         assert_eq!(
             AuthFailure::classify(&error),

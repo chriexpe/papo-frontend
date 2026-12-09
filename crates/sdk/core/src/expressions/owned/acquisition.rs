@@ -85,10 +85,11 @@ async fn acquire(
         () = cancel.cancelled() => return Err(OwnedGifError::Cancelled),
         result = session.client.inner.media.owned_acquisition_slot() => result?,
     });
+    let media = session.media();
     let fetched = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(OwnedGifError::Cancelled),
-        result = session.media().fetch(source.clone()) => result?,
+        result = media.fetch(source.clone()) => result?,
     };
     if fetched.value.range.is_some() {
         return Err(OwnedGifError::Unsupported);
@@ -174,7 +175,9 @@ async fn acquire(
 fn new_id() -> Result<crate::Uuid, OwnedGifError> {
     let mut entropy = [0_u8; 16];
     getrandom::fill(&mut entropy).map_err(|_| {
-        crate::StorageError::Io(std::io::Error::other("owned GIF identity entropy unavailable"))
+        crate::StorageError::Io(std::io::Error::other(
+            "owned GIF identity entropy unavailable",
+        ))
     })?;
     Ok(uuid::Builder::from_random_bytes(entropy).into_uuid())
 }

@@ -47,7 +47,10 @@ fn local_private_purge_precedes_remote_ack_and_final_server_removal() -> Result 
         hold.wait_started().await?;
         assert!(session.is_closed());
         assert!(composer.is_closed());
-        assert!(handle.subscribe_registry().borrow().accounts.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().accounts,
+            [] as [papo_sdk::SavedAccount; 0]
+        );
         assert!(matches!(
             handle.session(account),
             Err(ClientError::NotFound)
@@ -79,7 +82,10 @@ fn local_private_purge_precedes_remote_ack_and_final_server_removal() -> Result 
         server_removal.await??;
         assert!(fixture.store.snapshot(key).is_none());
         assert!(fixture.server().push_owner(TOKEN).await.is_none());
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         let snapshot = handle.subscribe_registry().borrow().clone();
         assert!(
             snapshot.servers.is_empty()
@@ -141,7 +147,10 @@ fn renewal_and_restart_preserve_the_original_protected_registration() -> Result 
         assert!(fixture.store.calls(Operation::Write) > writes);
         assert!(fixture.store.snapshot(key).is_none());
         assert!(fixture.server().push_owner(TOKEN).await.is_none());
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
@@ -163,9 +172,15 @@ fn no_tracked_registration_is_precise_and_finite_without_a_provider_token() -> R
         assert_eq!(job.step, RemovalStep::Secrets);
         assert_eq!(attempts(&fixture)?, 0);
         handle.retry_removals().await?;
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         handle.remove_server(session.account().server()).await?;
-        assert!(handle.subscribe_registry().borrow().servers.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().servers,
+            [] as [papo_sdk::SavedServer; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
@@ -222,7 +237,10 @@ fn signout_erases_the_old_key_and_keeps_saved_draft_semantics() -> Result {
                 .content,
             "saved composition"
         );
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
