@@ -128,6 +128,7 @@ func run() error {
 	handlers.RegisterWebSocketRoutes(e, cfg)
 	registerPermissionProof(e)
 	registerOperationsProof(e)
+	registerProvisioningProof(e)
 	e.GET("/health", func(c echo.Context) error { return c.NoContent(204) })
 	e.POST("/__proof/seed", func(c echo.Context) error {
 		_, err := storage.GetDB().ExecContext(c.Request().Context(), `

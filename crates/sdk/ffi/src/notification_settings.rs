@@ -2,7 +2,7 @@
 
 use crate::{identity::parse_uuid, notification_error::FfiNotificationError};
 use papo_sdk_ui::sdk;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Per-channel device override; a backend denial always still wins.
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -44,6 +44,51 @@ pub struct FfiChannelNotificationSetting {
     pub mode: FfiChannelNotificationMode,
 }
 
+/// Device-local suppression with an absolute UTC deadline; evaluation belongs to the SDK.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum FfiChannelMute {
+    /// Suppressed until an explicit unmute or replacement.
+    Indefinite,
+    /// Suppressed strictly before the given Unix-microsecond timestamp.
+    Until {
+        /// Absolute UTC expiry, in microseconds since the Unix epoch.
+        expires_at_us: i64,
+    },
+    /// A future SDK mute cannot be interpreted or submitted by this binding.
+    Unsupported,
+}
+
+impl From<sdk::ChannelMute> for FfiChannelMute {
+    fn from(value: sdk::ChannelMute) -> Self {
+        match value {
+            sdk::ChannelMute::Indefinite => Self::Indefinite,
+            sdk::ChannelMute::Until { expires_at_us } => Self::Until { expires_at_us },
+            _ => Self::Unsupported,
+        }
+    }
+}
+
+impl TryFrom<FfiChannelMute> for sdk::ChannelMute {
+    type Error = FfiNotificationError;
+
+    fn try_from(value: FfiChannelMute) -> Result<Self, Self::Error> {
+        match value {
+            FfiChannelMute::Indefinite => Ok(Self::Indefinite),
+            FfiChannelMute::Until { expires_at_us } => Ok(Self::Until { expires_at_us }),
+            FfiChannelMute::Unsupported => Err(FfiNotificationError::InvalidData),
+        }
+    }
+}
+
+/// One account-local channel mute in a committed settings image.
+#[derive(Clone, uniffi::Record)]
+pub struct FfiChannelMuteSetting {
+    /// Exact backend channel identity.
+    pub channel_id: String,
+    /// Indefinite suppression or absolute expiry.
+    pub mute: FfiChannelMute,
+}
+
 /// Durable account-local device policy, committed by the SDK with FULL durability.
 #[derive(Clone, uniffi::Record)]
 #[expect(
@@ -61,8 +106,8 @@ pub struct FfiNotificationSettings {
     pub preview: bool,
     /// Permit sound.
     pub sound: bool,
-    /// Muted backend channels.
-    pub muted_channels: Vec<String>,
+    /// Channel mutes, ordered by backend identity. Expired entries are durably retired by the SDK.
+    pub mutes: Vec<FfiChannelMuteSetting>,
     /// Channel-specific overrides, ordered by backend identity.
     pub channels: Vec<FfiChannelNotificationSetting>,
 }
@@ -75,7 +120,14 @@ impl From<sdk::NotificationSettings> for FfiNotificationSettings {
             direct_messages: value.direct_messages,
             preview: value.preview,
             sound: value.sound,
-            muted_channels: value.muted.iter().map(ToString::to_string).collect(),
+            mutes: value
+                .muted
+                .into_iter()
+                .map(|(channel, mute)| FfiChannelMuteSetting {
+                    channel_id: channel.to_string(),
+                    mute: mute.into(),
+                })
+                .collect(),
             channels: value
                 .channels
                 .into_iter()
@@ -92,12 +144,14 @@ impl TryFrom<FfiNotificationSettings> for sdk::NotificationSettings {
     type Error = FfiNotificationError;
 
     fn try_from(value: FfiNotificationSettings) -> Result<Self, Self::Error> {
-        let muted = value
-            .muted_channels
-            .iter()
-            .map(|id| parse_uuid(id))
-            .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(|_| FfiNotificationError::InvalidData)?;
+        let mut muted = BTreeMap::new();
+        for setting in value.mutes {
+            let channel =
+                parse_uuid(&setting.channel_id).map_err(|_| FfiNotificationError::InvalidData)?;
+            if muted.insert(channel, setting.mute.try_into()?).is_some() {
+                return Err(FfiNotificationError::InvalidData);
+            }
+        }
         let mut channels = BTreeMap::new();
         for setting in value.channels {
             let channel =

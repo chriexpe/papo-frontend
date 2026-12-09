@@ -34,6 +34,7 @@ proof.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(ROOT / 'scripts/papo-backend-proof.go', proof / 'main.go')
 shutil.copyfile(ROOT / 'scripts/papo-permission-proof.go', proof / 'permissions.go')
 shutil.copyfile(ROOT / 'scripts/papo-operations-proof.go', proof / 'operations.go')
+shutil.copyfile(ROOT / 'scripts/papo-provisioning-proof.go', proof / 'provisioning.go')
 subprocess.run(['go', 'build', '-o', str(ROOT / 'target/papo-backend-pinned'), './cmd/main.go'], cwd=backend / 'backend', check=True)
 subprocess.run(['go', 'build', '-o', str(ROOT / 'target/papo-backend-proof'), './cmd/sdk-proof'], cwd=backend / 'backend', check=True)
 with tempfile.TemporaryDirectory(prefix='papo-backend-proof-') as directory:
@@ -72,6 +73,7 @@ with tempfile.TemporaryDirectory(prefix='papo-backend-proof-') as directory:
                 subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=300)
                 raise SystemExit(0)
             env['PAPO_BACKEND_PROOF_ADDRESS'] = address
+            subprocess.run(['cargo', 'test', '--locked', '-p', 'papo-sdk', '--features', 'test-support', '--test', 'provisioning_backend', '--', '--ignored'], cwd=ROOT, env=env, check=True, timeout=300)
             subprocess.run(['cargo', 'test', '--locked', '-p', 'papo-api', '--test', 'postgres', '--', '--ignored'], cwd=ROOT, env=env, check=True, timeout=300)
             subprocess.run(['cargo', 'test', '--locked', '-p', 'papo-sdk', '--features', 'test-support', '--test', 'session12_backend', '--', '--ignored'], cwd=ROOT, env=env, check=True, timeout=300)
             subprocess.run(['cargo', 'test', '--locked', '-p', 'papo-sdk-ui', '--test', 'permission_backend', '--', '--ignored'], cwd=ROOT, env=env, check=True, timeout=300)

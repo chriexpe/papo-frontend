@@ -91,6 +91,7 @@ fn policy(settings: &NotificationSettings) -> ChannelPolicy {
         Uuid::from_u128(2),
         false,
         Some(&crate::BackendMode::All),
+        crate::UnixMicros(0),
     )
 }
 async fn install_reading(session: &Session, state: ReadState) {

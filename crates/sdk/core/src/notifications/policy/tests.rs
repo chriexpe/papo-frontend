@@ -23,6 +23,7 @@ fn policy(settings: &NotificationSettings, backend: &Notifications, dm: bool) ->
         CHANNEL,
         dm,
         Some(&crate::BackendMode::OnlyMentions),
+        crate::UnixMicros(0),
     )
 }
 
@@ -164,6 +165,7 @@ fn all_mode_delivers_ordinary_messages_without_counting_them_as_badge_triggers()
         CHANNEL,
         false,
         Some(&crate::BackendMode::All),
+        crate::UnixMicros(0),
     );
     assert_eq!(all.delivery_eligible(false), Some(true));
     assert_eq!(
@@ -186,7 +188,9 @@ fn disabled_master_mute_and_either_off_mode_decisively_filter_unknowns() {
     };
     let master_off = policy(&settings, &backend, false);
     settings.enabled = true;
-    settings.muted.insert(CHANNEL);
+    settings
+        .muted
+        .insert(CHANNEL, crate::ChannelMute::Indefinite);
     let muted = policy(&settings, &backend, false);
     settings.muted.clear();
     settings
@@ -202,6 +206,7 @@ fn disabled_master_mute_and_either_off_mode_decisively_filter_unknowns() {
         CHANNEL,
         false,
         Some(&crate::BackendMode::Off),
+        crate::UnixMicros(0),
     );
     let account_off = policy(
         &settings,
@@ -298,6 +303,7 @@ fn missing_and_unrecognized_backend_modes_cannot_deliver_or_count_a_mention() {
             CHANNEL,
             false,
             mode.as_ref(),
+            crate::UnixMicros(0),
         );
         assert_eq!(policy.delivery_eligible(true), None);
         assert_eq!(policy.delivery_eligible(false), None);

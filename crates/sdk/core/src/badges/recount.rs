@@ -40,6 +40,7 @@ struct Computed {
 }
 
 pub(super) fn start(session: &Session) {
+    crate::notifications::expiry::start(session);
     if session.inner.badges.started.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -48,6 +49,7 @@ pub(super) fn start(session: &Session) {
         reading: session.subscribe_reading(),
         history: session.inner.history.subscribe_changes(),
         policy: session.inner.notifications.policy_changes.subscribe(),
+        deadlines: session.inner.notifications.deadline_changes.subscribe(),
         connection: session.subscribe_connection(),
     };
     let session = session.clone();
@@ -64,6 +66,7 @@ struct Sources {
     reading: tokio::sync::watch::Receiver<Arc<ReadingSnapshot>>,
     history: tokio::sync::watch::Receiver<()>,
     policy: tokio::sync::watch::Receiver<()>,
+    deadlines: tokio::sync::watch::Receiver<()>,
     connection: tokio::sync::watch::Receiver<crate::ConnectionStatus>,
 }
 impl Sources {
@@ -72,6 +75,7 @@ impl Sources {
             || self.reading.has_changed().unwrap_or(true)
             || self.history.has_changed().unwrap_or(true)
             || self.policy.has_changed().unwrap_or(true)
+            || self.deadlines.has_changed().unwrap_or(true)
             || self.connection.has_changed().unwrap_or(true)
     }
     async fn wait(&mut self, session: &Session) -> bool {
@@ -82,6 +86,7 @@ impl Sources {
             result = self.reading.changed() => result.is_ok(),
             result = self.history.changed() => result.is_ok(),
             result = self.policy.changed() => result.is_ok(),
+            result = self.deadlines.changed() => result.is_ok(),
             result = self.connection.changed() => result.is_ok(),
         }
     }
@@ -97,6 +102,7 @@ async fn run(session: &Session, mut sources: Sources) {
         let reading = sources.reading.borrow_and_update().clone();
         sources.history.borrow_and_update();
         sources.policy.borrow_and_update();
+        sources.deadlines.borrow_and_update();
         sources.connection.borrow_and_update();
         let generation = session.generation();
         if resources.version > 0 && resources.generation == generation {
@@ -181,7 +187,9 @@ async fn build(
             current.is_some(),
         )
     };
-    let settings_ready = settings.is_some();
+    let now = crate::notifications::expiry::now(session).ok();
+    let settings_ready = settings.is_some() && now.is_some();
+    let now = now.unwrap_or(crate::UnixMicros(i64::MIN));
     let settings = settings.unwrap_or_default();
     let snapshots: BTreeMap<_, _> = session
         .inner
@@ -217,9 +225,10 @@ async fn build(
                 id,
                 dm,
                 if ambiguous { None } else { mode },
+                now,
             ),
             alternative_policy: ambiguous
-                .then(|| ChannelPolicy::new(&settings, &backend, id, false, mode)),
+                .then(|| ChannelPolicy::new(&settings, &backend, id, false, mode, now)),
             backend_ready: backend_ready && settings_ready,
             direct_message: dm,
         };

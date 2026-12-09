@@ -57,7 +57,7 @@ impl Resources {
         body: &[u8],
     ) -> Option<Reply> {
         if method == "GET" && path == "/server" {
-            return Some(if config.server_exists {
+            return Some(if config.server_exists || self.server.is_some() {
                 self.server_info(config)
             } else {
                 problem(404, "not-found", path)
