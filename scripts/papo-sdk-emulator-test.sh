@@ -10,9 +10,19 @@ metrics=android/sdk-proof/build/reports/sdk-boundary-metrics.json
 lifecycle=android/sdk-proof/build/reports/sdk-lifecycle-metrics.json
 mkdir -p android/sdk-proof/build/reports
 adb shell run-as io.github.chriexpe.papo.sdkproof rm -f files/sdk-boundary-metrics.json files/sdk-lifecycle-metrics.json
+# Every proof class and its test count come from the sources, so adding a proof never means
+# editing a list or a number here (stacked PRs used to conflict on both, or merge them silently).
+proof_sources=android/sdk-proof/src/androidTest/java
+mapfile -t proof_files < <(grep -rlE --include='*Test.kt' '^\s*@Test\b' "$proof_sources" | sort)
+proof_classes=$(printf '%s\n' "${proof_files[@]}" | sed "s|^$proof_sources/||; s|\.kt$||; s|/|.|g" | paste -sd, -)
+proof_tests=$(cat "${proof_files[@]}" | grep -cE '^\s*@Test\b')
+if [[ -z "$proof_classes" || "$proof_tests" -eq 0 ]]; then
+    echo "no SDK proof tests discovered under $proof_sources" >&2
+    exit 1
+fi
 set +e
 adb shell am instrument -w -r \
-    -e class io.github.chriexpe.papo.sdkproof.TimelineProofTest,com.papo.sdk.CredentialBoundaryProofTest,com.papo.sdk.AndroidSecretStoreTest,com.papo.sdk.TimelineBoundaryProofTest,com.papo.sdk.ComposerBoundaryProofTest,com.papo.sdk.LifecycleBoundaryProofTest,com.papo.sdk.MediaBoundaryProofTest,com.papo.sdk.BoundaryPerformanceTest,com.papo.sdk.ProjectionBoundaryProofTest,com.papo.sdk.ContentBoundaryProofTest,com.papo.sdk.ExpressionWaveformBoundaryProofTest,com.papo.sdk.ServiceBoundaryProofTest,com.papo.sdk.LifecycleResourceProofTest,com.papo.sdk.EmbedAuthoringBoundaryProofTest,com.papo.sdk.ProvisioningBoundaryProofTest,com.papo.sdk.TimedMuteBoundaryProofTest,com.papo.sdk.PushRemovalBoundaryProofTest,com.papo.sdk.OwnedGifBoundaryProofTest \
+    -e class "$proof_classes" \
     io.github.chriexpe.papo.sdkproof.test/androidx.test.runner.AndroidJUnitRunner | tee "$report"
 sdk_instrument_status=${PIPESTATUS[0]}
 set -e
@@ -22,7 +32,7 @@ fi
 if ! adb exec-out run-as io.github.chriexpe.papo.sdkproof cat files/sdk-lifecycle-metrics.json > "$lifecycle"; then
     rm -f "$lifecycle"
 fi
-python3 - "$report" "$metrics" "$sdk_instrument_status" "$lifecycle" <<'PY'
+python3 - "$report" "$metrics" "$sdk_instrument_status" "$lifecycle" "$proof_tests" <<'PY'
 from pathlib import Path
 import json
 import re
@@ -30,8 +40,8 @@ import sys
 
 result = Path(sys.argv[1]).read_text()
 passed = re.search(r"OK \((\d+) tests?\)", result)
-if int(sys.argv[3]) or not passed or int(passed[1]) != 44 or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
-    raise SystemExit("SDK instrumentation did not pass all 44 required proof tests")
+if int(sys.argv[3]) or not passed or int(passed[1]) != int(sys.argv[5]) or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
+    raise SystemExit(f"SDK instrumentation did not pass all {sys.argv[5]} required proof tests")
 metrics_path = Path(sys.argv[2])
 if not metrics_path.is_file():
     raise SystemExit("SDK instrumentation produced no boundary measurements")
