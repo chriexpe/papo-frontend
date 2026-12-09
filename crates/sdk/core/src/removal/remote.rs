@@ -20,7 +20,7 @@ impl ClientHandle {
         id: i64,
         retry_unknown: bool,
     ) -> Result<Option<Status>, ClientError> {
-        let _push = self.inner.push.serial.lock().await;
+        let push = self.inner.push.serial.lock().await;
         let Some(job) = self
             .inner
             .removals
@@ -102,6 +102,9 @@ impl ClientHandle {
             self.inner.removals.mark_push(id, status, None).await?;
             status
         };
+        // The client-wide push owner guards registration state only; the remote logout and
+        // local journal work below must not stall other accounts' registrations behind them.
+        drop(push);
         let logout = if status.permits_local_finalization()
             && job.mode == RemovalMode::SignOut
             && !job.logout_done
