@@ -12,7 +12,7 @@ mkdir -p android/sdk-proof/build/reports
 adb shell run-as io.github.chriexpe.papo.sdkproof rm -f files/sdk-boundary-metrics.json files/sdk-lifecycle-metrics.json
 set +e
 adb shell am instrument -w -r \
-    -e class io.github.chriexpe.papo.sdkproof.TimelineProofTest,com.papo.sdk.CredentialBoundaryProofTest,com.papo.sdk.AndroidSecretStoreTest,com.papo.sdk.TimelineBoundaryProofTest,com.papo.sdk.ComposerBoundaryProofTest,com.papo.sdk.LifecycleBoundaryProofTest,com.papo.sdk.MediaBoundaryProofTest,com.papo.sdk.BoundaryPerformanceTest,com.papo.sdk.ProjectionBoundaryProofTest,com.papo.sdk.ContentBoundaryProofTest,com.papo.sdk.ExpressionWaveformBoundaryProofTest,com.papo.sdk.ServiceBoundaryProofTest,com.papo.sdk.LifecycleResourceProofTest,com.papo.sdk.TimedMuteBoundaryProofTest \
+    -e class io.github.chriexpe.papo.sdkproof.TimelineProofTest,com.papo.sdk.CredentialBoundaryProofTest,com.papo.sdk.AndroidSecretStoreTest,com.papo.sdk.TimelineBoundaryProofTest,com.papo.sdk.ComposerBoundaryProofTest,com.papo.sdk.LifecycleBoundaryProofTest,com.papo.sdk.MediaBoundaryProofTest,com.papo.sdk.BoundaryPerformanceTest,com.papo.sdk.ProjectionBoundaryProofTest,com.papo.sdk.ContentBoundaryProofTest,com.papo.sdk.ExpressionWaveformBoundaryProofTest,com.papo.sdk.ServiceBoundaryProofTest,com.papo.sdk.LifecycleResourceProofTest,com.papo.sdk.EmbedAuthoringBoundaryProofTest,com.papo.sdk.TimedMuteBoundaryProofTest \
     io.github.chriexpe.papo.sdkproof.test/androidx.test.runner.AndroidJUnitRunner | tee "$report"
 sdk_instrument_status=${PIPESTATUS[0]}
 set -e
