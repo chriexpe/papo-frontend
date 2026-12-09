@@ -3,20 +3,27 @@
 pub(crate) mod backend;
 pub(crate) mod context;
 pub(crate) mod deliver;
+pub(crate) mod expiry;
 pub(crate) mod inbox;
 pub(crate) mod ledger;
 pub(crate) mod live;
 mod live_queue;
 pub(crate) mod policy;
 pub(crate) mod push;
+mod settings;
+mod settings_observation;
 mod triggers;
 pub use inbox::{InboxCursor, InboxPage, NotificationRecord};
-pub use policy::{ChannelNotificationMode, NotificationSettings};
+pub use policy::ChannelNotificationMode;
 pub use push::{PushDevice, PushRegistration};
+pub use settings::{ChannelMute, NotificationSettings};
+pub use settings_observation::NotificationSettingsSubscription;
 #[cfg(all(test, target_os = "linux"))]
 mod crash;
 #[cfg(test)]
 mod delivery_race_tests;
+#[cfg(test)]
+mod mute_tests;
 #[cfg(test)]
 mod policy_signal_tests;
 #[cfg(test)]
@@ -169,6 +176,7 @@ pub struct NotificationPreview {
 
 pub(crate) struct Notifications {
     pub push_closing: AtomicBool,
+    pub expiry_started: AtomicBool,
     pub inbox_revision: AtomicU64,
     pub backend: Mutex<Option<backend::BackendPolicy>>,
     pub canonical_points: tokio::sync::Mutex<context::CanonicalPoints>,
@@ -180,6 +188,8 @@ pub(crate) struct Notifications {
     pub events: Mutex<Option<mpsc::Sender<crate::Generated<papo_api::gateway::Event>>>>,
     pub status: watch::Sender<NotificationStatus>,
     pub policy_changes: watch::Sender<()>,
+    /// Rechecks the effective time of committed deadlines without acknowledging a policy write.
+    pub deadline_changes: watch::Sender<()>,
     /// The confirmed account switches, from each `whoami` of the current connection.
     pub account: watch::Sender<Option<AccountNotifications>>,
     pub deferred_evictions: AtomicU64,
@@ -190,6 +200,7 @@ impl Default for Notifications {
         let (deliveries, receiver) = mpsc::channel(64);
         Self {
             push_closing: AtomicBool::new(false),
+            expiry_started: AtomicBool::new(false),
             inbox_revision: AtomicU64::new(0),
             backend: Mutex::default(),
             canonical_points: tokio::sync::Mutex::default(),
@@ -201,6 +212,7 @@ impl Default for Notifications {
             events: Mutex::default(),
             status: watch::channel(NotificationStatus::Ready).0,
             policy_changes: watch::channel(()).0,
+            deadline_changes: watch::channel(()).0,
             account: watch::channel(None).0,
             deferred_evictions: AtomicU64::new(0),
             lookup_evictions: AtomicU64::new(0),
@@ -339,42 +351,9 @@ impl NotificationService {
         self.validate_target(&current)?;
         Ok(current)
     }
-    /// Loads account-local device policy; backend channel/account settings are applied in addition.
-    /// # Errors
-    /// Returns corrupt state, revoked account or durable failure.
-    pub async fn settings(&self) -> Result<NotificationSettings, NotificationError> {
-        let session = self.session.clone();
-        self.session
-            .client
-            .dispatch(async move { Ok(ledger::settings(&session).await) })
-            .await?
-    }
-    /// Persists device policy with FULL before returning. All producers consult this same state.
-    /// # Errors
-    /// Returns revoked account or durable failure.
-    pub async fn set_settings(
-        &self,
-        settings: NotificationSettings,
-    ) -> Result<(), NotificationError> {
-        let session = self.session.clone();
-        self.session
-            .client
-            .dispatch(async move {
-                let _serial = session.inner.notifications.serial.lock().await;
-                Ok(ledger::save_settings(&session, settings).await)
-            })
-            .await?
-    }
 }
 
 pub(super) fn id(raw: Option<&str>) -> Result<Uuid, NotificationError> {
     raw.and_then(|id| id.parse().ok())
         .ok_or(NotificationError::InvalidData)
-}
-pub(super) fn now_us() -> Result<i64, NotificationError> {
-    let micros = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|_| NotificationError::InvalidData)?
-        .as_micros();
-    i64::try_from(micros).map_err(|_| NotificationError::InvalidData)
 }

@@ -78,6 +78,7 @@ pub mod message_presentation;
 pub mod message_source;
 #[cfg(test)]
 mod notification_boundary_tests;
+pub mod notification_device;
 pub mod notification_error;
 pub mod notification_inboxes;
 pub mod notification_push;
@@ -127,6 +128,8 @@ pub mod presentation_media;
 /// Loopback fixture exposing the real production services to generated consumers.
 #[cfg(feature = "integration-proof")]
 pub mod production_proof;
+#[cfg(feature = "integration-proof")]
+mod production_proof_clock;
 #[cfg(feature = "integration-proof")]
 mod production_proof_controls;
 #[cfg(feature = "integration-proof")]

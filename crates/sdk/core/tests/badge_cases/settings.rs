@@ -57,7 +57,9 @@ fn committed_master_mentions_mute_and_channel_modes_recount_without_history_requ
         mentions.mentions = false;
         disabled.push(mentions);
         let mut muted = default.clone();
-        muted.muted.insert(channel());
+        muted
+            .muted
+            .insert(channel(), papo_sdk::ChannelMute::Indefinite);
         disabled.push(muted);
         let mut off = default.clone();
         off.channels.insert(channel(), ChannelNotificationMode::Off);

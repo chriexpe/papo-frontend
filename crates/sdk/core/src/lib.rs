@@ -175,10 +175,11 @@ pub use resources::{
 mod notifications;
 use auth::admission as scoped_request;
 pub use notifications::{
-    AccountNotifications, ChannelNotificationMode, InboxCursor, InboxPage, NotificationDelivery,
-    NotificationDiagnostics, NotificationError, NotificationPreview, NotificationRecord,
-    NotificationSender, NotificationService, NotificationSettings, NotificationStatus,
-    NotificationTarget, PushDevice, PushRegistration,
+    AccountNotifications, ChannelMute, ChannelNotificationMode, InboxCursor, InboxPage,
+    NotificationDelivery, NotificationDiagnostics, NotificationError, NotificationPreview,
+    NotificationRecord, NotificationSender, NotificationService, NotificationSettings,
+    NotificationSettingsSubscription, NotificationStatus, NotificationTarget, PushDevice,
+    PushRegistration,
 };
 mod search;
 pub use search::{

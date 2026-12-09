@@ -212,6 +212,7 @@ fn in_memory_unresolved_id_and_inbox_read_flag_suppress_and_claim() {
                     &item,
                     &resources,
                     ReadEvidence::Unread,
+                    crate::UnixMicros(0),
                 )
                 .unwrap()
                 .is_none()

@@ -24,6 +24,7 @@ fn a_delivery_names_its_sender_always_and_carries_content_only_with_a_preview() 
             &item,
             &resources,
             ReadEvidence::Unread,
+            crate::UnixMicros(0),
         )
         .unwrap()
         .unwrap()
@@ -123,7 +124,8 @@ fn a_bridged_or_webhook_mention_naming_the_account_remains_deliverable() {
                 &papo_api::wire::Notifications::default(),
                 &candidate,
                 &resources,
-                ReadEvidence::Unread
+                ReadEvidence::Unread,
+                crate::UnixMicros(0),
             )
             .unwrap()
             .is_some()
