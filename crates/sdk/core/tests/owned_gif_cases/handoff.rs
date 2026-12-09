@@ -23,7 +23,10 @@ fn unfavorited_draft_and_unknown_operation_survive_restart_and_only_sent_records
         let (session, _, channel) = accounts(&f).await?;
         let owned = acquire(&f, &session, 31, false).await?;
         let selected = session.expressions().select_owned_gif(owned.id).await?;
-        assert!(session.expressions().snapshot().await?.recents.is_empty());
+        assert_eq!(
+            session.expressions().snapshot().await?.recents,
+            [] as [papo_sdk::RecentGif; 0]
+        );
         let revision = session
             .outgoing()
             .save_draft(channel, body(selected), UnixMicros(1), Some(0))
@@ -38,7 +41,10 @@ fn unfavorited_draft_and_unknown_operation_survive_restart_and_only_sent_records
             .enqueue_draft(channel, id(200), revision, UnixMicros(2))
             .await?;
         state(&session, id(200), OperationState::Unknown).await?;
-        assert!(session.expressions().snapshot().await?.recents.is_empty());
+        assert_eq!(
+            session.expressions().snapshot().await?.recents,
+            [] as [papo_sdk::RecentGif; 0]
+        );
         assert_eq!(read(&session, &owned).await?, gif(31));
         Ok::<_, Box<dyn std::error::Error>>((session.account(), channel, owned))
     })??;
@@ -48,14 +54,13 @@ fn unfavorited_draft_and_unknown_operation_survive_restart_and_only_sent_records
         fixture::online(&session).await?;
         let queue = session.outgoing();
         state(&session, id(200), OperationState::Unknown).await?;
-        assert!(session.expressions().snapshot().await?.recents.is_empty());
-        assert!(
-            session
-                .expressions()
-                .snapshot()
-                .await?
-                .favorite_owned_gifs
-                .is_empty()
+        assert_eq!(
+            session.expressions().snapshot().await?.recents,
+            [] as [papo_sdk::RecentGif; 0]
+        );
+        assert_eq!(
+            session.expressions().snapshot().await?.favorite_owned_gifs,
+            [] as [papo_sdk::OwnedGif; 0]
         );
         let restored = queue.draft(channel).await?.unwrap();
         assert_eq!(restored.body.message.attachments.len(), 1);
@@ -199,13 +204,13 @@ fn removed_session_capture_cannot_restore_owned_identity_into_same_user_replacem
         let replacement = login(&auth, "gifowner").await?;
         fixture::online(&replacement).await?;
         assert_eq!(replacement.account(), account);
-        assert!(
+        assert_eq!(
             replacement
                 .expressions()
                 .snapshot()
                 .await?
-                .favorite_owned_gifs
-                .is_empty()
+                .favorite_owned_gifs,
+            [] as [papo_sdk::OwnedGif; 0]
         );
 
         // Recreate the exact staged blob in the replacement account. Refusal must come
@@ -244,13 +249,9 @@ fn removed_session_capture_cannot_restore_owned_identity_into_same_user_replacem
                 .await
                 .is_err()
         );
-        assert!(
-            replacement
-                .expressions()
-                .snapshot()
-                .await?
-                .recents
-                .is_empty()
+        assert_eq!(
+            replacement.expressions().snapshot().await?.recents,
+            [] as [papo_sdk::RecentGif; 0]
         );
         assert_eq!(f.server().outgoing_request_counts().await.requests, 0);
 

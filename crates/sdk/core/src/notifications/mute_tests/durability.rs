@@ -1,6 +1,7 @@
 //! Restart, replacement and observer retirement over one durable notification policy.
 
 use super::*;
+use crate::{NotificationError, notifications::expiry};
 
 #[test]
 fn failed_expiry_retirement_keeps_durable_facts_and_emits_no_success_signal() {
@@ -124,7 +125,7 @@ fn expiry_wakes_a_live_observer_and_full_retirement_prevents_clock_rollback_resu
             session.inner.root.cancel();
             assert!(matches!(
                 observation.next().await,
-                Err(super::NotificationError::Session(
+                Err(NotificationError::Session(
                     crate::ClientError::Closed
                 ))
             ));
@@ -172,7 +173,7 @@ fn restart_before_and_after_expiry_preserves_only_effective_owned_policy() {
         .block_on(async {
             // Cold producers evaluate the committed deadline even before a settings observer starts.
             let stored = ledger::settings(&session).await.unwrap();
-            assert!(!stored.is_muted(CHANNEL, super::expiry::now(&session).unwrap()));
+            assert!(!stored.is_muted(CHANNEL, expiry::now(&session).unwrap()));
             assert!(
                 session
                     .notifications()
