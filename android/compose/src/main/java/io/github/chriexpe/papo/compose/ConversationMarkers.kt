@@ -64,6 +64,39 @@ internal fun ConversationReadMarkers(
     ReadBoundaryOverlay(list, boundaries, topPadding, bottomPadding, avatars)
 }
 
+/** Reading overlays keep SDK catch-up and arrival changes out of message row measurement. */
+@Composable
+internal fun ConversationReadMarkers(
+    list: LazyListState,
+    timeline: com.papo.sdk.TimelineState,
+    reading: State<com.papo.sdk.generated.FfiTimelineReadingState?>,
+    padding: androidx.compose.foundation.layout.PaddingValues,
+) {
+    val interval = reading.value?.catchUp
+    val unread =
+        timeline.rows.items.firstNotNullOfOrNull {
+            (it as? com.papo.sdk.generated.FfiTimelineItem.Unread)?.beforeMessageId
+        }
+    val boundaries = buildList {
+        interval?.startTargetId?.let {
+            add(ReadBoundary(it, ui(R.string.unread_below), "unread-gap-start", true, "↓"))
+        }
+        if (unread != null && unread != interval?.startTargetId) {
+            add(ReadBoundary(unread, ui(R.string.new_messages), "unread-new", true, "•"))
+        }
+        interval?.endBeforeId?.let {
+            add(ReadBoundary(it, ui(R.string.unread_above), "unread-gap-end", false, "↑"))
+        }
+    }
+    ReadBoundaryOverlay(
+        list,
+        boundaries,
+        padding.calculateTopPadding(),
+        padding.calculateBottomPadding(),
+        LocalClientPreferences.current.avatars && !LocalMessageAppearance.current.extraCompact,
+    )
+}
+
 internal data class ReadBoundary(
     val message: String,
     val label: String,
