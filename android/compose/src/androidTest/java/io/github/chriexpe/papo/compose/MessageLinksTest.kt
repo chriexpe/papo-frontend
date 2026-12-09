@@ -133,6 +133,45 @@ class MessageLinksTest {
     }
 
     @Test
+    fun interruptedSourceNeverPublishesAPartialDownload() = runBlocking {
+        val context = downloadTestContext()
+        for (failure in
+            listOf(
+                java.io.IOException("truncated source"),
+                kotlinx.coroutines.CancellationException("cancelled save"),
+            )) {
+            val name = "Papo-unfinished-${System.nanoTime()}.bin"
+            val caught =
+                try {
+                    saveMediaDownload(context, name, "application/octet-stream") { output ->
+                        output.write(byteArrayOf(1, 2, 3))
+                        throw failure
+                    }
+                    null
+                } catch (error: Exception) {
+                    error
+                }
+            assertEquals(
+                "The original source failure is retained",
+                failure.javaClass,
+                caught?.javaClass,
+            )
+            assertEquals(failure.message, caught?.message)
+            context.contentResolver
+                .query(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                    "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                    arrayOf(name),
+                    null,
+                )!!
+                .use { cursor ->
+                    assertEquals("No partial or pending download should remain", 0, cursor.count)
+                }
+        }
+    }
+
+    @Test
     fun chosenDocumentFolderReceivesExactBytesAndRevokedFoldersFailClearly() = runBlocking {
         val context = downloadTestContext()
         val preferences = context.getSharedPreferences("compose-appearance", 0)

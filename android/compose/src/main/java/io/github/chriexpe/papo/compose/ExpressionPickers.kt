@@ -56,7 +56,7 @@ internal fun EmojiGlyph(
             "emoji/${server.url}/${server.me}/${emoji.value}/${entry?.revision.orEmpty()}"
         val image =
             remember(model, identity) {
-                CachedImage(identity) { model.emojiImage(server, emoji.value) }
+                CachedImage.legacyBytes(identity) { model.emojiImage(server, emoji.value) }
             }
         val loader = remember(context) { MediaImages.loader(context) }
         var loaded by remember(image) { mutableStateOf(false) }
