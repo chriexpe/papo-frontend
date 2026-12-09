@@ -63,9 +63,10 @@ pub(crate) async fn deliver_with_resources(
     candidate: Candidate,
     resources: &PolicyResources,
 ) -> Result<DeliveryOutcome, NotificationError> {
-    deliver_at(session, generation, candidate, resources, super::now_us()?).await
+    admit(session, generation, candidate, resources, None).await
 }
 
+#[cfg(test)]
 pub(super) async fn deliver_at(
     session: &Session,
     generation: Generation,
@@ -73,12 +74,26 @@ pub(super) async fn deliver_at(
     resources: &PolicyResources,
     now_us: i64,
 ) -> Result<DeliveryOutcome, NotificationError> {
+    admit(session, generation, candidate, resources, Some(now_us)).await
+}
+
+async fn admit(
+    session: &Session,
+    generation: Generation,
+    candidate: Candidate,
+    resources: &PolicyResources,
+    at_us: Option<i64>,
+) -> Result<DeliveryOutcome, NotificationError> {
+    let _serial = session.inner.notifications.serial.lock().await;
+    let now_us = match at_us {
+        Some(now_us) => now_us,
+        None => super::expiry::now(session)?.0,
+    };
     // The durable ledger has a 30-day retention window. This admission floor prevents
     // replay of an older live/inbox candidate after its identity has been collected.
     if candidate.observed_at_us < now_us.saturating_sub(30 * 24 * 60 * 60 * 1_000_000) {
         return Ok(DeliveryOutcome::Handled(None));
     }
-    let _serial = session.inner.notifications.serial.lock().await;
     session.inner.epochs.validate(generation)?;
     if candidate.trigger_revision.is_some_and(|revision| {
         revision
@@ -143,6 +158,7 @@ pub(super) async fn deliver_at(
         &candidate,
         resources,
         read_evidence,
+        crate::UnixMicros(now_us),
     ) else {
         return Ok(DeliveryOutcome::Deferred);
     };

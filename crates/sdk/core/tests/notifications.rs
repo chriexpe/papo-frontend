@@ -385,7 +385,7 @@ fn policy_survives_restart_and_host_token_can_be_removed_without_local_ownership
     let (account, channel) = f.run(async {
         let (first, _, channel) = setup(&f).await?;
         let mut settings = first.notifications().settings().await?;
-        settings.muted.insert(channel);
+        settings.muted.insert(channel, papo_sdk::ChannelMute::Indefinite);
         first.notifications().set_settings(settings).await?;
         first
             .notifications()
