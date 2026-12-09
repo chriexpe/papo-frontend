@@ -11,7 +11,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
 
 /**
  * Measure against the compact editor's width even after expansion, avoiding a wrap/unwrap loop. The
@@ -22,12 +21,12 @@ internal fun AdaptiveComposer(
     draft: ComposerDraft,
     editor: @Composable (Modifier, List<ComposerMarkdownSpan>) -> Unit,
     actions: @Composable () -> Unit,
+    markdown: List<ComposerMarkdownSpan> = rememberComposerMarkdown(draft),
 ) {
     val dimensions = LocalUiDimensions.current
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.bodyLarge
-    val markdown = rememberComposerMarkdown(draft)
     val typography = MaterialTheme.typography
     val measured =
         remember(draft.text, markdown, typography) {

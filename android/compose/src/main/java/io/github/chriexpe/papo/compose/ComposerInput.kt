@@ -1,6 +1,5 @@
 package io.github.chriexpe.papo.compose
 
-import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -35,38 +34,33 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
-import io.github.chriexpe.papo.core.EmojiView
-import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 internal data class ComposerSticker(val range: IntRange, val id: String, val name: String)
 
 private val composerEveryone = Regex("(?i)(?<![\\p{L}\\p{N}_<])@everyone\\b")
 
+/** Native replacement offsets only; catalog identities and Markdown spans are shared inputs. */
 internal fun composerStickers(
     text: String,
-    emojis: List<EmojiView>,
-    markdown: List<ComposerMarkdownSpan> = emptyList(),
-): List<ComposerSticker> {
-    val byName = emojis.associateBy { it.name }
-    return Regex(":([A-Za-z0-9_+\\-]+):")
+    emojis: Map<String, String>,
+    markdown: List<ComposerMarkdownSpan>,
+): List<ComposerSticker> =
+    Regex(":([A-Za-z0-9_+\\-]+):")
         .findAll(text)
-        .mapNotNull { m ->
-            byName[m.groupValues[1]]?.let { ComposerSticker(m.range, it.id, it.name) }
+        .mapNotNull { match ->
+            val name = match.groupValues[1]
+            emojis[name]?.let { ComposerSticker(match.range, it, name) }
         }
         .filter { sticker ->
             markdown.none { span ->
                 (span.kind == "code" || span.kind == "code-block") &&
-                    span.start.toInt() <= sticker.range.first &&
-                    span.end.toInt() > sticker.range.last
+                    span.start <= sticker.range.first &&
+                    span.end > sticker.range.last
             }
         }
         .toList()
-}
 
 internal data class StickerPosition(val offset: Int, val id: String, val name: String)
 
@@ -152,43 +146,35 @@ internal class ComposerProjection(
 }
 
 private data class LoadedComposerStickers(
-    val owner: String,
+    val owner: Any,
     val size: Int,
     val images: Map<String, Drawable>,
 )
 
-/**
- * Keep Compose's native IME, selection and cursor. The visual transformation reserves a measured
- * glyph slot, and animated drawables paint in those exact text-layout bounds, so wrapping and
- * scrolling share the editor's layout.
- */
+/** Native renderer shared by the active SDK composer and the retiring legacy call sites. */
 @Composable
-internal fun ComposerInput(
+internal fun NativeComposerInput(
     draft: ComposerDraft,
-    server: ServerState,
-    model: PapoViewModel,
+    owner: Any,
     placeholder: String,
     onChange: (ComposerDraft) -> Unit,
+    stickers: List<ComposerSticker>,
+    markdown: List<ComposerMarkdownSpan>,
+    highlightEveryone: Boolean,
+    loadDrawable: suspend (String, Int) -> Drawable?,
     modifier: Modifier = Modifier,
     onFocusChange: (Boolean) -> Unit = {},
     animationsAllowed: Boolean = true,
     inputTag: String = "composer-input",
     enabled: Boolean = true,
-    channelId: String = server.selected,
     onSubmit: (() -> Unit)? = null,
-    markdown: List<ComposerMarkdownSpan>? = null,
 ) {
     val dimensions = LocalUiDimensions.current
-    val formatting = remember(server.url, server.me, server.selected) { ComposerFormatting() }
+    val formatting = remember(owner) { ComposerFormatting() }
     DisposableEffect(formatting) { onDispose { formatting.close() } }
     SideEffect { formatting.sync(draft) }
-    val preview = markdown ?: rememberComposerMarkdown(draft)
-    val stickers =
-        remember(draft.text, server.emojis, preview) {
-            composerStickers(draft.text, server.emojis, preview)
-        }
+    val preview = markdown
     val ids = remember(stickers) { stickers.map { it.id }.toSet() }
-    val owner = "${server.url}/${server.me}/${server.emojis.joinToString {it.revision}}"
     val pixels = with(LocalDensity.current) { 28.sp.toPx().roundToInt().coerceAtLeast(1) }
     val loaded by
         produceState(LoadedComposerStickers(owner, pixels, emptyMap()), owner, ids, pixels) {
@@ -199,33 +185,17 @@ internal fun ComposerInput(
             value = LoadedComposerStickers(owner, pixels, retained)
             for (id in ids - retained.keys) {
                 try {
-                    val bytes = model.emojiImage(server, id)
-                    val drawable =
-                        withContext(Dispatchers.IO) {
-                            ImageDecoder.decodeDrawable(
-                                ImageDecoder.createSource(ByteBuffer.wrap(bytes))
-                            ) { decoder, info, _ ->
-                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                                val scale =
-                                    pixels.toFloat() /
-                                        maxOf(info.size.width, info.size.height).coerceAtLeast(1)
-                                decoder.setTargetSize(
-                                    (info.size.width * scale).roundToInt().coerceAtLeast(1),
-                                    (info.size.height * scale).roundToInt().coerceAtLeast(1),
-                                )
-                            }
-                        }
+                    val drawable = loadDrawable(id, pixels) ?: continue
                     value = value.copy(images = value.images + (id to drawable))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    /* Keep the editable :name: text when decoding is unavailable. */
+                    // An unavailable image keeps the original editable shortcode visible.
                 }
             }
         }
     val images = if (loaded.owner == owner && loaded.size == pixels) loaded.images else emptyMap()
     val color = MaterialTheme.colorScheme.primary
-    val highlightEveryone = server.canSuggestEveryone(channelId)
     val typography = MaterialTheme.typography
     val codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest
     val quoteColor = MaterialTheme.colorScheme.onSurfaceVariant
