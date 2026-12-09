@@ -54,8 +54,8 @@ mod pins;
 pub use pins::{ChannelPins, PinsEvent, PinsStream, PinsSubscription};
 mod reactions;
 pub use reactions::{
-    DEFAULT_QUICK_REACTIONS, ReactionChip, Reactor, Reactors, quick_reactions, reaction_chips,
-    unresolved_reactions,
+    DEFAULT_QUICK_REACTIONS, ReactionChip, Reactor, ReactorPageRefused, Reactors, quick_reactions,
+    reaction_chips, unresolved_reactions,
 };
 mod message_attention;
 pub use message_attention::{Attention, attention};
@@ -81,8 +81,8 @@ pub mod operations;
 pub use operations::{OperationService, ReactionService};
 mod search;
 pub use search::{
-    DateSuggestion, MAX_SEARCH_SUGGESTIONS, SearchCount, SearchResultItem, SearchResults,
-    SearchService, SearchSubscription, SearchSuggestion, SearchUpdate, SearchWindow,
+    DateSuggestion, MAX_SEARCH_SUGGESTIONS, SearchCount, SearchPageRefused, SearchResultItem,
+    SearchResults, SearchService, SearchSubscription, SearchSuggestion, SearchUpdate, SearchWindow,
     SuggestedValue, localize_search, search_candidates, search_date_suggestions,
     search_suggestions,
 };

@@ -93,10 +93,10 @@ fn reactor_pages_preserve_source_chain_and_delegate_self_first_filtering() -> Te
     let wrong_chain = Arc::new(FfiReactorPage::new(
         page(second_user, false),
         source(&session, MESSAGE, sdk::HistoryOrder::Asc),
-        Some(Arc::new(())),
+        Some(sdk::operations::interactions::ReactorCursor::for_test(7)),
     ));
     assert_eq!(reducer.push(&wrong_chain), Err(FfiError::InvalidInput));
-    let next = Arc::clone(&first.next.as_ref().expect("continuation").identity);
+    let next = first.inner.next.clone().expect("continuation");
     let second = Arc::new(FfiReactorPage::new(
         page(second_user, false),
         source(&session, MESSAGE, sdk::HistoryOrder::Asc),

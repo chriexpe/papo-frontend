@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use papo_sdk::{ClientError, Generation, SearchError, SearchPage, Uuid};
+use papo_sdk::{ClientError, Generation, SearchCursor, SearchError, SearchPage, Uuid};
 use papo_sdk_ui::{SearchResultItem, SearchResults};
 use rune::Tx;
 
@@ -132,8 +132,8 @@ impl Shell {
         };
         let updates = sdk.updates();
         sdk.run(move |_client| async move {
-            let page = request.page(Some(cursor)).await;
-            updates.send(move |shell| shell.search_paged(revision, page));
+            let page = request.page(Some(cursor.clone())).await;
+            updates.send(move |shell| shell.search_paged(revision, &cursor, page));
         });
         true
     }
@@ -149,10 +149,11 @@ impl Shell {
         }
     }
 
-    /// The next page of search `revision` arrived.
+    /// The next page of search `revision`, asked with cursor `from`, arrived.
     pub(super) fn search_paged(
         &mut self,
         revision: u64,
+        from: &SearchCursor,
         page: Result<SearchPage, SearchError>,
     ) -> bool {
         let Some(search) = self.current_search(revision) else {
@@ -162,11 +163,17 @@ impl Shell {
             return false;
         };
         match page {
-            Ok(page) => {
-                results.append(&page);
-                search.paging = Paging::Idle;
-                self.search_more_if_trimmed();
-            }
+            Ok(page) => match results.append_after(from, &page) {
+                Ok(()) => {
+                    search.paging = Paging::Idle;
+                    self.search_more_if_trimmed();
+                }
+                // Not the page the results wait for: left out, and Try again asks it anew.
+                Err(refused) => {
+                    log::warn!("a page of search results was left out: {refused}");
+                    search.paging = Paging::Failed;
+                }
+            },
             // A reconnect since: the results are stale; search again.
             Err(SearchError::Session(ClientError::Superseded)) => {
                 search.stop();

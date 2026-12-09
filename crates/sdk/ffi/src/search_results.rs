@@ -171,22 +171,23 @@ impl FfiSearchResults {
     /// Returns `FfiSearchError::InvalidData` for a different surface, query, account,
     /// generation or predecessor cursor, including repeated or terminal-page appends.
     pub fn append(&self, page: &Arc<FfiSearchPage>) -> Result<FfiSearchBatch, FfiSearchError> {
-        if !Arc::ptr_eq(&self.surface, &page.surface)
-            || !Arc::ptr_eq(&self.query, &page.query)
-            || self.account != page.inner.account
-            || self.generation != page.inner.generation
-        {
+        // Foreign object identity stays here; the continuation, account and generation
+        // checks are the shared results' own.
+        if !Arc::ptr_eq(&self.surface, &page.surface) || !Arc::ptr_eq(&self.query, &page.query) {
             return Err(FfiSearchError::InvalidData);
         }
+        let from = page
+            .from_cursor
+            .as_ref()
+            .ok_or(FfiSearchError::InvalidData)?;
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if inner.next().is_none() || inner.next() != page.from_cursor.as_ref() {
-            return Err(FfiSearchError::InvalidData);
-        }
         let start = inner.items().len();
-        inner.append(&page.inner);
+        inner
+            .append_after(from, &page.inner)
+            .map_err(|_| FfiSearchError::InvalidData)?;
         Ok(self.batch(&inner, start))
     }
     /// Reprojects parsed emoji after a catalog revision; returned rows replace the current list.

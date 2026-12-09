@@ -7,7 +7,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use papo_sdk::{Message, MessageKey, SearchCursor, SearchHit, SearchPage, Uuid};
+use papo_sdk::{
+    AccountId, Generation, Message, MessageKey, SearchCursor, SearchHit, SearchPage, Uuid,
+};
 
 use super::local_days::SearchWindow;
 use crate::message_content::{CustomEmojis, MessageContent};
@@ -91,7 +93,31 @@ pub struct SearchResults {
     listed: HashSet<Uuid>,
     next: Option<SearchCursor>,
     complete: bool,
+    /// The account and generation of the first page; a later page must come from the same.
+    source: Option<(AccountId, Generation)>,
 }
+
+/// Why [`SearchResults::append_after`] did not add a page; the results are unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SearchPageRefused {
+    /// The last page is already in.
+    Exhausted,
+    /// The page does not continue the results: another query, account or generation, a
+    /// repeat, or out of order.
+    NotNext,
+}
+
+impl std::fmt::Display for SearchPageRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Exhausted => "search results already complete",
+            Self::NotNext => "search page does not continue the results",
+        })
+    }
+}
+
+impl std::error::Error for SearchPageRefused {}
 
 impl SearchResults {
     /// The results of a query's first page.
@@ -106,15 +132,38 @@ impl SearchResults {
     pub fn first_within(page: &SearchPage, window: SearchWindow) -> Self {
         let mut results = Self {
             window,
+            source: Some((page.account, page.generation)),
             ..Self::default()
         };
         results.append(page);
         results
     }
 
-    /// Adds the next page. A hit already listed (the backend's pages overlap only on a bug),
-    /// malformed or outside the window is left out.
-    pub fn append(&mut self, page: &SearchPage) {
+    /// Adds the page asked with cursor `from`, which must be [`Self::next`]. A hit already
+    /// listed (the backend's pages overlap only on a bug), malformed or outside the window is
+    /// left out.
+    /// # Errors
+    /// Refuses, leaving the results unchanged, a page after the last one or one that does not
+    /// continue from [`Self::next`]: an answer to another or a stale request, or a repeat.
+    pub fn append_after(
+        &mut self,
+        from: &SearchCursor,
+        page: &SearchPage,
+    ) -> Result<(), SearchPageRefused> {
+        let Some(next) = &self.next else {
+            return Err(SearchPageRefused::Exhausted);
+        };
+        let same_source = self.source.as_ref().is_some_and(|(account, generation)| {
+            page.account == *account && page.generation == *generation
+        });
+        if next != from || !same_source {
+            return Err(SearchPageRefused::NotNext);
+        }
+        self.append(page);
+        Ok(())
+    }
+
+    fn append(&mut self, page: &SearchPage) {
         for hit in &page.hits {
             let Some(item) = SearchResultItem::of(hit, &self.emojis) else {
                 continue;

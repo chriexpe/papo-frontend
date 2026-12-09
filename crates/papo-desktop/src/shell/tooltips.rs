@@ -60,7 +60,10 @@ impl Shell {
                 let (message, _) = open.message(*id)?;
                 let chips = reaction_chips(message, &self.outgoing(key.account));
                 let chip = chips.iter().find(|chip| chip.emoji == *emoji)?;
-                let list = open.reactors.get(*id, &chips).filter(|list| list.started)?;
+                let list = open
+                    .reactors
+                    .get(*id, &chips)
+                    .filter(|list| list.started())?;
                 let name = self
                     .reacting()
                     .shown(emoji)?

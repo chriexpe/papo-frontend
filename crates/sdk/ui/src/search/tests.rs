@@ -235,6 +235,43 @@ fn page(hits: Vec<SearchHit>, more: bool) -> SearchPage {
     }
 }
 
+/// Adds `page` as the continuation the results ask for.
+fn continue_with(results: &mut SearchResults, page: &SearchPage) {
+    let from = results.next().cloned().expect("a next page");
+    results
+        .append_after(&from, page)
+        .expect("the page continues the results");
+}
+
+#[test]
+fn a_page_that_does_not_continue_the_results_is_refused_and_changes_nothing() {
+    let mut results = SearchResults::first(&page(vec![hit(2, "2026-01-02T00:00:00Z")], true));
+    let from = results.next().cloned().unwrap();
+    let forged = SearchCursor {
+        created_at: "2026-01-02T00:00:00Z".into(),
+        id: id(2).to_string(),
+    };
+    let next = page(vec![hit(1, "2026-01-01T00:00:00Z")], false);
+    assert_eq!(
+        results.append_after(&forged, &next),
+        Err(SearchPageRefused::NotNext)
+    );
+    let mut stale = next.clone();
+    stale.generation = Generation::for_test(2);
+    assert_eq!(
+        results.append_after(&from, &stale),
+        Err(SearchPageRefused::NotNext)
+    );
+    assert_eq!(results.items().len(), 1);
+    results.append_after(&from, &next).unwrap();
+    // The last page is in: a repeat would list its hits again.
+    assert_eq!(
+        results.append_after(&from, &next),
+        Err(SearchPageRefused::Exhausted)
+    );
+    assert_eq!(results.count(), SearchCount::Exact(2));
+}
+
 #[test]
 fn the_count_is_a_floor_until_the_last_page_is_in() {
     let mut results = SearchResults::first(&page(
@@ -253,14 +290,17 @@ fn the_count_is_a_floor_until_the_last_page_is_in() {
         result.created_at = Some("yesterday".into());
         result
     });
-    results.append(&page(
-        vec![
-            hit(1, "2026-01-01T00:00:00Z"),
-            malformed,
-            hit(0, "2025-12-31T00:00:00Z"),
-        ],
-        false,
-    ));
+    continue_with(
+        &mut results,
+        &page(
+            vec![
+                hit(1, "2026-01-01T00:00:00Z"),
+                malformed,
+                hit(0, "2025-12-31T00:00:00Z"),
+            ],
+            false,
+        ),
+    );
     assert_eq!(results.count(), SearchCount::Exact(3));
     assert!(results.next().is_none());
     let first = &results.items()[0];
@@ -347,13 +387,16 @@ fn results_keep_to_the_window_and_want_the_next_page_when_one_kept_nothing() {
         SearchResults::first_within(&page(vec![hit(1, "2026-11-21T04:00:00Z")], true), window);
     assert!(results.wants_next(), "the whole page was past the window");
     let mut results = results;
-    results.append(&page(
-        vec![
-            hit(2, "2026-11-21T01:30:00Z"),
-            hit(3, "2026-11-20T02:00:00Z"),
-        ],
-        false,
-    ));
+    continue_with(
+        &mut results,
+        &page(
+            vec![
+                hit(2, "2026-11-21T01:30:00Z"),
+                hit(3, "2026-11-20T02:00:00Z"),
+            ],
+            false,
+        ),
+    );
     assert_eq!(results.count(), SearchCount::Exact(1));
     assert_eq!(results.items()[0].id(), id(102));
 }
@@ -421,13 +464,16 @@ fn the_first_page_starts_at_the_windows_end_and_a_hit_before_it_ends_the_list() 
     assert_eq!(cursor.id, Uuid::nil().to_string());
     let mut results =
         SearchResults::first_within(&page(vec![hit(1, "2026-11-20T12:00:00Z")], true), window);
-    results.append(&page(
-        vec![
-            hit(2, "2026-11-20T04:00:00Z"),
-            hit(3, "2026-11-20T02:00:00Z"),
-        ],
-        true,
-    ));
+    continue_with(
+        &mut results,
+        &page(
+            vec![
+                hit(2, "2026-11-20T04:00:00Z"),
+                hit(3, "2026-11-20T02:00:00Z"),
+            ],
+            true,
+        ),
+    );
     assert_eq!(
         results.count(),
         SearchCount::Exact(2),

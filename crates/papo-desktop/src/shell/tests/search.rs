@@ -91,7 +91,7 @@ fn results(rt: &mut Runtime<Shell>, hits: &[(u128, &str)], more: bool) {
         let search = shell.search.as_mut().unwrap();
         search.run_due_s = None;
         search.asked = asked;
-        search.found = Found::Ready(SearchResults::first(&page));
+        search.found = Found::Ready(Box::new(SearchResults::first(&page)));
     });
     rt.frame(FRAME_S);
 }
@@ -460,13 +460,50 @@ fn a_failed_page_waits_for_its_try_again() {
         let search = shell.search.as_mut().unwrap();
         search.answered = revision;
         search.paging = Paging::Loading;
-        shell.search_paged(revision, Err(SearchError::InvalidData));
+        let from = SearchCursor {
+            created_at: "2026-01-01T00:00:00Z".into(),
+            id: Uuid::nil().to_string(),
+        };
+        shell.search_paged(revision, &from, Err(SearchError::InvalidData));
     });
     rt.frame(FRAME_S);
     assert_eq!(rt.state.search.as_ref().unwrap().paging, Paging::Failed);
     assert!(shows(&rt, "Try again"));
     rt.update(|shell, _tx| {
         assert!(!shell.search_rows_visible(0..1), "no page asked on its own");
+    });
+}
+
+#[test]
+fn a_page_asked_from_elsewhere_is_left_out_and_waits_for_its_try_again() {
+    let mut rt = conversation("");
+    rt.poll = Some(Shell::poll);
+    ctrl(&mut rt, 'f');
+    let revision = asked(&mut rt, "hit");
+    results(&mut rt, &[(1, "general")], true);
+    let account = key(&rt).account;
+    rt.update(move |shell, _tx| {
+        let search = shell.search.as_mut().unwrap();
+        search.answered = revision;
+        search.paging = Paging::Loading;
+        let page = SearchPage {
+            account,
+            generation: Generation::for_test(1),
+            hits: Vec::new(),
+            next: None,
+        };
+        let elsewhere = SearchCursor {
+            created_at: "2026-01-01T00:00:00Z".into(),
+            id: Uuid::nil().to_string(),
+        };
+        shell.search_paged(revision, &elsewhere, Ok(page));
+        let search = shell.search.as_ref().unwrap();
+        let Found::Ready(results) = &search.found else {
+            panic!("results kept");
+        };
+        assert_eq!(results.items().len(), 1);
+        assert!(results.next().is_some(), "still waiting for its next page");
+        assert_eq!(search.paging, Paging::Failed);
     });
 }
 

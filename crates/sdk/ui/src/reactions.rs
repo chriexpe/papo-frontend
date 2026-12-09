@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use papo_sdk::{
     Message, Operation, OperationKind, OperationState, OutgoingSnapshot, Uuid,
-    operations::interactions::{MessageReactionGroup, ReactorPage},
+    operations::interactions::{MessageReactionGroup, ReactorCursor, ReactorPage},
 };
 
 use crate::{ChannelCapabilities, operations::ReactionEmoji};
@@ -165,8 +165,33 @@ pub struct Reactors {
     /// When each person reacted with each emoji, as an ordinal over all pages: a tab lists
     /// its people in the order they used its emoji.
     reacted: HashMap<(Uuid, ReactionEmoji), usize>,
-    exhausted: bool,
+    /// Where the next page starts: none before the first page and once all are read.
+    next: Option<ReactorCursor>,
+    /// A first page was folded in.
+    started: bool,
 }
+
+/// Why [`Reactors::push_after`] did not fold a page in; the list is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReactorPageRefused {
+    /// Every page was already read.
+    Exhausted,
+    /// The page does not continue the last folded one: another message or request, a repeat,
+    /// or out of order.
+    NotNext,
+}
+
+impl std::fmt::Display for ReactorPageRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Exhausted => "reactor pages already exhausted",
+            Self::NotNext => "reactor page does not continue the list",
+        })
+    }
+}
+
+impl std::error::Error for ReactorPageRefused {}
 
 impl Reactors {
     /// An empty list for a message with these `chips`, before any page.
@@ -182,14 +207,48 @@ impl Reactors {
             others: Vec::new(),
             index: HashMap::new(),
             reacted: HashMap::new(),
-            exhausted: false,
+            next: None,
+            started: false,
         }
     }
 
-    /// Adds the next page. This account's rows in it join its own (the chips may not know a
-    /// change made on another device yet); its row stays first either way. Rebuild the list
-    /// when the chips change.
-    pub fn push(&mut self, page: &ReactorPage) {
+    /// Where the next page starts, for the next `reaction_users` request: none before the first
+    /// page (ask without a cursor) and once every page is read.
+    #[must_use]
+    pub fn next(&self) -> Option<&ReactorCursor> {
+        self.next.as_ref()
+    }
+
+    /// Whether a first page was folded in.
+    #[must_use]
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
+    /// Folds in the page asked with cursor `from` (none for the first page). This account's rows
+    /// in it join its own (the chips may not know a change made on another device yet); its row
+    /// stays first either way. Rebuild the list when the chips change.
+    /// # Errors
+    /// Refuses, leaving the list unchanged, a page after the last one or one that does not
+    /// continue from [`Self::next`]: an answer to another or a stale request, or a repeat.
+    pub fn push_after(
+        &mut self,
+        from: Option<&ReactorCursor>,
+        page: &ReactorPage,
+    ) -> Result<(), ReactorPageRefused> {
+        if self.exhausted() {
+            return Err(ReactorPageRefused::Exhausted);
+        }
+        if from != self.next.as_ref() {
+            return Err(ReactorPageRefused::NotNext);
+        }
+        self.fold(page);
+        self.next.clone_from(&page.next);
+        self.started = true;
+        Ok(())
+    }
+
+    fn fold(&mut self, page: &ReactorPage) {
         for (user, emoji) in in_order(&page.groups) {
             if user == self.account_user {
                 if !self.yours.contains(&emoji) {
@@ -211,7 +270,6 @@ impl Reactors {
                 self.others[at].emoji.push(emoji);
             }
         }
-        self.exhausted = page.next.is_none();
     }
 
     /// The people to list: everyone, or those who reacted with `filter`; this account first.
@@ -239,7 +297,7 @@ impl Reactors {
     /// chip, for all): pages remain and the loaded ones list fewer people than the total.
     #[must_use]
     pub fn wants_more(&self, filter: Option<&ReactionEmoji>, chips: &[ReactionChip]) -> bool {
-        if self.exhausted {
+        if self.exhausted() {
             return false;
         }
         let listed = |emoji: &ReactionEmoji| {
@@ -259,7 +317,7 @@ impl Reactors {
     /// Whether every page is loaded.
     #[must_use]
     pub fn exhausted(&self) -> bool {
-        self.exhausted
+        self.started && self.next.is_none()
     }
 }
 

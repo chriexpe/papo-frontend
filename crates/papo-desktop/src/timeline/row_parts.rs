@@ -290,7 +290,7 @@ fn chips(
     looks: &EmojiLooks,
 ) -> Vec<Chip> {
     let reacting = &style.reacting;
-    let list = open.reactors.get(id, chips).filter(|list| list.started);
+    let list = open.reactors.get(id, chips).filter(|list| list.started());
     chips
         .iter()
         .filter_map(|chip| {

@@ -43,8 +43,6 @@ pub struct FfiReactorsView {
 struct ReactorState {
     reducer: ui::Reactors,
     chips: Vec<ui::ReactionChip>,
-    started: bool,
-    next: Option<Arc<()>>,
 }
 
 /// One native reactor panel, bound to its original account, generation and message.
@@ -87,18 +85,10 @@ impl FfiReactors {
         }
         let mut owner = self.lock();
         let state = owner.as_mut().ok_or(FfiError::Closed)?;
-        if (state.started && state.next.is_none())
-            || !same_cursor(state.next.as_ref(), page.previous.as_ref())
-        {
-            return Err(FfiError::InvalidInput);
-        }
-        state.reducer.push(&page.inner);
-        state.started = true;
-        state.next = page
-            .next
-            .as_ref()
-            .map(|cursor| Arc::clone(&cursor.identity));
-        Ok(())
+        state
+            .reducer
+            .push_after(page.previous.as_ref(), &page.inner)
+            .map_err(|_| FfiError::InvalidInput)
     }
 
     /// Reads the shared rows, exhaustion and filtered pagination demand together.
@@ -131,14 +121,6 @@ impl FfiReactors {
     /// Releases loaded reducer rows and continuation ownership. Idempotent.
     pub fn release(&self) {
         *self.lock() = None;
-    }
-}
-
-fn same_cursor(expected: Option<&Arc<()>>, actual: Option<&Arc<()>>) -> bool {
-    match (expected, actual) {
-        (None, None) => true,
-        (Some(expected), Some(actual)) => Arc::ptr_eq(expected, actual),
-        _ => false,
     }
 }
 
@@ -187,8 +169,6 @@ impl FfiSession {
             state: Mutex::new(Some(ReactorState {
                 reducer: ui::Reactors::new(self.inner.account().user(), &chips),
                 chips,
-                started: false,
-                next: None,
             })),
         }))
     }

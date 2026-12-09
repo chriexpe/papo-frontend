@@ -5,7 +5,7 @@
 //! the account does not know yet, so their names show (the SDK publishes
 //! them with the account's resources).
 
-use papo_sdk::operations::interactions::ReactorPage;
+use papo_sdk::operations::interactions::{ReactorCursor, ReactorPage};
 use papo_sdk::{HistoryOrder, Uuid};
 use papo_sdk_ui::reaction_chips;
 
@@ -40,6 +40,7 @@ impl Shell {
         };
         let updates = sdk.updates();
         sdk.run(move |client| async move {
+            let from = request.cursor.clone();
             let page = match client.session(key.account) {
                 Ok(session) => session
                     .operations()
@@ -52,20 +53,22 @@ impl Shell {
             let page = page
                 .inspect_err(|error| log::warn!("who reacted was not read: {error}"))
                 .ok();
-            updates
-                .send(move |shell| shell.reactors_arrived(key, request.id, request.ticket, page));
+            updates.send(move |shell| {
+                shell.reactors_arrived(key, request.id, request.ticket, from.as_ref(), page)
+            });
         });
         true
     }
 
-    /// A page of who reacted to message `id` arrived (none when it could
-    /// not be read). Taken by its timeline, shown or not, so no list waits
+    /// A page of who reacted to message `id`, asked with cursor `from`,
+    /// arrived (none when it could not be read). Taken by its timeline, shown or not, so no list waits
     /// for an answer it dropped. Returns whether the view changed.
     fn reactors_arrived(
         &mut self,
         key: TimelineKey,
         id: Uuid,
         ticket: u64,
+        from: Option<&ReactorCursor>,
         page: Option<ReactorPage>,
     ) -> bool {
         let Some(open) = self.tabs.open_mut(key) else {
@@ -87,7 +90,7 @@ impl Shell {
                     .is_none_or(|resources| resources.users.get(*user).is_none())
             })
             .collect();
-        if !open.reactors.arrived(id, ticket, page) {
+        if !open.reactors.arrived(id, ticket, from, page) {
             return false;
         }
         self.want_avatars(key.account, reactors);

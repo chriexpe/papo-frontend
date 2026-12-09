@@ -168,7 +168,7 @@ impl Shell {
                 let mut results = SearchResults::first_within(&page, search.window);
                 // Its `:name:` draw as the account's emoji, and so do later pages'.
                 results.set_custom_emojis(&emojis);
-                search.found = Found::Ready(results);
+                search.found = Found::Ready(Box::new(results));
             }
             // The search is still current, so the SDK cancelled it (its
             // connection went): said as a failure, never left waiting.

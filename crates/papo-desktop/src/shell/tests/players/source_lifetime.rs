@@ -142,7 +142,7 @@ fn open_from_search(
             false,
         );
         let mut search = Search::new(key.account, Place::Server { channel: shown });
-        search.found = Found::Ready(SearchResults::first(&page));
+        search.found = Found::Ready(Box::new(SearchResults::first(&page)));
         shell.search = Some(search);
         shell.hydrate_visible_hits(0..1);
     });
