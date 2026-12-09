@@ -53,7 +53,7 @@ internal fun SdkConversationComposer(
         @Composable
         (FfiOutgoingAttachment, (FfiOutgoingAttachment) -> Unit, () -> Unit) -> Unit =
         { input, apply, dismiss ->
-            SdkAttachmentOptions(input, apply, dismiss)
+            SdkImageAttachmentOptions(session, input, apply, dismiss)
         },
     placeholder: String = ui(R.string.message),
     enabled: Boolean = true,
