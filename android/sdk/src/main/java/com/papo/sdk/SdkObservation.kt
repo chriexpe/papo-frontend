@@ -8,6 +8,7 @@ import com.papo.sdk.generated.FfiAuth
 import com.papo.sdk.generated.FfiAuthState
 import com.papo.sdk.generated.FfiConnectionStatus
 import com.papo.sdk.generated.FfiSession
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -66,12 +67,28 @@ fun FfiSession.connectionStates(): Flow<FfiConnectionStatus> =
  * native editor/scroll lifetimes; this adapter never advances reading or retargets an old session.
  * Capture the concrete State in apply. Never look up a mutable current-account/current-window State
  * from an old collector; each source replacement installs a fresh State after closing the old one.
+ *
+ * A failure from the SDK (for example `Closed` after shutdown or sign-out) or from apply ends this
+ * collection and is handed to onFailure on the main thread, instead of escaping into the owner's
+ * scope and crashing the process. Cancellation is not a failure; an `Error` is never caught.
  */
 fun <Event> Flow<Event>.collectWhileActive(
     owner: LifecycleOwner,
     minimumState: Lifecycle.State = Lifecycle.State.STARTED,
+    onFailure: (Exception) -> Unit,
     apply: (Event) -> Unit,
 ): Job =
     owner.lifecycleScope.launch(Dispatchers.Main.immediate) {
-        owner.repeatOnLifecycle(minimumState) { collect { apply(it) } }
+        endOnFailure(onFailure) { owner.repeatOnLifecycle(minimumState) { collect { apply(it) } } }
     }
+
+/** Runs block, handing an exception other than cancellation to onFailure. */
+internal suspend fun endOnFailure(onFailure: (Exception) -> Unit, block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (failure: Exception) {
+        onFailure(failure)
+    }
+}

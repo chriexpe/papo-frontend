@@ -52,6 +52,7 @@ internal suspend fun measureLifecycleRestart(
         withContext(Dispatchers.Main) {
             ProofLifecycleOwner().also { it.lifecycle.currentState = Lifecycle.State.CREATED }
         }
+    var collectorFailure: Exception? = null
     val collection =
         session
             .channelDeliveries()
@@ -74,7 +75,7 @@ internal suspend fun measureLifecycleRestart(
                     completions += 1
                 }
             }
-            .collectWhileActive(owner) { delivery ->
+            .collectWhileActive(owner, onFailure = { collectorFailure = it }) { delivery ->
                 assertSame(Looper.getMainLooper(), Looper.myLooper())
                 state.apply(delivery)
                 if (delivery is ChannelDelivery.Initial) {
@@ -108,6 +109,7 @@ internal suspend fun measureLifecycleRestart(
         }
         withTimeout(10000) { collection.join() }
         withContext(Dispatchers.Main) {
+            assertEquals(null, collectorFailure)
             assertEquals(2, completions)
             assertEquals(0, active)
             state.close()

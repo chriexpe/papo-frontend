@@ -48,19 +48,25 @@ fun FfiSession.notificationDeliveries(): Flow<FfiNotificationDelivery> =
  * Holds the shared SDK's interactive guard for a foreground owner. The SDK preempts background
  * work; Android owns which lifecycle is interactive. No separate transport or account readiness
  * gate.
+ *
+ * If the guard cannot be taken (the client shut down, or its wrapper is closed), holding ends and
+ * the failure goes to onFailure instead of crashing the process at the next lifecycle start.
  */
 fun FfiClient.holdInteractiveWhileActive(
     owner: LifecycleOwner,
     minimumState: Lifecycle.State = Lifecycle.State.STARTED,
+    onFailure: (Exception) -> Unit,
 ): Job =
     owner.lifecycleScope.launch(Dispatchers.Main.immediate) {
-        owner.repeatOnLifecycle(minimumState) {
-            val guard = interactiveSync()
-            try {
-                awaitCancellation()
-            } finally {
-                guard.release()
-                guard.close()
+        endOnFailure(onFailure) {
+            owner.repeatOnLifecycle(minimumState) {
+                val guard = interactiveSync()
+                try {
+                    awaitCancellation()
+                } finally {
+                    guard.release()
+                    guard.close()
+                }
             }
         }
     }
