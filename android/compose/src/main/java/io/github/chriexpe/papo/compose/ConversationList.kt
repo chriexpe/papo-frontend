@@ -3,15 +3,12 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,7 +33,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
 import io.github.chriexpe.papo.core.Action
 import io.github.chriexpe.papo.core.SearchAnalysis
@@ -436,6 +432,7 @@ private fun PersonItem(
     )
 }
 
+/** Temporary legacy caller; removed when the final SDK entry replaces CoreRepository. */
 @Composable
 internal fun ChannelItem(
     channel: io.github.chriexpe.papo.core.ChannelView,
@@ -443,59 +440,16 @@ internal fun ChannelItem(
     onSettings: ((String) -> Unit)? = null,
     muted: Boolean = false,
 ) {
-    DensityListItem(
-        headlineContent = {
-            Text(
-                channel.name,
-                fontWeight = if (!muted && channel.unread) FontWeight.Bold else FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (muted) .55f else 1f),
-            )
-        },
-        supportingContent =
-            if (channel.topic.isNotBlank())
-                ({
-                    Text(
-                        channel.topic,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                })
-            else null,
-        leadingContent = {
-            Box(
-                Modifier.size(LocalUiDimensions.current.listIcon)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (channel.kind == "voice")
-                    Icon(
-                        Icons.Outlined.VolumeUp,
-                        ui(R.string.voice_channel),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                else Text("#", fontSize = 23.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        trailingContent = {
-            if (muted) Icon(Icons.Outlined.NotificationsOff, ui(R.string.channel_muted_state))
-            else if (channel.mentions > 0) Badge { Text(channel.mentions.toString()) }
-            else if (channel.unread)
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-            else
-                Icon(
-                    Icons.Outlined.ChevronRight,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-        },
-        modifier =
-            Modifier.clip(RoundedCornerShape(18.dp))
-                .combinedClickable(
-                    onClick = { onOpen(channel.id) },
-                    onLongClick = onSettings?.let { action -> { action(channel.id) } },
-                    onLongClickLabel = ui(R.string.channel_settings),
-                ),
+    ChannelRow(
+        id = channel.id,
+        name = channel.name,
+        topic = channel.topic,
+        voice = channel.kind == "voice",
+        unread = channel.unread,
+        mentions = channel.mentions.takeIf { it > 0 }?.toString(),
+        muted = muted,
+        onOpen = { onOpen(channel.id) },
+        onSettings = onSettings?.let { action -> { action(channel.id) } },
     )
 }
 
