@@ -102,7 +102,25 @@ fn captured_old_draft_keeps_its_source_but_serialized_unknown_or_foreign_markers
         let (session, other, channel) = accounts(&f).await?;
         let owned = acquire(&f, &session, 32, false).await?;
         let selected = session.expressions().select_owned_gif(owned.id).await?;
-        let marker = serde_json::to_value(&selected)?["owned_gif"].clone();
+        // A live staged selection is never serialized; take the marker the SDK itself persisted.
+        let revision = session
+            .outgoing()
+            .save_draft(channel, body(selected), UnixMicros(1), None)
+            .await?;
+        let stored: Vec<u8> = rusqlite::Connection::open(f.profile.path().join("state.sqlite"))?
+            .query_row(
+                "SELECT body FROM drafts WHERE user_id = ?1",
+                [session.account().user().as_bytes()],
+                |row| row.get(0),
+            )?;
+        let marker =
+            serde_json::from_slice::<serde_json::Value>(&stored)?["message"]["attachments"][0]
+                ["owned_gif"]
+                .clone();
+        assert!(
+            marker.is_object(),
+            "the persisted draft keeps its owned GIF marker"
+        );
         let untrusted = |marker: serde_json::Value| -> Result<OutgoingAttachment> {
             let mut value =
                 serde_json::to_value(OutgoingAttachment::from_bytes("untrusted.gif", gif(32)))?;
@@ -130,10 +148,6 @@ fn captured_old_draft_keeps_its_source_but_serialized_unknown_or_foreign_markers
                 .await,
             Err(OutgoingError::NotFound)
         ));
-        let revision = session
-            .outgoing()
-            .save_draft(channel, body(selected), UnixMicros(1), None)
-            .await?;
         let captured = session.outgoing().draft(channel).await?.unwrap();
         session
             .expressions()
