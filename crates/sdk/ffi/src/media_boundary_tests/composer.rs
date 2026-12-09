@@ -243,3 +243,55 @@ fn a_ticket_settles_an_uncertain_or_abandoned_admission_by_its_local_id() -> Tes
     })??;
     Ok(())
 }
+
+#[test]
+fn direct_enqueue_failures_settle_through_the_outbox_by_local_id() -> TestResult {
+    use crate::{
+        composer::FfiAdmissionOutcome,
+        outgoing_payload::{FfiOperationKind, FfiOutgoingMessage},
+    };
+    let message = |content: &str| FfiOperationKind::Message {
+        message: FfiOutgoingMessage {
+            content: content.into(),
+            reply_to: None,
+            embeds: Vec::new(),
+            gif: None,
+            emoji: Vec::new(),
+            attachments: Vec::new(),
+        },
+    };
+    let h = Harness::open(sdk::ClientConfig::default())?;
+    let session = h.login("ffi-enqueue")?;
+    h.run(async {
+        let (channel, _) = text_channel(&h, &session, "ffi-enqueue").await?;
+        let outgoing = session.outgoing();
+        let local = sdk::Uuid::from_u128(401).to_string();
+        outgoing
+            .enqueue(channel.clone(), local.clone(), message("queued"), 0)
+            .await?;
+        // A reused identity fails, but the outbox holds it: settled as admitted, never restored.
+        assert!(
+            outgoing
+                .enqueue(channel.clone(), local.clone(), message("again"), 1)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            outgoing.reconcile_admission(local).await?,
+            FfiAdmissionOutcome::Admitted
+        );
+        let unused = sdk::Uuid::from_u128(402).to_string();
+        assert_eq!(
+            outgoing.reconcile_admission(unused).await?,
+            FfiAdmissionOutcome::NotAdmitted
+        );
+        assert!(
+            outgoing
+                .reconcile_admission("not-a-uuid".into())
+                .await
+                .is_err()
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    Ok(())
+}
