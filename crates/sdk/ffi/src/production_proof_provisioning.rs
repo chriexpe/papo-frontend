@@ -75,14 +75,19 @@ impl FfiProductionProof {
         let id = sdk::ServerAddress::parse(&address)
             .map_err(|_| client_failure(FfiError::InvalidInput))?
             .id();
-        let removed = client.handle.remove_server_if_empty(id).await
+        let removed = client
+            .handle
+            .remove_server_if_empty(id)
+            .await
             .map_err(|error| client_failure(error.into()))?;
         if !removed {
             return Err(client_failure(FfiError::InvalidInput));
         }
         self.with_server(server, |server| async move {
             server.prepare_initial_setup().await.map_err(failure)
-        }).await.map_err(client_failure)?;
+        })
+        .await
+        .map_err(client_failure)?;
         client.prepare_server_setup(address).await
     }
 
@@ -93,8 +98,10 @@ impl FfiProductionProof {
         &self,
         server: FfiProofServer,
     ) -> Result<Arc<FfiServerSetup>, FfiServerSetupError> {
-        self.client().map_err(client_failure)?
-            .prepare_server_setup(self.setup_address(server).await?).await
+        self.client()
+            .map_err(client_failure)?
+            .prepare_server_setup(self.setup_address(server).await?)
+            .await
     }
 
     /// Uses ordinary public discovery after the setup result, without saving anything.
@@ -104,8 +111,10 @@ impl FfiProductionProof {
         &self,
         server: FfiProofServer,
     ) -> Result<FfiServerDiscovery, FfiServerSetupError> {
-        self.client().map_err(client_failure)?
-            .discover(self.setup_address(server).await?).await
+        self.client()
+            .map_err(client_failure)?
+            .discover(self.setup_address(server).await?)
+            .await
             .map_err(|reason| FfiServerSetupError::Discovery { reason })
     }
 
@@ -116,8 +125,10 @@ impl FfiProductionProof {
         &self,
         server: FfiProofServer,
     ) -> Result<FfiAddedServer, FfiServerSetupError> {
-        self.client().map_err(client_failure)?
-            .add_server(self.setup_address(server).await?, 0).await
+        self.client()
+            .map_err(client_failure)?
+            .add_server(self.setup_address(server).await?, 0)
+            .await
             .map_err(|reason| FfiServerSetupError::Discovery { reason })
     }
 
@@ -129,9 +140,14 @@ impl FfiProductionProof {
         server: FfiProofServer,
         step: FfiProofSetupStep,
     ) -> Result<Arc<FfiProofHold>, FfiError> {
-        let hold = self.with_server(server, move |server| async move {
-            server.hold_next_rest("POST", step.path()).await.map_err(failure)
-        }).await?;
+        let hold = self
+            .with_server(server, move |server| async move {
+                server
+                    .hold_next_rest("POST", step.path())
+                    .await
+                    .map_err(failure)
+            })
+            .await?;
         self.make_hold(hold)
     }
 
@@ -144,8 +160,12 @@ impl FfiProductionProof {
         step: FfiProofSetupStep,
     ) -> Result<(), FfiError> {
         self.with_server(server, move |server| async move {
-            server.fail_next_rest("POST", step.path(), 503).await.map_err(failure)
-        }).await
+            server
+                .fail_next_rest("POST", step.path(), 503)
+                .await
+                .map_err(failure)
+        })
+        .await
     }
 
     /// Reads content-free backend counters and active sessions for one named proof user.
@@ -167,7 +187,8 @@ impl FfiProductionProof {
                 logouts: counts.logouts,
                 active_sessions,
             })
-        }).await
+        })
+        .await
     }
 }
 

@@ -2,9 +2,9 @@
 #![cfg(feature = "test-support")]
 
 use papo_sdk::{
-    ApiError, ApiProblemKind, Client, ClientConfig, ClientError, ClientHandle, ConnectionState, CreateServerRequest,
-    DataRoot, DiscoveryFailure, LoginRequest, RegisterRequest, ServerId, ServerSetupError, ServerSetupResult,
-    SetupCredentialCleanup, UnixMicros,
+    ApiError, ApiProblemKind, Client, ClientConfig, ClientError, ClientHandle, ConnectionState,
+    CreateServerRequest, DataRoot, DiscoveryFailure, LoginRequest, RegisterRequest, ServerId,
+    ServerSetupError, ServerSetupResult, SetupCredentialCleanup, UnixMicros,
     secret::test_store::{Operation, ScriptedSecretStore},
 };
 use std::{sync::Arc, time::Duration};
@@ -22,30 +22,49 @@ fn initial_setup_uses_actual_bootstrap_auth_singleton_and_separate_onboarding() 
     cancellation::prove(&address, &password)?;
     let directory = tempfile::tempdir()?;
     let store = Arc::new(ScriptedSecretStore::default());
-    let mut client = Client::open(DataRoot::new(directory.path()), store.clone(), ClientConfig {
-        insecure_loopback: true,
-        ..ClientConfig::default()
-    })?;
+    let mut client = Client::open(
+        DataRoot::new(directory.path()),
+        store.clone(),
+        ClientConfig {
+            insecure_loopback: true,
+            ..ClientConfig::default()
+        },
+    )?;
     client.block_on(async {
         tokio::time::timeout(Duration::from_secs(30), async {
             prove(&client, &store, &address, &password).await
-        }).await?
+        })
+        .await?
     })??;
     let report = client.shutdown()?;
     assert!(report.reads_drained && report.state.finished && report.shared.finished);
     Ok(())
 }
 
-async fn prove(client: &Client, store: &ScriptedSecretStore, address: &str, password: &str) -> Result {
+async fn prove(
+    client: &Client,
+    store: &ScriptedSecretStore,
+    address: &str,
+    password: &str,
+) -> Result {
     cancellation::release(address).await?;
     let handle = client.handle();
     let (expected_server, owner) = register_initial_owner(&handle, address, password).await?;
-    assert!(handle.subscribe_registry().borrow().servers.is_empty());
-    assert!(handle.subscribe_registry().borrow().accounts.is_empty());
+    assert_eq!(
+        handle.subscribe_registry().borrow().servers,
+        [] as [papo_sdk::SavedServer; 0]
+    );
+    assert_eq!(
+        handle.subscribe_registry().borrow().accounts,
+        [] as [papo_sdk::SavedAccount; 0]
+    );
     assert_eq!(store.calls(Operation::Write), 0);
     race_creation(&handle, address, password, expected_server, &owner).await?;
     assert_eq!(store.calls(Operation::Write), 0);
-    assert!(handle.subscribe_registry().borrow().accounts.is_empty());
+    assert_eq!(
+        handle.subscribe_registry().borrow().accounts,
+        [] as [papo_sdk::SavedAccount; 0]
+    );
     assert!(matches!(
         handle.prepare_server_setup(address).await,
         Err(ServerSetupError::AlreadyConfigured)
@@ -74,22 +93,47 @@ async fn register_initial_owner(
     password: &str,
 ) -> Result<(ServerId, String)> {
     let error = handle.discover(address).await.unwrap_err();
-    assert_eq!(DiscoveryFailure::classify(&error), Some(DiscoveryFailure::NotSetUp));
+    assert_eq!(
+        DiscoveryFailure::classify(&error),
+        Some(DiscoveryFailure::NotSetUp)
+    );
     let anonymous = papo_api::RestClient::loopback(address)?;
-    assert!(matches!(anonymous.create_server(&request()).await,
-        Err(ApiError::Problem { status: 401, .. })), "setup still requires the pinned JWT middleware");
+    assert!(
+        matches!(
+            anonymous.create_server(&request()).await,
+            Err(ApiError::Problem { status: 401, .. })
+        ),
+        "setup still requires the pinned JWT middleware"
+    );
 
     let first = handle.prepare_server_setup(address).await?;
     let expected_server = first.server_id();
-    let registered = first.register_owner(RegisterRequest {
-        username: "cursorproof".into(), password: password.into(),
-    }).await?;
+    let registered = first
+        .register_owner(RegisterRequest {
+            username: "cursorproof".into(),
+            password: password.into(),
+        })
+        .await?;
     let owner = registered.id.ok_or("initial owner identity")?;
-    let refused = first.provision(login(password), CreateServerRequest { public: None, ..request() }).await?;
-    assert!(matches!(refused.result, ServerSetupResult::Rejected(ClientError::Api(ApiError::Problem { status: 400, problem }))
-        if problem.kind() == ApiProblemKind::InvalidParam), "omitted visibility keeps the backend private default and its password requirement");
+    let refused = first
+        .provision(
+            login(password),
+            CreateServerRequest {
+                public: None,
+                ..request()
+            },
+        )
+        .await?;
+    assert!(
+        matches!(refused.result, ServerSetupResult::Rejected(ClientError::Api(ApiError::Problem { status: 400, problem }))
+        if problem.kind() == ApiProblemKind::InvalidParam),
+        "omitted visibility keeps the backend private default and its password requirement"
+    );
     assert_eq!(refused.credentials, SetupCredentialCleanup::Revoked);
-    assert!(matches!(first.provision(login(password), request()).await, Err(ServerSetupError::Consumed)));
+    assert!(matches!(
+        first.provision(login(password), request()).await,
+        Err(ServerSetupError::Consumed)
+    ));
     Ok((expected_server, owner))
 }
 
@@ -102,7 +146,10 @@ async fn race_creation(
 ) -> Result {
     let one = handle.prepare_server_setup(address).await?;
     let two = handle.prepare_server_setup(address).await?;
-    let (one, two) = tokio::join!(one.provision(login(password), request()), two.provision(login(password), request()));
+    let (one, two) = tokio::join!(
+        one.provision(login(password), request()),
+        two.provision(login(password), request())
+    );
     let outcomes = [one?, two?];
     let mut acknowledged = 0;
     let mut already_configured = 0;
@@ -113,7 +160,12 @@ async fn race_creation(
             ServerSetupResult::Created(response) => {
                 acknowledged += 1;
                 assert_eq!(response.owner_id.as_deref(), Some(owner));
-                assert!(response.id.as_deref().is_some_and(|id| id.parse::<papo_sdk::Uuid>().is_ok()));
+                assert!(
+                    response
+                        .id
+                        .as_deref()
+                        .is_some_and(|id| id.parse::<papo_sdk::Uuid>().is_ok())
+                );
             }
             ServerSetupResult::AlreadyConfigured => already_configured += 1,
             result => return Err(format!("unexpected pinned setup outcome: {result:?}").into()),
@@ -134,7 +186,10 @@ async fn ordinary_sign_in(
     let added = handle.add_server(address, UnixMicros(0)).await?;
     assert_eq!(added.id, expected_server);
     assert!(added.discovery.public);
-    let session = handle.auth(added.id)?.login(login(password), UnixMicros(0)).await?;
+    let session = handle
+        .auth(added.id)?
+        .login(login(password), UnixMicros(0))
+        .await?;
     let mut connection = session.subscribe_connection();
     loop {
         let status = *connection.borrow_and_update();
@@ -146,8 +201,18 @@ async fn ordinary_sign_in(
     assert_eq!(session.account().user().to_string(), owner);
     assert_eq!(session.account().server(), expected_server);
     assert_eq!(store.calls(Operation::Write), 1);
-    assert_eq!(session.auth().connected_devices().await?.value.connections.ok_or("connections")?.len(), 1,
-        "every setup-only connection was revoked before ordinary sign-in");
+    assert_eq!(
+        session
+            .auth()
+            .connected_devices()
+            .await?
+            .value
+            .connections
+            .ok_or("connections")?
+            .len(),
+        1,
+        "every setup-only connection was revoked before ordinary sign-in"
+    );
     session.auth().logout().await?;
     Ok(())
 }

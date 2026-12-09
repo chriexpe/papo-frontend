@@ -138,10 +138,13 @@ async fn seed_backend() -> (RestClient, Uuid) {
         Err(papo_api::Error::Problem { status: 404, problem })
             if problem.kind() == papo_api::ProblemKind::NotFound);
     if unconfigured {
-        client.register(&RegisterRequest {
-            username: "cursorproof".into(),
-            password: password.clone(),
-        }).await.unwrap();
+        client
+            .register(&RegisterRequest {
+                username: "cursorproof".into(),
+                password: password.clone(),
+            })
+            .await
+            .unwrap();
     }
     client
         .login(&LoginRequest {
@@ -151,11 +154,14 @@ async fn seed_backend() -> (RestClient, Uuid) {
         .await
         .unwrap();
     if unconfigured {
-        client.create_server(&CreateServerRequest {
-            name: "Cursor proof".into(),
-            public: Some(true),
-            ..Default::default()
-        }).await.unwrap();
+        client
+            .create_server(&CreateServerRequest {
+                name: "Cursor proof".into(),
+                public: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
     }
     let channel = client
         .create_channel(&CreateChannelRequest {

@@ -15,21 +15,44 @@ use super::{
 fn lost_registration_answer_is_uncertain_and_does_not_repeat_the_registration() -> Result {
     let fixture = Fixture::with_request_timeout(fresh(), Duration::from_secs(1))?;
     fixture.run(async {
-        let setup = fixture.client().handle().prepare_server_setup(&fixture.server().base_url()).await?;
-        let mut held = fixture.server().hold_next_rest("POST", "/auth/register").await?;
+        let setup = fixture
+            .client()
+            .handle()
+            .prepare_server_setup(&fixture.server().base_url())
+            .await?;
+        let mut held = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/register")
+            .await?;
         let work = setup.clone();
         let registration = tokio::spawn(async move {
-            work.register_owner(RegisterRequest { username: credentials().username, password: password(0) }).await
+            work.register_owner(RegisterRequest {
+                username: credentials().username,
+                password: password(0),
+            })
+            .await
         });
         held.wait_started().await?;
-        assert!(matches!(registration.await?, Err(ServerSetupError::RegistrationUnknown(ClientError::Timeout))));
+        assert!(matches!(
+            registration.await?,
+            Err(ServerSetupError::RegistrationUnknown(ClientError::Timeout))
+        ));
         assert!(!setup.is_consumed());
         held.release();
-        assert_eq!(fixture.server().setup_request_counts().await.registrations, 1);
+        assert_eq!(
+            fixture.server().setup_request_counts().await.registrations,
+            1
+        );
         let outcome = setup.provision(credentials(), request()).await?;
-        assert!(matches!(outcome.result, ServerSetupResult::Created(_)), "the user exists despite lost registration acknowledgment");
+        assert!(
+            matches!(outcome.result, ServerSetupResult::Created(_)),
+            "the user exists despite lost registration acknowledgment"
+        );
         assert_eq!(outcome.credentials, SetupCredentialCleanup::Revoked);
-        assert_eq!(fixture.server().setup_request_counts().await.registrations, 1);
+        assert_eq!(
+            fixture.server().setup_request_counts().await.registrations,
+            1
+        );
         nothing_persisted(&fixture);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -46,13 +69,26 @@ fn a_lost_creation_acknowledgment_is_unknown_even_when_discovery_now_succeeds() 
         let attempt = tokio::spawn(async move { work.provision(credentials(), request()).await });
         held.wait_started().await?;
         let outcome = attempt.await??;
-        assert!(matches!(outcome.result, ServerSetupResult::Unknown(ClientError::Timeout)));
+        assert!(matches!(
+            outcome.result,
+            ServerSetupResult::Unknown(ClientError::Timeout)
+        ));
         assert_eq!(outcome.credentials, SetupCredentialCleanup::Revoked);
         assert!(setup.is_consumed());
         held.release();
-        assert!(matches!(fixture.client().handle().prepare_server_setup(&fixture.server().base_url()).await, Err(ServerSetupError::AlreadyConfigured)));
+        assert!(matches!(
+            fixture
+                .client()
+                .handle()
+                .prepare_server_setup(&fixture.server().base_url())
+                .await,
+            Err(ServerSetupError::AlreadyConfigured)
+        ));
         let counts = fixture.server().setup_request_counts().await;
-        assert_eq!((counts.creations, counts.created, counts.logouts), (1, 1, 1));
+        assert_eq!(
+            (counts.creations, counts.created, counts.logouts),
+            (1, 1, 1)
+        );
         assert_eq!(fixture.server().active_sessions("setup-owner").await, 0);
         nothing_persisted(&fixture);
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -65,13 +101,19 @@ fn cleanup_failure_keeps_acknowledged_creation_and_reports_unconfirmed_credentia
     let fixture = Fixture::new(fresh())?;
     fixture.run(async {
         let setup = prepared(&fixture).await?;
-        fixture.server().fail_next_rest("POST", "/auth/logout", 503).await?;
+        fixture
+            .server()
+            .fail_next_rest("POST", "/auth/logout", 503)
+            .await?;
         let outcome = setup.provision(credentials(), request()).await?;
         assert!(matches!(outcome.result, ServerSetupResult::Created(_)));
         assert_eq!(outcome.credentials, SetupCredentialCleanup::Unconfirmed);
         assert_eq!(fixture.server().active_sessions("setup-owner").await, 1);
         let counts = fixture.server().setup_request_counts().await;
-        assert_eq!((counts.creations, counts.created, counts.logouts), (1, 1, 1));
+        assert_eq!(
+            (counts.creations, counts.created, counts.logouts),
+            (1, 1, 1)
+        );
         nothing_persisted(&fixture);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -84,7 +126,10 @@ fn cancelling_the_host_wait_leaves_one_bounded_creation_and_cleanup() -> Result 
     fixture.run(async {
         let setup = prepared(&fixture).await?;
         let mut created = fixture.server().hold_next_rest("POST", "/server").await?;
-        let mut cleanup = fixture.server().hold_next_rest("POST", "/auth/logout").await?;
+        let mut cleanup = fixture
+            .server()
+            .hold_next_rest("POST", "/auth/logout")
+            .await?;
         let work = setup.clone();
         let waiting = tokio::spawn(async move { work.provision(credentials(), request()).await });
         created.wait_started().await?;
@@ -96,8 +141,14 @@ fn cancelling_the_host_wait_leaves_one_bounded_creation_and_cleanup() -> Result 
         assert_eq!(fixture.server().active_sessions("setup-owner").await, 0);
         cleanup.release();
         let counts = fixture.server().setup_request_counts().await;
-        assert_eq!((counts.creations, counts.created, counts.logouts), (1, 1, 1));
-        assert!(matches!(setup.provision(credentials(), request()).await, Err(ServerSetupError::Consumed)));
+        assert_eq!(
+            (counts.creations, counts.created, counts.logouts),
+            (1, 1, 1)
+        );
+        assert!(matches!(
+            setup.provision(credentials(), request()).await,
+            Err(ServerSetupError::Consumed)
+        ));
         nothing_persisted(&fixture);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;

@@ -98,9 +98,9 @@ impl ClientError {
     pub(crate) fn mutation_outcome_unknown(&self) -> bool {
         match self {
             Self::Api(papo_api::Error::NotDispatched) => false,
-            Self::Api(papo_api::Error::Problem { status, .. } | papo_api::Error::Http { status }) => {
-                *status >= 500 || *status == 408
-            }
+            Self::Api(
+                papo_api::Error::Problem { status, .. } | papo_api::Error::Http { status },
+            ) => *status >= 500 || *status == 408,
             _ => true,
         }
     }
