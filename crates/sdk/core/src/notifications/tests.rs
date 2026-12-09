@@ -17,7 +17,10 @@ pub(crate) fn fixture(path: &std::path::Path) -> (Client, Session) {
     fixture_with_config(path, ClientConfig::default())
 }
 
-pub(crate) fn fixture_with_config(path: &std::path::Path, config: ClientConfig) -> (Client, Session) {
+pub(crate) fn fixture_with_config(
+    path: &std::path::Path,
+    config: ClientConfig,
+) -> (Client, Session) {
     let client = Client::open(
         DataRoot::new(path),
         Arc::new(ScriptedSecretStore::default()),
@@ -139,7 +142,9 @@ fn own_visible_muted_disabled_and_non_triggered_candidates_are_suppressed() {
         .notifications()
         .set_visible_channels(BTreeSet::default())
         .unwrap();
-    settings.muted.insert(item.channel, crate::ChannelMute::Indefinite);
+    settings
+        .muted
+        .insert(item.channel, crate::ChannelMute::Indefinite);
     assert!(decision(&settings, &item).is_none());
     settings.muted.clear();
     settings.enabled = false;
@@ -226,7 +231,9 @@ fn mute_changes_consume_suppressed_identity_and_stale_epochs_cannot_claim() {
     client
         .block_on(async {
             let mut settings = NotificationSettings::default();
-            settings.muted.insert(candidate().channel, crate::ChannelMute::Indefinite);
+            settings
+                .muted
+                .insert(candidate().channel, crate::ChannelMute::Indefinite);
             session
                 .notifications()
                 .set_settings(settings)

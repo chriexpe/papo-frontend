@@ -132,22 +132,28 @@ impl From<sdk::ServerSetupOutcome> for FfiServerSetupOutcome {
         Self {
             server_id: value.server.to_string(),
             result: match value.result {
-                sdk::ServerSetupResult::Created(response) => {
-                    FfiServerSetupResult::Created { response: response.into() }
+                sdk::ServerSetupResult::Created(response) => FfiServerSetupResult::Created {
+                    response: response.into(),
+                },
+                sdk::ServerSetupResult::AlreadyConfigured => {
+                    FfiServerSetupResult::AlreadyConfigured
                 }
-                sdk::ServerSetupResult::AlreadyConfigured => FfiServerSetupResult::AlreadyConfigured,
                 sdk::ServerSetupResult::AuthenticationFailed(reason) => {
-                    FfiServerSetupResult::AuthenticationFailed { reason: reason.into() }
+                    FfiServerSetupResult::AuthenticationFailed {
+                        reason: reason.into(),
+                    }
                 }
                 sdk::ServerSetupResult::NotDispatched(reason) => {
-                    FfiServerSetupResult::NotDispatched { reason: reason.into() }
+                    FfiServerSetupResult::NotDispatched {
+                        reason: reason.into(),
+                    }
                 }
-                sdk::ServerSetupResult::Rejected(reason) => {
-                    FfiServerSetupResult::Rejected { reason: reason.into() }
-                }
-                sdk::ServerSetupResult::Unknown(reason) => {
-                    FfiServerSetupResult::Unknown { reason: reason.into() }
-                }
+                sdk::ServerSetupResult::Rejected(reason) => FfiServerSetupResult::Rejected {
+                    reason: reason.into(),
+                },
+                sdk::ServerSetupResult::Unknown(reason) => FfiServerSetupResult::Unknown {
+                    reason: reason.into(),
+                },
                 _ => FfiServerSetupResult::Unsupported,
             },
             credentials: match value.credentials {

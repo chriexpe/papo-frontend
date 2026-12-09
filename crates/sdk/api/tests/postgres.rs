@@ -6,10 +6,10 @@ use papo_api::{
     wire::{CreateChannelRequest, CreateServerRequest, LoginRequest, RegisterRequest},
 };
 
-#[path = "postgres_upload/mod.rs"]
-mod postgres_upload;
 #[path = "postgres_push/mod.rs"]
 mod postgres_push;
+#[path = "postgres_upload/mod.rs"]
+mod postgres_upload;
 
 #[tokio::test]
 #[ignore = "requires the pinned backend with a fresh PostgreSQL database"]
@@ -141,10 +141,13 @@ async fn seed_backend() -> (RestClient, Uuid) {
         Err(papo_api::Error::Problem { status: 404, problem })
             if problem.kind() == papo_api::ProblemKind::NotFound);
     if unconfigured {
-        client.register(&RegisterRequest {
-            username: "cursorproof".into(),
-            password: password.clone(),
-        }).await.unwrap();
+        client
+            .register(&RegisterRequest {
+                username: "cursorproof".into(),
+                password: password.clone(),
+            })
+            .await
+            .unwrap();
     }
     client
         .login(&LoginRequest {
@@ -154,11 +157,14 @@ async fn seed_backend() -> (RestClient, Uuid) {
         .await
         .unwrap();
     if unconfigured {
-        client.create_server(&CreateServerRequest {
-            name: "Cursor proof".into(),
-            public: Some(true),
-            ..Default::default()
-        }).await.unwrap();
+        client
+            .create_server(&CreateServerRequest {
+                name: "Cursor proof".into(),
+                public: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
     }
     let channel = client
         .create_channel(&CreateChannelRequest {

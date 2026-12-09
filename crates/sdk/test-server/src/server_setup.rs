@@ -54,7 +54,11 @@ impl TestServer {
         if state.auth.has_active_sessions() {
             return Err(Error::Configuration);
         }
-        state.auth.setup = Some(Access { exists: false, public: false, password: None });
+        state.auth.setup = Some(Access {
+            exists: false,
+            public: false,
+            password: None,
+        });
         state.resources.server = None;
         state.setup_requests = SetupRequestCounts::default();
         Ok(())
@@ -96,7 +100,11 @@ pub(crate) fn handle(
     if !public && request.password.as_deref().is_none_or(str::is_empty) {
         return Some(problem(400, "invalid-param", path));
     }
-    let username = state.resources.profiles.get(user).and_then(|profile| profile.username.clone());
+    let username = state
+        .resources
+        .profiles
+        .get(user)
+        .and_then(|profile| profile.username.clone());
     let server = Server {
         id: Some("00000000-0000-4000-8000-000000000000".into()),
         name: Some(request.name),
@@ -118,7 +126,11 @@ pub(crate) fn handle(
         "created_at": server.created_at,
     });
     state.resources.server = Some(server);
-    state.auth.setup = Some(Access { exists: true, public, password: request.password });
+    state.auth.setup = Some(Access {
+        exists: true,
+        public,
+        password: request.password,
+    });
     state.setup_requests.created = state.setup_requests.created.saturating_add(1);
     Some(Reply::json(200, response))
 }

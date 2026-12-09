@@ -188,7 +188,9 @@ fn disabled_master_mute_and_either_off_mode_decisively_filter_unknowns() {
     };
     let master_off = policy(&settings, &backend, false);
     settings.enabled = true;
-    settings.muted.insert(CHANNEL, crate::ChannelMute::Indefinite);
+    settings
+        .muted
+        .insert(CHANNEL, crate::ChannelMute::Indefinite);
     let muted = policy(&settings, &backend, false);
     settings.muted.clear();
     settings

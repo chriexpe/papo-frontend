@@ -4,28 +4,28 @@ pub(crate) mod backend;
 pub(crate) mod context;
 pub(crate) mod deliver;
 pub(crate) mod expiry;
-mod settings;
-mod settings_observation;
 pub(crate) mod inbox;
 pub(crate) mod ledger;
 pub(crate) mod live;
 mod live_queue;
 pub(crate) mod policy;
 pub(crate) mod push;
+mod settings;
+mod settings_observation;
 mod triggers;
 pub use inbox::{InboxCursor, InboxPage, NotificationRecord};
 pub use policy::ChannelNotificationMode;
+pub use push::{PushDevice, PushRegistration};
 pub use settings::{ChannelMute, NotificationSettings};
 pub use settings_observation::NotificationSettingsSubscription;
-pub use push::{PushDevice, PushRegistration};
 #[cfg(all(test, target_os = "linux"))]
 mod crash;
 #[cfg(test)]
 mod delivery_race_tests;
 #[cfg(test)]
-mod policy_signal_tests;
-#[cfg(test)]
 mod mute_tests;
+#[cfg(test)]
+mod policy_signal_tests;
 #[cfg(test)]
 mod read_evidence_tests;
 #[cfg(test)]
@@ -351,7 +351,6 @@ impl NotificationService {
         self.validate_target(&current)?;
         Ok(current)
     }
-
 }
 
 pub(super) fn id(raw: Option<&str>) -> Result<Uuid, NotificationError> {

@@ -1,5 +1,5 @@
 //! Encoding of the one protected account credential entry. Push recovery bytes stay in
-//! the platform SecretStore; durable push/removal metadata contains only fingerprints.
+//! the platform `SecretStore`; durable push/removal metadata contains only fingerprints.
 
 use crate::{ClientError, PushDevice, secret::SecretValue};
 use serde::{Deserialize, Serialize};

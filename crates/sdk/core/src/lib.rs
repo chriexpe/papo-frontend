@@ -58,8 +58,8 @@ pub use emoji_catalog::{
 };
 mod expressions;
 pub use expressions::{
-    CatalogPage, ExpressionError, ExpressionService, ExpressionSnapshot, Gif, GiphyConfig, Sticker,
-    MAX_OWNED_GIF_FAVORITES, OwnedGif, OwnedGifError, OwnedGifSource, RecentGif,
+    CatalogPage, ExpressionError, ExpressionService, ExpressionSnapshot, Gif, GiphyConfig,
+    MAX_OWNED_GIF_FAVORITES, OwnedGif, OwnedGifError, OwnedGifSource, RecentGif, Sticker,
 };
 pub use expressions::{ExpressionFault, ExpressionUpdate};
 mod media;
@@ -164,8 +164,8 @@ pub use account_cache::{AccountCache, AccountCaches, CacheError, CacheResource};
 pub use papo_api::wire::{
     Attachment, ChangePasswordRequest, Channel, DirectConversation, DropConnectionRequest, Embed,
     EmbedAuthor, EmbedField, EmbedFooter, EmbedMedia, ExternalAuthor, LoginRequest,
-    LoginServerRequest, PasswordResetConsumeRequest, RegisterRequest, RegisterResponse, Role, RoleSummary,
-    SearchResult, UserProfile, UserSummary,
+    LoginServerRequest, PasswordResetConsumeRequest, RegisterRequest, RegisterResponse, Role,
+    RoleSummary, SearchResult, UserProfile, UserSummary,
 };
 pub use read_points::ServerReadPoint;
 pub use resources::{

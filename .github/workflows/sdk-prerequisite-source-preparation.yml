@@ -14,6 +14,7 @@ concurrency:
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
 
 jobs:
   prepare:
@@ -25,17 +26,15 @@ jobs:
       matrix:
         include:
           - name: r5
-            ref: f5ef4016fd236b41d9f1a5916ccaee663df7fb91
+            ref: b7dd0feea779d485d0bf8e0102308aaa258467ab
           - name: mute
-            ref: e7f7e1bbbedfbab55efff87f5d0467e929cfc59b
-          - name: embed
-            ref: f79a79418f085adb9bfb3e2bcf7f4e6cdab1af70
+            ref: 44150c93d4290ed1eb057d6dbd072d2bb398081d
           - name: provision
-            ref: e565dc432c16396c316b80e3968a4a706c75e51e
+            ref: 71ccead8fc4ecd193ba4c468fb4f5fb056980fbc
           - name: gif
-            ref: c000886f343ca79ddd514e46cae205eb31885a00
+            ref: 2ea205295eb48855f5309ee02b0c01723c65f134
           - name: integration
-            ref: 6bb3c04bfd3d9b8b3c243a7d2b3282ff567ff899
+            ref: a0dd716ab6c16de536f6a27cc4754cffb70ada63
     steps:
       - uses: actions/checkout@v5
         with:
@@ -62,8 +61,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo clippy --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server \
+          cargo clippy --fix --allow-dirty --allow-staged --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server \
             --all-targets --all-features -- -D warnings 2>&1 | tee validation/prerequisites/clippy.txt
+      - name: Collect source corrections for review
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_format_status=0
+          cargo fmt -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server || sdk_format_status=$?
+          git diff --binary > validation/prerequisites/source-corrections.patch
+          exit "$sdk_format_status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

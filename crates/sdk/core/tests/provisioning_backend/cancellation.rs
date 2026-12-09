@@ -25,29 +25,48 @@ struct HeldResponse {
 pub(super) fn prove(address: &str, password: &str) -> Result {
     let directory = tempfile::tempdir()?;
     let store = Arc::new(ScriptedSecretStore::default());
-    let mut client = Client::open(DataRoot::new(directory.path()), store.clone(), ClientConfig {
-        insecure_loopback: true,
-        ..ClientConfig::default()
-    })?;
+    let mut client = Client::open(
+        DataRoot::new(directory.path()),
+        store.clone(),
+        ClientConfig {
+            insecure_loopback: true,
+            ..ClientConfig::default()
+        },
+    )?;
     let setup = client.block_on(prepare(&client, address, password))??;
     let held = setup.clone();
     let password = password.to_owned();
-    let caller = thread::spawn(move || host_wait(held.provision(
-        LoginRequest { username: "cancelproof".into(), password },
-        // The unchanged pinned handler rejects this. Withholding that real response means
-        // the SDK cannot know the refusal and must still classify creation as uncertain.
-        CreateServerRequest { name: String::new(), public: Some(true), ..Default::default() },
-    )));
+    let caller = thread::spawn(move || {
+        host_wait(held.provision(
+            LoginRequest {
+                username: "cancelproof".into(),
+                password,
+            },
+            // The unchanged pinned handler rejects this. Withholding that real response means
+            // the SDK cannot know the refusal and must still classify creation as uncertain.
+            CreateServerRequest {
+                name: String::new(),
+                public: Some(true),
+                ..Default::default()
+            },
+        ))
+    });
     let observed = client.block_on(observe(address))??;
     assert_eq!((observed.status, observed.requests), (400, 1));
     assert!(setup.is_consumed());
-    assert!(client.handle().subscribe_registry().borrow().servers.is_empty());
-    assert!(client.handle().subscribe_registry().borrow().accounts.is_empty());
+    let registry = client.handle().subscribe_registry();
+    assert_eq!(registry.borrow().servers, [] as [papo_sdk::SavedServer; 0]);
+    assert_eq!(registry.borrow().accounts, [] as [papo_sdk::SavedAccount; 0]);
     assert_eq!(store.calls(Operation::Write), 0);
     let report = client.shutdown()?;
     assert!(report.reads_drained && report.state.finished && report.shared.finished);
-    let outcome = caller.join().map_err(|_| "pinned setup caller panicked")??;
-    assert!(matches!(outcome.result, ServerSetupResult::Unknown(ClientError::Closed)));
+    let outcome = caller
+        .join()
+        .map_err(|_| "pinned setup caller panicked")??;
+    assert!(matches!(
+        outcome.result,
+        ServerSetupResult::Unknown(ClientError::Closed)
+    ));
     assert_eq!(outcome.credentials, SetupCredentialCleanup::Unconfirmed);
     // Client cancellation closes the held request. The proof-only barrier is also bounded;
     // no endpoint, account readiness or durable credential was added to production.
@@ -87,9 +106,13 @@ async fn observe(address: &str) -> Result<HeldResponse> {
 }
 
 pub(super) async fn release(address: &str) -> Result {
-    reqwest::Client::new().post(format!("{address}/__proof/setup-release"))
-        .send().await.map_err(|_| "pinned setup barrier release failed")?
-        .error_for_status().map_err(|_| "pinned setup barrier release refused")?;
+    reqwest::Client::new()
+        .post(format!("{address}/__proof/setup-release"))
+        .send()
+        .await
+        .map_err(|_| "pinned setup barrier release failed")?
+        .error_for_status()
+        .map_err(|_| "pinned setup barrier release refused")?;
     Ok(())
 }
 
@@ -108,7 +131,10 @@ fn host_wait<F: Future>(future: F) -> F::Output {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(value) => return value,
             Poll::Pending => {
-                assert!(Instant::now() < deadline, "pinned setup foreign wait exceeded watchdog");
+                assert!(
+                    Instant::now() < deadline,
+                    "pinned setup foreign wait exceeded watchdog"
+                );
                 thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
             }
         }

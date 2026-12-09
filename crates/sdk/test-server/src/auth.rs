@@ -93,15 +93,21 @@ impl Auth {
     }
 
     pub(crate) fn server_exists(&self, config: &Config) -> bool {
-        self.setup.as_ref().map_or(config.server_exists, |setup| setup.exists)
+        self.setup
+            .as_ref()
+            .map_or(config.server_exists, |setup| setup.exists)
     }
 
     fn server_public(&self, config: &Config) -> bool {
-        self.setup.as_ref().map_or(config.public, |setup| setup.public)
+        self.setup
+            .as_ref()
+            .map_or(config.public, |setup| setup.public)
     }
 
     pub(crate) fn has_active_sessions(&self) -> bool {
-        self.users.values().any(|user| !self.sessions.active(&user.id).is_empty())
+        self.users
+            .values()
+            .any(|user| !self.sessions.active(&user.id).is_empty())
     }
 
     pub(crate) fn handle(
@@ -234,7 +240,12 @@ impl Auth {
         if !self.server_exists(config) {
             return problem(404, "not-found", path);
         }
-        let expected = self.setup.as_ref().map_or(config.server_password.as_deref(), |setup| setup.password.as_deref());
+        let expected = self
+            .setup
+            .as_ref()
+            .map_or(config.server_password.as_deref(), |setup| {
+                setup.password.as_deref()
+            });
         if !self.server_public(config) && expected != Some(password) {
             return problem(401, "invalid-credentials", path);
         }

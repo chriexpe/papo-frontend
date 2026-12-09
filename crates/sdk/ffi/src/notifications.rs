@@ -2,8 +2,8 @@
 
 use crate::{
     error::FfiError,
-    notification_device::FfiNotificationSettingsSubscription,
     identity::parse_uuid,
+    notification_device::FfiNotificationSettingsSubscription,
     notification_error::{FfiNotificationError, FfiNotificationStatus},
     notification_records::{
         FfiInboxCursor, FfiInboxPage, FfiNotificationDelivery, FfiNotificationDiagnostics,

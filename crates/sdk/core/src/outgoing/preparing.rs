@@ -124,7 +124,13 @@ impl Registry {
                             draft_revision,
                         ],
                     )?;
-                    crate::expressions::owned::retain_owner(tx, account, "operation", local, &owned_attachments)?;
+                    crate::expressions::owned::retain_owner(
+                        tx,
+                        account,
+                        "operation",
+                        local,
+                        &owned_attachments,
+                    )?;
                     capture.admit(tx, account, channel, local)
                 }
             })

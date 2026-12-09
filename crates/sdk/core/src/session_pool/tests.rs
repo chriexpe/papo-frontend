@@ -1,4 +1,4 @@
-//! Session ownership wakeups preserve exact-account lookup and ignore stale retirement.
+//! Session ownership wakeups preserve exact-account lookup and ignore retired-handle shutdown.
 
 use super::*;
 use crate::{
@@ -35,15 +35,14 @@ async fn insertion_replacement_and_removal_wake_exact_account_lookup() {
     pool.insert(Arc::clone(&replacement)).await;
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
-    pool.stop_if_current(&old).await;
+    old.stop().await;
     assert!(!changes.has_changed().unwrap());
     assert!(Arc::ptr_eq(&pool.get(old.account).unwrap(), &replacement));
     assert!(Arc::ptr_eq(&pool.get(other.account).unwrap(), &other));
-    pool.stop_if_current(&replacement).await;
+    pool.stop(replacement.account).await;
     assert!(changes.has_changed().unwrap());
     assert!(pool.get(old.account).is_none());
     assert!(pool.get(other.account).is_some());
-    old.stop().await;
     pool.stop_all().await;
 }
 

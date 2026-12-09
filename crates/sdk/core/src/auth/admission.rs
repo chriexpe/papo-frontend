@@ -8,7 +8,10 @@
 
 use crate::{
     ClientError, Session,
-    auth::{credential_owner::CredentialOwner, renewal::{self, Trigger}},
+    auth::{
+        credential_owner::CredentialOwner,
+        renewal::{self, Trigger},
+    },
     generation::Epoch,
 };
 
@@ -24,7 +27,9 @@ pub(crate) async fn authenticated(
 
 /// Uses the same identity admission and bounded refusal renewal after ordinary access is revoked.
 /// The restricted owner has no session epoch or policy-publication authority.
-pub(crate) async fn for_cleanup(owner: &CredentialOwner<'_>) -> Result<papo_api::RestClient, ClientError> {
+pub(crate) async fn for_cleanup(
+    owner: &CredentialOwner<'_>,
+) -> Result<papo_api::RestClient, ClientError> {
     authenticated_owner(owner, None).await
 }
 
@@ -44,7 +49,10 @@ async fn authenticated_owner(
             return Err(refusal);
         }
         // A rotation may have ended unsettled while this waited for the gate.
-        if credentials.renewal.must_renew(owner.client.inner.config.clock.now()) {
+        if credentials
+            .renewal
+            .must_renew(owner.client.inner.config.clock.now())
+        {
             drop(slot);
             if round == ROUNDS {
                 return Err(ClientError::Api(papo_api::Error::NotDispatched));
@@ -61,7 +69,11 @@ async fn authenticated_owner(
         let seen = credentials.renewal.rotations();
         let rest = match slot.as_ref() {
             Some(jar) if jar.verified_at.is_none() => jar.rest.clone(),
-            _ => owner.stored_transport(epoch.map_or(owner.cancel, |epoch| &epoch.cancel)).await?,
+            _ => {
+                owner
+                    .stored_transport(epoch.map_or(owner.cancel, |epoch| &epoch.cancel))
+                    .await?
+            }
         };
         // Superseding the generation stops the identity check, as it stops the request it guards.
         let checked = tokio::select! {
@@ -72,7 +84,9 @@ async fn authenticated_owner(
         };
         match checked {
             Ok(()) => {
-                if let Some(session) = owner.session { renewal::report_refusals(session, &rest); }
+                if let Some(session) = owner.session {
+                    renewal::report_refusals(session, &rest);
+                }
                 *slot = Some(super::credentials::Jar {
                     verified_at: epoch.map(|epoch| epoch.generation),
                     rest: rest.clone(),
@@ -89,14 +103,13 @@ async fn authenticated_owner(
     }
 }
 
-/// Renews first when the stored cookie cannot be presented as it is.
-pub(crate) async fn settle(session: &Session, epoch: &Epoch) -> Result<(), ClientError> {
-    settle_owner(&CredentialOwner::for_session(session), Some(epoch)).await
-}
-
 /// A live generation may stop waiting while its rotation continues under the original owner.
-async fn settle_owner(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>) -> Result<(), ClientError> {
-    if owner.credentials
+async fn settle_owner(
+    owner: &CredentialOwner<'_>,
+    epoch: Option<&Epoch>,
+) -> Result<(), ClientError> {
+    if owner
+        .credentials
         .renewal
         .must_renew(owner.client.inner.config.clock.now())
     {
@@ -118,7 +131,11 @@ async fn wait(
 }
 
 /// Cleanup already runs in a client-owned task; live rotations retain their existing detached task.
-async fn renew_owner(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>, trigger: Trigger) -> Result<(), ClientError> {
+async fn renew_owner(
+    owner: &CredentialOwner<'_>,
+    epoch: Option<&Epoch>,
+    trigger: Trigger,
+) -> Result<(), ClientError> {
     match (owner.session, epoch) {
         (Some(session), Some(epoch)) => wait(epoch, renewal::renew(session, trigger)).await,
         (None, None) => renewal::rotate_owner(owner, trigger).await,
@@ -128,13 +145,18 @@ async fn renew_owner(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>, trigger
 
 /// No epoch cancellation exists for a restricted cleanup capability.
 async fn epoch_cancelled(epoch: Option<&Epoch>) {
-    if let Some(epoch) = epoch { epoch.cancel.cancelled().await; }
-    else { std::future::pending::<()>().await; }
+    if let Some(epoch) = epoch {
+        epoch.cancel.cancelled().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// Confirms the original live epoch, or only client lifetime for a restricted cleanup.
 fn validate(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>) -> Result<(), ClientError> {
-    if owner.closed() { return Err(ClientError::Closed); }
+    if owner.closed() {
+        return Err(ClientError::Closed);
+    }
     match (owner.session, epoch) {
         (Some(session), Some(epoch)) => session.inner.epochs.validate(epoch.generation),
         (None, None) => Ok(()),

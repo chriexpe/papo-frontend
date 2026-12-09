@@ -385,7 +385,9 @@ fn policy_and_protected_registration_survive_restart_without_a_fresh_host_token(
     let (account, channel) = f.run(async {
         let (first, _, channel) = setup(&f).await?;
         let mut settings = first.notifications().settings().await?;
-        settings.muted.insert(channel, papo_sdk::ChannelMute::Indefinite);
+        settings
+            .muted
+            .insert(channel, papo_sdk::ChannelMute::Indefinite);
         first.notifications().set_settings(settings).await?;
         first
             .notifications()

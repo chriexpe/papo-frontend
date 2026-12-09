@@ -117,7 +117,9 @@ async fn authenticate(
 ) -> Result<Uuid, ClientError> {
     if let Err(error) = auth.client.inner.request(rest.login(login)).await {
         if !error.mutation_outcome_unknown()
-            && rest.credential_snapshot().is_ok_and(|snapshot| !snapshot.has_session())
+            && rest
+                .credential_snapshot()
+                .is_ok_and(|snapshot| !snapshot.has_session())
         {
             progress
                 .lock()
@@ -154,9 +156,10 @@ async fn create(
             Ok(()) => ServerSetupResult::Created(response),
             Err(error) => ServerSetupResult::Unknown(error),
         },
-        Err(ClientError::Api(papo_api::Error::Problem { status: 409, problem }))
-            if problem.kind() == papo_api::ProblemKind::ServerAlreadyExists =>
-        {
+        Err(ClientError::Api(papo_api::Error::Problem {
+            status: 409,
+            problem,
+        })) if problem.kind() == papo_api::ProblemKind::ServerAlreadyExists => {
             ServerSetupResult::AlreadyConfigured
         }
         Err(error @ ClientError::Api(papo_api::Error::NotDispatched)) => {
@@ -170,7 +173,11 @@ async fn create(
 fn validate_receipt(response: &CreateServerResponse, owner: Uuid) -> Result<(), ClientError> {
     // Optional wire fields stay optional. When identities are supplied, they must be valid
     // and the acknowledged owner must be the identity just verified on this exact transport.
-    if response.id.as_deref().is_some_and(|id| id.parse::<Uuid>().is_err()) {
+    if response
+        .id
+        .as_deref()
+        .is_some_and(|id| id.parse::<Uuid>().is_err())
+    {
         return Err(ClientError::ResourceData);
     }
     if response
@@ -184,7 +191,9 @@ fn validate_receipt(response: &CreateServerResponse, owner: Uuid) -> Result<(), 
 }
 
 async fn cleanup(auth: &AuthService, rest: &RestClient, progress: &Mutex<Progress>) {
-    if rest.credential_snapshot().is_ok_and(|snapshot| snapshot.has_session())
+    if rest
+        .credential_snapshot()
+        .is_ok_and(|snapshot| snapshot.has_session())
         && auth.client.inner.request(rest.logout()).await.is_ok()
     {
         progress
@@ -220,9 +229,15 @@ mod tests {
         };
         assert!(validate_receipt(&response, owner).is_ok());
         response.owner_id = Some(Uuid::from_u128(3).to_string());
-        assert!(matches!(validate_receipt(&response, owner), Err(ClientError::Identity)));
+        assert!(matches!(
+            validate_receipt(&response, owner),
+            Err(ClientError::Identity)
+        ));
         response.owner_id = None;
         response.id = Some(String::new());
-        assert!(matches!(validate_receipt(&response, owner), Err(ClientError::ResourceData)));
+        assert!(matches!(
+            validate_receipt(&response, owner),
+            Err(ClientError::ResourceData)
+        ));
     }
 }

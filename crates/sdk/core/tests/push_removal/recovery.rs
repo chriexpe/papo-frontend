@@ -1,7 +1,10 @@
 //! Cold recovery preserves exact remote evidence; local progress never replays a mutation.
 
 use super::*;
-use papo_sdk::{ClientError, removal::{PushCleanupFailure, PushCleanupStatus, RemovalStep}};
+use papo_sdk::{
+    ClientError,
+    removal::{PushCleanupFailure, PushCleanupStatus, RemovalStep},
+};
 use papo_test_server::Config;
 
 #[test]
@@ -30,13 +33,19 @@ fn rejected_cleanup_survives_restart_and_blocks_replacement_until_explicit_retry
     fixture.run(async {
         let handle = fixture.client().handle();
         assert!(handle.subscribe_registry().borrow().accounts.is_empty());
-        assert!(matches!(handle.session(account), Err(ClientError::NotFound)));
+        assert!(matches!(
+            handle.session(account),
+            Err(ClientError::NotFound)
+        ));
         assert_eq!(pending(&handle, account)?.id, job_id);
         assert_eq!(pending(&handle, account)?.push, PushCleanupStatus::Pending);
         assert_eq!(attempts(&fixture)?, dispatched);
         handle.retry_removals().await?;
         assert_eq!(attempts(&fixture)?, dispatched);
-        assert_eq!(handle.retry_push_cleanup(job_id).await?, PushCleanupStatus::Removed);
+        assert_eq!(
+            handle.retry_push_cleanup(job_id).await?,
+            PushCleanupStatus::Removed
+        );
         assert!(fixture.store.snapshot(key).is_none());
         assert!(fixture.server().push_owner(TOKEN).await.is_none());
         assert!(handle.subscribe_registry().borrow().removals.is_empty());
@@ -70,7 +79,10 @@ fn undispatched_offline_cleanup_is_pending_and_local_forget_is_finite() -> Resul
         assert!(fixture.store.snapshot(key).is_none());
         assert!(handle.subscribe_registry().borrow().removals.is_empty());
         // The fixture still knows the original registration. Local completion is no remote claim.
-        assert_eq!(fixture.server().push_owner(TOKEN).await, Some(account.user().to_string()));
+        assert_eq!(
+            fixture.server().push_owner(TOKEN).await,
+            Some(account.user().to_string())
+        );
         handle.remove_server(account.server()).await?;
         assert!(handle.subscribe_registry().borrow().servers.is_empty());
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -86,17 +98,29 @@ fn only_pinned_acknowledgment_shapes_finalize_tracked_cleanup() -> Result {
         let handle = fixture.client().handle();
         let account = session.account();
         session.notifications().register_push(device(TOKEN)).await?;
-        fixture.server().queue_operation_response("DELETE", ROUTE, 404, serde_json::json!({})).await?;
+        fixture
+            .server()
+            .queue_operation_response("DELETE", ROUTE, 404, serde_json::json!({}))
+            .await?;
         handle.remove_account(account).await?;
         let job = pending(&handle, account)?;
         assert_eq!(job.push, PushCleanupStatus::Pending);
-        assert_eq!(job.push_failure, Some(PushCleanupFailure::Rejected { status: 404 }));
-        assert_eq!(fixture.server().push_owner(TOKEN).await, Some(account.user().to_string()));
+        assert_eq!(
+            job.push_failure,
+            Some(PushCleanupFailure::Rejected { status: 404 })
+        );
+        assert_eq!(
+            fixture.server().push_owner(TOKEN).await,
+            Some(account.user().to_string())
+        );
         // An original structured owner-scoped not-found is meaningful; a generic proxy404 was not.
         fixture.server().queue_operation_response("DELETE", ROUTE, 404, serde_json::json!({
             "type": "https://fixture.invalid/errors/not-found", "title": "Not found", "status": 404
         })).await?;
-        assert_eq!(handle.retry_push_cleanup(job.id).await?, PushCleanupStatus::Removed);
+        assert_eq!(
+            handle.retry_push_cleanup(job.id).await?,
+            PushCleanupStatus::Removed
+        );
         assert!(handle.subscribe_registry().borrow().removals.is_empty());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
@@ -105,7 +129,10 @@ fn only_pinned_acknowledgment_shapes_finalize_tracked_cleanup() -> Result {
 
 #[test]
 fn local_forget_waits_for_fenced_platform_erasure_before_allowing_replacement() -> Result {
-    use papo_sdk::{removal::RemovalFailureKind, secret::test_store::{Behavior, Operation}};
+    use papo_sdk::{
+        removal::RemovalFailureKind,
+        secret::test_store::{Behavior, Operation},
+    };
     use std::time::Duration;
 
     let mut fixture = Fixture::new(Config::default())?;

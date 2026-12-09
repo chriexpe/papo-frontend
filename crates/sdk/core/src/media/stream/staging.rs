@@ -183,7 +183,7 @@ impl Verified {
 
     /// Whether `digest`'s file at `path` holds its bytes: known from an earlier check of this
     /// same file, else hashed now in bounded pieces. Blocking.
-    pub(super) fn check(&self, digest: [u8; 32], path: &Path) -> Result<bool, MediaError> {
+    pub(in crate::media) fn check(&self, digest: [u8; 32], path: &Path) -> Result<bool, MediaError> {
         let instance = Instance::of(path).ok_or(MediaError::Unavailable)?;
         let known = self
             .0

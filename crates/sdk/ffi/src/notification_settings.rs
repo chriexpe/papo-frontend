@@ -120,10 +120,14 @@ impl From<sdk::NotificationSettings> for FfiNotificationSettings {
             direct_messages: value.direct_messages,
             preview: value.preview,
             sound: value.sound,
-            mutes: value.muted.into_iter().map(|(channel, mute)| FfiChannelMuteSetting {
-                channel_id: channel.to_string(),
-                mute: mute.into(),
-            }).collect(),
+            mutes: value
+                .muted
+                .into_iter()
+                .map(|(channel, mute)| FfiChannelMuteSetting {
+                    channel_id: channel.to_string(),
+                    mute: mute.into(),
+                })
+                .collect(),
             channels: value
                 .channels
                 .into_iter()
@@ -142,7 +146,8 @@ impl TryFrom<FfiNotificationSettings> for sdk::NotificationSettings {
     fn try_from(value: FfiNotificationSettings) -> Result<Self, Self::Error> {
         let mut muted = BTreeMap::new();
         for setting in value.mutes {
-            let channel = parse_uuid(&setting.channel_id).map_err(|_| FfiNotificationError::InvalidData)?;
+            let channel =
+                parse_uuid(&setting.channel_id).map_err(|_| FfiNotificationError::InvalidData)?;
             if muted.insert(channel, setting.mute.try_into()?).is_some() {
                 return Err(FfiNotificationError::InvalidData);
             }

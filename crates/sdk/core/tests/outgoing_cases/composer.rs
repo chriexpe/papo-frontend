@@ -63,7 +63,12 @@ fn an_admitted_send_and_its_draft_have_one_recovery_owner() -> Result {
         let composer = queue.composer(channel);
         composer.save(1, draft("stored"), UnixMicros(1)).await?;
         composer
-            .send(3, id(1), authored_message("live composition"), UnixMicros(3))
+            .send(
+                3,
+                id(1),
+                authored_message("live composition"),
+                UnixMicros(3),
+            )
             .await?;
         composer
             .save(2, draft("stale autosave"), UnixMicros(2))

@@ -184,7 +184,10 @@ impl MediaService {
     pub async fn stream(&self, source: MediaSource) -> Result<Generated<MediaStream>, MediaError> {
         if !matches!(
             source,
-            MediaSource::Attachment(_) | MediaSource::EmbedVideo(_) | MediaSource::Blob(_) | MediaSource::OwnedGif(_)
+            MediaSource::Attachment(_)
+                | MediaSource::EmbedVideo(_)
+                | MediaSource::Blob(_)
+                | MediaSource::OwnedGif(_)
         ) {
             return Err(MediaError::InvalidData);
         }

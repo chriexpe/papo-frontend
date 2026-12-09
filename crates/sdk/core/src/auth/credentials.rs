@@ -85,7 +85,10 @@ impl Credentials {
         cancel: &CancellationToken,
     ) -> Result<(), ClientError> {
         let _guard = self.acquire_secret_slot(cancel).await?;
-        let value = secrets.read(self.key, cancel).await?.ok_or(ClientError::SignedOut)?;
+        let value = secrets
+            .read(self.key, cancel)
+            .await?
+            .ok_or(ClientError::SignedOut)?;
         let mut record = SecretRecord::decode(&value)?;
         record.replace_push(device);
         Ok(secrets.write(self.key, record.encode()?, cancel).await?)
@@ -104,7 +107,6 @@ impl Credentials {
             .transpose()
             .map(Option::flatten)
     }
-
 }
 
 #[cfg(test)]
@@ -146,13 +148,26 @@ mod tests {
         let deleter = tokio::spawn(async move {
             deleter_inner
                 .credentials
-                .write_secret(&deleter_secrets, SecretValue::new(b"renewed".to_vec()), &deleter_inner.root)
+                .write_secret(
+                    &deleter_secrets,
+                    SecretValue::new(b"renewed".to_vec()),
+                    &deleter_inner.root,
+                )
                 .await
         });
         tokio::task::yield_now().await;
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(reader.await.unwrap().unwrap().is_some());
         deleter.await.unwrap().unwrap();
-        assert_eq!(inner.credentials.read_secret(&secrets, &inner.root).await.unwrap().unwrap().expose(), b"renewed");
+        assert_eq!(
+            inner
+                .credentials
+                .read_secret(&secrets, &inner.root)
+                .await
+                .unwrap()
+                .unwrap()
+                .expose(),
+            b"renewed"
+        );
     }
 }

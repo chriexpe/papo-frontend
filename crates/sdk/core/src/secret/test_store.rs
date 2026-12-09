@@ -108,10 +108,14 @@ impl ScriptedSecretStore {
         &self,
         key: SecretKey,
     ) -> Result<Option<papo_api::CredentialSnapshot>, crate::ClientError> {
-        self.snapshot(key).map(|value| {
-            let record = crate::auth::secret_record::SecretRecord::decode(&value)?;
-            Ok(papo_api::CredentialSnapshot::import(record.credential().expose())?)
-        }).transpose()
+        self.snapshot(key)
+            .map(|value| {
+                let record = crate::auth::secret_record::SecretRecord::decode(&value)?;
+                Ok(papo_api::CredentialSnapshot::import(
+                    record.credential().expose(),
+                )?)
+            })
+            .transpose()
     }
 
     /// Runs a script only when polled, matching the platform future contract.
