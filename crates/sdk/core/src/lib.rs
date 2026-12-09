@@ -41,6 +41,11 @@ mod client_handle;
 mod connection;
 mod connection_driver;
 mod discovery;
+mod provisioning;
+pub use provisioning::{
+    CreateServerRequest, CreateServerResponse, ServerSetup, ServerSetupError, ServerSetupOutcome,
+    ServerSetupResult, SetupCredentialCleanup,
+};
 mod disk_budget;
 mod generation;
 pub use discovery::{AddedServer, DiscoveryFailure, MAX_ICON_BYTES, ServerDiscovery, ServerIcon};
@@ -157,8 +162,8 @@ pub use account_cache::{AccountCache, AccountCaches, CacheError, CacheResource};
 pub use papo_api::wire::{
     Attachment, ChangePasswordRequest, Channel, DirectConversation, DropConnectionRequest, Embed,
     EmbedAuthor, EmbedField, EmbedFooter, EmbedMedia, ExternalAuthor, LoginRequest,
-    LoginServerRequest, PasswordResetConsumeRequest, RegisterRequest, Role, RoleSummary,
-    SearchResult, UserProfile, UserSummary,
+    LoginServerRequest, PasswordResetConsumeRequest, RegisterRequest, RegisterResponse, Role,
+    RoleSummary, SearchResult, UserProfile, UserSummary,
 };
 pub use read_points::ServerReadPoint;
 pub use resources::{

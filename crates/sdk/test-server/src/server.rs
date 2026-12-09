@@ -31,6 +31,7 @@ pub(crate) struct State {
     pub(crate) member_requests: crate::MemberRequestCounts,
     /// `GET /auth/whoami` requests since this fixture started.
     pub(crate) whoami_requests: u64,
+    pub(crate) setup_requests: crate::SetupRequestCounts,
     /// TCP connections accepted since this fixture started.
     pub(crate) accepted_connections: u64,
     pub(crate) read_requests: Arc<crate::read_requests::ReadRequests>,
@@ -100,6 +101,7 @@ impl TestServer {
             history,
             member_requests: crate::MemberRequestCounts::default(),
             whoami_requests: 0,
+            setup_requests: crate::SetupRequestCounts::default(),
             accepted_connections: 0,
             read_requests: Arc::default(),
             read_acknowledged_at: crate::resources::CREATED_AT.into(),

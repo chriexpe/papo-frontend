@@ -91,3 +91,17 @@ impl From<StorageError> for ClientError {
         }
     }
 }
+
+impl ClientError {
+    /// Classifies a mutation only after its dispatch boundary was entered. A connection
+    /// refusal is definite; timeout, undecodable acknowledgment and server failures are not.
+    pub(crate) fn mutation_outcome_unknown(&self) -> bool {
+        match self {
+            Self::Api(papo_api::Error::NotDispatched) => false,
+            Self::Api(
+                papo_api::Error::Problem { status, .. } | papo_api::Error::Http { status },
+            ) => *status >= 500 || *status == 408,
+            _ => true,
+        }
+    }
+}
