@@ -2,7 +2,7 @@ name: android
 
 on:
   push:
-    branches: [main]
+    branches: [main, session-16-1]
     tags: ["v*"]
   # Compose consumes the production SDK image. Keep its old bridge covered until the
   # final caller cutover removes that dependency; desktop-only changes still skip this job.
@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
 
 # Keep separate PRs independent, but stop rebuilding superseded PR commits.
-# Main builds finish so they can publish caches reusable by every PR.
+# Integration builds finish so their PRs can reuse the same native and Gradle caches.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -85,8 +85,8 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v6
         with:
-          # Only the full Compose build publishes Gradle caches, from main.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # Trusted integration branches publish the full native/Gradle build for their PRs.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/session-16-1' }}
           cache-cleanup: on-success
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -95,7 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android-compose
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/session-16-1' }}
       - uses: ./.github/actions/install-cargo-ndk
         with:
           version: 4.1.2
