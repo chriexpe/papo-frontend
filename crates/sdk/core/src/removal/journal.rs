@@ -110,11 +110,13 @@ impl RemovalJobs {
                 RemovalTarget::Account(account) => {
                     if job.mode == RemovalMode::SignOut {
                         // Reauthentication must never reuse the erased entry's key. Preserve
-                        // the existing account/cache rows while advancing the durable allocator.
-                        let high: i64 = tx.query_row("SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name='accounts'),0),coalesce((SELECT max(credential_generation) FROM accounts),0))",[],|row|row.get(0))?;
-                        let generation = high.checked_add(1).ok_or(StorageError::InvalidState)?;
-                        tx.execute("UPDATE sqlite_sequence SET seq=? WHERE name='accounts'",[generation])?;
-                        tx.execute("UPDATE accounts SET credential_generation=?3,hidden=0,rotation_pending=0 WHERE server_id=?1 AND user_id=?2",params![account.server().as_bytes(),account.user().as_bytes(),generation])?;
+                        // the existing account and its children through a conflict UPDATE while
+                        // SQLite advances the same AUTOINCREMENT owner used by add_account.
+                        // Direct writes to sqlite_sequence remain forbidden by the writer.
+                        if tx.execute(
+                            "INSERT INTO accounts(server_id,user_id,username,position,created_at_us) SELECT server_id,user_id,username,position,created_at_us FROM accounts WHERE server_id=?1 AND user_id=?2 ON CONFLICT(server_id,user_id) DO UPDATE SET credential_generation=excluded.credential_generation,hidden=0,rotation_pending=0",
+                            params![account.server().as_bytes(),account.user().as_bytes()],
+                        )? != 1 { return Err(StorageError::NotFound); }
                     } else {
                         tx.execute("DELETE FROM accounts WHERE server_id=?1 AND user_id=?2",params![account.server().as_bytes(),account.user().as_bytes()])?;
                     }

@@ -3,13 +3,73 @@
 use std::time::Duration;
 
 use papo_sdk::{
-    ClientError, RegisterRequest, ServerSetupError, ServerSetupResult, SetupCredentialCleanup,
+    ApiError, ApiProblemKind, ClientError, CreateServerRequest, RegisterRequest, ServerSetupError,
+    ServerSetupResult, SetupCredentialCleanup,
 };
 
 use super::{
     fixture::{Fixture, Result, password},
     provisioning::{credentials, fresh, nothing_persisted, prepared, request},
 };
+
+#[test]
+fn omitted_and_empty_private_passwords_preserve_distinct_backend_outcomes() -> Result {
+    let fixture = Fixture::new(fresh())?;
+    fixture.run(async {
+        let handle = fixture.client().handle();
+        let setup = prepared(&fixture).await?;
+        let refused = setup
+            .provision(
+                credentials(),
+                CreateServerRequest {
+                    public: None,
+                    password: Some(String::new()),
+                    ..request()
+                },
+            )
+            .await?;
+        assert!(
+            matches!(&refused.result, ServerSetupResult::Rejected(ClientError::Api(ApiError::Problem { status: 400, problem }))
+            if problem.kind() == ApiProblemKind::InvalidParam),
+            "an explicitly empty private password must retain its typed refusal: {:?}",
+            refused.result
+        );
+        assert_eq!(refused.credentials, SetupCredentialCleanup::Revoked);
+        assert!(setup.is_consumed());
+        assert_eq!(fixture.server().setup_request_counts().await.created, 0);
+
+        let setup = handle
+            .prepare_server_setup(&fixture.server().base_url())
+            .await?;
+        let omitted = setup
+            .provision(
+                credentials(),
+                CreateServerRequest {
+                    public: None,
+                    password: None,
+                    ..request()
+                },
+            )
+            .await?;
+        assert!(
+            matches!(&omitted.result, ServerSetupResult::Created(_)),
+            "the pinned backend skips password validation when the field is omitted: {:?}",
+            omitted.result
+        );
+        assert_eq!(omitted.credentials, SetupCredentialCleanup::Revoked);
+        assert!(setup.is_consumed());
+        assert!(!handle.discover(&fixture.server().base_url()).await?.public);
+        assert_eq!(fixture.server().active_sessions("setup-owner").await, 0);
+        let counts = fixture.server().setup_request_counts().await;
+        assert_eq!(
+            (counts.creations, counts.created, counts.logouts),
+            (2, 1, 2)
+        );
+        nothing_persisted(&fixture);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
 
 #[test]
 fn lost_registration_answer_is_uncertain_and_does_not_repeat_the_registration() -> Result {

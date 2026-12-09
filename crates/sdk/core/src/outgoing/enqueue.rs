@@ -104,8 +104,9 @@ impl Registry {
         created_at_us: i64,
         expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
-        let (mut kind, capture) =
-            self.resolve_enqueue_source(&session, channel, source).await?;
+        let (mut kind, capture) = self
+            .resolve_enqueue_source(&session, channel, source)
+            .await?;
         kind.validate()?;
         if let OperationKind::Message(message) = &mut kind {
             session

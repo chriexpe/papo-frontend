@@ -120,14 +120,16 @@ async fn register_initial_owner(
             login(password),
             CreateServerRequest {
                 public: None,
+                password: Some(String::new()),
                 ..request()
             },
         )
         .await?;
     assert!(
-        matches!(refused.result, ServerSetupResult::Rejected(ClientError::Api(ApiError::Problem { status: 400, problem }))
+        matches!(&refused.result, ServerSetupResult::Rejected(ClientError::Api(ApiError::Problem { status: 400, problem }))
         if problem.kind() == ApiProblemKind::InvalidParam),
-        "omitted visibility keeps the backend private default and its password requirement"
+        "omitted visibility keeps the private default for an explicitly empty password: {:?}",
+        refused.result
     );
     assert_eq!(refused.credentials, SetupCredentialCleanup::Revoked);
     assert!(matches!(

@@ -97,7 +97,8 @@ pub(crate) fn handle(
         return Some(problem(409, "server-already-exists", path));
     }
     let public = request.public.unwrap_or(false);
-    if !public && request.password.as_deref().is_none_or(str::is_empty) {
+    // The pinned service validates a private password only when the optional field is present.
+    if !public && request.password.as_deref().is_some_and(str::is_empty) {
         return Some(problem(400, "invalid-param", path));
     }
     let username = state

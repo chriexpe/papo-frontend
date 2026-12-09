@@ -125,9 +125,7 @@ fn expiry_wakes_a_live_observer_and_full_retirement_prevents_clock_rollback_resu
             session.inner.root.cancel();
             assert!(matches!(
                 observation.next().await,
-                Err(NotificationError::Session(
-                    crate::ClientError::Closed
-                ))
+                Err(NotificationError::Session(crate::ClientError::Closed))
             ));
         })
         .unwrap();

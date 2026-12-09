@@ -180,6 +180,10 @@ class ContentBoundaryProofTest {
             proof.waitOnline(session)
             val channel = proof.channelIds(FfiProofServer.PRIMARY).first()
             proofChannels(session, channel)
+            // Finish the fixture's initial history overlap before capturing a search hit.
+            // Later generation or access changes still fail through the original typed result.
+            val preparedGeneration =
+                awaitInitialHistoryCatchup(session, "detached search fixture setup")
             val ids = proof.prepareSearch(FfiProofServer.PRIMARY, 0u, 101u)
             val search = own(session.openSearch()) { it.release() }
             val other = own(session.openSearch()) { it.release() }
@@ -223,8 +227,23 @@ class ContentBoundaryProofTest {
             )
 
             val hit = first.items.first()
-            val target = search.target(hit)
+            val target =
+                try {
+                    search.target(hit)
+                } catch (failure: FfiSearchException) {
+                    val evidence = runCatching { searchTargetEvidence(session, channel) }
+                    val detail = evidence.getOrElse { "diagnosticRead=${it.javaClass.simpleName}" }
+                    val diagnostic =
+                        AssertionError(
+                            "original search target: prepared=$preparedGeneration " +
+                                "hit=${first.generation} $detail"
+                        )
+                    evidence.exceptionOrNull()?.let(diagnostic::addSuppressed)
+                    failure.addSuppressed(diagnostic)
+                    throw failure
+                }
             assertEquals(session.account(), target.account)
+            assertEquals(first.generation, target.generation)
             assertEquals(channel, target.channelId)
             assertEquals(ids.last(), target.messageId)
             assertTrue(
@@ -268,6 +287,32 @@ class ContentBoundaryProofTest {
             source.cancel()
             assertNull(contentPhase("detached source cancellation") { source.next() })
         }
+    }
+
+    /** One current image for failure evidence; never waits for or retries another generation. */
+    private suspend fun searchTargetEvidence(session: FfiSession, channel: String): String {
+        val before = session.generation()
+        val channelObserver = session.observeChannels()
+        val channels =
+            try {
+                channelObserver.snapshot()
+            } finally {
+                channelObserver.cancel()
+                channelObserver.close()
+            }
+        val connectionObserver = session.observeConnection()
+        val connection =
+            try {
+                withTimeout(10000) { connectionObserver.next() }
+            } finally {
+                connectionObserver.cancel()
+                connectionObserver.close()
+            }
+        return "currentBefore=$before currentAfter=${session.generation()} " +
+            "channels=${channels.generation}/${channels.items.size} " +
+            "containsOriginalChannel=${channels.items.any { it.id == channel }} " +
+            "connection=${connection?.generation}/${connection?.state} " +
+            "closed=${session.isClosed()}"
     }
 
     private suspend fun ProductionProofScope.openContentTimeline(
