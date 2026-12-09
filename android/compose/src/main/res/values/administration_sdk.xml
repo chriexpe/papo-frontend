@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_operation_saved">Saved on the server.</string>
+    <string name="sdk_operation_refresh_warning">The change was saved, but the latest details could not be loaded.</string>
+    <string name="sdk_operation_refresh">Reload details</string>
+    <string name="sdk_operation_unknown">The server may have saved this change. Check its current state before making another attempt. Repeating the change could create a duplicate.</string>
+    <string name="sdk_operation_reviewed">I checked; allow a new attempt</string>
+    <string name="sdk_operation_image_failed">This image could not be prepared. Choose another image or adjust the edit.</string>
+</resources>
