@@ -293,7 +293,10 @@ fn logout_cleanup_fences_replacement_until_original_completion() -> Result {
         held.release();
         logout.await??;
         assert!(original.is_closed());
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         let replacement = super::fixture::login(&auth, "replacement").await?;
         online(&replacement).await?;
         replacement.auth().connected_devices().await?;
