@@ -60,7 +60,7 @@ pub enum WorkerError {
     /// A transactional batch exceeded 500 affected rows.
     #[error("transaction row budget exceeded")]
     RowLimit,
-    /// SQL execution exceeded the per-turn time budget.
+    /// SQL execution ran past the runaway cutoff ([`WorkerConfig::runaway_cutoff`]).
     #[error("transaction execution budget exceeded")]
     TurnDeadline,
     /// An admitted write did not finish before shutdown's deadline.
@@ -104,8 +104,11 @@ pub struct WorkerConfig {
     pub queue_capacity: usize,
     /// Close shared connections after this idle duration; default ten minutes.
     pub idle_timeout: Duration,
-    /// SQL execution budget, at most 20 ms; fsync/OS calls cannot be preempted.
-    pub turn_budget: Duration,
+    /// Runaway guard for one shared-writer transaction, at most one second: SQL still running
+    /// past it is interrupted, rolled back and fails its database. Fairness between databases
+    /// comes from round-robin turns and the 500-row cap, not from this time; a correctly sized
+    /// transaction on slow storage must finish well inside it. fsync/OS calls cannot be preempted.
+    pub runaway_cutoff: Duration,
 }
 
 impl Default for WorkerConfig {
@@ -113,7 +116,7 @@ impl Default for WorkerConfig {
         Self {
             queue_capacity: 256,
             idle_timeout: Duration::from_secs(600),
-            turn_budget: Duration::from_millis(20),
+            runaway_cutoff: Duration::from_secs(1),
         }
     }
 }

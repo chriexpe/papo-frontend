@@ -145,7 +145,7 @@ where
                 .take()
                 .unwrap_or_else(|| Err(E::from(WorkerError::WorkerStopped))),
             Err(WorkerError::ShutdownDeadline) => Err(E::from(WorkerError::ShutdownDeadline)),
-            // A progress-handler interrupt is a turn deadline, not a SQLite failure;
+            // A progress-handler interrupt is the runaway cutoff, not a SQLite failure;
             // report the deadline even when the callback observed the interrupt first.
             Err(WorkerError::TurnDeadline) => Err(E::from(WorkerError::TurnDeadline)),
             Err(error) => match self.output.take() {
@@ -181,7 +181,7 @@ fn database_error(error: &(dyn std::error::Error + 'static)) -> Option<WorkerErr
 pub(super) fn run(
     connection: &mut Connection,
     job: &mut QueuedJob,
-    budget: Duration,
+    cutoff: Duration,
     durable: bool,
 ) -> Result<CommitInfo, WorkerError> {
     let job = match job {
@@ -221,14 +221,14 @@ pub(super) fn run(
         100,
         Some(move || {
             let timed_out =
-                !durable && !progress_internal.load(Ordering::Relaxed) && start.elapsed() >= budget;
+                !durable && !progress_internal.load(Ordering::Relaxed) && start.elapsed() >= cutoff;
             if timed_out {
                 progress_expired.store(true, Ordering::Relaxed);
             }
             timed_out
         }),
     )?;
-    let result = transaction(connection, job, &internal, start, budget, durable);
+    let result = transaction(connection, job, &internal, start, cutoff, durable);
     internal.store(true, Ordering::Relaxed);
     connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
     connection.progress_handler(0, None::<fn() -> bool>)?;
@@ -243,7 +243,7 @@ fn transaction(
     job: &mut dyn Job,
     internal: &AtomicBool,
     start: Instant,
-    budget: Duration,
+    cutoff: Duration,
     durable: bool,
 ) -> Result<CommitInfo, WorkerError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -256,7 +256,7 @@ fn transaction(
     if !durable && affected_rows > 500 {
         return Err(WorkerError::RowLimit);
     }
-    if !durable && start.elapsed() >= budget {
+    if !durable && start.elapsed() >= cutoff {
         return Err(WorkerError::TurnDeadline);
     }
     transaction.commit()?;

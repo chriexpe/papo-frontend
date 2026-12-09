@@ -18,7 +18,7 @@ pub(super) fn start(
 ) -> Result<(StorageWorker, Option<DatabaseWriter>), WorkerError> {
     if config.queue_capacity == 0
         || config.queue_capacity > Semaphore::MAX_PERMITS
-        || config.turn_budget > std::time::Duration::from_millis(20)
+        || config.runaway_cutoff > std::time::Duration::from_secs(1)
         || config.idle_timeout.is_zero()
     {
         return Err(WorkerError::InvalidConfiguration);

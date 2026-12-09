@@ -135,7 +135,7 @@ fn zero_execution_budget_rolls_back_and_never_acknowledges() {
     let path = directory.path().join("budget.sqlite");
     let runtime = runtime();
     let mut worker = StorageWorker::shared(WorkerConfig {
-        turn_budget: Duration::ZERO,
+        runaway_cutoff: Duration::ZERO,
         ..WorkerConfig::default()
     })
     .expect("worker");
@@ -195,7 +195,7 @@ fn trusted_state_transaction_keeps_more_than_500_rows_atomic() {
         path.clone(),
         schema,
         WorkerConfig {
-            turn_budget: Duration::ZERO,
+            runaway_cutoff: Duration::ZERO,
             ..WorkerConfig::default()
         },
     )
@@ -268,4 +268,36 @@ fn begin_shutdown_installs_acknowledgement_deadline_before_any_wait() {
     let report = worker.shutdown(deadline).expect("final report");
     assert!(report.finished && report.deadline_reached);
     assert_eq!(report.unpersisted.len(), 1);
+}
+
+#[test]
+fn a_row_bounded_cache_write_slower_than_a_fair_turn_commits_and_keeps_its_database() {
+    // Slow storage (a phone, an emulator) can take tens of milliseconds for a correctly
+    // sized write. Only a runaway write past the cutoff is interrupted.
+    let directory = tempfile::tempdir().expect("directory");
+    let path = directory.path().join("slow-cache.sqlite");
+    let runtime = runtime();
+    let mut worker = StorageWorker::shared(WorkerConfig::default()).expect("worker");
+    let writer = worker.register(path.clone(), schema).expect("register");
+    let slow = runtime.block_on(writer.cache_write::<_, WorkerError, _>(|transaction| {
+        transaction.execute("INSERT INTO fixture VALUES (1)", [])?;
+        // Stands in for storage that is slow but not stuck.
+        std::thread::sleep(Duration::from_millis(40));
+        Ok(())
+    }));
+    assert_eq!(slow, Ok(()));
+    assert!(
+        !writer.failed(),
+        "a slow but bounded write keeps its database"
+    );
+    assert!(runtime.block_on(writer.commit(batch())).is_ok());
+    finish(&mut worker);
+    let connection = Connection::open(path).expect("cache");
+    assert_eq!(
+        connection
+            .query_row("SELECT COUNT(*) FROM fixture", [], |row| row
+                .get::<_, i64>(0))
+            .expect("count"),
+        2
+    );
 }
