@@ -5,6 +5,9 @@ use papo_api::{
     wire::{CreateChannelRequest, EmbedInput, EmbedMediaInput},
 };
 
+#[path = "embed_edits.rs"]
+mod embed_edits;
+
 pub(super) async fn verify(client: &RestClient) {
     let channel = client
         .create_channel(&CreateChannelRequest {
@@ -83,6 +86,7 @@ pub(super) async fn verify(client: &RestClient) {
         .messages
         .unwrap();
     assert_eq!(messages.len(), 2);
+    embed_edits::verify(client, &first).await;
 }
 
 fn media(url: Option<&str>, attachment: Option<&str>) -> EmbedMediaInput {
