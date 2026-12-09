@@ -26,15 +26,15 @@ jobs:
       matrix:
         include:
           - name: r5
-            ref: b7dd0feea779d485d0bf8e0102308aaa258467ab
+            ref: 518811f1bceee85525f85d8d55df03c6b0daba0e
           - name: mute
-            ref: 44150c93d4290ed1eb057d6dbd072d2bb398081d
+            ref: d7e385074b68a1b8460a63592870a4a596f99b71
           - name: provision
-            ref: 71ccead8fc4ecd193ba4c468fb4f5fb056980fbc
+            ref: 8c6aa9f11e13d39002bfad95eb84dd66870c65a9
           - name: gif
-            ref: 2ea205295eb48855f5309ee02b0c01723c65f134
+            ref: fffa553aa4d14e52eea81d1d90821b85a490ea48
           - name: integration
-            ref: a0dd716ab6c16de536f6a27cc4754cffb70ada63
+            ref: e0b55576b0e44f2b768ab33c047537525540d841
     steps:
       - uses: actions/checkout@v5
         with:
@@ -57,7 +57,7 @@ jobs:
           cargo fmt -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server
           if [[ -f scripts/papo-provisioning-proof.go ]]; then gofmt -w scripts/papo-provisioning-proof.go; fi
           git diff --binary > validation/prerequisites/source-format.patch
-      - name: Compile and lint SDK targets and regression sources
+      - name: Apply compiler-suggested source corrections
         shell: bash
         run: |
           set -euo pipefail
@@ -72,6 +72,12 @@ jobs:
           cargo fmt -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server || sdk_format_status=$?
           git diff --binary > validation/prerequisites/source-corrections.patch
           exit "$sdk_format_status"
+      - name: Enforce strict SDK Clippy after source corrections
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p papo-api -p papo-sdk -p papo-sdk-ui -p papo-ffi -p papo-test-server \
+            --all-targets --all-features -- -D warnings 2>&1 | tee validation/prerequisites/strict-clippy.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

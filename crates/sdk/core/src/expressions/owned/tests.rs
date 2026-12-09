@@ -220,7 +220,10 @@ fn persisted_marker_is_not_a_live_pin_or_permission_to_create_an_object() {
                     malformed_scope["account"]["server"],
                     account.server().to_string()
                 );
-                assert_eq!(malformed_scope["account"]["user"], account.user().to_string());
+                assert_eq!(
+                    malformed_scope["account"]["user"],
+                    account.user().to_string()
+                );
                 malformed_scope["account"]["server"] = serde_json::json!("not-a-server-id");
                 assert!(serde_json::from_value::<Origin>(malformed_scope).is_err());
                 origin.gif.id = Uuid::from_u128(900);

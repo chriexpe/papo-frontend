@@ -405,7 +405,7 @@ fn policy_and_protected_registration_survive_restart_without_a_fresh_host_token(
                 .settings()
                 .await?
                 .muted
-                .contains(&channel)
+                .contains_key(&channel)
         );
         assert_eq!(
             session.notifications().unregister_push().await?,
