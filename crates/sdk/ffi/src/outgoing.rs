@@ -40,7 +40,8 @@ impl FfiSession {
 
 #[uniffi::export]
 impl FfiOutgoing {
-    /// Dropping the waiter is not a rollback. Observe the same local ID before deciding to retry.
+    /// Dropping the waiter is not a rollback. After an error or a dropped waiter, settle the same
+    /// local ID with [`Self::reconcile_admission`] before restoring or resubmitting anything.
     /// # Errors
     /// Returns typed payload, identity, lifecycle, budget or durable admission failures.
     pub async fn enqueue(
@@ -61,6 +62,7 @@ impl FfiOutgoing {
             .await?)
     }
     /// Exact-draft admission retains the captured draft until Sent. Interactive editors use `FfiComposer`.
+    /// An error or dropped waiter is settled with [`Self::reconcile_admission`] for the same local ID.
     /// # Errors
     /// Returns malformed identity, stale draft revision or the SDK's typed admission failure.
     pub async fn enqueue_draft(
@@ -79,6 +81,22 @@ impl FfiOutgoing {
                 sdk::UnixMicros(created_at_us),
             )
             .await?)
+    }
+    /// Settles whether `local_id` entered this account's outbox: waits for any attempt still
+    /// running in the SDK, then reads the outbox. `Admitted` hands recovery to the outbox;
+    /// `NotAdmitted` permits restoring the payload. Never a retry instruction.
+    /// # Errors
+    /// Returns invalid input for a malformed ID, or a closed-session/storage failure that proves
+    /// neither outcome: do not restore.
+    pub async fn reconcile_admission(
+        &self,
+        local_id: String,
+    ) -> Result<crate::composer::FfiAdmissionOutcome, FfiOutgoingError> {
+        Ok(self
+            .inner
+            .reconcile_admission(parse_uuid(&local_id)?)
+            .await?
+            .into())
     }
     /// Observes the initial committed outbox image and coalesced subsequent images.
     /// Prefer the incremental outgoing list for a mounted list with frequent progress updates.
