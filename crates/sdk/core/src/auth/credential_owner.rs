@@ -37,19 +37,29 @@ impl<'a> CredentialOwner<'a> {
     /// Normal driver retirement or client cancellation closes credential admission.
     pub fn closed(&self) -> bool {
         self.cancel.is_cancelled()
-            || self.session.is_some_and(|session| session.inner.driver_cancel.is_cancelled())
+            || self
+                .session
+                .is_some_and(|session| session.inner.driver_cancel.is_cancelled())
     }
 
     /// Imports a fenced protected snapshot using the caller's original cancellation scope.
-    pub async fn stored_transport(&self, cancel: &CancellationToken) -> Result<papo_api::RestClient, ClientError> {
-        let secret = self.credentials.read_secret(&self.client.inner.secrets, cancel)
-            .await?.ok_or(ClientError::SignedOut)?;
-        self.client.inner.transport(self.address, Some(secret.expose()))
+    pub async fn stored_transport(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<papo_api::RestClient, ClientError> {
+        let secret = self
+            .credentials
+            .read_secret(&self.client.inner.secrets, cancel)
+            .await?
+            .ok_or(ClientError::SignedOut)?;
+        self.client
+            .inner
+            .transport(self.address, Some(secret.expose()))
     }
 }
 
 /// Restricted reconstitution after normal session users have been revoked and joined.
-/// It is never inserted in SessionPool or returned to a client consumer.
+/// It is never inserted in `SessionPool` or returned to a client consumer.
 pub(crate) struct CleanupCredential {
     client: ClientHandle,
     address: ServerAddress,
@@ -64,15 +74,34 @@ impl CleanupCredential {
         address: ServerAddress,
         key: SecretKey,
     ) -> Result<Self, ClientError> {
-        client.inner.secrets.activate(key.account(), key.generation())?;
+        client
+            .inner
+            .secrets
+            .activate(key.account(), key.generation())?;
         let cancel = client.inner.pool.root.child_token();
         let credentials = Credentials::new(key, cancel.clone());
-        let this = Self { client, address, credentials, cancel };
+        let this = Self {
+            client,
+            address,
+            credentials,
+            cancel,
+        };
         let owner = this.owner();
         let rest = owner.stored_transport(owner.cancel).await?;
-        let pending = owner.client.inner.registry.rotation_pending(owner.account).await?;
-        owner.credentials.renewal.restored(rest.session_expiry(), pending);
-        *owner.credentials.jar.lock().await = Some(Jar { verified_at: None, rest });
+        let pending = owner
+            .client
+            .inner
+            .registry
+            .rotation_pending(owner.account)
+            .await?;
+        owner
+            .credentials
+            .renewal
+            .restored(rest.session_expiry(), pending);
+        *owner.credentials.jar.lock().await = Some(Jar {
+            verified_at: None,
+            rest,
+        });
         Ok(this)
     }
 
@@ -96,6 +125,8 @@ impl CleanupCredential {
 
     /// Reads the exact retained provider bytes through the same protected credential gate.
     pub async fn device(&self) -> Result<Option<crate::PushDevice>, ClientError> {
-        self.credentials.retained_push(&self.client.inner.secrets, &self.cancel).await
+        self.credentials
+            .retained_push(&self.client.inner.secrets, &self.cancel)
+            .await
     }
 }

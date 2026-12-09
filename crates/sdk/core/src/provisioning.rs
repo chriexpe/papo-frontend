@@ -5,9 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::{
-    AuthService, ClientError, ClientHandle, DiscoveryFailure, ServerAddress, ServerId,
-};
+use crate::{AuthService, ClientError, ClientHandle, DiscoveryFailure, ServerAddress, ServerId};
 
 pub use papo_api::wire::{CreateServerRequest, CreateServerResponse};
 
@@ -121,7 +119,10 @@ impl ClientHandle {
     ///
     /// # Errors
     /// Returns typed configured, address, discovery or closed-client failures.
-    pub async fn prepare_server_setup(&self, address: &str) -> Result<ServerSetup, ServerSetupError> {
+    pub async fn prepare_server_setup(
+        &self,
+        address: &str,
+    ) -> Result<ServerSetup, ServerSetupError> {
         let address = ServerAddress::parse(address)
             .map_err(ClientError::from)
             .map_err(ServerSetupError::Discovery)?;
@@ -132,7 +133,8 @@ impl ClientHandle {
                 match this.inner.request(rest.server()).await {
                     Ok(_) => Ok(None),
                     Err(error)
-                        if DiscoveryFailure::classify(&error) == Some(DiscoveryFailure::NotSetUp) =>
+                        if DiscoveryFailure::classify(&error)
+                            == Some(DiscoveryFailure::NotSetUp) =>
                     {
                         Ok(Some(address))
                     }

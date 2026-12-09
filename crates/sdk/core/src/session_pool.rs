@@ -161,7 +161,10 @@ impl SessionPool {
     /// existing stop hook subsequently joins private users before local data is purged.
     pub(crate) fn fence(&self, account: AccountId) {
         if let Some(session) = self.get(account) {
-            session.notifications.push_closing.store(true, Ordering::Release);
+            session
+                .notifications
+                .push_closing
+                .store(true, Ordering::Release);
             session.driver_cancel.cancel();
             session.root.cancel();
         }
@@ -182,31 +185,6 @@ impl SessionPool {
                 crate::CallEndReason::AccountRemoved,
                 tokio::runtime::Handle::try_current().ok().as_ref(),
             );
-            session.stop().await;
-        }
-    }
-    pub async fn stop_if_current(&self, expected: &Arc<SessionInner>) {
-        let _lifecycle = self.lifecycle(expected.account).write_owned().await;
-        let removed = {
-            let mut sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if sessions
-                .get(&expected.account)
-                .is_some_and(|current| Arc::ptr_eq(current, expected))
-            {
-                sessions.remove(&expected.account)
-            } else {
-                None
-            }
-        };
-        if let Some(session) = removed {
-            self.changes.send_replace(());
-            self.retired
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(session.account, self.admit_login());
             session.stop().await;
         }
     }

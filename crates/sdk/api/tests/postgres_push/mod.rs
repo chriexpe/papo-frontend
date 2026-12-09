@@ -60,7 +60,10 @@ pub(super) async fn verify(owner: &RestClient) {
         device_name: Some("original-metadata-is-not-a-version".into()),
         ..original
     };
-    owner.delete_push_device(&token_only_identity).await.unwrap();
+    owner
+        .delete_push_device(&token_only_identity)
+        .await
+        .unwrap();
     owner_scoped_missing(owner.delete_push_device(&replacement).await);
     // Provider/app/platform metadata cannot fence a same-user/same-token replacement.
     // The SDK must keep its old-write fence; this backend exposes no registration CAS.

@@ -120,19 +120,33 @@ impl MediaStore {
         let mut cursor: Option<(i64, Vec<u8>)> = None;
         loop {
             let after = cursor.clone();
-            let batch = self.writer.cache_write(move |tx| -> Result<Vec<(i64, Vec<u8>)>, MediaError> {
-                Ok(tx.prepare(
-                    "SELECT last_used,digest FROM files
+            let batch = self
+                .writer
+                .cache_write(move |tx| -> Result<Vec<(i64, Vec<u8>)>, MediaError> {
+                    Ok(tx
+                        .prepare(
+                            "SELECT last_used,digest FROM files
                      WHERE ?1 IS NULL OR last_used>?1 OR (last_used=?1 AND digest>?2)
-                     ORDER BY last_used,digest LIMIT 100"
-                )?.query_map(rusqlite::params![after.as_ref().map(|value| value.0), after.as_ref().map(|value| &value.1)],
-                    |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
-            }).await?;
-            if batch.is_empty() { return Ok(None); }
+                     ORDER BY last_used,digest LIMIT 100",
+                        )?
+                        .query_map(
+                            rusqlite::params![
+                                after.as_ref().map(|value| value.0),
+                                after.as_ref().map(|value| &value.1)
+                            ],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )?
+                        .collect::<Result<_, _>>()?)
+                })
+                .await?;
+            if batch.is_empty() {
+                return Ok(None);
+            }
             cursor = batch.last().cloned();
-            let digests = batch.into_iter().map(|(_, digest)| {
-                digest.try_into().map_err(|_| MediaError::InvalidData)
-            }).collect::<Result<Vec<[u8; 32]>, _>>()?;
+            let digests = batch
+                .into_iter()
+                .map(|(_, digest)| digest.try_into().map_err(|_| MediaError::InvalidData))
+                .collect::<Result<Vec<[u8; 32]>, _>>()?;
             let protected = self.protected(digests.clone()).await?;
             for digest in digests {
                 if !self.pins.contains(&digest) && !protected.contains(&digest) {

@@ -15,7 +15,9 @@ use tokio::sync::MutexGuard;
 
 use super::{Refusal, Standing, Trigger};
 use crate::{
-    AuthState, ClientError, Generation, Session, auth::{deadline::Deadline, credential_owner::CredentialOwner}, secret::SecretValue,
+    AuthState, ClientError, Generation, Session,
+    auth::{credential_owner::CredentialOwner, deadline::Deadline},
+    secret::SecretValue,
 };
 
 type Slot<'a> = MutexGuard<'a, Option<crate::auth::credentials::Jar>>;
@@ -45,7 +47,10 @@ pub(super) async fn rotate(session: &Session, trigger: Trigger) -> Result<(), Cl
 }
 
 /// The one rotation algorithm serves live sessions and restricted removal credentials.
-pub(crate) async fn rotate_owner(owner: &CredentialOwner<'_>, trigger: Trigger) -> Result<(), ClientError> {
+pub(crate) async fn rotate_owner(
+    owner: &CredentialOwner<'_>,
+    trigger: Trigger,
+) -> Result<(), ClientError> {
     let credentials = owner.credentials;
     let mut slot = tokio::select! {
         biased;
@@ -61,7 +66,9 @@ pub(crate) async fn rotate_owner(owner: &CredentialOwner<'_>, trigger: Trigger) 
     if !credentials.renewal.needed(trigger, clock.now()) {
         return Ok(());
     }
-    let generation = owner.session.map(|session| session.inner.epochs.current().generation);
+    let generation = owner
+        .session
+        .map(|session| session.inner.epochs.current().generation);
     if let Some(rotated) = credentials.renewal.unsaved() {
         save(owner, &rotated).await?;
         credentials.renewal.set_standing(Standing::Settled);
@@ -113,9 +120,7 @@ pub(crate) async fn rotate_owner(owner: &CredentialOwner<'_>, trigger: Trigger) 
     if let Err(error) = save(owner, &rest).await {
         // The new cookie lives in `rest` (and the slot, when shared) until a retry stores it;
         // the mark stays set, so a start before then refreshes the replaced one first.
-        credentials
-            .renewal
-            .set_standing(Standing::Unsaved(rest));
+        credentials.renewal.set_standing(Standing::Unsaved(rest));
         return Err(error);
     }
     verify(owner, &mut slot, generation, &rest).await
@@ -193,11 +198,11 @@ async fn verify(
     };
     let result = match who {
         Ok(who)
-            if who.id.as_deref().and_then(|id| id.parse().ok())
-                == Some(owner.account.user()) =>
+            if who.id.as_deref().and_then(|id| id.parse().ok()) == Some(owner.account.user()) =>
         {
             if let (Some(session), Some(generation)) = (owner.session, generation)
-                && session.inner.epochs.validate(generation).is_ok() {
+                && session.inner.epochs.validate(generation).is_ok()
+            {
                 crate::notifications::backend::remember(&session.inner, generation, who.settings)?;
                 super::report_refusals(session, rest);
                 **slot = Some(crate::auth::credentials::Jar {
@@ -216,7 +221,11 @@ async fn verify(
         Err(error) => Err(error),
     };
     match &result {
-        Ok(()) => { if let Some(session) = owner.session { recovered(session); } },
+        Ok(()) => {
+            if let Some(session) = owner.session {
+                recovered(session);
+            }
+        }
         Err(ClientError::Identity) => deny_owner(owner, Refusal::Identity),
         Err(error) if super::is_rejection(error) => {
             if let ClientError::Api(refusal) = error {
@@ -277,7 +286,9 @@ fn unchanged(
                 // ending the generation stops them inside the grace minute. The next one
                 // refreshes before presenting anything.
                 **slot = None;
-                if let Some(session) = owner.session { end_generation(session); }
+                if let Some(session) = owner.session {
+                    end_generation(session);
+                }
             }
         }
     }
@@ -308,8 +319,13 @@ fn classify(error: &ClientError) -> Unchanged {
 /// Renewal is refused: stops the generation, whose sockets and requests carry a cookie
 /// the server no longer takes, and asks for signing in again.
 fn deny_owner(owner: &CredentialOwner<'_>, refusal: Refusal) {
-    owner.credentials.renewal.set_standing(Standing::Denied(refusal));
-    let Some(session) = owner.session else { return; };
+    owner
+        .credentials
+        .renewal
+        .set_standing(Standing::Denied(refusal));
+    let Some(session) = owner.session else {
+        return;
+    };
     // Logout or removal is ending the session; its state is theirs to publish.
     if session.inner.driver_cancel.is_cancelled() {
         return;

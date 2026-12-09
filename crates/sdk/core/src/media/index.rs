@@ -237,11 +237,13 @@ impl MediaStore {
         if let MediaSource::OwnedGif(id) = source {
             return crate::expressions::owned::load_origin(&self.registry, account, *id)
                 .await
-                .map(|origin| origin.map(|origin| Reference {
-                    digest: origin.digest,
-                    content_type: Some("image/gif".into()),
-                    range: None,
-                }))
+                .map(|origin| {
+                    origin.map(|origin| Reference {
+                        digest: origin.digest,
+                        content_type: Some("image/gif".into()),
+                        range: None,
+                    })
+                })
                 .map_err(|error| match error {
                     crate::OutgoingError::Storage(error) => error.into(),
                     crate::OutgoingError::Session(error) => error.into(),

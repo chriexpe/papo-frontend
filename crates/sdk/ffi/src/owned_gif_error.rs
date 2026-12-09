@@ -1,7 +1,9 @@
 //! Typed owned-GIF acquisition/capacity failures; policy remains in the SDK expression/media owners.
 
-use crate::{disk::FfiDiskError, error::FfiError, image_error::FfiImageError,
-    media_error::FfiMediaError, outgoing_errors::FfiOutgoingError};
+use crate::{
+    disk::FfiDiskError, error::FfiError, image_error::FfiImageError, media_error::FfiMediaError,
+    outgoing_errors::FfiOutgoingError,
+};
 use papo_sdk_ui::sdk;
 
 /// Why an owned GIF could not be acquired, favorited or selected.
@@ -82,14 +84,32 @@ impl From<sdk::OwnedGifError> for FfiOwnedGifError {
             sdk::OwnedGifError::Unsupported => Self::Unsupported,
             sdk::OwnedGifError::TooLarge => Self::TooLarge,
             sdk::OwnedGifError::FavoriteLimit => Self::FavoriteLimit,
-            sdk::OwnedGifError::Capacity { budget_bytes, allocated_bytes } => Self::Capacity { budget_bytes, allocated_bytes },
+            sdk::OwnedGifError::Capacity {
+                budget_bytes,
+                allocated_bytes,
+            } => Self::Capacity {
+                budget_bytes,
+                allocated_bytes,
+            },
             sdk::OwnedGifError::Cancelled => Self::Cancelled,
-            sdk::OwnedGifError::Image(reason) => Self::Image { reason: reason.into() },
-            sdk::OwnedGifError::Media(reason) => Self::Media { reason: reason.into() },
-            sdk::OwnedGifError::Disk(reason) => Self::Disk { reason: reason.into() },
-            sdk::OwnedGifError::Storage(reason) => Self::Storage { reason: reason.into() },
-            sdk::OwnedGifError::Outgoing(reason) => Self::Outgoing { reason: reason.into() },
-            sdk::OwnedGifError::Session(reason) => Self::Session { reason: reason.into() },
+            sdk::OwnedGifError::Image(reason) => Self::Image {
+                reason: reason.into(),
+            },
+            sdk::OwnedGifError::Media(reason) => Self::Media {
+                reason: reason.into(),
+            },
+            sdk::OwnedGifError::Disk(reason) => Self::Disk {
+                reason: reason.into(),
+            },
+            sdk::OwnedGifError::Storage(reason) => Self::Storage {
+                reason: reason.into(),
+            },
+            sdk::OwnedGifError::Outgoing(reason) => Self::Outgoing {
+                reason: reason.into(),
+            },
+            sdk::OwnedGifError::Session(reason) => Self::Session {
+                reason: reason.into(),
+            },
             _ => Self::Unrecognized,
         }
     }

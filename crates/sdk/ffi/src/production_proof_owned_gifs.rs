@@ -38,7 +38,9 @@ impl FfiProductionProof {
                 revision: "owned-gif-proof-revision".into(),
             }
         } else {
-            FfiOwnedGifSource::Attachment { id: identity.to_string() }
+            FfiOwnedGifSource::Attachment {
+                id: identity.to_string(),
+            }
         };
         let path = source_path(&source);
         self.with_server(server, move |server| async move {
@@ -48,16 +50,26 @@ impl FfiProductionProof {
                     "id": identity.to_string(), "source_type": "link", "fetch_method": "gif",
                     "image": {"mime_type": "image/gif", "width": 1, "height": 1},
                     "image_data": base64::engine::general_purpose::STANDARD.encode(gif),
-                })).map_err(|_| FfiError::InvalidInput)?
+                }))
+                .map_err(|_| FfiError::InvalidInput)?
             } else {
                 gif
             };
-            server.set_encoded_media(EncodedMedia {
-                path, bytes, users: BTreeSet::from([user]), etag: None,
-                status: 200, content_range: None, ranges: !relay,
-            }).await.map_err(failure)?;
+            server
+                .set_encoded_media(EncodedMedia {
+                    path,
+                    bytes,
+                    users: BTreeSet::from([user]),
+                    etag: None,
+                    status: 200,
+                    content_range: None,
+                    ranges: !relay,
+                })
+                .await
+                .map_err(failure)?;
             Ok(source)
-        }).await
+        })
+        .await
     }
 
     /// Makes the original route return a real 404. Existing owned lookups must remain local.
@@ -75,11 +87,20 @@ impl FfiProductionProof {
         crate::identity::parse_uuid(identity)?;
         let path = source_path(&source);
         self.with_server(server, move |server| async move {
-            server.set_encoded_media(EncodedMedia {
-                path, bytes: Vec::new(), users: BTreeSet::new(), etag: None,
-                status: 404, content_range: None, ranges: false,
-            }).await.map_err(failure)
-        }).await
+            server
+                .set_encoded_media(EncodedMedia {
+                    path,
+                    bytes: Vec::new(),
+                    users: BTreeSet::new(),
+                    etag: None,
+                    status: 404,
+                    content_range: None,
+                    ranges: false,
+                })
+                .await
+                .map_err(failure)
+        })
+        .await
     }
 
     /// Refuses one actual outgoing request ambiguously so the consumer must retain its local ID.
@@ -88,8 +109,12 @@ impl FfiProductionProof {
     /// Returns fixture closure, task failure or one-shot response-script refusal.
     pub async fn fail_next_owned_gif_send(&self, server: FfiProofServer) -> Result<(), FfiError> {
         self.with_server(server, |server| async move {
-            server.fail_next_rest("POST", "/messages", 503).await.map_err(failure)
-        }).await
+            server
+                .fail_next_rest("POST", "/messages", 503)
+                .await
+                .map_err(failure)
+        })
+        .await
     }
 }
 
@@ -102,8 +127,7 @@ fn source_path(source: &FfiOwnedGifSource) -> String {
 
 fn fixture_gif(variant: u8) -> Vec<u8> {
     vec![
-        b'G', b'I', b'F', b'8', b'9', b'a', 1, 0, 1, 0, 0x80, 0, 0,
-        variant, 0, 0, 255, 255, 255,
+        b'G', b'I', b'F', b'8', b'9', b'a', 1, 0, 1, 0, 0x80, 0, 0, variant, 0, 0, 255, 255, 255,
         0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0, 0x3b,
     ]
 }

@@ -52,14 +52,18 @@ impl From<sdk::ServerSetupError> for FfiServerSetupError {
         match value {
             sdk::ServerSetupError::AlreadyConfigured => Self::AlreadyConfigured,
             sdk::ServerSetupError::Consumed => Self::Consumed,
-            sdk::ServerSetupError::Discovery(reason) => Self::Discovery { reason: reason.into() },
-            sdk::ServerSetupError::RegistrationRejected(reason) => {
-                Self::RegistrationRejected { reason: reason.into() }
-            }
-            sdk::ServerSetupError::RegistrationUnknown(reason) => {
-                Self::RegistrationUnknown { reason: reason.into() }
-            }
-            sdk::ServerSetupError::Client(reason) => Self::Client { reason: reason.into() },
+            sdk::ServerSetupError::Discovery(reason) => Self::Discovery {
+                reason: reason.into(),
+            },
+            sdk::ServerSetupError::RegistrationRejected(reason) => Self::RegistrationRejected {
+                reason: reason.into(),
+            },
+            sdk::ServerSetupError::RegistrationUnknown(reason) => Self::RegistrationUnknown {
+                reason: reason.into(),
+            },
+            sdk::ServerSetupError::Client(reason) => Self::Client {
+                reason: reason.into(),
+            },
             _ => Self::Unsupported,
         }
     }
@@ -88,7 +92,9 @@ impl FfiClient {
         &self,
         address: String,
     ) -> Result<Arc<FfiServerSetup>, FfiServerSetupError> {
-        Ok(FfiServerSetup::from_sdk(self.handle.prepare_server_setup(&address).await?))
+        Ok(FfiServerSetup::from_sdk(
+            self.handle.prepare_server_setup(&address).await?,
+        ))
     }
 }
 
@@ -122,10 +128,13 @@ impl FfiServerSetup {
         username: String,
         password: SecretBytes,
     ) -> Result<FfiRegistration, FfiServerSetupError> {
-        let response = self.inner.register_owner(sdk::RegisterRequest {
-            username,
-            password: secret_text(password)?,
-        }).await?;
+        let response = self
+            .inner
+            .register_owner(sdk::RegisterRequest {
+                username,
+                password: secret_text(password)?,
+            })
+            .await?;
         Ok(FfiRegistration {
             id: response.id,
             username: response.username,
@@ -149,10 +158,17 @@ impl FfiServerSetup {
         password: SecretBytes,
         request: FfiCreateServerRequest,
     ) -> Result<FfiServerSetupOutcome, FfiServerSetupError> {
-        Ok(self.inner.provision(
-            sdk::LoginRequest { username, password: secret_text(password)? },
-            request.into_sdk()?,
-        ).await?.into())
+        Ok(self
+            .inner
+            .provision(
+                sdk::LoginRequest {
+                    username,
+                    password: secret_text(password)?,
+                },
+                request.into_sdk()?,
+            )
+            .await?
+            .into())
     }
 }
 

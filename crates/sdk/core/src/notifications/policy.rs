@@ -264,10 +264,6 @@ pub(super) fn mentions(content: &str, user: Uuid) -> bool {
 #[derive(Debug)]
 pub(super) struct UnresolvedPolicy;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one held policy image, read evidence and evaluation instant govern admission"
-)]
 pub(super) fn decide(
     session: &Session,
     generation: crate::Generation,

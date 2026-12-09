@@ -173,20 +173,6 @@ fn auth_failure_states_distinguish_transport_expiry_and_private_server_grant() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn stopping_an_old_handle_never_stops_its_replacement() {
-    let pool = SessionPool::new();
-    let old = session();
-    let replacement = session();
-    pool.insert(Arc::clone(&replacement)).await;
-    pool.stop_if_current(&old).await;
-    assert!(!replacement.root.is_cancelled());
-    assert!(pool.get(replacement.account).is_some());
-    pool.stop_if_current(&replacement).await;
-    assert!(replacement.root.is_cancelled());
-    assert!(pool.get(replacement.account).is_none());
-}
-
-#[tokio::test(start_paused = true)]
 async fn maintenance_lifecycle_fence_blocks_login_and_stop_until_its_turn_finishes() {
     let pool = SessionPool::new();
     let account = session();

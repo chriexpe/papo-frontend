@@ -2,7 +2,7 @@
 
 use papo_sdk::{
     ExpressionError, ExpressionFault, ExpressionSnapshot, ExpressionUpdate, Gif, MediaSource,
-    Session, Sticker, OwnedGif, RecentGif,
+    OwnedGif, RecentGif, Session, Sticker,
 };
 use std::sync::Arc;
 
@@ -122,10 +122,14 @@ fn view(snapshot: &ExpressionSnapshot) -> ExpressionLibraryView {
             .chain(snapshot.favorite_owned_gifs.iter().map(owned_gif))
             .chain(snapshot.favorite_stickers.iter().map(sticker))
             .collect(),
-        recents: snapshot.recents.iter().map(|recent| match recent {
-            RecentGif::Provider(value) => gif(value),
-            RecentGif::Owned(value) => owned_gif(value),
-        }).collect(),
+        recents: snapshot
+            .recents
+            .iter()
+            .map(|recent| match recent {
+                RecentGif::Provider(value) => gif(value),
+                RecentGif::Owned(value) => owned_gif(value),
+            })
+            .collect(),
         emoji_usage: snapshot.emoji_usage.clone(),
     }
 }
@@ -152,21 +156,34 @@ mod tests {
             ..Default::default()
         };
         let owned = OwnedGif {
-            id: papo_sdk::Uuid::from_u128(1), title: "private.gif".into(),
-            size_bytes: 35, width: 1, height: 1, animated: false,
+            id: papo_sdk::Uuid::from_u128(1),
+            title: "private.gif".into(),
+            size_bytes: 35,
+            width: 1,
+            height: 1,
+            animated: false,
         };
         let snapshot = ExpressionSnapshot {
             favorite_owned_gifs: vec![owned.clone()],
             recent_gifs: vec![provider.clone()],
-            recents: vec![RecentGif::Owned(owned.clone()), RecentGif::Provider(provider.clone())],
+            recents: vec![
+                RecentGif::Owned(owned.clone()),
+                RecentGif::Provider(provider.clone()),
+            ],
             ..Default::default()
         };
         let projected = view(&snapshot);
-        assert_eq!(projected.favorites[0].media, Some(MediaSource::OwnedGif(owned.id)));
+        assert_eq!(
+            projected.favorites[0].media,
+            Some(MediaSource::OwnedGif(owned.id))
+        );
         assert!(projected.favorites[0].gif.is_none());
         assert_eq!(projected.favorites[0].owned_gif, Some(owned.clone()));
         assert_eq!(projected.recents[0].id, ExpressionId::OwnedGif(owned.id));
-        assert_eq!(projected.recents[1].id, ExpressionId::Gif(provider.id.clone()));
+        assert_eq!(
+            projected.recents[1].id,
+            ExpressionId::Gif(provider.id.clone())
+        );
         assert_eq!(projected.recents[1].gif, Some(provider));
     }
 }

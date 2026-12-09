@@ -85,7 +85,10 @@ impl Registration {
     }
 
     pub fn active(&self) -> bool {
-        !matches!(self.phase, Phase::Retired | Phase::Forgotten | Phase::Deleted)
+        !matches!(
+            self.phase,
+            Phase::Retired | Phase::Forgotten | Phase::Deleted
+        )
     }
 }
 

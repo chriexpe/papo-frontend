@@ -6,9 +6,9 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod journal;
-mod steps;
 mod push_status;
 mod remote;
+mod steps;
 pub use push_status::{PushCleanupFailure, PushCleanupStatus, RemovalMode};
 
 /// A removal target; a server job follows all of its account jobs.

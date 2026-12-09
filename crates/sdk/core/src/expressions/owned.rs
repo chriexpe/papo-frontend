@@ -1,5 +1,6 @@
 //! Durable owned GIF metadata and selection; the existing media CAS owns bytes and outgoing owns sends.
 
+mod account_record;
 mod acquisition;
 mod persistence;
 mod references;
@@ -11,7 +12,7 @@ use crate::{AccountId, ClientError, MediaSource, StorageError, Uuid};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, sync::Arc};
 
-pub(crate) use persistence::{load_origin, protected, remove_account_refs, remove_account_batch};
+pub(crate) use persistence::{load_origin, protected, remove_account_batch, remove_account_refs};
 pub(crate) use references::{confirm, release_owner, retain_owner, trim_recents};
 
 /// Maximum explicitly retained owned GIF favorites per account. Full libraries refuse additions.
@@ -143,6 +144,7 @@ impl From<crate::storage_worker::WorkerError> for OwnedGifError {
 /// Private provenance travels with the original attachment, never with a caller-supplied URL.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Origin {
+    #[serde(with = "account_record")]
     pub(crate) account: AccountId,
     pub(crate) gif: OwnedGif,
     pub(crate) digest: [u8; 32],
@@ -168,11 +170,14 @@ async fn run<T: Send + 'static>(
     work: impl Future<Output = Result<T, OwnedGifError>> + Send + 'static,
 ) -> Result<T, OwnedGifError> {
     let closed = session.inner.root.clone();
-    session.client.dispatch(async move {
-        Ok(tokio::select! {
-            biased;
-            () = closed.cancelled() => Err(ClientError::Closed.into()),
-            result = work => result,
+    session
+        .client
+        .dispatch(async move {
+            Ok(tokio::select! {
+                biased;
+                () = closed.cancelled() => Err(ClientError::Closed.into()),
+                result = work => result,
+            })
         })
-    }).await?
+        .await?
 }

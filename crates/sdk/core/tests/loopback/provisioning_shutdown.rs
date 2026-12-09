@@ -30,7 +30,10 @@ fn host_wait<F: Future>(future: F) -> F::Output {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(value) => return value,
             Poll::Pending => {
-                assert!(Instant::now() < deadline, "foreign setup wait exceeded watchdog");
+                assert!(
+                    Instant::now() < deadline,
+                    "foreign setup wait exceeded watchdog"
+                );
                 thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
             }
         }
@@ -56,12 +59,17 @@ fn shutdown_preserves_known_creation_but_never_invents_a_lost_acknowledgment() -
             Ok::<_, Box<dyn std::error::Error>>((held, caller))
         })??;
         fixture.close_client()?;
-        let outcome = caller.join().map_err(|_| "foreign setup caller panicked")??;
+        let outcome = caller
+            .join()
+            .map_err(|_| "foreign setup caller panicked")??;
         assert_eq!(outcome.credentials, SetupCredentialCleanup::Unconfirmed);
         if after_ack {
             assert!(matches!(outcome.result, ServerSetupResult::Created(_)));
         } else {
-            assert!(matches!(outcome.result, ServerSetupResult::Unknown(ClientError::Closed)));
+            assert!(matches!(
+                outcome.result,
+                ServerSetupResult::Unknown(ClientError::Closed)
+            ));
         }
         held.release();
         fixture.finish()?;

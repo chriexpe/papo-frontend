@@ -32,11 +32,11 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 pub use emojis::{EmojiMetadata, EmojiPage};
+pub(crate) use pins::ReadPin as OwnedMediaPin;
 pub use ranges::MediaRange;
 pub use save::{MediaSave, SaveFailure, SaveProgress, SaveState, SaveTarget};
 pub use service::MediaService;
 pub use stream::MediaStream;
-pub(crate) use pins::ReadPin as OwnedMediaPin;
 
 /// An account-mediated remote representation or durably owned GIF.
 /// A local digest is deliberately not a retrieval capability.
