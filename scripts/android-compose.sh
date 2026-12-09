@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds only papo-core + its UniFFI adapter, then the native Compose UI.
+# Builds the production Android SDK and Compose UI, including remaining legacy cutover callers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -38,7 +38,7 @@ done
 if [ "$variant" = Release ] && [ "$test_app" = 1 ]; then echo "Instrumentation tests use the debug variant" >&2;exit 2;fi
 tasks=(":compose:assemble$variant")
 if [ "$test_app" = 1 ]; then tasks+=(:compose:assembleDebugAndroidTest :compose:lintDebug); fi
-./android/gradlew -p android "${tasks[@]}" "-PpapoAbis=$abi" --console=plain
+./android/gradlew -p android "${tasks[@]}" "-PpapoSdkAbis=$abi" --console=plain
 apk="android/compose/build/outputs/apk/$variant_dir/compose-$variant_dir.apk"
 if [ ! -f "$apk" ] && [ "$variant" = Release ]; then apk="android/compose/build/outputs/apk/release/compose-release-unsigned.apk"; fi
 echo "APK: $PWD/$apk"
