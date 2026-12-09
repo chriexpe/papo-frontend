@@ -2,7 +2,7 @@ name: papo-sdk
 
 on:
   push:
-    branches: [main]
+    branches: [main, validation/sdk-prerequisite-integration]
     tags: ["v*"]
   # Only what the SDK checks read. Desktop- and Android-app-only pull requests skip it.
   # papo-call changes also exercise the final Android native image; headless SDK gates stay separate.
@@ -35,7 +35,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/validation/sdk-prerequisite-integration' }}
 
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"

@@ -18,7 +18,7 @@ on:
       - Cargo.toml
       - Cargo.lock
   push:
-    branches: [main]
+    branches: [main, validation/sdk-prerequisite-integration]
     tags: ["v*"]
   workflow_dispatch:
 

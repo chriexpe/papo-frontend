@@ -6,10 +6,10 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod journal;
-#[cfg(test)]
-mod signout_tests;
 mod push_status;
 mod remote;
+#[cfg(test)]
+mod signout_tests;
 mod steps;
 pub use push_status::{PushCleanupFailure, PushCleanupStatus, RemovalMode};
 
