@@ -161,14 +161,7 @@ async fn refresh_after_ack(
 }
 
 fn classify(error: ClientError) -> OperationError {
-    let uncertain = match &error {
-        ClientError::Api(papo_api::Error::NotDispatched) => false,
-        ClientError::Api(
-            papo_api::Error::Problem { status, .. } | papo_api::Error::Http { status },
-        ) => *status >= 500 || *status == 408,
-        _ => true,
-    };
-    if uncertain {
+    if error.mutation_outcome_unknown() {
         OperationError::Unknown(error)
     } else {
         OperationError::Session(error)

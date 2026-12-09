@@ -40,6 +40,7 @@ struct User {
 }
 
 pub(crate) struct Auth {
+    pub(crate) setup: Option<crate::server_setup::Access>,
     users: BTreeMap<String, User>,
     pub(crate) sessions: sessions::Sessions,
     resets: BTreeMap<String, String>,
@@ -56,6 +57,7 @@ struct Credentials {
 impl Auth {
     pub(crate) fn new() -> Self {
         Self {
+            setup: None,
             users: BTreeMap::new(),
             sessions: sessions::Sessions::default(),
             resets: BTreeMap::new(),
@@ -90,6 +92,18 @@ impl Auth {
         self.users.get(username).map(|user| user.id.as_str())
     }
 
+    pub(crate) fn server_exists(&self, config: &Config) -> bool {
+        self.setup.as_ref().map_or(config.server_exists, |setup| setup.exists)
+    }
+
+    fn server_public(&self, config: &Config) -> bool {
+        self.setup.as_ref().map_or(config.public, |setup| setup.public)
+    }
+
+    pub(crate) fn has_active_sessions(&self) -> bool {
+        self.users.values().any(|user| !self.sessions.active(&user.id).is_empty())
+    }
+
     pub(crate) fn handle(
         &mut self,
         config: &Config,
@@ -120,14 +134,14 @@ impl Auth {
     }
 
     fn discovery(&self, config: &Config) -> Reply {
-        if !config.server_exists {
+        if !self.server_exists(config) {
             return problem(404, "not-found", "/server");
         }
         Reply::json(
             200,
             json!({
                 "id": "00000000-0000-4000-8000-000000000000", "name": config.server_name,
-                "icon_blob": null, "icon_format": "", "owner_id": null, "public": config.public,
+                "icon_blob": null, "icon_format": "", "owner_id": null, "public": self.server_public(config),
                 "owner_username": null, "created_at": CREATED_AT, "role_count": 0,
                 "member_count": self.users.len(), "channel_count": 0
             }),
@@ -155,8 +169,8 @@ impl Auth {
         {
             return problem(400, "invalid-param", path);
         }
-        if config.server_exists
-            && !config.public
+        if self.server_exists(config)
+            && !self.server_public(config)
             && !cookie.is_some_and(|value| self.temporary.iter().any(|token| token == value))
         {
             return problem(401, "server-access-required", path);
@@ -217,10 +231,11 @@ impl Auth {
         if password.is_empty() || password.chars().count() > config.max_password_chars {
             return problem(400, "invalid-param", path);
         }
-        if !config.server_exists {
+        if !self.server_exists(config) {
             return problem(404, "not-found", path);
         }
-        if !config.public && config.server_password.as_deref() != Some(password) {
+        let expected = self.setup.as_ref().map_or(config.server_password.as_deref(), |setup| setup.password.as_deref());
+        if !self.server_public(config) && expected != Some(password) {
             return problem(401, "invalid-credentials", path);
         }
         let token = self.id();

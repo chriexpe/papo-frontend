@@ -1,5 +1,4 @@
-//! The calendar clock the SDK schedules credential deadlines by; what is scheduled belongs
-//! to its callers.
+//! The calendar clock used for credential and notification-policy deadlines; callers own the policy.
 //!
 //! Tokio's clock is monotonic and, on Linux, stands still while the machine is suspended,
 //! so a deadline set in wall time (a session token's `exp`) cannot be awaited with a

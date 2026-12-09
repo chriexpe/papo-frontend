@@ -2,6 +2,7 @@
 
 use crate::{
     error::FfiError,
+    notification_device::FfiNotificationSettingsSubscription,
     identity::parse_uuid,
     notification_error::{FfiNotificationError, FfiNotificationStatus},
     notification_records::{
@@ -266,6 +267,22 @@ impl FfiNotifications {
             let subscription = Arc::new(FfiAccountNotificationSubscription {
                 inner: Watch::new(owner.service.subscribe_account_notifications()),
             });
+            owner.observations.register_owner(&subscription);
+            subscription
+        })
+    }
+
+    /// Follows committed device settings and mute expiry through the SDK's existing policy signal.
+    ///
+    /// # Errors
+    /// Returns released ownership or a closed original session.
+    pub fn observe_settings(
+        &self,
+    ) -> Result<Arc<FfiNotificationSettingsSubscription>, FfiNotificationError> {
+        self.with_owner(|owner| {
+            let subscription = Arc::new(FfiNotificationSettingsSubscription::new(
+                owner.service.subscribe_settings(),
+            ));
             owner.observations.register_owner(&subscription);
             subscription
         })

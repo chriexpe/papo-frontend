@@ -83,6 +83,7 @@ async fn measure(
             channel,
             false,
             Some(&crate::BackendMode::All),
+            crate::UnixMicros(0),
         ),
         alternative_policy: None,
         backend_ready: true,

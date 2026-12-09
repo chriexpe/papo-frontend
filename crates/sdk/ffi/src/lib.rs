@@ -43,8 +43,11 @@ pub mod content;
 pub mod credential_proof;
 pub mod direct;
 pub mod discovery;
+pub mod provisioning;
+pub mod provisioning_records;
 pub mod disk;
 pub mod disk_records;
+pub mod embed_authoring;
 pub mod embed_fields;
 pub mod emoji;
 pub mod error;
@@ -84,6 +87,7 @@ pub mod notification_inboxes;
 pub mod notification_push;
 pub mod notification_records;
 pub mod notification_settings;
+pub mod notification_device;
 pub mod notification_text;
 pub mod notifications;
 pub mod observation;
@@ -128,8 +132,15 @@ pub mod presentation_media;
 /// Loopback fixture exposing the real production services to generated consumers.
 #[cfg(feature = "integration-proof")]
 pub mod production_proof;
+/// Initial provisioning controls on the existing explicit integration fixture.
+#[cfg(feature = "integration-proof")]
+pub mod production_proof_provisioning;
+#[cfg(feature = "integration-proof")]
+mod production_proof_clock;
 #[cfg(feature = "integration-proof")]
 mod production_proof_controls;
+#[cfg(feature = "integration-proof")]
+mod production_proof_embed_authoring;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
 #[cfg(feature = "integration-proof")]

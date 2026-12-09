@@ -69,7 +69,7 @@ fn account_settings_and_read_points_do_not_cross_accounts_on_the_same_server() -
         })
         .await?;
         let mut settings = first.notifications().settings().await?;
-        settings.muted.insert(channel());
+        settings.muted.insert(channel(), papo_sdk::ChannelMute::Indefinite);
         first.notifications().set_settings(settings).await?;
         count(&mut first_changes, channel(), UnreadCount::Exact(0)).await?;
         assert!(Arc::ptr_eq(

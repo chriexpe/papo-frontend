@@ -8,6 +8,7 @@ pub(crate) mod credential_owner;
 pub(crate) mod secret_record;
 mod deadline;
 mod failure;
+mod provisioning;
 pub(crate) mod renewal;
 mod restore;
 mod sign_in;

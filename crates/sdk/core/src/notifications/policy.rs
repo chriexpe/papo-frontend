@@ -3,13 +3,15 @@
 #[cfg(test)]
 mod tests;
 
-use super::{NotificationDelivery, NotificationPreview, NotificationSender, NotificationTarget};
+use super::{
+    NotificationDelivery, NotificationPreview, NotificationSender, NotificationSettings,
+    NotificationTarget,
+};
 use crate::{
     BackendMode, ChannelRecord, DirectRecord, Generation, ResourceSnapshot, ResourceTable, Session,
     Uuid, reading::evidence::ReadEvidence,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The most of a message's text a preview carries: the backend's own inbox preview length.
 const PREVIEW_MAX_CHARS: usize = 512;
@@ -63,42 +65,6 @@ pub enum ChannelNotificationMode {
     Mentions,
     /// Every new message in this channel.
     All,
-}
-/// Durable device policy, isolated per authenticated account.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent device notification switches"
-)]
-pub struct NotificationSettings {
-    /// Master device-account switch.
-    pub enabled: bool,
-    /// Permit mention/reply triggers.
-    pub mentions: bool,
-    /// Permit direct-conversation alerts.
-    pub direct_messages: bool,
-    /// Permit preview bytes in platform handoffs; default false for lock-screen privacy.
-    pub preview: bool,
-    /// Permit sound.
-    pub sound: bool,
-    /// Muted channel IDs.
-    pub muted: BTreeSet<Uuid>,
-    /// Device-specific channel overrides; backend off cannot be overridden.
-    pub channels: BTreeMap<Uuid, ChannelNotificationMode>,
-}
-impl Default for NotificationSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            mentions: true,
-            direct_messages: true,
-            preview: false,
-            sound: true,
-            muted: BTreeSet::new(),
-            channels: BTreeMap::new(),
-        }
-    }
 }
 /// Independently established positive evidence; current roles never prove historical authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +150,7 @@ impl ChannelPolicy {
         channel: Uuid,
         dm: bool,
         backend_mode: Option<&BackendMode>,
+        now: crate::UnixMicros,
     ) -> Self {
         let mode = settings.channels.get(&channel).copied().unwrap_or(
             if backend_mode == Some(&BackendMode::All) {
@@ -194,7 +161,7 @@ impl ChannelPolicy {
         );
         let enabled = if !settings.enabled
             || backend.enabled == Some(false)
-            || settings.muted.contains(&channel)
+            || settings.is_muted(channel, now)
             || mode == ChannelNotificationMode::Off
             || backend_mode == Some(&BackendMode::Off)
         {
@@ -297,6 +264,10 @@ pub(super) fn mentions(content: &str, user: Uuid) -> bool {
 #[derive(Debug)]
 pub(super) struct UnresolvedPolicy;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one held policy image, read evidence and evaluation instant govern admission"
+)]
 pub(super) fn decide(
     session: &Session,
     generation: crate::Generation,
@@ -305,6 +276,7 @@ pub(super) fn decide(
     candidate: &Candidate,
     resources: &PolicyResources,
     read_evidence: ReadEvidence,
+    now: crate::UnixMicros,
 ) -> Result<Option<NotificationDelivery>, UnresolvedPolicy> {
     let dm = resources.dms.get(candidate.channel).is_some();
     let ordinary = resources.channels.get(candidate.channel);
@@ -329,7 +301,7 @@ pub(super) fn decide(
         return Err(UnresolvedPolicy);
     }
     let backend_mode = ordinary.and_then(|channel| channel.notification_settings.as_ref());
-    let policy = ChannelPolicy::new(settings, backend, candidate.channel, dm, backend_mode);
+    let policy = ChannelPolicy::new(settings, backend, candidate.channel, dm, backend_mode, now);
     if !policy
         .delivery_eligible(candidate.triggered)
         .ok_or(UnresolvedPolicy)?
