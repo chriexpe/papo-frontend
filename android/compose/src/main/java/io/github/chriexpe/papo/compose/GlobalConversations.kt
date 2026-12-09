@@ -5,7 +5,6 @@ package io.github.chriexpe.papo.compose
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -74,33 +72,13 @@ internal fun DirectMessageItem(
 ) {
     var options by remember(server.url, server.me, channel.id) { mutableStateOf(false) }
     CompositionLocalProvider(LocalProfileContext provides ProfileContext(server, model)) {
-        DensityListItem(
-            headlineContent = {
-                Text(
-                    channel.name,
-                    color = userNameColor(channel.userId),
-                    fontWeight = if (channel.unread) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            supportingContent =
-                if (showServer)
-                    ({ Text(server.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                else null,
-            leadingContent = {
-                Box(
-                    Modifier.size(48.dp).clickable(onClick = onProfile),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    UserAvatar(
-                        channel.userId,
-                        channel.name,
-                        Modifier.size(LocalUiDimensions.current.listIcon),
-                    )
-                }
-            },
-            trailingContent = {
+        DirectMessageRow(
+            id = "${server.key}-${channel.id}",
+            name = channel.name,
+            serverName = if (showServer) server.name else null,
+            unread = channel.unread,
+            avatar = { UserAvatar(channel.userId, channel.name, it) },
+            badges = {
                 if (channel.mentions > 0) Badge { Text(channel.mentions.toString()) }
                 else if (channel.unread)
                     Box(
@@ -109,14 +87,9 @@ internal fun DirectMessageItem(
                     )
                 else Icon(Icons.Outlined.ChevronRight, null)
             },
-            modifier =
-                Modifier.testTag("dm-${server.key}-${channel.id}")
-                    .clip(RoundedCornerShape(18.dp))
-                    .combinedClickable(
-                        onClick = onOpen,
-                        onLongClick = { options = true },
-                        onLongClickLabel = ui(R.string.conversation_options),
-                    ),
+            onProfile = onProfile,
+            onOptions = { options = true },
+            onOpen = onOpen,
         )
     }
     if (options)
