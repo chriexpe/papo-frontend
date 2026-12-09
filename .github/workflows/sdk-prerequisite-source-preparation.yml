@@ -25,12 +25,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: mute
-            ref: 23dae8ffee47042992a4074f21d82cf484eace93
+          - name: r5
+            ref: fcff1fac23fa80881ab22a5816f22a3a15f47f93
+          - name: provision
+            ref: 0ec91a747c9f0633058e35bb8a65021241c1f549
           - name: gif
-            ref: 035308e8ad7b3ea681641e04e4ca737b8d3c712b
+            ref: 93e5b177d28f029a6314e03cf36c85fd532c3e4c
           - name: integration
-            ref: 99fbac3a158e654bd4e5b86b9c19ede7cc41dfd7
+            ref: 297ff7fd5569cc16e50e01352bacf38a22ee356c
     steps:
       - uses: actions/checkout@v5
         with:
