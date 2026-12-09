@@ -7,6 +7,7 @@ pub(crate) use credentials::Credentials;
 pub(crate) mod credential_owner;
 mod deadline;
 mod failure;
+mod provisioning;
 pub(crate) mod renewal;
 mod restore;
 pub(crate) mod secret_record;

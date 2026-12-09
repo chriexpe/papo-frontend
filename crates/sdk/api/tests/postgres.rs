@@ -135,13 +135,20 @@ async fn seed_backend() -> (RestClient, Uuid) {
     let address = std::env::var("PAPO_BACKEND_PROOF_ADDRESS").unwrap();
     let password = std::env::var("PAPO_PROOF_PASSWORD").unwrap();
     let client = RestClient::loopback(&address).unwrap();
-    client
-        .register(&RegisterRequest {
-            username: "cursorproof".into(),
-            password: password.clone(),
-        })
-        .await
-        .unwrap();
+    // The shared SDK setup proof runs first on the fresh database and creates this same
+    // owner. Standalone API runs retain their original bootstrap path when unconfigured.
+    let unconfigured = matches!(client.server().await,
+        Err(papo_api::Error::Problem { status: 404, problem })
+            if problem.kind() == papo_api::ProblemKind::NotFound);
+    if unconfigured {
+        client
+            .register(&RegisterRequest {
+                username: "cursorproof".into(),
+                password: password.clone(),
+            })
+            .await
+            .unwrap();
+    }
     client
         .login(&LoginRequest {
             username: "cursorproof".into(),
@@ -149,14 +156,16 @@ async fn seed_backend() -> (RestClient, Uuid) {
         })
         .await
         .unwrap();
-    client
-        .create_server(&CreateServerRequest {
-            name: "Cursor proof".into(),
-            public: Some(true),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    if unconfigured {
+        client
+            .create_server(&CreateServerRequest {
+                name: "Cursor proof".into(),
+                public: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
     let channel = client
         .create_channel(&CreateChannelRequest {
             name: "cursor-proof".into(),

@@ -15,6 +15,12 @@ mod lifecycle;
 mod member_refresh;
 #[path = "loopback/profiles.rs"]
 mod profiles;
+#[path = "loopback/provisioning.rs"]
+mod provisioning;
+#[path = "loopback/provisioning_outcomes.rs"]
+mod provisioning_outcomes;
+#[path = "loopback/provisioning_shutdown.rs"]
+mod provisioning_shutdown;
 #[path = "loopback/reconcile.rs"]
 mod reconcile;
 #[path = "loopback/removal.rs"]
