@@ -35,11 +35,10 @@ fn delete_replay_start_preserves_an_unsettled_put_fence_through_reopen() {
         let server = registration.account().server();
         // This is the durable before-image if PUT's response is lost or its settlement
         // transaction fails: only the original dispatch marker has committed.
-        let original = registry
+        registry
             .start_push_attempt(registration, Mutation::Register)
             .await
             .unwrap();
-        drop(original);
         let marker = registry.push_records(server).await.unwrap().remove(0);
         assert_eq!(marker.phase, Phase::Registering);
         assert_eq!(marker.fence, Fence::None);
@@ -48,7 +47,6 @@ fn delete_replay_start_preserves_an_unsettled_put_fence_through_reopen() {
             .await
             .unwrap();
         assert_eq!(replay.registration.fence, Fence::Register);
-        drop(replay);
         // The stronger fence must already be durable, not only remembered by the replay future.
         let durable = registry.push_records(server).await.unwrap().remove(0);
         assert_eq!(durable.phase, Phase::Deleting);
@@ -174,11 +172,11 @@ fn reopening_an_interrupted_cleanup_publishes_unknown_without_replaying_it() {
         let job = jobs.resume().await.unwrap().remove(0);
         assert_eq!(job.step, RemovalStep::RemotePush);
         assert_eq!(job.push, PushCleanupStatus::Pending);
-        let interrupted = registry
+        // Interrupt after the FULL marker without settling the returned attempt.
+        registry
             .start_push_attempt(registered, Mutation::Delete)
             .await
             .unwrap();
-        drop(interrupted);
         job.id
     });
     fixture.reopen();
@@ -212,14 +210,14 @@ fn reopening_an_interrupted_cleanup_publishes_unknown_without_replaying_it() {
     });
     fixture.reopen();
     fixture.runtime().block_on(async {
-        assert!(
+        assert_eq!(
             fixture
                 .storage()
                 .removals()
                 .pending()
                 .await
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [crate::removal::RemovalJob; 0]
         );
         let record = fixture
             .storage()

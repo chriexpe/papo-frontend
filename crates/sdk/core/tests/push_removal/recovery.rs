@@ -32,7 +32,10 @@ fn rejected_cleanup_survives_restart_and_blocks_replacement_until_explicit_retry
     fixture.reopen()?;
     fixture.run(async {
         let handle = fixture.client().handle();
-        assert!(handle.subscribe_registry().borrow().accounts.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().accounts,
+            [] as [papo_sdk::SavedAccount; 0]
+        );
         assert!(matches!(
             handle.session(account),
             Err(ClientError::NotFound)
@@ -48,7 +51,10 @@ fn rejected_cleanup_survives_restart_and_blocks_replacement_until_explicit_retry
         );
         assert!(fixture.store.snapshot(key).is_none());
         assert!(fixture.server().push_owner(TOKEN).await.is_none());
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         let fresh = login(&handle.auth(account.server())?, "push-remove").await?;
         assert_eq!(fresh.account(), account);
         assert_ne!(secret_key(&handle, account)?, key);
@@ -77,14 +83,20 @@ fn undispatched_offline_cleanup_is_pending_and_local_forget_is_finite() -> Resul
         assert!(fixture.store.snapshot(key).is_some());
         handle.forget_removal_locally(job.id).await?;
         assert!(fixture.store.snapshot(key).is_none());
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         // The fixture still knows the original registration. Local completion is no remote claim.
         assert_eq!(
             fixture.server().push_owner(TOKEN).await,
             Some(account.user().to_string())
         );
         handle.remove_server(account.server()).await?;
-        assert!(handle.subscribe_registry().borrow().servers.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().servers,
+            [] as [papo_sdk::SavedServer; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
@@ -121,7 +133,10 @@ fn only_pinned_acknowledgment_shapes_finalize_tracked_cleanup() -> Result {
             handle.retry_push_cleanup(job.id).await?,
             PushCleanupStatus::Removed
         );
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(
+            handle.subscribe_registry().borrow().removals,
+            [] as [papo_sdk::removal::RemovalJob; 0]
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()
@@ -153,7 +168,7 @@ fn local_forget_waits_for_fenced_platform_erasure_before_allowing_replacement() 
         assert_eq!(erasing.push, PushCleanupStatus::LocallyForgotten);
         assert_eq!(erasing.step, RemovalStep::Secrets);
         assert_eq!(erasing.failure, Some(RemovalFailureKind::SecretUncertain));
-        assert!(handle.subscribe_registry().borrow().accounts.is_empty());
+        assert_eq!(handle.subscribe_registry().borrow().accounts, [] as [papo_sdk::SavedAccount; 0]);
         assert!(fixture.store.snapshot(key).is_some());
         assert!(matches!(login(&handle.auth(account.server())?, "push-remove").await,
             Err(error) if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::RemovalPending { .. }))));
@@ -163,7 +178,7 @@ fn local_forget_waits_for_fenced_platform_erasure_before_allowing_replacement() 
             }
         }).await?;
         handle.retry_removals().await?;
-        assert!(handle.subscribe_registry().borrow().removals.is_empty());
+        assert_eq!(handle.subscribe_registry().borrow().removals, [] as [papo_sdk::removal::RemovalJob; 0]);
         assert_eq!(fixture.store.calls(Operation::Delete), 1);
         let replacement = login(&handle.auth(account.server())?, "push-remove").await?;
         assert_ne!(secret_key(&handle, account)?, key);
