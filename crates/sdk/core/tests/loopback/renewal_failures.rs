@@ -298,10 +298,14 @@ fn reconnect_during_logout_cannot_restore_the_deleted_secret() -> Result {
         let auth = session.auth();
         let logout = tokio::spawn(async move { auth.logout().await });
         held.wait_started().await?;
-        session.reconnect()?;
+        // Admission revokes the original session before waiting for remote cleanup.
+        // A reconnect cannot give that retired owner another credential admission.
+        assert!(matches!(
+            session.reconnect(),
+            Err(papo_sdk::ClientError::SignedOut)
+        ));
         held.release();
-        // Reconnect may supersede the best-effort remote revocation.
-        let _remote = logout.await?;
+        logout.await??;
         assert!(session.is_closed());
         assert!(
             stored(&fixture, &session)?.is_none(),
