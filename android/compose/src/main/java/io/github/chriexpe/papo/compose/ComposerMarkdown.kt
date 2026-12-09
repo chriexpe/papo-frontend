@@ -10,8 +10,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
 import io.github.chriexpe.papo.core.previewComposerMarkdown
+
+/** Native text-paint coordinates; syntax and mention decisions come from the shared parser. */
+internal data class ComposerMarkdownSpan(
+    val kind: String,
+    val start: Int,
+    val end: Int,
+    val level: Int = 0,
+)
 
 @Composable
 internal fun rememberComposerMarkdown(draft: ComposerDraft): List<ComposerMarkdownSpan> =
@@ -36,7 +43,9 @@ internal fun composerMarkdownSpans(draft: ComposerDraft): List<ComposerMarkdownS
                     }
                 }
                 .concatToString()
-    return previewComposerMarkdown(source)
+    return previewComposerMarkdown(source).map {
+        ComposerMarkdownSpan(it.kind, it.start.toInt(), it.end.toInt(), it.level.toInt())
+    }
 }
 
 /**
@@ -75,6 +84,7 @@ internal fun AnnotatedString.Builder.addComposerMarkdown(
                 "code-block" ->
                     SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)
                 "link" -> SpanStyle(color = color)
+                "mention" -> SpanStyle(color = color, fontWeight = FontWeight.Bold)
                 "quote" -> SpanStyle(color = quoteColor)
                 else -> return@forEach
             }

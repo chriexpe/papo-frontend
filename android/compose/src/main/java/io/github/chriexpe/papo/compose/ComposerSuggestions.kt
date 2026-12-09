@@ -173,7 +173,7 @@ private fun ComposerSuggestionRow(
 }
 
 @Composable
-private fun SuggestionRow(
+internal fun SuggestionRow(
     title: String,
     subtitle: String,
     leading: @Composable () -> Unit,

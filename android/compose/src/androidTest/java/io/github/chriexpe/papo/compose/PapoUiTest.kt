@@ -134,6 +134,88 @@ class PapoUiTest {
         preferenceBackup.delete()
     }
 
+    @Test
+    fun sdkUnknownOutgoingRequiresDuplicateAcknowledgementBeforeRetry() {
+        val operation = sdkOutgoingFixture(com.papo.sdk.generated.FfiOperationState.UNKNOWN)
+        val decisions = mutableListOf<com.papo.sdk.generated.FfiRetryDecision>()
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    OutgoingMessageStatus(operation, null, false, decisions::add, {}, {}) {
+                        androidx.compose.material3.Text("Original caption")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Original caption").assertIsDisplayed()
+        compose.onNodeWithText(ui(R.string.retry_sending)).performClick()
+        compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+        compose.onNodeWithText(ui(R.string.message_retry_confirmation)).assertIsDisplayed()
+        compose.onNodeWithText(ui(R.string.cancel)).performClick()
+        compose.runOnIdle { assertTrue(decisions.isEmpty()) }
+        compose.onNodeWithText(ui(R.string.retry_sending)).performClick()
+        compose.onNodeWithText(ui(R.string.send_again)).performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(com.papo.sdk.generated.FfiRetryDecision.ACCEPT_POSSIBLE_DUPLICATE),
+                decisions,
+            )
+        }
+    }
+
+    @Test
+    fun sdkLostAttachmentKeepsCaptionAndOnlyOffersDiscard() {
+        val operation =
+            sdkOutgoingFixture(com.papo.sdk.generated.FfiOperationState.FAILED)
+                .copy(failure = com.papo.sdk.generated.FfiOperationFailure.AttachmentLost)
+        var discarded = false
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    OutgoingMessageStatus(
+                        operation,
+                        null,
+                        false,
+                        { error("Unavailable sources must not offer retry") },
+                        { discarded = true },
+                        {},
+                    ) {
+                        androidx.compose.material3.Text("Keep this caption visible")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Keep this caption visible").assertIsDisplayed()
+        compose.onNodeWithText(ui(R.string.retry_sending)).assertDoesNotExist()
+        compose.onNodeWithText(ui(R.string.sdk_outgoing_attachment_lost)).assertIsDisplayed()
+        compose.onNodeWithText(ui(R.string.discard_unsent_message)).performClick()
+        compose.runOnIdle { assertTrue(discarded) }
+    }
+
+    private fun sdkOutgoingFixture(state: com.papo.sdk.generated.FfiOperationState) =
+        com.papo.sdk.generated.FfiOperation(
+            "00000000-0000-0000-0000-000000000005",
+            "00000000-0000-0000-0000-000000000006",
+            com.papo.sdk.generated.FfiOperationKind.Message(
+                com.papo.sdk.generated.FfiOutgoingMessage(
+                    "caption",
+                    null,
+                    emptyList(),
+                    emptyList(),
+                    null,
+                    emptyList(),
+                )
+            ),
+            state,
+            1u,
+            null,
+            null,
+            null,
+            false,
+            null,
+            1,
+        )
+
     private fun demo() {
         compose.onNodeWithText("Explore demo").performClick()
         compose.waitUntil(10_000) {

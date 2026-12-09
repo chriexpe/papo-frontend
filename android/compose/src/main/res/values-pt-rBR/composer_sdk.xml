@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_composer_load_failed">"Não foi possível restaurar este rascunho. Tente novamente antes de escrever outro."</string>
+    <string name="sdk_composer_save_failed">"Não foi possível salvar este rascunho. Seu texto atual continua aqui."</string>
+    <string name="sdk_composer_send_refused">"Esta mensagem não foi adicionada à caixa de saída. Seu rascunho pode ser restaurado."</string>
+    <string name="sdk_composer_reconcile_needed">"Não foi possível confirmar o envio. Verifique o status antes de enviar este conteúdo novamente."</string>
+    <string name="sdk_composer_restore_failed">"Não foi possível restaurar a mensagem capturada. O conteúdo original foi mantido."</string>
+    <string name="sdk_composer_restore">"Restaurar mensagem não enviada"</string>
+    <string name="sdk_composer_restore_confirm">"Substituir seu rascunho atual pela mensagem anterior não enviada? O texto e os anexos atuais serão removidos."</string>
+    <string name="sdk_composer_check_send">"Verificar status do envio"</string>
+    <string name="sdk_composer_embed_count">"Embeds: %1$d"</string>
+    <string name="sdk_composer_copying">"Copiando anexos. Este rascunho será salvo após a cópia; você pode enviar enquanto ela é preparada."</string>
+    <string name="sdk_reply_notification_limit">"O servidor ainda não permite controlar notificações de respostas."</string>
+    <string name="sdk_attachment_copy_failed">"Não foi possível copiar este anexo. Remova-o e escolha o arquivo novamente."</string>
+    <string name="sdk_attachment_spoiler_description">"Envia a marcação de spoiler. O nome do arquivo é mantido."</string>
+    <string name="sdk_attachment_metadata">"Remoção de metadados"</string>
+    <string name="sdk_attachment_metadata_description">"A preparação mantém a origem. Mídias incompatíveis ou danificadas são recusadas quando a remoção é obrigatória."</string>
+    <string name="sdk_attachment_metadata_off">"Manter metadados originais"</string>
+    <string name="sdk_attachment_metadata_supported">"Remover quando compatível"</string>
+    <string name="sdk_attachment_metadata_required">"Exigir remoção de metadados"</string>
+    <string name="sdk_camera">"Câmera"</string>
+    <string name="sdk_outgoing_action_failed">"Não foi possível aplicar esta ação. O status exibido da caixa de saída não foi alterado."</string>
+    <string name="sdk_outgoing_upload_progress">"Upload: %1$d%% · aguardando confirmação de entrega"</string>
+    <string name="sdk_cancel_upload">"Cancelar upload"</string>
+    <string name="sdk_outgoing_dismiss_receipt">"Dispensar comprovante"</string>
+    <string name="sdk_outgoing_sent">"Enviada · aguardando histórico da conversa"</string>
+    <string name="sdk_outgoing_failed">"Não enviada"</string>
+    <string name="sdk_outgoing_unknown">"Entrega desconhecida"</string>
+    <string name="sdk_outgoing_unsupported">"Esta operação exige uma versão mais recente do aplicativo."</string>
+    <string name="sdk_outgoing_attachment_lost">"Um anexo não está mais disponível. Descarte esta mensagem e escolha o arquivo novamente."</string>
+    <string name="sdk_outgoing_attachment_refused">"Não foi possível preparar ou aceitar um anexo. Descarte esta mensagem antes de escolher outro arquivo."</string>
+    <string name="sdk_outgoing_dependency_failed">"A mensagem anterior necessária para esta operação não está disponível. Descarte esta operação."</string>
+    <string name="sdk_outgoing_cancelled">"O envio foi cancelado antes de a mensagem completa sair deste dispositivo."</string>
+    <string name="sdk_outgoing_rejected">"O servidor recusou esta mensagem."</string>
+</resources>

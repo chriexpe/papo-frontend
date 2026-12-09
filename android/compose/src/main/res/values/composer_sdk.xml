@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_composer_load_failed">"Could not restore this draft. Retry before writing a replacement."</string>
+    <string name="sdk_composer_save_failed">"Could not save this draft. Your current text is still here."</string>
+    <string name="sdk_composer_send_refused">"This message was not added to the outbox. Your draft is available to restore."</string>
+    <string name="sdk_composer_reconcile_needed">"The send could not be confirmed. Check its status before sending this content again."</string>
+    <string name="sdk_composer_restore_failed">"Could not restore the captured message. Its original content has been kept."</string>
+    <string name="sdk_composer_restore">"Restore unsent message"</string>
+    <string name="sdk_composer_restore_confirm">"Replace your current draft with the earlier unsent message? Your current text and attachments will be removed."</string>
+    <string name="sdk_composer_check_send">"Check send status"</string>
+    <string name="sdk_composer_embed_count">"Embeds: %1$d"</string>
+    <string name="sdk_composer_copying">"Copying attachments. This draft is saved after the copy completes; you can send while it prepares."</string>
+    <string name="sdk_reply_notification_limit">"Reply notification controls are not supported by the server yet."</string>
+    <string name="sdk_attachment_copy_failed">"Could not copy this attachment. Remove it and choose the file again."</string>
+    <string name="sdk_attachment_spoiler_description">"Sends the spoiler flag. The filename is kept unchanged."</string>
+    <string name="sdk_attachment_metadata">"Metadata removal"</string>
+    <string name="sdk_attachment_metadata_description">"Preparation keeps the original source. Unsupported or damaged media is refused when removal is required."</string>
+    <string name="sdk_attachment_metadata_off">"Keep original metadata"</string>
+    <string name="sdk_attachment_metadata_supported">"Remove where supported"</string>
+    <string name="sdk_attachment_metadata_required">"Require metadata removal"</string>
+    <string name="sdk_camera">"Camera"</string>
+    <string name="sdk_outgoing_action_failed">"Could not apply this action. The current outbox status is unchanged here."</string>
+    <string name="sdk_outgoing_upload_progress">"Upload: %1$d%% · awaiting delivery confirmation"</string>
+    <string name="sdk_cancel_upload">"Cancel upload"</string>
+    <string name="sdk_outgoing_dismiss_receipt">"Dismiss receipt"</string>
+    <string name="sdk_outgoing_sent">"Sent · awaiting conversation history"</string>
+    <string name="sdk_outgoing_failed">"Not sent"</string>
+    <string name="sdk_outgoing_unknown">"Delivery unknown"</string>
+    <string name="sdk_outgoing_unsupported">"This operation needs a newer app version."</string>
+    <string name="sdk_outgoing_attachment_lost">"An attachment is no longer available. Discard this message and choose the file again."</string>
+    <string name="sdk_outgoing_attachment_refused">"An attachment could not be prepared or admitted. Discard this message before choosing another file."</string>
+    <string name="sdk_outgoing_dependency_failed">"The earlier message this operation depends on is unavailable. Discard this operation."</string>
+    <string name="sdk_outgoing_cancelled">"Sending was cancelled before the complete message left this device."</string>
+    <string name="sdk_outgoing_rejected">"The server refused this message."</string>
+</resources>
