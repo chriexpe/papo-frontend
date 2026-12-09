@@ -34,23 +34,26 @@ async fn run(session: &Session) {
             return;
         }
         changes.borrow_and_update();
-        let deadline = match settings::current(session).await {
-            Ok(settings) => settings.next_expiry().and_then(at),
-            Err(_) => {
-                if session.is_closed() {
-                    return;
-                }
-                session
-                    .inner
-                    .notifications
-                    .status
-                    .send_replace(NotificationStatus::Fault);
-                // Time can make a committed deadline ineffective even when retiring its
-                // stored row fails. Wake badge evaluation without signaling a FULL commit.
-                session.inner.notifications.deadline_changes.send_replace(());
-                // A failed expiry commit remains authoritative and is retried at a bounded pace.
-                clock.now().checked_add(Duration::from_secs(60))
+        let deadline = if let Ok(settings) = settings::current(session).await {
+            settings.next_expiry().and_then(at)
+        } else {
+            if session.is_closed() {
+                return;
             }
+            session
+                .inner
+                .notifications
+                .status
+                .send_replace(NotificationStatus::Fault);
+            // Time can make a committed deadline ineffective even when retiring its
+            // stored row fails. Wake badge evaluation without signaling a FULL commit.
+            session
+                .inner
+                .notifications
+                .deadline_changes
+                .send_replace(());
+            // A failed expiry commit remains authoritative and is retried at a bounded pace.
+            clock.now().checked_add(Duration::from_secs(60))
         };
         tokio::select! { biased;
             () = session.inner.root.cancelled() => return,

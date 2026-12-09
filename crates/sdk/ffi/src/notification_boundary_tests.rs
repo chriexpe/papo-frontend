@@ -49,25 +49,54 @@ fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> 
 }
 
 #[test]
-fn typed_deadlines_round_trip_and_duplicate_mutes_cannot_overwrite_the_committed_policy() -> TestResult {
+fn typed_deadlines_round_trip_and_duplicate_mutes_cannot_overwrite_the_committed_policy()
+-> TestResult {
     use crate::notification_settings::{FfiChannelMute, FfiChannelMuteSetting};
     let harness = Harness::open(sdk::ClientConfig::default())?;
     let session = harness.login("notify-mute")?;
     let channel = harness.channel(&session)?;
     let service = session.notifications()?;
     harness.run(async {
-        service.set_channel_mute(channel.clone(), Some(FfiChannelMute::Until { expires_at_us: i64::MAX })).await?;
+        service
+            .set_channel_mute(
+                channel.clone(),
+                Some(FfiChannelMute::Until {
+                    expires_at_us: i64::MAX,
+                }),
+            )
+            .await?;
         let before = service.settings().await?;
         assert_eq!(before.mutes.len(), 1);
         assert_eq!(before.mutes[0].channel_id, channel);
-        assert!(matches!(before.mutes[0].mute, FfiChannelMute::Until { expires_at_us: i64::MAX }));
+        assert!(matches!(
+            before.mutes[0].mute,
+            FfiChannelMute::Until {
+                expires_at_us: i64::MAX
+            }
+        ));
         let mut invalid = before.clone();
-        invalid.mutes.push(FfiChannelMuteSetting { channel_id: channel.clone(), mute: FfiChannelMute::Indefinite });
-        assert!(matches!(service.set_settings(invalid).await, Err(FfiNotificationError::InvalidData)));
-        assert!(matches!(service.settings().await?.mutes[0].mute, FfiChannelMute::Until { expires_at_us: i64::MAX }));
+        invalid.mutes.push(FfiChannelMuteSetting {
+            channel_id: channel.clone(),
+            mute: FfiChannelMute::Indefinite,
+        });
+        assert!(matches!(
+            service.set_settings(invalid).await,
+            Err(FfiNotificationError::InvalidData)
+        ));
+        assert!(matches!(
+            service.settings().await?.mutes[0].mute,
+            FfiChannelMute::Until {
+                expires_at_us: i64::MAX
+            }
+        ));
         service.set_channel_mute(channel.clone(), None).await?;
         assert!(service.settings().await?.mutes.is_empty());
-        service.set_channel_mute(channel.clone(), Some(FfiChannelMute::Until { expires_at_us: 0 })).await?;
+        service
+            .set_channel_mute(
+                channel.clone(),
+                Some(FfiChannelMute::Until { expires_at_us: 0 }),
+            )
+            .await?;
         assert!(service.settings().await?.mutes.is_empty());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
