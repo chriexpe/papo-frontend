@@ -27,6 +27,12 @@ pub enum ClientError {
     /// The saved account has no freshly verified identity in this client.
     #[error("account identity has not been verified")]
     Unverified,
+    /// Local account access is revoked while its approved cleanup/forget policy remains pending.
+    #[error("account cleanup pending")]
+    RemovalPending {
+        /// Original durable removal/sign-out job, used for explicit recovery or local forget.
+        job_id: i64,
+    },
     /// Authenticated identity did not match the expected account.
     #[error("account identity mismatch")]
     Identity,

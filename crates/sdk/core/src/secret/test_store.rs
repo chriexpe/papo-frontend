@@ -95,6 +95,25 @@ impl ScriptedSecretStore {
             .map(SecretValue::new)
     }
 
+    /// Decodes the SDK's protected envelope for the pinned backend's credential-reuse proof.
+    /// This test-only inspection uses the production decoder and returns the API's redacted
+    /// snapshot; it neither logs bytes nor grants a normal SDK session capability.
+    ///
+    /// # Errors
+    /// Returns malformed protected-record or API credential data.
+    ///
+    /// # Panics
+    /// Panics if another test action poisoned the in-memory state mutex.
+    pub fn credential_snapshot(
+        &self,
+        key: SecretKey,
+    ) -> Result<Option<papo_api::CredentialSnapshot>, crate::ClientError> {
+        self.snapshot(key).map(|value| {
+            let record = crate::auth::secret_record::SecretRecord::decode(&value)?;
+            Ok(papo_api::CredentialSnapshot::import(record.credential().expose())?)
+        }).transpose()
+    }
+
     /// Runs a script only when polled, matching the platform future contract.
     async fn execute(
         &self,

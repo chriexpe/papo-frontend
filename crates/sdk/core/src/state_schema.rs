@@ -4,7 +4,11 @@ use rusqlite::Connection;
 
 use crate::storage_error::StorageError;
 
-pub(crate) const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 9;
+
+#[cfg(test)]
+#[path = "state_v9_tests.rs"]
+mod removal_migration_tests;
 
 /// Refuses newer files before persistent pragmas, then migrates and recovers interrupted sends.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
@@ -66,9 +70,27 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
         transaction.pragma_update(None, "user_version", 8)?;
         transaction.commit()?;
     }
+    if version < 9 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("state_v9.sql"))?;
+        transaction.pragma_update(None, "user_version", 9)?;
+        transaction.commit()?;
+    }
     // A committed Sending may have crossed the socket boundary, even before its first byte.
     connection.execute(
         "UPDATE operations SET state='Unknown' WHERE state='Sending'",
+        [],
+    )?;
+    // Dispatch was durably admitted, but this process cannot possess its original answer.
+    // A restart never replays the mutation or mistakes a new acknowledgement for that answer.
+    connection.execute(
+        "UPDATE push_registrations SET fence=max(fence,CASE phase WHEN 1 THEN 2 ELSE 1 END),phase=5 WHERE phase IN (1,3)",
+        [],
+    )?;
+    // An interrupted cleanup can leave its job's pre-request Pending observation behind.
+    // Publish the recovered dispatch evidence for that exact key before startup restores lists.
+    connection.execute(
+        "UPDATE removal_jobs AS j SET push_state=2,push_failure=5,push_status=NULL WHERE j.user_id IS NOT NULL AND j.push_state<>4 AND EXISTS(SELECT 1 FROM push_registrations p JOIN accounts a ON a.server_id=p.server_id AND a.user_id=p.user_id AND a.credential_generation=p.credential_generation WHERE p.server_id=j.server_id AND p.user_id=j.user_id AND p.phase=5)",
         [],
     )?;
     Ok(())
@@ -102,6 +124,7 @@ mod tests {
                 "notification_ledger",
                 "notification_state",
                 "operations",
+                "push_registrations",
                 "read_points",
                 "removal_jobs",
                 "saved_reading_positions",

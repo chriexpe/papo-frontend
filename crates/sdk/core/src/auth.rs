@@ -4,6 +4,8 @@ mod account;
 pub(crate) mod admission;
 mod credentials;
 pub(crate) use credentials::Credentials;
+pub(crate) mod credential_owner;
+pub(crate) mod secret_record;
 mod deadline;
 mod failure;
 pub(crate) mod renewal;
@@ -267,41 +269,4 @@ impl AuthService {
             value,
         })
     }
-}
-
-/// Imports the account's durably fenced cookie for the first consumer of a generation.
-async fn stored_transport(
-    session: &Session,
-    cancel: &tokio_util::sync::CancellationToken,
-) -> Result<papo_api::RestClient, ClientError> {
-    let secret = session
-        .inner
-        .credentials
-        .read_secret(&session.client.inner.secrets, cancel)
-        .await?
-        .ok_or(ClientError::SignedOut)?;
-    session
-        .client
-        .inner
-        .transport(&session.inner.address, Some(secret.expose()))
-}
-
-/// Erases a terminal session under the same gate that admits credential rotations. The
-/// driver has stopped accepting new rotations, and acquiring the gate joins any in-flight
-/// write. The caller holds the registry mutation lock and checked the session incarnation.
-async fn forget_credential(session: &Session) -> Result<(), ClientError> {
-    let mut slot = session.inner.credentials.jar.lock().await;
-    session
-        .inner
-        .credentials
-        .delete_secret(&session.client.inner.secrets, &session.inner.root)
-        .await?;
-    *slot = None;
-    session
-        .client
-        .inner
-        .registry
-        .set_rotation_pending(session.account(), false)
-        .await?;
-    Ok(())
 }

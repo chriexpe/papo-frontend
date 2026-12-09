@@ -1,9 +1,9 @@
 //! One account incarnation's credential gate, keyring serialization and rotation state.
 //! Platform uncertainty and generation validation live in the client-wide secret boundary.
 
-use super::renewal::Renewal;
+use super::{renewal::Renewal, secret_record::SecretRecord};
 use crate::{
-    Generation,
+    ClientError, Generation, PushDevice,
     secret::{SecretError, SecretFailure, SecretKey, SecretStoreBoundary, SecretValue},
 };
 use tokio::sync::Mutex;
@@ -35,7 +35,6 @@ impl Credentials {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn key(&self) -> SecretKey {
         self.key
     }
@@ -55,27 +54,57 @@ impl Credentials {
         &self,
         secrets: &SecretStoreBoundary,
         cancel: &CancellationToken,
-    ) -> Result<Option<SecretValue>, SecretError> {
+    ) -> Result<Option<SecretValue>, ClientError> {
         let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.read(self.key, cancel).await
+        secrets
+            .read(self.key, cancel)
+            .await?
+            .map(|value| SecretRecord::decode(&value).map(|record| record.credential()))
+            .transpose()
     }
     pub(super) async fn write_secret(
         &self,
         secrets: &SecretStoreBoundary,
         value: SecretValue,
         cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
+    ) -> Result<(), ClientError> {
         let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.write(self.key, value, cancel).await
+        let mut record = match secrets.read(self.key, cancel).await? {
+            Some(previous) => SecretRecord::decode(&previous)?,
+            None => SecretRecord::from_credential(&value),
+        };
+        record.replace_credential(&value);
+        Ok(secrets.write(self.key, record.encode()?, cancel).await?)
     }
-    pub(super) async fn delete_secret(
+
+    /// Serializes protected registration retention with every credential renewal.
+    pub(crate) async fn retain_push(
+        &self,
+        secrets: &SecretStoreBoundary,
+        device: Option<&PushDevice>,
+        cancel: &CancellationToken,
+    ) -> Result<(), ClientError> {
+        let _guard = self.acquire_secret_slot(cancel).await?;
+        let value = secrets.read(self.key, cancel).await?.ok_or(ClientError::SignedOut)?;
+        let mut record = SecretRecord::decode(&value)?;
+        record.replace_push(device);
+        Ok(secrets.write(self.key, record.encode()?, cancel).await?)
+    }
+
+    pub(crate) async fn retained_push(
         &self,
         secrets: &SecretStoreBoundary,
         cancel: &CancellationToken,
-    ) -> Result<(), SecretError> {
+    ) -> Result<Option<PushDevice>, ClientError> {
         let _guard = self.acquire_secret_slot(cancel).await?;
-        secrets.delete(self.key, cancel).await
+        secrets
+            .read(self.key, cancel)
+            .await?
+            .map(|value| SecretRecord::decode(&value).map(|record| record.push()))
+            .transpose()
+            .map(Option::flatten)
     }
+
 }
 
 #[cfg(test)]
@@ -86,7 +115,7 @@ mod tests {
     use std::{sync::Arc, time::Duration};
 
     #[tokio::test(start_paused = true)]
-    async fn session_secret_serialization_avoids_busy_races_across_readers_and_logout_delete() {
+    async fn session_secret_serialization_avoids_busy_races_between_reads_and_renewal_writes() {
         let inner = session();
         let store = Arc::new(ScriptedSecretStore::default());
         let secrets = Arc::new(SecretStoreBoundary::new(
@@ -117,13 +146,13 @@ mod tests {
         let deleter = tokio::spawn(async move {
             deleter_inner
                 .credentials
-                .delete_secret(&deleter_secrets, &deleter_inner.root)
+                .write_secret(&deleter_secrets, SecretValue::new(b"renewed".to_vec()), &deleter_inner.root)
                 .await
         });
         tokio::task::yield_now().await;
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(reader.await.unwrap().unwrap().is_some());
         deleter.await.unwrap().unwrap();
-        assert!(store.snapshot(inner.credentials.key()).is_none());
+        assert_eq!(inner.credentials.read_secret(&secrets, &inner.root).await.unwrap().unwrap().expose(), b"renewed");
     }
 }

@@ -1,6 +1,6 @@
 //! Removal journal persistence; external cleanup is executed by the step runner.
 
-use super::{RemovalFailureKind, RemovalJob, RemovalJobs, RemovalStep, RemovalTarget};
+use super::{PushCleanupFailure, PushCleanupStatus, RemovalFailureKind, RemovalJob, RemovalJobs, RemovalMode, RemovalStep, RemovalTarget};
 use crate::secret::{CredentialGeneration, SecretKey};
 use crate::{AccountId, ServerAddress, StorageError};
 use rusqlite::{OptionalExtension, params};
@@ -14,9 +14,10 @@ impl RemovalJobs {
         let lease = std::sync::Arc::clone(&self.registry.lease);
         Ok(self.registry.readers.query(self.registry.path.clone(), move |tx| {
             let _lease=lease;
-            tx.prepare("SELECT j.id,s.canonical_address,j.user_id,j.step,j.failure,a.credential_generation,s.id FROM removal_jobs j JOIN servers s ON s.id=j.server_id LEFT JOIN accounts a ON a.server_id=j.server_id AND a.user_id=j.user_id ORDER BY j.user_id IS NULL,j.id")?
+            tx.prepare("SELECT j.id,s.canonical_address,j.user_id,j.step,j.failure,a.credential_generation,s.id,j.mode,j.push_state,j.push_failure,j.push_status,j.logout_done FROM removal_jobs j JOIN servers s ON s.id=j.server_id LEFT JOIN accounts a ON a.server_id=j.server_id AND a.user_id=j.user_id ORDER BY j.user_id IS NULL,j.id")?
                 .query_map([], |row| {
-                    let server = ServerAddress::parse(&row.get::<_,String>(1)?).map_err(|_|rusqlite::Error::InvalidQuery)?.id();
+                    let address = ServerAddress::parse(&row.get::<_,String>(1)?).map_err(|_|rusqlite::Error::InvalidQuery)?;
+                    let server = address.id();
                     if row.get::<_,Vec<u8>>(6)? != server.as_bytes() { return Err(rusqlite::Error::InvalidQuery); }
                     let user:Option<Vec<u8>> = row.get(2)?;
                     let (target,key) = if let Some(user) = user {
@@ -24,9 +25,56 @@ impl RemovalJobs {
                         let generation = u64::try_from(row.get::<_,i64>(5)?).map_err(|_|rusqlite::Error::InvalidQuery)?;
                         (RemovalTarget::Account(account),Some(SecretKey::new(account,CredentialGeneration::new(generation))))
                     } else { (RemovalTarget::Server(server),None) };
-                    Ok(RemovalJob {id:row.get(0)?,target,key,step:step(row.get(3)?)?,failure:row.get::<_,Option<i64>>(4)?.map(failure).transpose()?})
+                    let mode = match row.get::<_,i64>(7)? {
+                        0 => RemovalMode::Permanent, 1 => RemovalMode::SignOut,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    };
+                    let push = PushCleanupStatus::decode(row.get(8)?)?;
+                    let status = row.get::<_,Option<u16>>(10)?;
+                    let push_failure = row.get::<_,Option<i64>>(9)?.map(|value| PushCleanupFailure::decode(value,status)).transpose()?;
+                    Ok(RemovalJob {id:row.get(0)?,target,key,step:step(row.get(3)?)?,failure:row.get::<_,Option<i64>>(4)?.map(failure).transpose()?,mode,push,push_failure,logout_done:row.get(11)?,address})
                 })?.collect()
         }).await?)
+    }
+
+    pub(crate) async fn mark_push(
+        &self,
+        id: i64,
+        status: PushCleanupStatus,
+        failure: Option<PushCleanupFailure>,
+    ) -> Result<(), StorageError> {
+        self.registry.writer.write(move |tx| {
+            let (failure, http_status) = failure.map_or((None,None), |value| {
+                let (code,status) = value.encode();
+                (Some(code),status)
+            });
+            if tx.execute(
+                "UPDATE removal_jobs SET push_state=?1,push_failure=?2,push_status=?3 WHERE id=?4",
+                params![status as i64,failure,http_status,id],
+            )? != 1 { return Err(StorageError::NotFound); }
+            Ok(())
+        }).await
+    }
+
+    pub(crate) async fn complete_logout(&self, id: i64) -> Result<(), StorageError> {
+        self.registry.writer.write(move |tx| {
+            if tx.execute("UPDATE removal_jobs SET logout_done=1 WHERE id=?",[id])? != 1 {
+                return Err(StorageError::NotFound);
+            }
+            Ok(())
+        }).await
+    }
+
+    /// The explicit abandonment decision is one FULL commit. Secrets are erased by the
+    /// existing local runner afterwards; a crash can never forget which choice was accepted.
+    pub(crate) async fn mark_local_forget(&self, id: i64) -> Result<(), StorageError> {
+        self.registry.writer.write(move |tx| {
+            if tx.execute(
+                "UPDATE removal_jobs SET push_state=4,push_failure=NULL,push_status=NULL,logout_done=1,step=CASE mode WHEN 1 THEN 0 ELSE step END,mode=0 WHERE id=? AND user_id IS NOT NULL",
+                [id],
+            )? != 1 { return Err(StorageError::NotFound); }
+            Ok(())
+        }).await
     }
 
     pub(super) async fn mark(
@@ -51,7 +99,16 @@ impl RemovalJobs {
         self.registry.writer.write(move |tx| {
             match job.target {
                 RemovalTarget::Account(account) => {
-                    tx.execute("DELETE FROM accounts WHERE server_id=?1 AND user_id=?2",params![account.server().as_bytes(),account.user().as_bytes()])?;
+                    if job.mode == RemovalMode::SignOut {
+                        // Reauthentication must never reuse the erased entry's key. Preserve
+                        // the existing account/cache rows while advancing the durable allocator.
+                        let high: i64 = tx.query_row("SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name='accounts'),0),coalesce((SELECT max(credential_generation) FROM accounts),0))",[],|row|row.get(0))?;
+                        let generation = high.checked_add(1).ok_or(StorageError::InvalidState)?;
+                        tx.execute("UPDATE sqlite_sequence SET seq=? WHERE name='accounts'",[generation])?;
+                        tx.execute("UPDATE accounts SET credential_generation=?3,hidden=0,rotation_pending=0 WHERE server_id=?1 AND user_id=?2",params![account.server().as_bytes(),account.user().as_bytes(),generation])?;
+                    } else {
+                        tx.execute("DELETE FROM accounts WHERE server_id=?1 AND user_id=?2",params![account.server().as_bytes(),account.user().as_bytes()])?;
+                    }
                     tx.execute("DELETE FROM removal_jobs WHERE id=?",[job.id])?;
                 }
                 RemovalTarget::Server(server) => {
@@ -75,6 +132,7 @@ fn step(value: i64) -> rusqlite::Result<RemovalStep> {
         3 => Ok(RemovalStep::MediaRefs),
         4 => Ok(RemovalStep::StateRows),
         5 => Ok(RemovalStep::Finalize),
+        6 => Ok(RemovalStep::RemotePush),
         _ => Err(rusqlite::Error::InvalidQuery),
     }
 }

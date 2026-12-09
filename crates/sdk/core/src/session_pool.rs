@@ -157,6 +157,15 @@ impl SessionPool {
         let _lifecycle = self.lifecycle(account).write_owned().await;
         self.stop_inner(account).await;
     }
+    /// Synchronous admission fence immediately following the durable removal hide. The
+    /// existing stop hook subsequently joins private users before local data is purged.
+    pub(crate) fn fence(&self, account: AccountId) {
+        if let Some(session) = self.get(account) {
+            session.notifications.push_closing.store(true, Ordering::Release);
+            session.driver_cancel.cancel();
+            session.root.cancel();
+        }
+    }
     async fn stop_inner(&self, account: AccountId) {
         self.retired
             .lock()

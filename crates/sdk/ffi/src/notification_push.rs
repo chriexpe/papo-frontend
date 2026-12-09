@@ -46,6 +46,10 @@ pub enum FfiPushRegistration {
     Unknown,
     /// The backend has no supported push configuration for this app.
     AppUnsupported,
+    /// A pending cleanup retains the original account's protected recovery capability.
+    CleanupPending,
+    /// An unestablished old write can affect this token; a different provider token is needed.
+    TokenFenced,
     /// A future result which is not interpreted as registered.
     Unsupported,
 }
@@ -57,6 +61,8 @@ impl From<sdk::PushRegistration> for FfiPushRegistration {
             sdk::PushRegistration::Removed => Self::Removed,
             sdk::PushRegistration::Unknown => Self::Unknown,
             sdk::PushRegistration::AppUnsupported => Self::AppUnsupported,
+            sdk::PushRegistration::CleanupPending => Self::CleanupPending,
+            sdk::PushRegistration::TokenFenced => Self::TokenFenced,
             _ => Self::Unsupported,
         }
     }

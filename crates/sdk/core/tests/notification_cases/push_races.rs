@@ -24,7 +24,7 @@ fn ambiguous_transfer_retains_prior_possible_owner_after_new_owner_delete_404() 
                 .notifications()
                 .unregister_push_device(device("synthetic-token"))
                 .await?,
-            PushRegistration::Removed
+            PushRegistration::Unknown
         );
         assert_eq!(
             f.server().push_owner("synthetic-token").await,
@@ -35,6 +35,11 @@ fn ambiguous_transfer_retains_prior_possible_owner_after_new_owner_delete_404() 
             PushRegistration::Removed
         );
         assert!(f.server().push_owner("synthetic-token").await.is_none());
+        // A newer DELETE acknowledgment says nothing about completion of the earlier PUT.
+        assert_eq!(
+            second.notifications().register_push(device("synthetic-token")).await?,
+            PushRegistration::TokenFenced
+        );
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()

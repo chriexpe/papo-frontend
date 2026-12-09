@@ -1,12 +1,15 @@
 //! Recoverable cross-store removal; sessions and media own the supplied cleanup hooks.
 
 use crate::secret::{SecretKey, SecretStoreBoundary};
-use crate::{AccountId, DataRoot, Registry, ServerId, StorageError};
+use crate::{AccountId, DataRoot, Registry, ServerAddress, ServerId, StorageError};
 use std::{future::Future, pin::Pin, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 mod journal;
 mod steps;
+mod push_status;
+mod remote;
+pub use push_status::{PushCleanupFailure, PushCleanupStatus, RemovalMode};
 
 /// A removal target; a server job follows all of its account jobs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +38,8 @@ pub enum RemovalStep {
     StateRows = 4,
     /// Atomically delete account/server metadata and the completed job.
     Finalize = 5,
+    /// Local private cleanup has completed; retained credentials serve only explicit remote cleanup.
+    RemotePush = 6,
 }
 
 /// Stable typed failure codes persisted without platform messages or secret data.
@@ -73,7 +78,15 @@ pub struct RemovalJob {
     pub step: RemovalStep,
     /// Last failure, cleared only after a successful retry.
     pub failure: Option<RemovalFailureKind>,
+    /// Permanent data removal or a recoverable sign-out with saved-account semantics.
+    pub mode: RemovalMode,
+    /// Exact remote registration evidence, independent of the local step.
+    pub push: PushCleanupStatus,
+    /// Last sanitized remote-cleanup refusal; never a provider token or backend message.
+    pub push_failure: Option<PushCleanupFailure>,
     pub(crate) key: Option<SecretKey>,
+    pub(crate) logout_done: bool,
+    pub(crate) address: ServerAddress,
 }
 
 /// Failure returned by a cleanup hook, without platform-provided strings.
@@ -97,7 +110,7 @@ pub type RemovalFuture<'a> =
 pub trait RemovalHooks: Send + Sync + 'static {
     /// Revokes the account session and waits for admitted credential users to leave.
     fn stop_session(&self, account: AccountId) -> RemovalFuture<'_>;
-    /// Removes media refs; there is no media schema or implementation yet.
+    /// Removes only this account's media references through their existing storage owner.
     fn delete_media_refs(&self, account: AccountId) -> RemovalFuture<'_>;
 }
 
@@ -113,6 +126,22 @@ pub struct RemovalJobs {
 }
 
 impl RemovalJobs {
+    /// Hides and fences a sign-out without applying permanent cache/data deletion semantics.
+    pub(crate) async fn begin_sign_out(&self, account: AccountId) -> Result<(), StorageError> {
+        self.registry.writer.write(move |tx| {
+            crate::registry::visible_account(tx, account)?;
+            tx.execute(
+                "UPDATE accounts SET hidden=1 WHERE server_id=?1 AND user_id=?2",
+                rusqlite::params![account.server().as_bytes(),account.user().as_bytes()],
+            )?;
+            tx.execute(
+                "INSERT INTO removal_jobs(server_id,user_id,mode,push_state,logout_done) VALUES(?1,?2,1,(SELECT coalesce(max(CASE WHEN p.phase IN (1,3,5) THEN 2 ELSE 1 END),0) FROM push_registrations p JOIN accounts a ON a.server_id=p.server_id AND a.user_id=p.user_id AND a.credential_generation=p.credential_generation WHERE p.server_id=?1 AND p.user_id=?2 AND p.phase NOT IN (6,7,8)),0)",
+                rusqlite::params![account.server().as_bytes(),account.user().as_bytes()],
+            )?;
+            Ok(())
+        }).await
+    }
+
     /// Commits a removal job and hides the account atomically; cleanup is resumed separately.
     ///
     /// # Errors
@@ -127,7 +156,7 @@ impl RemovalJobs {
                     rusqlite::params![account.server().as_bytes(), account.user().as_bytes()],
                 )?;
                 tx.execute(
-                    "INSERT INTO removal_jobs(server_id,user_id) VALUES(?1,?2)",
+                    "INSERT INTO removal_jobs(server_id,user_id,push_state) VALUES(?1,?2,(SELECT coalesce(max(CASE WHEN p.phase IN (1,3,5) THEN 2 ELSE 1 END),0) FROM push_registrations p JOIN accounts a ON a.server_id=p.server_id AND a.user_id=p.user_id AND a.credential_generation=p.credential_generation WHERE p.server_id=?1 AND p.user_id=?2 AND p.phase NOT IN (6,7,8)))",
                     rusqlite::params![account.server().as_bytes(), account.user().as_bytes()],
                 )?;
                 Ok(())
@@ -158,13 +187,16 @@ impl RemovalJobs {
             }
             tx.execute("UPDATE servers SET hidden=1 WHERE id=?",[server.as_bytes()])?;
             tx.execute("UPDATE accounts SET hidden=1,active=0 WHERE server_id=?",[server.as_bytes()])?;
-            tx.execute("INSERT OR IGNORE INTO removal_jobs(server_id,user_id) SELECT server_id,user_id FROM accounts WHERE server_id=?",[server.as_bytes()])?;
+            // A server removal upgrades an unfinished sign-out to permanent cleanup.
+            tx.execute("UPDATE removal_jobs SET mode=0,step=0,logout_done=1 WHERE server_id=? AND user_id IS NOT NULL AND mode=1",[server.as_bytes()])?;
+            tx.execute("INSERT OR IGNORE INTO removal_jobs(server_id,user_id,push_state) SELECT a.server_id,a.user_id,(SELECT coalesce(max(CASE WHEN p.phase IN (1,3,5) THEN 2 ELSE 1 END),0) FROM push_registrations p WHERE p.server_id=a.server_id AND p.user_id=a.user_id AND p.credential_generation=a.credential_generation AND p.phase NOT IN (6,7,8)) FROM accounts a WHERE a.server_id=?",[server.as_bytes()])?;
             tx.execute("INSERT INTO removal_jobs(server_id,user_id) VALUES(?,NULL)",[server.as_bytes()])?;
             Ok(true)
         }).await
     }
 
-    /// Retries every pending job once, account jobs before server finalizers.
+    /// Resumes idempotent local steps once, account jobs before server finalizers.
+    /// Remote recovery stops at its persisted step until explicitly authorized separately.
     /// Jobs with external failures stay hidden, with a persistent typed error.
     ///
     /// # Errors

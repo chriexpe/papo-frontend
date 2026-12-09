@@ -188,6 +188,9 @@ async fn install(
     activate_new: bool,
 ) -> Result<Session, ClientError> {
     let guard = client.inner.mutation.lock().await;
+    if let Some(job_id) = client.inner.registry.removal_job_id(verified.account).await? {
+        return Err(ClientError::RemovalPending { job_id });
+    }
     if let (Some(session), Some(generation)) = (&auth.session, verified.generation) {
         session.inner.epochs.validate(generation)?;
     }

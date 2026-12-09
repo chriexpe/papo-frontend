@@ -43,7 +43,7 @@ pub(crate) async fn restore(
             () = inner.driver_cancel.cancelled() => return,
             result = inner.credentials.read_secret(&owner.inner.secrets, &inner.root) => result,
         };
-        let transport = secret.map_err(ClientError::from).and_then(|secret| {
+        let transport = secret.and_then(|secret| {
             secret
                 .map(|secret| owner.inner.transport(&inner.address, Some(secret.expose())))
                 .transpose()

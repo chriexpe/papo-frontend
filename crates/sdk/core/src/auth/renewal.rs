@@ -18,6 +18,7 @@
 //!   presented to nothing but another refresh until one is answered.
 
 mod rotation;
+pub(crate) use rotation::rotate_owner;
 mod schedule;
 
 pub(crate) use schedule::start;

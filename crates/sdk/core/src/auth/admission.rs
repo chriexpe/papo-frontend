@@ -8,7 +8,7 @@
 
 use crate::{
     ClientError, Session,
-    auth::renewal::{self, Trigger},
+    auth::{credential_owner::CredentialOwner, renewal::{self, Trigger}},
     generation::Epoch,
 };
 
@@ -19,18 +19,32 @@ pub(crate) async fn authenticated(
     session: &Session,
     epoch: &Epoch,
 ) -> Result<papo_api::RestClient, ClientError> {
+    authenticated_owner(&CredentialOwner::for_session(session), Some(epoch)).await
+}
+
+/// Uses the same identity admission and bounded refusal renewal after ordinary access is revoked.
+/// The restricted owner has no session epoch or policy-publication authority.
+pub(crate) async fn for_cleanup(owner: &CredentialOwner<'_>) -> Result<papo_api::RestClient, ClientError> {
+    authenticated_owner(owner, None).await
+}
+
+/// The one credential admission algorithm; only a live original session can publish its policy.
+async fn authenticated_owner(
+    owner: &CredentialOwner<'_>,
+    epoch: Option<&Epoch>,
+) -> Result<papo_api::RestClient, ClientError> {
     let mut round = 1;
     loop {
-        settle(session, epoch).await?;
-        let credentials = &session.inner.credentials;
+        settle_owner(owner, epoch).await?;
+        let credentials = owner.credentials;
         let mut slot = credentials.jar.lock().await;
-        session.inner.epochs.validate(epoch.generation)?;
+        validate(owner, epoch)?;
         // The gate may have changed the token's standing while admission was waiting.
         if let Some(refusal) = credentials.renewal.refusal() {
             return Err(refusal);
         }
         // A rotation may have ended unsettled while this waited for the gate.
-        if credentials.renewal.must_renew(clock_now(session)) {
+        if credentials.renewal.must_renew(owner.client.inner.config.clock.now()) {
             drop(slot);
             if round == ROUNDS {
                 return Err(ClientError::Api(papo_api::Error::NotDispatched));
@@ -38,7 +52,8 @@ pub(crate) async fn authenticated(
             round += 1;
             continue;
         }
-        if let Some(jar) = slot.as_ref()
+        if let Some(epoch) = epoch
+            && let Some(jar) = slot.as_ref()
             && jar.verified_at == Some(epoch.generation)
         {
             return Ok(jar.rest.clone());
@@ -46,19 +61,20 @@ pub(crate) async fn authenticated(
         let seen = credentials.renewal.rotations();
         let rest = match slot.as_ref() {
             Some(jar) if jar.verified_at.is_none() => jar.rest.clone(),
-            _ => super::stored_transport(session, &epoch.cancel).await?,
+            _ => owner.stored_transport(epoch.map_or(owner.cancel, |epoch| &epoch.cancel)).await?,
         };
         // Superseding the generation stops the identity check, as it stops the request it guards.
         let checked = tokio::select! {
             biased;
-            () = epoch.cancel.cancelled() => return Err(ClientError::Superseded),
-            checked = refresh_policy(session, epoch, &rest) => checked,
+            () = owner.cancel.cancelled() => return Err(ClientError::Closed),
+            () = epoch_cancelled(epoch) => return Err(ClientError::Superseded),
+            checked = refresh_owner_policy(owner, epoch, &rest) => checked,
         };
         match checked {
             Ok(()) => {
-                renewal::report_refusals(session, &rest);
+                if let Some(session) = owner.session { renewal::report_refusals(session, &rest); }
                 *slot = Some(super::credentials::Jar {
-                    verified_at: Some(epoch.generation),
+                    verified_at: epoch.map(|epoch| epoch.generation),
                     rest: rest.clone(),
                 });
                 return Ok(rest);
@@ -66,7 +82,7 @@ pub(crate) async fn authenticated(
             Err(error) if round < ROUNDS && renewal::is_rejection(&error) => {
                 drop(slot);
                 round += 1;
-                wait(epoch, renewal::renew(session, Trigger::Rejected { seen })).await?;
+                renew_owner(owner, epoch, Trigger::Rejected { seen }).await?;
             }
             Err(error) => return Err(error),
         }
@@ -75,13 +91,16 @@ pub(crate) async fn authenticated(
 
 /// Renews first when the stored cookie cannot be presented as it is.
 pub(crate) async fn settle(session: &Session, epoch: &Epoch) -> Result<(), ClientError> {
-    if session
-        .inner
-        .credentials
+    settle_owner(&CredentialOwner::for_session(session), Some(epoch)).await
+}
+
+/// A live generation may stop waiting while its rotation continues under the original owner.
+async fn settle_owner(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>) -> Result<(), ClientError> {
+    if owner.credentials
         .renewal
-        .must_renew(clock_now(session))
+        .must_renew(owner.client.inner.config.clock.now())
     {
-        wait(epoch, renewal::renew(session, Trigger::Due)).await?;
+        renew_owner(owner, epoch, Trigger::Due).await?;
     }
     Ok(())
 }
@@ -98,8 +117,29 @@ async fn wait(
     }
 }
 
-fn clock_now(session: &Session) -> std::time::SystemTime {
-    session.client.inner.config.clock.now()
+/// Cleanup already runs in a client-owned task; live rotations retain their existing detached task.
+async fn renew_owner(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>, trigger: Trigger) -> Result<(), ClientError> {
+    match (owner.session, epoch) {
+        (Some(session), Some(epoch)) => wait(epoch, renewal::renew(session, trigger)).await,
+        (None, None) => renewal::rotate_owner(owner, trigger).await,
+        _ => Err(ClientError::Configuration),
+    }
+}
+
+/// No epoch cancellation exists for a restricted cleanup capability.
+async fn epoch_cancelled(epoch: Option<&Epoch>) {
+    if let Some(epoch) = epoch { epoch.cancel.cancelled().await; }
+    else { std::future::pending::<()>().await; }
+}
+
+/// Confirms the original live epoch, or only client lifetime for a restricted cleanup.
+fn validate(owner: &CredentialOwner<'_>, epoch: Option<&Epoch>) -> Result<(), ClientError> {
+    if owner.closed() { return Err(ClientError::Closed); }
+    match (owner.session, epoch) {
+        (Some(session), Some(epoch)) => session.inner.epochs.validate(epoch.generation),
+        (None, None) => Ok(()),
+        _ => Err(ClientError::Configuration),
+    }
 }
 
 pub(crate) async fn refresh_policy(
@@ -107,9 +147,21 @@ pub(crate) async fn refresh_policy(
     epoch: &Epoch,
     rest: &papo_api::RestClient,
 ) -> Result<(), ClientError> {
-    let who = session.client.inner.request(rest.whoami()).await?;
-    if who.id.as_deref().and_then(|id| id.parse().ok()) != Some(session.account().user()) {
+    refresh_owner_policy(&CredentialOwner::for_session(session), Some(epoch), rest).await
+}
+
+/// Verifies exact identity; only normal session admission can publish backend policy.
+async fn refresh_owner_policy(
+    owner: &CredentialOwner<'_>,
+    epoch: Option<&Epoch>,
+    rest: &papo_api::RestClient,
+) -> Result<(), ClientError> {
+    let who = owner.client.inner.request(rest.whoami()).await?;
+    if who.id.as_deref().and_then(|id| id.parse().ok()) != Some(owner.account.user()) {
         return Err(ClientError::Identity);
     }
-    crate::notifications::backend::remember(&session.inner, epoch.generation, who.settings)
+    if let (Some(session), Some(epoch)) = (owner.session, epoch) {
+        crate::notifications::backend::remember(&session.inner, epoch.generation, who.settings)?;
+    }
+    Ok(())
 }
