@@ -46,7 +46,7 @@ internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Mod
         remember(server.url, server.me, revision) {
             if (revision.isBlank()) null
             else
-                CachedImage("${server.url}/${server.me}/server-icon/$revision") {
+                CachedImage.legacyBytes("${server.url}/${server.me}/server-icon/$revision") {
                     model.serverIcon(server)
                 }
         }

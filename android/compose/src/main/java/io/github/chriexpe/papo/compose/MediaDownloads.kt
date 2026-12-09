@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -17,6 +20,29 @@ internal suspend fun saveMediaDownload(
     file: File,
     name: String,
     mime: String,
+): Uri =
+    saveMediaDownload(context, name, mime) { output ->
+        file.inputStream().use { input ->
+            val work = kotlinx.coroutines.currentCoroutineContext()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                work.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) throw IOException("Media download made no progress")
+                output.write(buffer, 0, count)
+            }
+        }
+    }
+
+/**
+ * The selected content URI belongs to Android; source ownership never becomes a filesystem path.
+ */
+internal suspend fun saveMediaDownload(
+    context: Context,
+    name: String,
+    mime: String,
+    write: suspend (OutputStream) -> Unit,
 ): Uri =
     withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
@@ -41,21 +67,17 @@ internal suspend fun saveMediaDownload(
                     ?: error(ui(R.string.couldn_t_create_the_download_in_your_chosen_folder))
             try {
                 requireNotNull(resolver.openOutputStream(uri, "w")).use { out ->
-                    file.inputStream().use { input ->
-                        val work = kotlinx.coroutines.currentCoroutineContext()
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            work.ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            out.write(buffer, 0, count)
-                        }
-                    }
+                    write(out)
                 }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 return@withContext uri
             } catch (e: Exception) {
-                runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+                try {
+                    if (!DocumentsContract.deleteDocument(resolver, uri))
+                        throw IOException("The provider did not remove the unfinished download")
+                } catch (cleanup: Exception) {
+                    e.addSuppressed(cleanup)
+                }
                 throw e
             }
         }
@@ -75,15 +97,7 @@ internal suspend fun saveMediaDownload(
         try {
             val work = kotlinx.coroutines.currentCoroutineContext()
             requireNotNull(resolver.openOutputStream(uri)).use { output ->
-                file.inputStream().use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        work.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                    }
-                }
+                write(output)
             }
             work.ensureActive()
             check(
@@ -98,7 +112,12 @@ internal suspend fun saveMediaDownload(
             }
             uri
         } catch (e: Exception) {
-            resolver.delete(uri, null, null)
+            try {
+                if (resolver.delete(uri, null, null) != 1)
+                    throw IOException("The provider did not remove the unfinished download")
+            } catch (cleanup: Exception) {
+                e.addSuppressed(cleanup)
+            }
             throw e
         }
     }
@@ -115,4 +134,25 @@ internal fun downloadLocation(context: Context): String {
         .getString("download-label", "Selected folder")
         .orEmpty()
         .ifBlank { ui(R.string.selected_folder) }
+}
+
+internal fun mediaDownloadMime(kind: String, declared: String, detectedImage: String?): String =
+    detectedImage
+        ?: (if (kind == "audio" && declared.startsWith("video/")) "audio/mp4"
+        else declared.takeIf { it.isNotBlank() })
+        ?: when (kind) {
+            "gif" -> "image/gif"
+            "image" -> "image/png"
+            "video" -> "video/mp4"
+            "audio" -> "audio/mp4"
+            else -> "application/octet-stream"
+        }
+
+internal fun mediaDownloadName(title: String, mime: String): String {
+    val types = MimeTypeMap.getSingleton()
+    val extension = types.getExtensionFromMimeType(mime) ?: "bin"
+    return title.takeIf {
+        val currentExtension = it.substringAfterLast('.', "").lowercase()
+        currentExtension == extension || types.getMimeTypeFromExtension(currentExtension) == mime
+    } ?: "${title.ifBlank { ui(R.string.papo_media) }}.$extension"
 }
