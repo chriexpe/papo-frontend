@@ -41,7 +41,7 @@ fn signout_preserves_saved_rows_and_never_reuses_its_credential_generation() {
                 .accounts(server.id())
                 .await
                 .unwrap(),
-            [expected.clone()]
+            std::slice::from_ref(&expected)
         );
         assert_eq!(
             saved_payload(&fixture, owner).await,
@@ -86,7 +86,14 @@ async fn prepare_saved_account(
         .unwrap();
     let retired = account(server, 2);
     let high_water = registry
-        .add_account(retired, "retired".into(), None, None, false, UnixMicros(124))
+        .add_account(
+            retired,
+            "retired".into(),
+            None,
+            None,
+            false,
+            UnixMicros(124),
+        )
         .await
         .unwrap();
     let jobs = fixture.storage().removals();
