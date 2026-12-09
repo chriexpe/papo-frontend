@@ -21,6 +21,8 @@ pub use waveform::{
     WaveformBuilder, WaveformCache, WaveformKey,
 };
 mod gif_favorite;
+mod owned_gif_candidate;
+pub use owned_gif_candidate::{OwnedGifCandidate, owned_gif_candidates};
 mod hex_colour;
 pub use gif_favorite::{favorite_gif, favorite_gif_of};
 mod embed_authoring;

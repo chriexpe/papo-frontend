@@ -114,6 +114,8 @@ impl RemovalJobs {
                     "saved_reading_positions",
                     "notification_ledger",
                     "notification_state",
+                    "expression_media_refs",
+                    "expression_media",
                     "expression_favorites",
                     "expression_recent",
                     "expression_usage",

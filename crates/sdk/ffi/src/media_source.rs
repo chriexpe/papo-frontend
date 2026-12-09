@@ -43,6 +43,11 @@ pub enum FfiMediaSource {
     /// The current server icon retained from server metadata; it has no independent download
     /// request.
     ServerIcon,
+    /// An account-owned GIF retained by shared durable expression references; never fetched remotely.
+    OwnedGif {
+        /// SDK expression UUID, distinct from a backend attachment ID or content digest.
+        id: String,
+    },
     /// An original attachment authorized through its message channel.
     Attachment {
         /// Immutable backend attachment, embed or emoji UUID.
@@ -105,6 +110,7 @@ impl TryFrom<FfiMediaSource> for sdk::MediaSource {
         Ok(match value {
             FfiMediaSource::Blob { media_id } => Self::Blob(media_id),
             FfiMediaSource::ServerIcon => Self::ServerIcon,
+            FfiMediaSource::OwnedGif { id } => Self::OwnedGif(parse_uuid(&id)?),
             FfiMediaSource::Attachment { id } => Self::Attachment(parse_uuid(&id)?),
             FfiMediaSource::Thumbnail { id } => Self::Thumbnail(parse_uuid(&id)?),
             FfiMediaSource::EmbedVideo { id } => Self::EmbedVideo(parse_uuid(&id)?),
@@ -146,6 +152,7 @@ impl From<sdk::MediaSource> for FfiMediaSource {
         match value {
             sdk::MediaSource::Blob(media_id) => Self::Blob { media_id },
             sdk::MediaSource::ServerIcon => Self::ServerIcon,
+            sdk::MediaSource::OwnedGif(id) => Self::OwnedGif { id: id.to_string() },
             sdk::MediaSource::Attachment(id) => Self::Attachment { id: id.to_string() },
             sdk::MediaSource::Thumbnail(id) => Self::Thumbnail { id: id.to_string() },
             sdk::MediaSource::EmbedVideo(id) => Self::EmbedVideo { id: id.to_string() },

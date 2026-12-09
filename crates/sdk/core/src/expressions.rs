@@ -1,6 +1,7 @@
 //! Durable account expression metadata and optional catalog access; outgoing owns dispatch and confirmed transitions.
 
 mod catalog;
+pub(crate) mod owned;
 mod persistence;
 mod subscription;
 pub use subscription::{ExpressionFault, ExpressionUpdate};
@@ -11,6 +12,7 @@ use crate::{ClientError, Session, StorageError};
 use serde::{Deserialize, Serialize};
 
 pub use catalog::{CatalogPage, GiphyConfig};
+pub use owned::{MAX_OWNED_GIF_FAVORITES, OwnedGif, OwnedGifError, OwnedGifSource, RecentGif};
 
 /// Stable saved GIF metadata. Encoded bytes use the shared media store.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,8 +89,12 @@ pub struct Sticker {
 pub struct ExpressionSnapshot {
     /// At most 128 saved GIFs, newest favorite first.
     pub favorite_gifs: Vec<Gif>,
-    /// At most 64 confirmed sent GIFs, most recently confirmed first.
+    /// At most 128 explicitly retained owned GIFs, newest favorite first.
+    pub favorite_owned_gifs: Vec<OwnedGif>,
+    /// Provider entries from the combined 64-entry confirmed recent history.
     pub recent_gifs: Vec<Gif>,
+    /// Combined provider and owned GIF history, at most 64, most recently confirmed first.
+    pub recents: Vec<RecentGif>,
     /// At most 128 saved server sticker identities.
     pub favorite_stickers: Vec<Sticker>,
     /// The account's emoji use, at most 256 entries, most used first: confirmed reactions and

@@ -94,6 +94,7 @@ impl Registry {
                 _ => return Err(OutgoingError::InvalidInput),
             });
         }
+        let owned_attachments = message.attachments.clone();
         let payload = encode(&kind)?;
         let dependency = kind.dependency();
         let failure = lost()?;
@@ -122,6 +123,13 @@ impl Registry {
                             failure,
                             draft_revision,
                         ],
+                    )?;
+                    crate::expressions::owned::retain_owner(
+                        tx,
+                        account,
+                        "operation",
+                        local,
+                        &owned_attachments,
                     )?;
                     capture.admit(tx, account, channel, local)
                 }

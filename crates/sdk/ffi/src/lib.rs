@@ -120,6 +120,8 @@ pub mod outgoing_embed;
 pub mod outgoing_errors;
 pub mod outgoing_payload;
 pub mod outgoing_records;
+pub mod owned_gif;
+pub mod owned_gif_error;
 pub mod people;
 pub mod people_records;
 pub mod pins;
@@ -136,6 +138,8 @@ mod production_proof_controls;
 mod production_proof_embed_authoring;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
+#[cfg(feature = "integration-proof")]
+mod production_proof_owned_gifs;
 /// Initial provisioning controls on the existing explicit integration fixture.
 #[cfg(feature = "integration-proof")]
 pub mod production_proof_provisioning;

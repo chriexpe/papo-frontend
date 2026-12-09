@@ -109,6 +109,11 @@ pub enum FfiExpressionId {
         /// Stable provider identity, independent of the display title.
         id: String,
     },
+    /// A locally owned GIF, interpreted only through the exact account's SDK service.
+    OwnedGif {
+        /// SDK expression identity, never a local digest.
+        id: String,
+    },
     /// A server custom emoji used as a sticker.
     Sticker {
         /// Exact backend emoji UUID.
@@ -126,17 +131,21 @@ pub struct FfiExpressionItem {
     pub media: Option<FfiMediaSource>,
     /// Complete original GIF metadata, retained for an eventual send.
     pub gif: Option<FfiGif>,
+    /// Original owned-GIF identity for ordinary attachment selection.
+    pub owned_gif: Option<crate::owned_gif::FfiOwnedGif>,
 }
 impl From<&ui::ExpressionItem> for FfiExpressionItem {
     fn from(value: &ui::ExpressionItem) -> Self {
         Self {
             id: match &value.id {
                 ui::ExpressionId::Gif(id) => FfiExpressionId::Gif { id: id.clone() },
+                ui::ExpressionId::OwnedGif(id) => FfiExpressionId::OwnedGif { id: id.to_string() },
                 ui::ExpressionId::Sticker(id) => FfiExpressionId::Sticker { id: id.to_string() },
             },
             name: value.name.clone(),
             media: value.media.as_ref().map(Into::into),
             gif: value.gif.as_ref().map(Into::into),
+            owned_gif: value.owned_gif.as_ref().map(Into::into),
         }
     }
 }

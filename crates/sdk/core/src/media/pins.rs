@@ -9,11 +9,14 @@ use std::{
 #[derive(Clone, Default)]
 pub(super) struct ReadPins(Arc<Mutex<BTreeMap<[u8; 32], usize>>>);
 
-pub(super) struct ReadPin {
+pub(crate) struct ReadPin {
     pins: ReadPins,
     digest: [u8; 32],
 }
 impl ReadPins {
+    pub(super) fn owns(&self, pin: &ReadPin) -> bool {
+        Arc::ptr_eq(&self.0, &pin.pins.0)
+    }
     pub(super) fn pin(&self, digest: [u8; 32]) -> ReadPin {
         *self
             .0

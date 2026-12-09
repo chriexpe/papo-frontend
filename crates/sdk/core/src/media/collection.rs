@@ -152,13 +152,25 @@ impl MediaStore {
             });
         }
         let pins = self.pins.snapshot();
+        let protected = self
+            .protected(
+                batch
+                    .candidates
+                    .iter()
+                    .filter(|candidate| !candidate.partial)
+                    .map(|candidate| candidate.digest)
+                    .collect(),
+            )
+            .await?;
         let eligible = self
             .writer
             .cache_write(move |tx| -> Result<_, MediaError> {
                 let mut query = tx.prepare("SELECT 1 FROM refs WHERE digest=?1 LIMIT 1")?;
                 let mut eligible = Vec::new();
                 for candidate in batch.candidates {
-                    if pins.contains(&candidate.digest) {
+                    if pins.contains(&candidate.digest)
+                        || (!candidate.partial && protected.contains(&candidate.digest))
+                    {
                         continue;
                     }
                     let referenced = query
