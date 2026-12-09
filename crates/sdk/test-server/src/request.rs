@@ -289,6 +289,7 @@ fn observe(
     Option<crate::read_requests::UploadGuard>,
 ) {
     state.member_requests.record(method, path);
+    state.setup_requests.record(method, path);
     if (method, path) == ("GET", "/auth/whoami") {
         state.whoami_requests = state.whoami_requests.saturating_add(1);
     }
@@ -313,7 +314,9 @@ fn route(
     cookie: Option<&str>,
     body: &[u8],
 ) -> Reply {
-    if let Some(reply) = crate::voice::handle_rest(state, method, path, user_id) {
+    if let Some(reply) = crate::server_setup::handle(state, config, method, path, user_id, body) {
+        reply
+    } else if let Some(reply) = crate::voice::handle_rest(state, method, path, user_id) {
         reply
     } else if let Some(reply) =
         crate::operation_requests::handle(state, method, path, query, user_id, body)

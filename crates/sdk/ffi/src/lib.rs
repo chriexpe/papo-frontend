@@ -133,12 +133,17 @@ mod production_proof_controls;
 mod production_proof_embed_authoring;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
+/// Initial provisioning controls on the existing explicit integration fixture.
+#[cfg(feature = "integration-proof")]
+pub mod production_proof_provisioning;
 #[cfg(feature = "integration-proof")]
 mod production_proof_search;
 #[cfg(feature = "integration-proof")]
 mod production_proof_seed;
 #[cfg(feature = "integration-proof")]
 mod production_proof_services;
+pub mod provisioning;
+pub mod provisioning_records;
 pub mod reaction_records;
 pub mod reactions;
 pub mod reactors;

@@ -6,6 +6,7 @@ mod credentials;
 pub(crate) use credentials::Credentials;
 mod deadline;
 mod failure;
+mod provisioning;
 pub(crate) mod renewal;
 mod restore;
 mod sign_in;
