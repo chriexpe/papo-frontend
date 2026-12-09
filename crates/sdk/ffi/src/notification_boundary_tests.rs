@@ -17,9 +17,11 @@ fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> 
     let notifications = session.notifications()?;
     let status = notifications.observe_status()?;
     let account = notifications.observe_account_settings()?;
+    let device = notifications.observe_settings()?;
     harness.run(async {
         assert!(status.next().await?.is_some());
         assert!(account.next().await?.is_some());
+        assert!(device.next().await?.is_some());
         let pending = notifications.next_delivery();
         futures_util::pin_mut!(pending);
         assert!(futures_util::poll!(pending.as_mut()).is_pending());
@@ -30,6 +32,7 @@ fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> 
         notifications.release();
         assert!(status.next().await?.is_none());
         assert!(account.next().await?.is_none());
+        assert!(device.next().await?.is_none());
         assert!(matches!(pending.await, Err(FfiNotificationError::Released)));
         // Releasing a wrapper does not close the shared account notification service.
         assert!(
@@ -40,6 +43,61 @@ fn releasing_a_foreign_consumer_retires_parked_delivery_and_policy_watches() -> 
                 .await?
                 .is_some()
         );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    Ok(())
+}
+
+#[test]
+fn typed_deadlines_round_trip_and_duplicate_mutes_cannot_overwrite_the_committed_policy()
+-> TestResult {
+    use crate::notification_settings::{FfiChannelMute, FfiChannelMuteSetting};
+    let harness = Harness::open(sdk::ClientConfig::default())?;
+    let session = harness.login("notify-mute")?;
+    let channel = harness.channel(&session)?;
+    let service = session.notifications()?;
+    harness.run(async {
+        service
+            .set_channel_mute(
+                channel.clone(),
+                Some(FfiChannelMute::Until {
+                    expires_at_us: i64::MAX,
+                }),
+            )
+            .await?;
+        let before = service.settings().await?;
+        assert_eq!(before.mutes.len(), 1);
+        assert_eq!(before.mutes[0].channel_id, channel);
+        assert!(matches!(
+            before.mutes[0].mute,
+            FfiChannelMute::Until {
+                expires_at_us: i64::MAX
+            }
+        ));
+        let mut invalid = before.clone();
+        invalid.mutes.push(FfiChannelMuteSetting {
+            channel_id: channel.clone(),
+            mute: FfiChannelMute::Indefinite,
+        });
+        assert!(matches!(
+            service.set_settings(invalid).await,
+            Err(FfiNotificationError::InvalidData)
+        ));
+        assert!(matches!(
+            service.settings().await?.mutes[0].mute,
+            FfiChannelMute::Until {
+                expires_at_us: i64::MAX
+            }
+        ));
+        service.set_channel_mute(channel.clone(), None).await?;
+        assert!(service.settings().await?.mutes.is_empty());
+        service
+            .set_channel_mute(
+                channel.clone(),
+                Some(FfiChannelMute::Until { expires_at_us: 0 }),
+            )
+            .await?;
+        assert!(service.settings().await?.mutes.is_empty());
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     Ok(())

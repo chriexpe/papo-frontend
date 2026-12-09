@@ -76,6 +76,7 @@ pub struct FfiProductionProof {
     lifecycle: Mutex<()>,
     auth: tokio::sync::Mutex<()>,
     store: Arc<dyn FfiSecretStore>,
+    pub(super) clock: Arc<crate::production_proof_clock::ProofClock>,
     profile: tempfile::TempDir,
     server_ids: [sdk::ServerId; 2],
     registered_users: [String; 2],
@@ -149,8 +150,9 @@ impl FfiProductionProof {
         ))
     }
 
-    fn config() -> sdk::ClientConfig {
+    fn config(clock: Arc<crate::production_proof_clock::ProofClock>) -> sdk::ClientConfig {
         sdk::ClientConfig {
+            clock,
             insecure_loopback: true,
             media_engine: Some(Arc::new(sdk::FakeMediaFactory::default())),
             ..sdk::ClientConfig::default()
@@ -214,10 +216,11 @@ impl FfiProductionProof {
             ))
         })?;
         let profile = tempfile::tempdir_in(directory).map_err(|_| FfiError::Unavailable)?;
+        let clock = crate::production_proof_clock::ProofClock::new();
         let client = FfiClient::open_native(
             ffi_client_config(profile.path().to_string_lossy().into_owned()),
             store.clone(),
-            Self::config(),
+            Self::config(clock.clone()),
         )?;
         let (server_ids, registered_users) = runtime.block_on(async {
             let mut ids = Vec::new();
@@ -247,6 +250,7 @@ impl FfiProductionProof {
             lifecycle: Mutex::new(()),
             auth: tokio::sync::Mutex::new(()),
             store,
+            clock,
             profile,
             server_ids,
             registered_users,
@@ -376,7 +380,7 @@ impl FfiProductionProof {
         let client = FfiClient::open_native(
             ffi_client_config(self.profile.path().to_string_lossy().into_owned()),
             self.store.clone(),
-            Self::config(),
+            Self::config(self.clock.clone()),
         )?;
         *current = Some(client.clone());
         Ok(client)

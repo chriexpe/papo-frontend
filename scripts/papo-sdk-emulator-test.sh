@@ -12,7 +12,7 @@ mkdir -p android/sdk-proof/build/reports
 adb shell run-as io.github.chriexpe.papo.sdkproof rm -f files/sdk-boundary-metrics.json files/sdk-lifecycle-metrics.json
 set +e
 adb shell am instrument -w -r \
-    -e class io.github.chriexpe.papo.sdkproof.TimelineProofTest,com.papo.sdk.CredentialBoundaryProofTest,com.papo.sdk.AndroidSecretStoreTest,com.papo.sdk.TimelineBoundaryProofTest,com.papo.sdk.ComposerBoundaryProofTest,com.papo.sdk.LifecycleBoundaryProofTest,com.papo.sdk.MediaBoundaryProofTest,com.papo.sdk.BoundaryPerformanceTest,com.papo.sdk.ProjectionBoundaryProofTest,com.papo.sdk.ContentBoundaryProofTest,com.papo.sdk.ExpressionWaveformBoundaryProofTest,com.papo.sdk.ServiceBoundaryProofTest,com.papo.sdk.LifecycleResourceProofTest,com.papo.sdk.EmbedAuthoringBoundaryProofTest,com.papo.sdk.ProvisioningBoundaryProofTest \
+    -e class io.github.chriexpe.papo.sdkproof.TimelineProofTest,com.papo.sdk.CredentialBoundaryProofTest,com.papo.sdk.AndroidSecretStoreTest,com.papo.sdk.TimelineBoundaryProofTest,com.papo.sdk.ComposerBoundaryProofTest,com.papo.sdk.LifecycleBoundaryProofTest,com.papo.sdk.MediaBoundaryProofTest,com.papo.sdk.BoundaryPerformanceTest,com.papo.sdk.ProjectionBoundaryProofTest,com.papo.sdk.ContentBoundaryProofTest,com.papo.sdk.ExpressionWaveformBoundaryProofTest,com.papo.sdk.ServiceBoundaryProofTest,com.papo.sdk.LifecycleResourceProofTest,com.papo.sdk.EmbedAuthoringBoundaryProofTest,com.papo.sdk.ProvisioningBoundaryProofTest,com.papo.sdk.TimedMuteBoundaryProofTest \
     io.github.chriexpe.papo.sdkproof.test/androidx.test.runner.AndroidJUnitRunner | tee "$report"
 sdk_instrument_status=${PIPESTATUS[0]}
 set -e
@@ -30,8 +30,8 @@ import sys
 
 result = Path(sys.argv[1]).read_text()
 passed = re.search(r"OK \((\d+) tests?\)", result)
-if int(sys.argv[3]) or not passed or int(passed[1]) != 37 or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
-    raise SystemExit("SDK instrumentation did not pass all 37 required proof tests")
+if int(sys.argv[3]) or not passed or int(passed[1]) != 39 or "FAILURES" in result or "INSTRUMENTATION_FAILED" in result:
+    raise SystemExit("SDK instrumentation did not pass all 39 required proof tests")
 metrics_path = Path(sys.argv[2])
 if not metrics_path.is_file():
     raise SystemExit("SDK instrumentation produced no boundary measurements")
