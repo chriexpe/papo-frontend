@@ -4,18 +4,20 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  # The Compose app builds only papo-core and papo-android (scripts/android-compose.sh),
-  # which depend on neither the SDK, papo-call nor the desktop, so pull requests that touch
-  # only those skip this workflow. main and release tags always run it.
+  # Compose consumes the production SDK image. Keep its old bridge covered until the
+  # final caller cutover removes that dependency; desktop-only changes still skip this job.
   pull_request:
-    branches: [main]
+    branches: [main, session-16-1]
     paths:
       - "android/**"
       - "!android/sdk-proof/**"
       - "!android/video-proof/**"
       - "crates/papo-core/**"
       - "crates/papo-android/**"
+      - "crates/sdk/**"
+      - "crates/papo-call/**"
       - "scripts/android-compose*.sh"
+      - "scripts/papo-sdk-android.sh"
       - "tests/test_android_compose_script.py"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -71,6 +73,10 @@ jobs:
 
   android-compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
+      CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -82,19 +88,42 @@ jobs:
           # Only the full Compose build publishes Gradle caches, from main.
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
           cache-cleanup: on-success
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           key: android-compose
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/install-cargo-ndk
-      - name: Install Android SDK
+        with:
+          version: 4.1.2
+      - name: Install native host utilities and Android SDK
         run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y pkg-config libclang-dev curl xz-utils
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
-      - name: Build native Compose APK and run lint
+      - name: Provision the production GStreamer Android distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_archive="$RUNNER_TEMP/gstreamer-1.0-android-universal-1.28.7.tar.xz"
+          mkdir -p "$GSTREAMER_ROOT_ANDROID"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 1200 \
+            --proto '=https' --proto-redir '=https' --output "$sdk_archive" \
+            'https://gstreamer.freedesktop.org/data/pkg/android/1.28.7/gstreamer-1.0-android-universal-1.28.7.tar.xz'
+          printf '%s  %s\n' \
+            'fa914bcf8695af1c6fa1f81db2e8da019a0306a89c2c3e48659438e1654023da' \
+            "$sdk_archive" | sha256sum --check
+          tar --extract --xz --file "$sdk_archive" --directory "$GSTREAMER_ROOT_ANDROID" \
+            --wildcards 'arm64/*' 'x86_64/*'
+          rm "$sdk_archive"
+          for sdk_gst_abi in arm64 x86_64; do
+            test -f "$GSTREAMER_ROOT_ANDROID/$sdk_gst_abi/lib/pkgconfig/gstreamer-webrtc-1.0.pc"
+          done
+      - name: Build Compose APKs and run lint and JVM tests
         env:
           PAPO_COMPOSE_FIREBASE_APP_ID: ${{ secrets.PAPO_COMPOSE_FIREBASE_APP_ID }}
           PAPO_FIREBASE_API_KEY: ${{ secrets.PAPO_FIREBASE_API_KEY }}
@@ -102,7 +131,7 @@ jobs:
           PAPO_FIREBASE_SENDER_ID: ${{ secrets.PAPO_FIREBASE_SENDER_ID }}
           PAPO_COMPOSE_REQUIRE_FIREBASE: ${{ secrets.PAPO_COMPOSE_FIREBASE_APP_ID != '' && '1' || '0' }}
           PAPO_GIPHY_API_KEY: ${{ secrets.PAPO_GIPHY_API_KEY }}
-        run: ./android/gradlew -p android :compose:assembleDebug :compose:lintDebug :compose:testDebugUnitTest -PpapoAbis=arm64-v8a,x86_64 --console=plain
+        run: ./android/gradlew -p android :compose:assembleDebug :compose:assembleDebugAndroidTest :compose:lintDebug :compose:testDebugUnitTest -PpapoSdkAbis=arm64-v8a,x86_64 --console=plain
 
   android-script:
     runs-on: ubuntu-latest
