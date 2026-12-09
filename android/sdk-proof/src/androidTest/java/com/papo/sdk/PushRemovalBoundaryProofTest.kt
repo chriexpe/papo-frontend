@@ -12,7 +12,6 @@ import com.papo.sdk.generated.FfiPushRegistration
 import com.papo.sdk.generated.FfiRemovalMode
 import com.papo.sdk.generated.FfiRemovalStep
 import com.papo.sdk.generated.FfiRemovalTarget
-import com.papo.sdk.generated.FfiServerListSnapshot
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -38,17 +37,23 @@ class PushRemovalBoundaryProofTest {
                 val other = own(proof.login(secondary))
                 proof.waitOnline(first)
                 proof.waitOnline(other)
+                awaitInitialHistoryCatchup(first, "primary push registration setup")
+                awaitInitialHistoryCatchup(other, "secondary push registration setup")
                 val firstId = first.account()
                 val otherId = other.account()
                 val firstPush = own(first.notifications()) { it.release() }
                 val otherPush = own(other.notifications()) { it.release() }
                 assertEquals(
                     FfiPushRegistration.REGISTERED,
-                    firstPush.registerPush(device(ORIGINAL)),
+                    removalProofPhase("primary initial push registration", first) {
+                        firstPush.registerPush(device(ORIGINAL))
+                    },
                 )
                 assertEquals(
                     FfiPushRegistration.REGISTERED,
-                    otherPush.registerPush(device(ORIGINAL)),
+                    removalProofPhase("secondary initial push registration", other) {
+                        otherPush.registerPush(device(ORIGINAL))
+                    },
                 )
                 val deletes = secrets.deletes.get()
 
@@ -60,23 +65,32 @@ class PushRemovalBoundaryProofTest {
                 val surviving = own(withTimeout(10000) { client.waitForSession(otherId) })
                 proof.waitOnline(restored)
                 proof.waitOnline(surviving)
+                awaitInitialHistoryCatchup(restored, "restored push rotation setup")
+                awaitInitialHistoryCatchup(surviving, "surviving push owner setup")
                 val restoredPush = own(restored.notifications()) { it.release() }
                 assertEquals(
                     FfiPushRegistration.REGISTERED,
-                    restoredPush.registerPush(device(REPLACEMENT)),
+                    removalProofPhase("restored push token rotation", restored) {
+                        restoredPush.registerPush(device(REPLACEMENT))
+                    },
                 )
                 assertNull(proof.pushOwner(primary, token(ORIGINAL)))
                 assertEquals(firstId.userId, proof.pushOwner(primary, token(REPLACEMENT)))
 
-                client.removeServer(firstId.serverId)
+                removalProofPhase("original server removal", restored) {
+                    client.removeServer(firstId.serverId)
+                }
                 assertTrue(restored.isClosed())
                 assertFalse(surviving.isClosed())
                 assertNull(proof.pushOwner(primary, token(REPLACEMENT)))
                 assertEquals(otherId.userId, proof.pushOwner(secondary, token(ORIGINAL)))
-                val saved = registrySnapshot()
+                val saved = removalProofSnapshot()
                 assertTrue(saved.servers.none { it.id == firstId.serverId })
                 assertEquals(listOf(otherId), saved.accounts.map { it.id })
-                assertTrue(saved.removals.isEmpty())
+                assertTrue(
+                    saved.removalProofDescription("server removal"),
+                    saved.removals.isEmpty(),
+                )
                 assertTrue(secrets.deletes.get() > deletes)
                 val stale = runCatching { restoredPush.unregisterPush() }.exceptionOrNull()
                 assertTrue(stale is FfiNotificationException.Session)
@@ -85,10 +99,14 @@ class PushRemovalBoundaryProofTest {
                 )
 
                 val auth = own(client.accountAuth(otherId))
-                auth.logout()
+                removalProofPhase("surviving account logout", surviving) { auth.logout() }
                 assertNull(proof.pushOwner(secondary, token(ORIGINAL)))
                 assertTrue(surviving.isClosed())
-                assertTrue(registrySnapshot().removals.isEmpty())
+                val loggedOut = removalProofSnapshot()
+                assertTrue(
+                    loggedOut.removalProofDescription("surviving account logout"),
+                    loggedOut.removals.isEmpty(),
+                )
             }
         }
 
@@ -98,49 +116,73 @@ class PushRemovalBoundaryProofTest {
             val server = FfiProofServer.PRIMARY
             val first = own(proof.login(server))
             proof.waitOnline(first)
+            awaitInitialHistoryCatchup(first, "unknown cleanup registration setup")
             val account = first.account()
             val notifications = own(first.notifications()) { it.release() }
             assertEquals(
                 FfiPushRegistration.REGISTERED,
-                notifications.registerPush(device(ORIGINAL)),
+                removalProofPhase("unknown cleanup initial registration", first) {
+                    notifications.registerPush(device(ORIGINAL))
+                },
             )
             val deletes = secrets.deletes.get()
             proof.scriptPushDelete(server, FfiProofPushDeleteReply.UNAVAILABLE)
-            client.removeAccount(account)
+            removalProofPhase("unknown push account removal", first) {
+                client.removeAccount(account)
+            }
             assertTrue(first.isClosed())
-            val pending = registrySnapshot().removals.single()
+            val initial = removalProofSnapshot()
+            val pending = initial.removals.single()
             assertEquals(account, (pending.target as FfiRemovalTarget.Account).account)
             assertEquals(FfiRemovalMode.PERMANENT, pending.mode)
-            assertEquals(FfiRemovalStep.REMOTE_PUSH, pending.step)
+            assertEquals(
+                initial.removalProofDescription("unknown push account removal"),
+                FfiRemovalStep.REMOTE_PUSH,
+                pending.step,
+            )
             assertEquals(FfiPushCleanupStatus.UNKNOWN, pending.push)
             assertEquals(deletes, secrets.deletes.get())
-            assertTrue(registrySnapshot().accounts.isEmpty())
+            assertTrue(removalProofSnapshot().accounts.isEmpty())
             assertTrue(
                 runCatching { proof.login(server) }.exceptionOrNull() is FfiException.RemovalPending
             )
 
             reopenClient()
-            val recovered = registrySnapshot().removals.single()
+            val recovered = removalProofSnapshot().removals.single()
             assertEquals(pending.id, recovered.id)
             assertEquals(FfiPushCleanupStatus.UNKNOWN, recovered.push)
             client.retryRemovals()
             assertEquals(account.userId, proof.pushOwner(server, token(ORIGINAL)))
             assertEquals(FfiPushCleanupStatus.UNKNOWN, client.retryPushCleanup(recovered.id))
             assertNull(proof.pushOwner(server, token(ORIGINAL)))
-            assertEquals(FfiPushCleanupStatus.UNKNOWN, registrySnapshot().removals.single().push)
+            assertEquals(
+                FfiPushCleanupStatus.UNKNOWN,
+                removalProofSnapshot().removals.single().push,
+            )
             assertEquals(deletes, secrets.deletes.get())
 
             client.forgetRemovalLocally(recovered.id)
-            assertTrue(registrySnapshot().accounts.isEmpty())
-            assertTrue(registrySnapshot().removals.isEmpty())
+            assertTrue(removalProofSnapshot().accounts.isEmpty())
+            assertTrue(removalProofSnapshot().removals.isEmpty())
             assertTrue(secrets.deletes.get() > deletes)
             reopenClient()
             val replacement = own(proof.login(server))
             proof.waitOnline(replacement)
+            awaitInitialHistoryCatchup(replacement, "fenced replacement registration setup")
             assertEquals(account, replacement.account())
             val current = own(replacement.notifications()) { it.release() }
-            assertEquals(FfiPushRegistration.TOKEN_FENCED, current.registerPush(device(ORIGINAL)))
-            assertEquals(FfiPushRegistration.REGISTERED, current.registerPush(device(REPLACEMENT)))
+            assertEquals(
+                FfiPushRegistration.TOKEN_FENCED,
+                removalProofPhase("fenced original token", replacement) {
+                    current.registerPush(device(ORIGINAL))
+                },
+            )
+            assertEquals(
+                FfiPushRegistration.REGISTERED,
+                removalProofPhase("different replacement token", replacement) {
+                    current.registerPush(device(REPLACEMENT))
+                },
+            )
             assertNull(proof.pushOwner(server, token(ORIGINAL)))
             assertEquals(account.userId, proof.pushOwner(server, token(REPLACEMENT)))
         }
@@ -157,18 +199,28 @@ class PushRemovalBoundaryProofTest {
                 val server = FfiProofServer.PRIMARY
                 val session = own(proof.login(server))
                 proof.waitOnline(session)
+                awaitInitialHistoryCatchup(session, "$reply registration setup")
                 val account = session.account()
                 val notifications = own(session.notifications()) { it.release() }
                 assertEquals(
                     FfiPushRegistration.REGISTERED,
-                    notifications.registerPush(device(ORIGINAL)),
+                    removalProofPhase("$reply initial push registration", session) {
+                        notifications.registerPush(device(ORIGINAL))
+                    },
                 )
                 proof.scriptPushDelete(server, reply)
-                client.removeAccount(account)
-                val job = registrySnapshot().removals.single()
+                removalProofPhase("$reply account removal", session) {
+                    client.removeAccount(account)
+                }
+                val removed = removalProofSnapshot()
+                val job = removed.removals.single()
+                val outcome = removed.removalProofDescription("$reply account removal")
+                assertEquals(outcome, FfiRemovalStep.REMOTE_PUSH, job.step)
+                assertNull(outcome, job.failure)
                 assertEquals(account.userId, proof.pushOwner(server, token(ORIGINAL)))
                 if (reply == FfiProofPushDeleteReply.BARE_NOT_FOUND) {
-                    assertEquals(FfiPushCleanupStatus.PENDING, job.push)
+                    assertEquals(outcome, FfiPushCleanupStatus.PENDING, job.push)
+                    assertTrue(outcome, job.pushFailure is FfiPushCleanupFailure.Rejected)
                     assertEquals(
                         404u.toUShort(),
                         (job.pushFailure as FfiPushCleanupFailure.Rejected).status,
@@ -180,27 +232,23 @@ class PushRemovalBoundaryProofTest {
                     client.forgetRemovalLocally(job.id)
                 }
                 assertNull(proof.pushOwner(server, token(ORIGINAL)))
-                assertTrue(registrySnapshot().removals.isEmpty())
+                assertTrue(removalProofSnapshot().removals.isEmpty())
 
                 // A profile with no tracked registration still has finite local removal;
                 // completion does not invent historical remote-absence evidence.
                 val untouched = own(proof.login(FfiProofServer.SECONDARY))
                 proof.waitOnline(untouched)
-                client.removeAccount(untouched.account())
+                removalProofPhase("untracked account removal", untouched) {
+                    client.removeAccount(untouched.account())
+                }
                 assertTrue(untouched.isClosed())
-                assertTrue(registrySnapshot().accounts.isEmpty())
-                assertTrue(registrySnapshot().removals.isEmpty())
+                val noTracked = removalProofSnapshot()
+                assertTrue(noTracked.accounts.isEmpty())
+                assertTrue(
+                    noTracked.removalProofDescription("untracked account removal"),
+                    noTracked.removals.isEmpty(),
+                )
             }
-        }
-    }
-
-    private fun ProductionProofScope.registrySnapshot(): FfiServerListSnapshot {
-        val observer = client.observeServers()
-        return try {
-            observer.snapshot()
-        } finally {
-            observer.cancel()
-            observer.close()
         }
     }
 

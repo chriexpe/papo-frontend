@@ -94,7 +94,12 @@ class ServiceBoundaryProofTest {
 
             // A new login reads the real committed server value. It does not resend a mutation
             // because the prior receipt carried a refresh warning.
-            val replacement = own(proof.replaceAccount(server))
+            val replacement =
+                own(
+                    removalProofPhase("receipt account replacement", session) {
+                        proof.replaceAccount(server)
+                    }
+                )
             proof.waitOnline(replacement)
             assertEquals(
                 "acknowledged-name",
@@ -204,7 +209,12 @@ class ServiceBoundaryProofTest {
             assertFalse(filtered.rows.single().you)
             assertEquals(2uL, proof.takeServiceRequestCounts(server).reactorPages)
 
-            val replacement = own(proof.replaceAccount(server))
+            val replacement =
+                own(
+                    removalProofPhase("reactor account replacement", session) {
+                        proof.replaceAccount(server)
+                    }
+                )
             proof.waitOnline(replacement)
             assertTrue(runCatching { first.validate() }.exceptionOrNull() is FfiException.Closed)
             assertTrue(
@@ -284,7 +294,12 @@ class ServiceBoundaryProofTest {
             assertNotNull(withTimeout(10000) { surviving.next() })
             assertEquals(settings, second.settings())
 
-            val replacement = own(proof.replaceAccount(server))
+            val replacement =
+                own(
+                    removalProofPhase("notification account replacement", session) {
+                        proof.replaceAccount(server)
+                    }
+                )
             proof.waitOnline(replacement)
             val stale = runCatching { second.currentTarget(target) }.exceptionOrNull()
             assertTrue(stale is FfiNotificationException.Session)
