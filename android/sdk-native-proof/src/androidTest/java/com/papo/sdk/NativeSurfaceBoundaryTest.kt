@@ -9,8 +9,10 @@ import com.papo.sdk.generated.FfiCall
 import com.papo.sdk.generated.FfiCallException
 import com.papo.sdk.generated.FfiCallPhase
 import com.papo.sdk.generated.FfiProofServer
+import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.FfiVideoDestination
 import com.papo.sdk.generated.FfiVideoKind
+import com.papo.sdk.generated.FfiVoiceCapability
 import com.papo.sdk.generated.defaultCallSettings
 import com.papo.sdk.generated.ffiClientConfig
 import java.io.File
@@ -63,6 +65,9 @@ class NativeSurfaceBoundaryTest {
                 val session = own(proof.login(FfiProofServer.PRIMARY))
                 proof.waitOnline(session)
                 val channel = proof.voiceChannel(FfiProofServer.PRIMARY)
+                // Online does not yet mean this channel's voice permission is admitted; a join
+                // that races it ends at once.
+                withTimeout(10000) { awaitVoiceReadiness(session, channel) }
                 val first = own(session.joinCall(channel, defaultCallSettings())) { it.leave() }
                 awaitJoined(first)
                 val surfaces = SurfaceOwners()
@@ -175,14 +180,42 @@ class NativeSurfaceBoundaryTest {
         }
     }
 
+    /** Waits for the session's own call view to admit voice in `channel`; never joins. */
+    private suspend fun awaitVoiceReadiness(session: FfiSession, channel: String) {
+        val observer = session.subscribeCalls()
+        try {
+            while (true) {
+                val view = checkNotNull(observer.next()) { "call view closed before readiness" }
+                try {
+                    if (view.generation != session.generation()) continue
+                    when (view.voiceAccess.firstOrNull { it.channelId == channel }?.capability) {
+                        FfiVoiceCapability.ALLOWED -> return
+                        FfiVoiceCapability.DENIED,
+                        FfiVoiceCapability.NOT_VOICE_CHANNEL ->
+                            error("fixture voice channel is not joinable")
+                        FfiVoiceCapability.UNKNOWN,
+                        null -> Unit
+                    }
+                } finally {
+                    view.active?.close()
+                    view.rooms.forEach { it.close() }
+                }
+            }
+        } finally {
+            observer.cancel()
+            observer.close()
+        }
+    }
+
     private suspend fun awaitJoined(call: FfiCall) {
         val observation = call.subscribe()
         try {
             withTimeout(10000) {
                 while (true) {
                     val state = checkNotNull(observation.next())
-                    check(state.phase !is FfiCallPhase.Ended) {
-                        "fixture call ended before joining"
+                    val phase = state.phase
+                    check(phase !is FfiCallPhase.Ended) {
+                        "fixture call ended before joining: ${(phase as FfiCallPhase.Ended).reason}"
                     }
                     if (state.phase == FfiCallPhase.Joined || state.phase == FfiCallPhase.Connected)
                         break
