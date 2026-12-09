@@ -9,7 +9,8 @@ pub use papo_api::wire::{
 };
 
 /// Exact continuation derived from all raw grouped reaction users, not the last displayed group.
-#[derive(Clone)]
+/// Equal cursors continue the same account, generation, message, order and position.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReactorCursor {
     account: AccountId,
     generation: Generation,
@@ -18,6 +19,28 @@ pub struct ReactorCursor {
     order: HistoryOrder,
     created_at: String,
     id: Uuid,
+}
+impl ReactorCursor {
+    /// A continuation for isolated projection tests; equal positions are equal cursors.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn for_test(position: u128) -> Self {
+        Self {
+            account: AccountId::new(crate::ServerId::for_test(), Uuid::nil()),
+            generation: Generation::for_test(0),
+            channel: Uuid::nil(),
+            message: Uuid::nil(),
+            order: HistoryOrder::Asc,
+            created_at: String::new(),
+            id: Uuid::from_u128(position),
+        }
+    }
+}
+impl std::fmt::Debug for ReactorCursor {
+    /// Opaque: a continuation's identities and boundary are not diagnostic output.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReactorCursor").finish_non_exhaustive()
+    }
 }
 /// One backend-authoritative grouped page, with counts scoped to that page.
 #[derive(Clone)]
@@ -35,15 +58,7 @@ impl ReactorPage {
     pub fn for_test(groups: Vec<MessageReactionGroup>, more: bool) -> Self {
         Self {
             groups,
-            next: more.then(|| ReactorCursor {
-                account: AccountId::new(crate::ServerId::for_test(), Uuid::nil()),
-                generation: Generation::for_test(0),
-                channel: Uuid::nil(),
-                message: Uuid::nil(),
-                order: HistoryOrder::Asc,
-                created_at: String::new(),
-                id: Uuid::nil(),
-            }),
+            next: more.then(|| ReactorCursor::for_test(0)),
         }
     }
 }

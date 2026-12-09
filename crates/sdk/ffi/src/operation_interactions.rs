@@ -31,7 +31,6 @@ impl From<FfiHistoryOrder> for sdk::HistoryOrder {
 #[derive(uniffi::Object)]
 pub struct FfiReactorCursor {
     inner: sdk::operations::interactions::ReactorCursor,
-    pub(crate) identity: Arc<()>,
 }
 
 /// Original account, message and pagination context retained outside foreign records.
@@ -58,7 +57,8 @@ impl ReactorSource {
 pub struct FfiReactorPage {
     pub(crate) inner: sdk::operations::interactions::ReactorPage,
     pub(crate) source: ReactorSource,
-    pub(crate) previous: Option<Arc<()>>,
+    /// The cursor this page was asked with; the shared reducer checks the continuation.
+    pub(crate) previous: Option<sdk::operations::interactions::ReactorCursor>,
     pub(crate) next: Option<Arc<FfiReactorCursor>>,
 }
 
@@ -85,14 +85,12 @@ impl FfiReactorPage {
     pub(crate) fn new(
         inner: sdk::operations::interactions::ReactorPage,
         source: ReactorSource,
-        previous: Option<Arc<()>>,
+        previous: Option<sdk::operations::interactions::ReactorCursor>,
     ) -> Self {
-        let next = inner.next.clone().map(|inner| {
-            Arc::new(FfiReactorCursor {
-                inner,
-                identity: Arc::new(()),
-            })
-        });
+        let next = inner
+            .next
+            .clone()
+            .map(|inner| Arc::new(FfiReactorCursor { inner }));
         Self {
             inner,
             source,
@@ -180,7 +178,7 @@ impl FfiOperations {
         let channel = parse_uuid(&channel_id)?;
         let message = parse_uuid(&message_id)?;
         let order = order.into();
-        let previous = cursor.as_ref().map(|cursor| Arc::clone(&cursor.identity));
+        let previous = cursor.as_ref().map(|cursor| cursor.inner.clone());
         let result = self
             .inner
             .reaction_users(

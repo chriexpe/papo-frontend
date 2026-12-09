@@ -19,15 +19,10 @@ pub(crate) struct ReactorList {
     /// The chips it was built from; other chips mean another list.
     signature: u64,
     pub(crate) reactors: Reactors,
-    /// Where the next page starts; none before the first and once all are
-    /// read.
-    next: Option<ReactorCursor>,
     /// The page on its way, by its number.
     pub(crate) loading: Option<u64>,
     /// The last page could not be read.
     pub(crate) failed: bool,
-    /// A first page arrived.
-    pub(crate) started: bool,
 }
 
 /// What a page is read for.
@@ -87,10 +82,10 @@ impl ReactorLists {
             })
             .or_insert_with(|| ReactorList::new(signature, account_user, chips));
         let needed = match want {
-            Want::Hint => !list.started,
+            Want::Hint => !list.started(),
             Want::People(filter) => {
                 list.failed = false;
-                !list.started || list.reactors.wants_more(filter, chips)
+                !list.started() || list.reactors.wants_more(filter, chips)
             }
         };
         if !needed || list.loading.is_some() || list.failed {
@@ -100,14 +95,22 @@ impl ReactorLists {
         list.loading = Some(self.tickets);
         Some(PageRequest {
             id,
-            cursor: list.next.clone(),
+            cursor: list.reactors.next().cloned(),
             ticket: self.tickets,
         })
     }
 
-    /// Page request `ticket` for message `id` answered. Returns whether the
-    /// list took it (a list started again since drops it).
-    pub(crate) fn arrived(&mut self, id: Uuid, ticket: u64, page: Option<ReactorPage>) -> bool {
+    /// Page request `ticket` for message `id`, asked with cursor `from`,
+    /// answered. Returns whether the list took it (a list started again
+    /// since drops it). A page that does not continue the list is left out
+    /// and the list marked failed, so the next want asks it anew.
+    pub(crate) fn arrived(
+        &mut self,
+        id: Uuid,
+        ticket: u64,
+        from: Option<&ReactorCursor>,
+        page: Option<ReactorPage>,
+    ) -> bool {
         let Some(list) = self
             .lists
             .get_mut(&id)
@@ -118,9 +121,9 @@ impl ReactorLists {
         list.loading = None;
         match page {
             Some(page) => {
-                list.reactors.push(&page);
-                list.next = page.next;
-                list.started = true;
+                if list.reactors.push_after(from, &page).is_err() {
+                    list.failed = true;
+                }
             }
             None => list.failed = true,
         }
@@ -138,14 +141,17 @@ impl ReactorLists {
 }
 
 impl ReactorList {
+    /// A first page arrived (the list's own continuation, kept by the shared reducer).
+    pub(crate) fn started(&self) -> bool {
+        self.reactors.started()
+    }
+
     fn new(signature: u64, account_user: Uuid, chips: &[ReactionChip]) -> ReactorList {
         ReactorList {
             signature,
             reactors: Reactors::new(account_user, chips),
-            next: None,
             loading: None,
             failed: false,
-            started: false,
         }
     }
 }
@@ -192,7 +198,7 @@ mod tests {
             lists.wanted(id, me, &chips, Want::People(None)).is_none(),
             "one on its way"
         );
-        assert!(lists.arrived(id, first.ticket, Some(page(true))));
+        assert!(lists.arrived(id, first.ticket, first.cursor.as_ref(), Some(page(true))));
         assert!(
             lists.wanted(id, me, &chips, Want::People(None)).is_some(),
             "more is needed"
@@ -210,10 +216,26 @@ mod tests {
         let new = lists
             .wanted(id, me, &[chip(5)], Want::People(None))
             .unwrap();
-        assert!(!lists.arrived(id, old.ticket, Some(page(false))));
-        assert!(lists.arrived(id, new.ticket, Some(page(false))));
+        assert!(!lists.arrived(id, old.ticket, old.cursor.as_ref(), Some(page(false))));
+        assert!(lists.arrived(id, new.ticket, new.cursor.as_ref(), Some(page(false))));
         assert!(lists.get(id, &[chip(5)]).is_some());
         assert!(lists.get(id, &[chip(4)]).is_none());
+    }
+
+    #[test]
+    fn a_page_asked_from_elsewhere_is_left_out_and_asked_again() {
+        let mut lists = ReactorLists::default();
+        let id = Uuid::from_u128(1);
+        let me = Uuid::from_u128(2);
+        let chips = [chip(4)];
+        let first = lists.wanted(id, me, &chips, Want::People(None)).unwrap();
+        let elsewhere = ReactorCursor::for_test(9);
+        assert!(lists.arrived(id, first.ticket, Some(&elsewhere), Some(page(true))));
+        let list = lists.get(id, &chips).unwrap();
+        assert!(!list.started(), "the page was left out");
+        assert!(list.failed);
+        let again = lists.wanted(id, me, &chips, Want::People(None)).unwrap();
+        assert!(again.cursor.is_none(), "the first page is asked anew");
     }
 
     #[test]
@@ -231,7 +253,7 @@ mod tests {
         let me = Uuid::from_u128(2);
         let chips = [chip(400)];
         let first = lists.wanted(id, me, &chips, Want::Hint).unwrap();
-        assert!(lists.arrived(id, first.ticket, Some(page(true))));
+        assert!(lists.arrived(id, first.ticket, first.cursor.as_ref(), Some(page(true))));
         assert!(lists.wanted(id, me, &chips, Want::Hint).is_none());
         assert!(lists.wanted(id, me, &chips, Want::People(None)).is_some());
     }
@@ -243,7 +265,7 @@ mod tests {
         let me = Uuid::from_u128(2);
         let chips = [chip(4)];
         let first = lists.wanted(id, me, &chips, Want::Hint).unwrap();
-        assert!(lists.arrived(id, first.ticket, None));
+        assert!(lists.arrived(id, first.ticket, first.cursor.as_ref(), None));
         assert!(
             lists.wanted(id, me, &chips, Want::Hint).is_none(),
             "a hint does not retry"

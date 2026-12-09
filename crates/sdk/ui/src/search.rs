@@ -7,7 +7,7 @@ mod results;
 mod suggestions;
 pub use date_suggestions::{DateSuggestion, search_date_suggestions};
 pub use local_days::{SearchWindow, localize_search};
-pub use results::{SearchCount, SearchResultItem, SearchResults};
+pub use results::{SearchCount, SearchPageRefused, SearchResultItem, SearchResults};
 pub use suggestions::{
     MAX_SEARCH_SUGGESTIONS, SearchSuggestion, SuggestedValue, search_candidates, search_suggestions,
 };

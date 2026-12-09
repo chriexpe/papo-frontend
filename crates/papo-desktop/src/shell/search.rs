@@ -65,7 +65,8 @@ pub(crate) enum Found {
     /// open quote): nothing is searched until it does.
     Held,
     Loading,
-    Ready(SearchResults),
+    /// Boxed: the loaded results dwarf every other state.
+    Ready(Box<SearchResults>),
     Failed,
 }
 

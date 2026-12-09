@@ -208,16 +208,20 @@ fn the_list_puts_you_first_then_everyone_in_the_order_they_reacted() {
     let chips = reaction_chips(&held, &outgoing(Vec::new()));
     let mut list = Reactors::new(Uuid::from_u128(ME), &chips);
     // Groups list one emoji each; the order across them comes from the reaction times.
-    list.push(&page(
-        &[
-            (ME, "👍", 1),
-            (3, "👍", 4),
-            (2, "🧀", 2),
-            (3, "🧀", 3),
-            (2, "👍", 5),
-        ],
-        false,
-    ));
+    list.push_after(
+        None,
+        &page(
+            &[
+                (ME, "👍", 1),
+                (3, "👍", 4),
+                (2, "🧀", 2),
+                (3, "🧀", 3),
+                (2, "👍", 5),
+            ],
+            false,
+        ),
+    )
+    .unwrap();
     let all = list.rows(None);
     let users: Vec<_> = all.iter().map(|reactor| reactor.user).collect();
     assert_eq!(
@@ -241,14 +245,42 @@ fn a_filtered_tab_keeps_paging_until_it_holds_its_count() {
     let held = message(&[("👍", 2), ("🧀", 1)], &[]);
     let chips = reaction_chips(&held, &outgoing(Vec::new()));
     let mut list = Reactors::new(Uuid::from_u128(ME), &chips);
-    list.push(&page(&[(2, "👍", 1), (3, "👍", 2)], true));
+    list.push_after(None, &page(&[(2, "👍", 1), (3, "👍", 2)], true))
+        .unwrap();
     let cheese = unicode("🧀");
     assert!(!list.wants_more(Some(&unicode("👍")), &chips));
     assert!(list.wants_more(Some(&cheese), &chips));
     assert!(list.wants_more(None, &chips));
-    list.push(&page(&[(4, "🧀", 3)], false));
+    let from = list.next().cloned();
+    list.push_after(from.as_ref(), &page(&[(4, "🧀", 3)], false))
+        .unwrap();
     assert!(!list.wants_more(Some(&cheese), &chips));
     assert!(list.exhausted());
+}
+
+#[test]
+fn a_page_that_does_not_continue_the_list_is_refused_and_changes_nothing() {
+    let held = message(&[("👍", 3)], &[]);
+    let chips = reaction_chips(&held, &outgoing(Vec::new()));
+    let mut list = Reactors::new(Uuid::from_u128(ME), &chips);
+    assert!(list.next().is_none());
+    assert!(!list.started());
+    list.push_after(None, &page(&[(2, "👍", 1)], true)).unwrap();
+    // Another first page (a stale or repeated request) does not continue the list.
+    assert_eq!(
+        list.push_after(None, &page(&[(3, "👍", 2)], true)),
+        Err(ReactorPageRefused::NotNext)
+    );
+    assert_eq!(list.rows(None).len(), 1);
+    let from = list.next().cloned();
+    list.push_after(from.as_ref(), &page(&[(4, "👍", 3)], false))
+        .unwrap();
+    assert!(list.exhausted());
+    assert_eq!(
+        list.push_after(None, &page(&[(5, "👍", 4)], false)),
+        Err(ReactorPageRefused::Exhausted)
+    );
+    assert_eq!(list.rows(None).len(), 2);
 }
 
 #[test]
