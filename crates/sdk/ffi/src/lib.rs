@@ -45,6 +45,7 @@ pub mod direct;
 pub mod discovery;
 pub mod disk;
 pub mod disk_records;
+pub mod embed_authoring;
 pub mod embed_fields;
 pub mod emoji;
 pub mod error;
@@ -128,6 +129,8 @@ pub mod presentation_media;
 pub mod production_proof;
 #[cfg(feature = "integration-proof")]
 mod production_proof_controls;
+#[cfg(feature = "integration-proof")]
+mod production_proof_embed_authoring;
 #[cfg(feature = "integration-proof")]
 mod production_proof_hold;
 #[cfg(feature = "integration-proof")]
