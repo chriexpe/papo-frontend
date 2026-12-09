@@ -13,7 +13,8 @@ use super::{
 };
 
 #[test]
-fn omitted_and_empty_private_passwords_preserve_distinct_backend_outcomes() -> Result {
+fn an_empty_private_password_is_refused_by_the_backend_and_an_omitted_one_before_dispatch() -> Result
+{
     let fixture = Fixture::new(fresh())?;
     fixture.run(async {
         let handle = fixture.client().handle();
@@ -41,29 +42,29 @@ fn omitted_and_empty_private_passwords_preserve_distinct_backend_outcomes() -> R
         let setup = handle
             .prepare_server_setup(&fixture.server().base_url())
             .await?;
-        let omitted = setup
-            .provision(
-                credentials(),
-                CreateServerRequest {
-                    public: None,
-                    password: None,
-                    ..request()
-                },
-            )
-            .await?;
-        assert!(
-            matches!(&omitted.result, ServerSetupResult::Created(_)),
-            "the pinned backend skips password validation when the field is omitted: {:?}",
-            omitted.result
-        );
-        assert_eq!(omitted.credentials, SetupCredentialCleanup::Revoked);
-        assert!(setup.is_consumed());
-        assert!(!handle.discover(&fixture.server().base_url()).await?.public);
-        assert_eq!(fixture.server().active_sessions("setup-owner").await, 0);
+        // An omitted visibility is private on the backend; without a password nobody could
+        // ever sign in, so the SDK refuses before dispatch and the capability stays usable.
+        for public in [None, Some(false)] {
+            let refused = setup
+                .provision(
+                    credentials(),
+                    CreateServerRequest {
+                        public,
+                        password: None,
+                        ..request()
+                    },
+                )
+                .await;
+            assert!(
+                matches!(refused, Err(ServerSetupError::PrivateWithoutPassword)),
+                "a private setup without a password is refused before dispatch"
+            );
+            assert!(!setup.is_consumed());
+        }
         let counts = fixture.server().setup_request_counts().await;
         assert_eq!(
             (counts.creations, counts.created, counts.logouts),
-            (2, 1, 2)
+            (1, 0, 1)
         );
         nothing_persisted(&fixture);
         Ok::<_, Box<dyn std::error::Error>>(())

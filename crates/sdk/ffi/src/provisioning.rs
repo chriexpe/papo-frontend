@@ -43,6 +43,8 @@ pub enum FfiServerSetupError {
         /// Exact typed client lifecycle cause.
         reason: FfiError,
     },
+    /// A private server needs a password; nothing was dispatched and the capability is unused.
+    PrivateWithoutPassword,
     /// A future SDK failure not represented by this binding.
     Unsupported,
 }
@@ -52,6 +54,7 @@ impl From<sdk::ServerSetupError> for FfiServerSetupError {
         match value {
             sdk::ServerSetupError::AlreadyConfigured => Self::AlreadyConfigured,
             sdk::ServerSetupError::Consumed => Self::Consumed,
+            sdk::ServerSetupError::PrivateWithoutPassword => Self::PrivateWithoutPassword,
             sdk::ServerSetupError::Discovery(reason) => Self::Discovery {
                 reason: reason.into(),
             },

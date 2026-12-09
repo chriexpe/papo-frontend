@@ -50,6 +50,11 @@ pub enum ServerSetupError {
     /// Client admission ended before registration could be dispatched.
     #[error("server setup client unavailable")]
     Client(#[source] ClientError),
+    /// The request would create a private server with no password, which nobody (the owner
+    /// included) could ever sign in to: the backend stores it without a password hash. Nothing
+    /// was dispatched and the capability is still unused. Ask for a password, or make it public.
+    #[error("private server setup needs a password")]
+    PrivateWithoutPassword,
 }
 
 /// Remote cleanup of the temporary login used only for initial setup.
@@ -190,8 +195,8 @@ impl ServerSetup {
 
     /// Consumes this capability for one login, verified identity, creation and bounded logout.
     ///
-    /// Backend validation owns every request field, including omitted visibility/password/icon
-    /// values. No ordinary session, saved server, saved account, gateway or credential-store write
+    /// Backend validation owns every request field, including omitted visibility/icon values; the
+    /// one combination it would accept but leave unusable is refused first (see Errors). No ordinary session, saved server, saved account, gateway or credential-store write
     /// is created. A known creation acknowledgment remains known even if cleanup is interrupted.
     ///
     /// Each request uses the client's configured deadline. Dropping/canceling the caller's wait
@@ -200,13 +205,21 @@ impl ServerSetup {
     /// after any outcome; perform fresh discovery explicitly before considering another attempt.
     ///
     /// # Errors
-    /// Returns [`ServerSetupError::Consumed`] if this capability already admitted an attempt or
-    /// was released. Admitted failures are typed in [`ServerSetupOutcome`].
+    /// Returns [`ServerSetupError::PrivateWithoutPassword`] for a private request (`public` not
+    /// `Some(true)`, which the backend reads as private) with no password, before consuming the
+    /// capability. Returns [`ServerSetupError::Consumed`] if this capability already admitted an
+    /// attempt or was released. Admitted failures are typed in [`ServerSetupOutcome`].
     pub async fn provision(
         &self,
         login: crate::LoginRequest,
         request: CreateServerRequest,
     ) -> Result<ServerSetupOutcome, ServerSetupError> {
+        // The pinned backend hashes a password only when one is sent, so an omitted password on
+        // a private server stores one nobody can enter (backend ask B-056). An empty password is
+        // still sent: the backend refuses it with a typed error.
+        if request.public != Some(true) && request.password.is_none() {
+            return Err(ServerSetupError::PrivateWithoutPassword);
+        }
         self.consumed
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| ServerSetupError::Consumed)?;
