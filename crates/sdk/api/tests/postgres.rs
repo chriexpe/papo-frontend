@@ -6,10 +6,10 @@ use papo_api::{
     wire::{CreateChannelRequest, CreateServerRequest, LoginRequest, RegisterRequest},
 };
 
-#[path = "postgres_upload/mod.rs"]
-mod postgres_upload;
 #[path = "postgres_push/mod.rs"]
 mod postgres_push;
+#[path = "postgres_upload/mod.rs"]
+mod postgres_upload;
 
 #[tokio::test]
 #[ignore = "requires the pinned backend with a fresh PostgreSQL database"]
