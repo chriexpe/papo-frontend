@@ -104,26 +104,8 @@ impl Registry {
         created_at_us: i64,
         expected_generation: Option<crate::Generation>,
     ) -> Result<(), OutgoingError> {
-        let (mut kind, capture) = match source {
-            EnqueueSource::Kind(kind) => (*kind, drafts::Capture::Independent),
-            EnqueueSource::Composer { message, revision } => (
-                OperationKind::Message(*message),
-                drafts::Capture::Transfer(revision),
-            ),
-            EnqueueSource::Draft { revision } => {
-                let draft = self
-                    .draft_load(session.clone(), channel)
-                    .await?
-                    .ok_or(OutgoingError::StaleDraft)?;
-                if draft.revision != revision {
-                    return Err(OutgoingError::StaleDraft);
-                }
-                (
-                    OperationKind::Message(draft.body.message),
-                    drafts::Capture::UntilSent(revision),
-                )
-            }
-        };
+        let (mut kind, capture) =
+            self.resolve_enqueue_source(&session, channel, source).await?;
         kind.validate()?;
         if let OperationKind::Message(message) = &mut kind {
             session
@@ -220,6 +202,35 @@ impl Registry {
             .await;
         drop(held_edits);
         committed
+    }
+
+    /// Resolves the captured payload before preparation; FULL admission rechecks its revision.
+    async fn resolve_enqueue_source(
+        &self,
+        session: &Session,
+        channel: Uuid,
+        source: EnqueueSource,
+    ) -> Result<(OperationKind, drafts::Capture), OutgoingError> {
+        Ok(match source {
+            EnqueueSource::Kind(kind) => (*kind, drafts::Capture::Independent),
+            EnqueueSource::Composer { message, revision } => (
+                OperationKind::Message(*message),
+                drafts::Capture::Transfer(revision),
+            ),
+            EnqueueSource::Draft { revision } => {
+                let draft = self
+                    .draft_load(session.clone(), channel)
+                    .await?
+                    .ok_or(OutgoingError::StaleDraft)?;
+                if draft.revision != revision {
+                    return Err(OutgoingError::StaleDraft);
+                }
+                (
+                    OperationKind::Message(draft.body.message),
+                    drafts::Capture::UntilSent(revision),
+                )
+            }
+        })
     }
 
     /// Whether `local` entered `account`'s outbox. Read through the writer, so it follows any

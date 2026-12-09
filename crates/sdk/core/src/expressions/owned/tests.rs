@@ -1,4 +1,4 @@
-//! FULL transaction policy tests; public acquisition/file lifetimes are covered by owned_gifs integration tests.
+//! FULL transaction policy tests; public acquisition/file lifetimes are covered by `owned_gifs` integration tests.
 
 use super::*;
 use crate::{
