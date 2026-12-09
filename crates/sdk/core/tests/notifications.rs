@@ -405,7 +405,7 @@ fn policy_survives_restart_and_host_token_can_be_removed_without_local_ownership
                 .settings()
                 .await?
                 .muted
-                .contains(&channel)
+                .contains_key(&channel)
         );
         assert_eq!(
             session.notifications().unregister_push().await?,
