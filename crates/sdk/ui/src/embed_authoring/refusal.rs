@@ -76,7 +76,10 @@ pub enum EmbedEditError {
 
 impl std::fmt::Display for EmbedEditError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "custom embed replacement cannot be derived: {self:?}")
+        write!(
+            formatter,
+            "custom embed replacement cannot be derived: {self:?}"
+        )
     }
 }
 

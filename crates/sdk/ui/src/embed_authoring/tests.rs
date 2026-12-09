@@ -77,8 +77,16 @@ fn custom_list_order_and_absent_versus_empty_blocks_are_preserved() {
             { "title": "second", "author": {}, "footer": {}, "fields": [] }
         ])
     );
-    assert!(editable_custom_embeds(&Message::default()).unwrap().is_empty());
-    assert!(editable_custom_embeds(&message(Vec::new())).unwrap().is_empty());
+    assert!(
+        editable_custom_embeds(&Message::default())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        editable_custom_embeds(&message(Vec::new()))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
