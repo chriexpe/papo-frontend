@@ -994,4 +994,7 @@
     <string name="update_no_notes">No release notes available.</string>
     <string name="update_ignore_version">Ignore this version</string>
     <string name="update_permission">Android will ask you to allow installs from Papo before continuing.</string>
+    <string name="sdk_history_gap">Some messages in this part of the conversation have not been loaded.</string>
+    <string name="sdk_history_gap_failed">Could not load this part of the conversation. The gap is still present.</string>
+    <string name="sdk_history_anchor_missing">The saved message is no longer available. Choose Latest messages to leave this position.</string>
 </resources>

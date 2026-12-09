@@ -32,6 +32,56 @@ class ConversationMarkersTest {
 
     @Test fun endMarkerTracksTheBottomOfAReverseLayoutMessage() = exercise(true, before = false)
 
+    @Test
+    fun failedGapLoadKeepsTheGapAndRetriesTheOriginalBoundary() {
+        val gap =
+            com.papo.sdk.generated.FfiHistoryGap(
+                com.papo.sdk.generated.FfiHistoryCursor(
+                    "2026-01-01T00:00:00Z",
+                    "00000000-0000-0000-0000-000000000001",
+                ),
+                com.papo.sdk.generated.FfiTimelineDirection.OLDER,
+            )
+        var attempts = 0
+        compose.setContent {
+            MaterialTheme {
+                HistoryGapRow(gap) { requested ->
+                    assertSame(gap, requested)
+                    attempts += 1
+                    if (attempts == 1) throw java.io.IOException("Unavailable")
+                }
+            }
+        }
+        compose.onNodeWithText(ui(R.string.load_earlier_messages)).performClick()
+        compose.onNodeWithText(ui(R.string.sdk_history_gap_failed)).assertIsDisplayed()
+        compose.onNodeWithText(ui(R.string.retry)).performClick()
+        compose.onNodeWithText(ui(R.string.sdk_history_gap)).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, attempts) }
+        // A successful page response alone cannot remove unknown coverage from the native view.
+        // The SDK's next timeline publication owns removal of this row.
+        compose.onNodeWithTag("history-gap-${gap.cursor.id}").assertIsDisplayed()
+    }
+
+    @Test
+    fun focusedHistoryCanReturnToLatestWithoutAnyNewArrival() {
+        var requested = false
+        compose.setContent {
+            MaterialTheme {
+                ConversationReadingButtons(
+                    reading = null,
+                    busy = false,
+                    modifier = Modifier,
+                    showLatest = true,
+                    onCatchUp = {},
+                    onClearCatchUp = {},
+                    onArrivals = { requested = true },
+                )
+            }
+        }
+        compose.onNodeWithText(ui(R.string.latest_messages)).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(requested) }
+    }
+
     private fun exercise(reverse: Boolean, before: Boolean = true) {
         val marker = mutableStateOf("row-6")
         val label = if (before) "Unread below" else "Unread above"
