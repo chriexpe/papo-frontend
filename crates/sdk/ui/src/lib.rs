@@ -25,6 +25,10 @@ mod owned_gif_candidate;
 pub use owned_gif_candidate::{OwnedGifCandidate, owned_gif_candidates};
 mod hex_colour;
 pub use gif_favorite::{favorite_gif, favorite_gif_of};
+mod embed_authoring;
+pub use embed_authoring::{
+    EmbedEditComponent, EmbedEditError, EmbedEditField, EmbedEditMedia, editable_custom_embeds,
+};
 mod link_preview;
 pub use link_preview::{
     CardField, CardPicture, CardVideo, LinkCard, LinkPreview, MAX_FIELDS, MAX_PREVIEWS, PageLink,

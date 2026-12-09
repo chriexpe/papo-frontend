@@ -9,6 +9,33 @@ fn message(text: &str) -> OutgoingMessage {
     }
 }
 
+fn authored_message(text: &str) -> OutgoingMessage {
+    OutgoingMessage {
+        embeds: vec![papo_sdk::EmbedInput {
+            title: Some("ordered authoring input".into()),
+            author: Some(papo_sdk::EmbedInputAuthor {
+                name: Some(String::new()),
+                url: None,
+                icon_url: None,
+            }),
+            fields: Some(vec![
+                papo_sdk::EmbedInputFieldsItem {
+                    name: "first".into(),
+                    value: "one".into(),
+                    inline: Some(true),
+                },
+                papo_sdk::EmbedInputFieldsItem {
+                    name: "second".into(),
+                    value: String::new(),
+                    inline: None,
+                },
+            ]),
+            ..Default::default()
+        }],
+        ..message(text)
+    }
+}
+
 fn draft(text: &str) -> DraftBody {
     DraftBody {
         message: message(text),
@@ -36,13 +63,19 @@ fn an_admitted_send_and_its_draft_have_one_recovery_owner() -> Result {
         let composer = queue.composer(channel);
         composer.save(1, draft("stored"), UnixMicros(1)).await?;
         composer
-            .send(3, id(1), message("live composition"), UnixMicros(3))
+            .send(
+                3,
+                id(1),
+                authored_message("live composition"),
+                UnixMicros(3),
+            )
             .await?;
         composer
             .save(2, draft("stale autosave"), UnixMicros(2))
             .await?;
         let cleared = composer.load().await?.ok_or("draft missing")?;
         assert_eq!(cleared.body.message.content, "");
+        assert!(cleared.body.message.embeds.is_empty());
         assert_eq!(cleared.revision, 2);
         state(&session, id(1), OperationState::Unknown).await?;
         Ok::<_, Box<dyn std::error::Error>>((session.account(), channel))
@@ -57,8 +90,13 @@ fn an_admitted_send_and_its_draft_have_one_recovery_owner() -> Result {
             return Err("wrong operation kind".into());
         };
         assert_eq!(body.content, "live composition");
+        assert_eq!(
+            serde_json::to_value(&body.embeds)?,
+            serde_json::to_value(authored_message("live composition").embeds)?,
+        );
         let restored = composer.load().await?.ok_or("no tombstone")?;
         assert_eq!(restored.body.message.content, "");
+        assert!(restored.body.message.embeds.is_empty());
         assert_eq!(f.server().outgoing_request_counts().await.requests, 1);
         assert!(matches!(
             queue.retry(id(1), RetryDecision::DefiniteFailure).await,

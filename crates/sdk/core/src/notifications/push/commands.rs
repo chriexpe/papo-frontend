@@ -12,6 +12,8 @@ pub(super) async fn register(
     session: &Session,
     device: PushDevice,
 ) -> Result<PushRegistration, NotificationError> {
+    // A revoked or signing-out session is refused at once, not after queueing behind cleanup.
+    validate(session, session.inner.epochs.current().generation)?;
     let _serial = session.client.inner.push.serial.lock().await;
     let epoch = session.inner.epochs.current();
     validate(session, epoch.generation)?;
