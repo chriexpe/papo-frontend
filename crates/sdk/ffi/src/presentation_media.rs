@@ -37,8 +37,16 @@ pub fn attachment_preview_head_bytes() -> u32 {
 /// media for editing. `name` is the displayed prospective filename and `size_bytes` the file size.
 #[uniffi::export]
 #[must_use]
-pub fn classify_attachment_preview(head: &[u8], size_bytes: u64, name: &str) -> FfiAttachmentKind {
-    ui::classify_attachment_preview(head, size_bytes, name).into()
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "Borrowed slices change this generated Kotlin parameter from ByteArray to ByteBuffer."
+)]
+pub fn classify_attachment_preview(
+    head: Vec<u8>,
+    size_bytes: u64,
+    name: &str,
+) -> FfiAttachmentKind {
+    ui::classify_attachment_preview(&head, size_bytes, name).into()
 }
 
 /// Shared interpretation of backend moderation evidence.
