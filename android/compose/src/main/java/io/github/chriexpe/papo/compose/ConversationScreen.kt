@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.papo.sdk.generated.FfiHistoryClosedReason
 import com.papo.sdk.generated.FfiReadingPosition
 import com.papo.sdk.generated.FfiTimelineDirection
 import com.papo.sdk.generated.FfiTimelineItem
@@ -76,6 +77,8 @@ internal fun ConversationScreen(
     val draftKey = "${scope.account.serverId}/${scope.account.userId}/$channelId"
     val appearance = LocalClientPreferences.current
     val composer = rememberConversationComposer(scope, channelId)
+    // Names in rows come from the member list; start it with the conversation.
+    scope.members
     val composerDraft = composer.draft
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 
@@ -98,6 +101,19 @@ internal fun ConversationScreen(
     var request by remember(draftKey) { mutableIntStateOf(0) }
     val windowOpening = rememberConversationWindow(scope, channelId, opening, request, seek)
     val window = (windowOpening as? WindowOpening.Open)?.window
+    // A newer request is still opening while the previous window stays shown.
+    val openingNewer = windowOpening.request != request
+    val closedReason = window?.closed ?: (windowOpening as? WindowOpening.Refused)?.reason
+    val refused = windowOpening is WindowOpening.Refused || window?.closed != null
+    // A channel that was deleted or removed leaves the conversation, as before.
+    LaunchedEffect(closedReason) {
+        if (
+            closedReason == FfiHistoryClosedReason.CHANNEL_DELETED ||
+                closedReason == FfiHistoryClosedReason.CHANNEL_REMOVED ||
+                closedReason == FfiHistoryClosedReason.NOT_FOUND
+        )
+            onBack()
+    }
     val rows = window?.rows?.rows?.items.orEmpty()
     val live = seek == null && opening !is FfiTimelineOpen.FocusedAt
     val reading = window?.reading
@@ -271,10 +287,13 @@ internal fun ConversationScreen(
         }
     }
     LaunchedEffect(windowOpening) {
-        if (windowOpening is WindowOpening.Refused)
+        if (windowOpening is WindowOpening.Refused) {
             (viewportPhase as? ViewportPhase.Navigating)?.let {
                 dispatchViewport(ViewportEvent.Terminal(it.serial, NavigationResult.Failed))
             }
+            if (viewportPhase is ViewportPhase.Restoring)
+                dispatchViewport(ViewportEvent.Restored(following = false))
+        }
     }
     LaunchedEffect(draftKey, highlighted) {
         val shown = highlighted ?: return@LaunchedEffect
@@ -433,7 +452,11 @@ internal fun ConversationScreen(
                 contentPadding =
                     PaddingValues(top = headerHeight + 8.dp, bottom = composerHeight + 8.dp),
             ) {
-                if (window != null && rows.none { it.messageId() != null })
+                if (refused)
+                    item("empty") {
+                        EmptyState(ui(R.string.couldn_t_open_conversation), "")
+                    }
+                else if (window != null && rows.none { it.messageId() != null })
                     item("empty") {
                         val online =
                             scope.connection is com.papo.sdk.generated.FfiConnectionState.Online
@@ -700,7 +723,7 @@ internal fun ConversationScreen(
                     .testTag("chat-composer")
                     .padding(dimensions.composerPadding)
             ) {
-                if (windowOpening is WindowOpening.Opening && request > 0 || seeking)
+                if (openingNewer || seeking)
                     GlassPill(Modifier.fillMaxWidth().padding(bottom = 8.dp), radius = 24) {
                         Row(
                             Modifier.padding(start = 16.dp, end = 6.dp),
@@ -882,7 +905,12 @@ internal fun rowKey(row: FfiTimelineItem): String =
         else -> "other"
     }
 
-private fun isMessageKey(key: String) = '/' !in key && key != "unread" && key != "other"
+/**
+ * Whether a list key is a backend message's: those are its UUID, while every other row (dates,
+ * gaps, markers, loading rows, the empty state, local echoes) has a prefixed key.
+ */
+internal fun isMessageKey(key: String): Boolean =
+    key.length == 36 && runCatching { java.util.UUID.fromString(key) }.isSuccess
 
 private fun rowType(row: FfiTimelineItem): String =
     when (row) {
@@ -919,5 +947,7 @@ private fun messageNeighbour(
 /** The reply strip's "Reply to name: text" line for a message in this window. */
 private fun AccountScope.replyLine(row: FfiTimelineItem.Message): String {
     val item = messageItem(row)
-    return ui(R.string.reply_to_1_s_2_s, item.author, snippetText(row.message.snippet(row.content)))
+    val author =
+        if (item.personAuthor) memberName(item.authorId) ?: ui(R.string.someone) else item.author
+    return ui(R.string.reply_to_1_s_2_s, author, snippetText(row.message.snippet(row.content)))
 }

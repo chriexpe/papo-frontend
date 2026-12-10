@@ -41,7 +41,7 @@ internal fun compactAuthorPrefix(message: MessageItem): MessageTextPrefix {
                 if (external == null) openProfile(message.authorId) else openExternal(external)
             }
         ) {
-            append(message.author)
+            append(message.authorName())
         }
         if (external != null) {
             append(" ")
@@ -135,7 +135,7 @@ internal fun CompactReplyPreview(message: MessageItem, onJump: () -> Unit) {
         )
         Text(
             buildAnnotatedString {
-                message.replyAuthor?.let {
+                message.replyAuthorName()?.let {
                     withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(it) }
                     append("  ")
                 }

@@ -169,20 +169,28 @@ internal class ConversationWindow(
     }
 }
 
-/** What opening a window gave: still opening, open, or refused for a known reason. */
+/**
+ * What the latest window request gave. [request] is the request it answers; until a newer request
+ * is answered, the previous window stays shown (and alive, so a catch-up seek can finish from it).
+ */
 internal sealed interface WindowOpening {
-    data object Opening : WindowOpening
+    val request: Int
 
-    data class Open(val window: ConversationWindow) : WindowOpening
+    data class Opening(override val request: Int) : WindowOpening
 
-    data class Refused(val reason: FfiHistoryClosedReason?) : WindowOpening
+    data class Open(val window: ConversationWindow, override val request: Int) : WindowOpening
+
+    /** The SDK closed or refused the window; [reason] is null when it gave no closed reason. */
+    data class Refused(val reason: FfiHistoryClosedReason?, override val request: Int) :
+        WindowOpening
 }
 
 /**
  * Opens a timeline window for [opening] once the channel's capabilities allow it. When the SDK
  * cannot yet verify access, it waits for the next capability publication before trying again, as
- * the SDK asks; any other refusal is final for this window. A new [request] opens a new window and
- * releases the previous one.
+ * the SDK asks. A saved anchor too far for a live window opens focused there, and one that is gone
+ * opens at the newest, as desktop does. A new [request] opens a new window; the previous one is
+ * released only once the new one is ready.
  */
 @Composable
 internal fun rememberConversationWindow(
@@ -194,19 +202,28 @@ internal fun rememberConversationWindow(
 ): WindowOpening {
     val owner = LocalLifecycleOwner.current
     val result by
-        produceState<WindowOpening>(WindowOpening.Opening, scope, channelId, request) {
-            value = WindowOpening.Opening
+        produceState<WindowOpening>(WindowOpening.Opening(request), scope, channelId, request) {
             // Subscribed before the first attempt so no publication between them is missed.
             val capabilities = scope.session.observeCapabilities(channelId)
+            suspend fun open(at: FfiTimelineOpen): FfiTimeline =
+                try {
+                    seek?.invoke() ?: scope.session.openTimeline(channelId, at, timelineConfig())
+                } catch (failure: FfiTimelineException.AnchorTooFar) {
+                    val anchor = (at as? FfiTimelineOpen.LiveAt)?.messageId ?: throw failure
+                    open(FfiTimelineOpen.FocusedAt(anchor))
+                } catch (failure: FfiTimelineException.AnchorDeleted) {
+                    if (at is FfiTimelineOpen.Live) throw failure else open(FfiTimelineOpen.Live)
+                } catch (failure: FfiTimelineException.FocusMissing) {
+                    if (at is FfiTimelineOpen.Live) throw failure else open(FfiTimelineOpen.Live)
+                }
             try {
                 while (true) {
                     try {
-                        val timeline =
-                            seek?.invoke()
-                                ?: scope.session.openTimeline(channelId, opening, timelineConfig())
+                        val timeline = open(opening)
                         value =
                             WindowOpening.Open(
-                                ConversationWindow(scope, channelId, timeline, owner)
+                                ConversationWindow(scope, channelId, timeline, owner),
+                                request,
                             )
                         return@produceState
                     } catch (cancellation: CancellationException) {
@@ -217,20 +234,20 @@ internal fun rememberConversationWindow(
                             is FfiHistoryFailure.Unverified,
                             is FfiHistoryFailure.AccessUnknown ->
                                 if (capabilities.next() == null) {
-                                    value = WindowOpening.Refused(null)
+                                    value = WindowOpening.Refused(null, request)
                                     return@produceState
                                 }
                             is FfiHistoryFailure.Closed -> {
-                                value = WindowOpening.Refused(reason.reason)
+                                value = WindowOpening.Refused(reason.reason, request)
                                 return@produceState
                             }
                             else -> {
-                                value = WindowOpening.Refused(null)
+                                value = WindowOpening.Refused(null, request)
                                 return@produceState
                             }
                         }
                     } catch (_: Exception) {
-                        value = WindowOpening.Refused(null)
+                        value = WindowOpening.Refused(null, request)
                         return@produceState
                     }
                 }

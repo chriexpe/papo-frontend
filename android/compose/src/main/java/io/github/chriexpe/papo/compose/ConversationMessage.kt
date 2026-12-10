@@ -73,11 +73,12 @@ internal fun MessageRow(
     val openProfile = LocalOpenProfile.current
     val openExternal = LocalOpenExternalProfile.current
     val external = message.external
+    val author = message.authorName()
     val person = if (external == null) LocalAccountScope.current?.member(message.authorId) else null
     val authorAction =
         Modifier.combinedClickable(
-            onClickLabel = ui(R.string.open_1_s_profile, message.author),
-            onLongClickLabel = ui(R.string.mention_named, message.author),
+            onClickLabel = ui(R.string.open_1_s_profile, author),
+            onLongClickLabel = ui(R.string.mention_named, author),
             onClick = {
                 if (external != null) openExternal(external) else openProfile(message.authorId)
             },
@@ -135,7 +136,7 @@ internal fun MessageRow(
                     else if (hasHighlight) stateDescription = ui(R.string.message_mentions_you)
                     else if (grouped)
                         stateDescription =
-                            ui(R.string.continued_message_from_1_s_at_2_s, message.author, time)
+                            ui(R.string.continued_message_from_1_s_at_2_s, author, time)
                     if (canReply && !message.pending)
                         customActions =
                             listOf(
@@ -180,7 +181,7 @@ internal fun MessageRow(
                 else
                     UserAvatar(
                         message.authorId,
-                        message.author,
+                        author,
                         Modifier.size(48.dp)
                             .then(authorAction)
                             .padding(LocalUiDimensions.current.avatarInset),
@@ -304,7 +305,7 @@ private fun MessageAuthorHeading(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            message.author,
+            message.authorName(),
             color =
                 if (!external) userNameColor(message.authorId)
                 else MaterialTheme.colorScheme.onSurface,
@@ -409,16 +410,17 @@ private fun MessageReactions(
 @Composable
 private fun WebhookAvatar(message: MessageItem, modifier: Modifier) {
     val webhook = (message.avatar as? FfiAvatarOwner.Webhook)?.webhookId
+    val author = message.authorName()
     val image = webhook?.let { LocalAccountScope.current?.webhookAvatar(it) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var loaded by remember(image) { mutableStateOf(false) }
     Box(
         modifier.size(40.dp).clip(CircleShape).semantics {
-            contentDescription = ui(R.string.member_avatar, message.author)
+            contentDescription = ui(R.string.member_avatar, author)
             stateDescription = if (loaded) ui(R.string.avatar_loaded) else uiLabel("Initials")
         }
     ) {
-        if (!loaded) Avatar(message.author, Modifier.fillMaxSize())
+        if (!loaded) Avatar(author, Modifier.fillMaxSize())
         if (image != null)
             ManagedAsyncImage(
                 image,

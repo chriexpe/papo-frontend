@@ -41,7 +41,9 @@ internal data class MessageReaction(
 internal data class MessageItem(
     val id: String,
     val authorId: String,
+    /** The name of an app or bridged author; a person's name is read when drawn. */
     val author: String,
+    val personAuthor: Boolean,
     val external: FfiExternalAuthor?,
     val avatar: FfiAvatarOwner?,
     val atMillis: Long,
@@ -51,6 +53,7 @@ internal data class MessageItem(
     val hidesText: Boolean,
     val replyTo: String?,
     val replyAuthor: String?,
+    val replyAuthorId: String?,
     val replyText: String,
     val pinned: Boolean,
     val mine: Boolean,
@@ -84,6 +87,7 @@ internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem
         id = row.id,
         authorId = (view.author as? FfiAuthorIdentity.Person)?.userId ?: view.authorId.orEmpty(),
         author = authorName(view.author),
+        personAuthor = view.author is FfiAuthorIdentity.Person,
         external = (view.author as? FfiAuthorIdentity.External)?.author,
         avatar = view.avatar,
         atMillis = isoMillis(view.createdAt),
@@ -93,6 +97,7 @@ internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem
         hidesText = view.hidesText,
         replyTo = view.replyTo,
         replyAuthor = replyAuthor(row.reply),
+        replyAuthorId = replyAuthorId(row.reply),
         replyText = replyText(row.reply),
         pinned = false,
         mine = view.authorId == account.userId,
@@ -123,7 +128,8 @@ internal fun AccountScope.echoItem(row: FfiTimelineItem.LocalEcho): MessageItem?
     return MessageItem(
         id = row.id,
         authorId = account.userId,
-        author = memberName(account.userId) ?: account.userId,
+        author = "",
+        personAuthor = true,
         external = null,
         avatar = FfiAvatarOwner.User(account.userId),
         atMillis = row.operation.createdAtUs / 1_000,
@@ -133,6 +139,7 @@ internal fun AccountScope.echoItem(row: FfiTimelineItem.LocalEcho): MessageItem?
         hidesText = false,
         replyTo = (outgoing.replyTo as? FfiMessageTarget.Remote)?.id,
         replyAuthor = replyAuthor(row.reply),
+        replyAuthorId = replyAuthorId(row.reply),
         replyText = replyText(row.reply),
         pinned = false,
         mine = true,
@@ -152,6 +159,10 @@ private fun AccountScope.authorName(author: FfiAuthorIdentity): String =
 
 private fun AccountScope.replyAuthor(reply: FfiReplyOriginal?): String? =
     (reply as? FfiReplyOriginal.Held)?.let { authorName(it.message.snapshot().author) }
+
+private fun replyAuthorId(reply: FfiReplyOriginal?): String? =
+    ((reply as? FfiReplyOriginal.Held)?.message?.snapshot()?.author as? FfiAuthorIdentity.Person)
+        ?.userId
 
 private fun AccountScope.replyText(reply: FfiReplyOriginal?): String =
     (reply as? FfiReplyOriginal.Held)?.let { snippetText(it.message.snippet(it.content)) }.orEmpty()
@@ -197,3 +208,16 @@ internal fun isoMillis(value: String?): Long =
     value
         ?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() } }
         ?.getOrNull() ?: 0L
+
+/**
+ * The name a row shows for its author, read when drawn so a member list that arrives later names
+ * rows already on screen.
+ */
+@androidx.compose.runtime.Composable
+internal fun MessageItem.authorName(): String =
+    if (personAuthor) LocalAccountScope.current?.memberName(authorId) ?: ui(R.string.someone)
+    else author
+
+@androidx.compose.runtime.Composable
+internal fun MessageItem.replyAuthorName(): String? =
+    replyAuthorId?.let { LocalAccountScope.current?.memberName(it) } ?: replyAuthor
