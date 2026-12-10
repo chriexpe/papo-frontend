@@ -9,6 +9,33 @@ use crate::{
 
 #[uniffi::export]
 impl FfiOperations {
+    /// Reads this account's configuration with its original generation-qualified context.
+    /// # Errors
+    /// Returns identity, unavailable session, replaced-generation or read failures.
+    pub async fn account_config(&self) -> Result<FfiOperationResult, FfiOperationError> {
+        Ok(self.read(self.inner.account_config().await?, |value| {
+            FfiOperationValue::AccountConfig {
+                value: value.map(Into::into),
+            }
+        }))
+    }
+
+    /// Changes one backend display choice while preserving the entire saved configuration.
+    /// # Errors
+    /// Returns incomplete read-back, definite rejection or uncertain dispatch; never retries.
+    pub async fn change_display(
+        &self,
+        change: FfiDisplayChange,
+    ) -> Result<FfiOperationResult, FfiOperationError> {
+        Ok(
+            self.ack(self.inner.change_display(change.into()).await?, |value| {
+                FfiOperationValue::UserSettings {
+                    value: value.into(),
+                }
+            }),
+        )
+    }
+
     /// Replaces backend account configuration, without changing local device overrides.
     /// Waits for any other configuration save of this account, so none lands between a
     /// switch change's read-back and its save.
@@ -65,6 +92,42 @@ impl FfiOperations {
                 value: value.into(),
             },
         ))
+    }
+}
+
+/// One backend display choice; device-only extra-compact/grouping preferences stay native.
+#[derive(Clone, uniffi::Enum)]
+pub enum FfiDisplayChange {
+    /// Font-size value accepted by the backend.
+    FontSize {
+        /// Desired text-size value.
+        value: String,
+    },
+    /// Message-spacing value accepted by the backend.
+    MessageDensity {
+        /// Desired spacing value.
+        value: String,
+    },
+    /// Timestamp visibility.
+    ShowTimestamps {
+        /// Whether timestamps are shown.
+        value: bool,
+    },
+    /// Author-avatar visibility.
+    ShowAvatars {
+        /// Whether author avatars are shown.
+        value: bool,
+    },
+}
+
+impl From<FfiDisplayChange> for papo_sdk_ui::sdk::operations::settings::DisplayChange {
+    fn from(value: FfiDisplayChange) -> Self {
+        match value {
+            FfiDisplayChange::FontSize { value } => Self::FontSize(value),
+            FfiDisplayChange::MessageDensity { value } => Self::MessageDensity(value),
+            FfiDisplayChange::ShowTimestamps { value } => Self::ShowTimestamps(value),
+            FfiDisplayChange::ShowAvatars { value } => Self::ShowAvatars(value),
+        }
     }
 }
 

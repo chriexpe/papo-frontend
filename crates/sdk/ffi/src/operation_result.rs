@@ -235,6 +235,11 @@ pub enum FfiOperationValue {
         /// Concrete typed response for this operation.
         value: FfiUserSettings,
     },
+    /// Original account configuration, preserving an omitted backend settings object.
+    AccountConfig {
+        /// Exact typed configuration when supplied by the backend.
+        value: Option<crate::operation_wire::FfiUserConfig>,
+    },
     /// The account's backend channel notification setting.
     ChannelSettings {
         /// Concrete typed response for this operation.

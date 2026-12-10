@@ -31,7 +31,52 @@ pub enum NotificationSwitch {
     Sound(bool),
 }
 
+/// One backend display field, merged over a complete authoritative account configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DisplayChange {
+    /// Native account text-size choice.
+    FontSize(String),
+    /// Backend message spacing choice; local-only layouts do not use this field.
+    MessageDensity(String),
+    /// Show message timestamps.
+    ShowTimestamps(bool),
+    /// Show message author avatars.
+    ShowAvatars(bool),
+}
+
 impl Operations {
+    /// Reads the exact original account's configuration, preserving absent backend evidence.
+    /// # Errors
+    /// Returns identity, unavailable session, read or replaced-generation failures.
+    pub async fn account_config(&self) -> Result<Generated<Option<UserConfig>>, OperationError> {
+        let read = read_config(&self.session).await?;
+        if self
+            .expected_generation
+            .is_some_and(|expected| expected != read.generation)
+        {
+            return Err(ClientError::Superseded.into());
+        }
+        Ok(read)
+    }
+
+    /// Changes one display field under the same whole-configuration serialization as notifications.
+    /// Every untouched field must be stated by the read-back; no default is written for missing data.
+    /// # Errors
+    /// Returns incomplete configuration, definite rejection or an uncertain dispatched outcome.
+    pub async fn change_display(
+        &self,
+        change: DisplayChange,
+    ) -> Result<OperationReceipt<UserSettings>, OperationError> {
+        let _settings = self.session.inner.settings_serial.lock().await;
+        let original = self.for_batch();
+        let read = original.account_config().await?;
+        let config = with_display(read.value.ok_or(OperationError::InvalidData)?, change)?;
+        original
+            .save_settings(UpdateUserSettingsRequest { config })
+            .await
+    }
+
     /// Replaces backend account configuration, without changing local device overrides.
     /// Waits for any other configuration save of this account, so none lands between a
     /// switch change's read-back and its save.
@@ -151,6 +196,33 @@ fn with_switch(
     config: UserConfig,
     switch: NotificationSwitch,
 ) -> Result<UserConfig, OperationError> {
+    let mut config = complete_config(config)?;
+    let notifications = config
+        .notifications
+        .as_mut()
+        .ok_or(OperationError::InvalidData)?;
+    match switch {
+        NotificationSwitch::Enabled(on) => notifications.enabled = Some(on),
+        NotificationSwitch::Mentions(on) => notifications.mentions = Some(on),
+        NotificationSwitch::MessagePreview(on) => notifications.message_preview = Some(on),
+        NotificationSwitch::Sound(on) => notifications.sound = Some(on),
+    }
+    Ok(config)
+}
+
+fn with_display(config: UserConfig, change: DisplayChange) -> Result<UserConfig, OperationError> {
+    let mut config = complete_config(config)?;
+    let display = config.display.as_mut().ok_or(OperationError::InvalidData)?;
+    match change {
+        DisplayChange::FontSize(value) => display.font_size = Some(value),
+        DisplayChange::MessageDensity(value) => display.message_density = Some(value),
+        DisplayChange::ShowTimestamps(value) => display.show_timestamps = Some(value),
+        DisplayChange::ShowAvatars(value) => display.show_avatars = Some(value),
+    }
+    Ok(config)
+}
+
+fn complete_config(config: UserConfig) -> Result<UserConfig, OperationError> {
     let complete = |notifications: &Notifications, display: &Display| {
         notifications.enabled.is_some()
             && notifications.mentions.is_some()
@@ -161,24 +233,15 @@ fn with_switch(
             && display.show_timestamps.is_some()
             && display.show_avatars.is_some()
     };
-    let (Some(_), Some(mut notifications), Some(display)) =
-        (&config.theme, config.notifications.clone(), &config.display)
+    let (Some(_), Some(notifications), Some(display)) =
+        (&config.theme, &config.notifications, &config.display)
     else {
         return Err(OperationError::InvalidData);
     };
-    if !complete(&notifications, display) {
+    if !complete(notifications, display) {
         return Err(OperationError::InvalidData);
     }
-    match switch {
-        NotificationSwitch::Enabled(on) => notifications.enabled = Some(on),
-        NotificationSwitch::Mentions(on) => notifications.mentions = Some(on),
-        NotificationSwitch::MessagePreview(on) => notifications.message_preview = Some(on),
-        NotificationSwitch::Sound(on) => notifications.sound = Some(on),
-    }
-    Ok(UserConfig {
-        notifications: Some(notifications),
-        ..config
-    })
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -235,5 +298,27 @@ mod tests {
         let mut no_theme = saved();
         no_theme.theme = None;
         assert!(with_switch(no_theme, NotificationSwitch::Sound(true)).is_err());
+    }
+
+    #[test]
+    fn display_changes_preserve_every_notification_and_reject_missing_evidence() {
+        let changed = with_display(saved(), DisplayChange::ShowAvatars(false)).unwrap();
+        assert_eq!(changed.theme.as_deref(), Some("dark"));
+        let notifications = changed.notifications.unwrap();
+        assert_eq!(notifications.enabled, Some(true));
+        assert_eq!(notifications.mentions, Some(true));
+        assert_eq!(notifications.message_preview, Some(true));
+        assert_eq!(notifications.sound, Some(false));
+        let display = changed.display.unwrap();
+        assert_eq!(display.show_avatars, Some(false));
+        assert_eq!(display.show_timestamps, Some(false));
+        assert_eq!(display.font_size.as_deref(), Some("huge"));
+        assert_eq!(display.message_density.as_deref(), Some("compact"));
+        let mut missing = saved();
+        missing.notifications.as_mut().unwrap().sound = None;
+        assert!(matches!(
+            with_display(missing, DisplayChange::FontSize("small".into())),
+            Err(OperationError::InvalidData)
+        ));
     }
 }

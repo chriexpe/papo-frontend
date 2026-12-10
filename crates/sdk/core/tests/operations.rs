@@ -8,6 +8,8 @@ use papo_sdk::{
 };
 use serde_json::json;
 
+#[path = "operation_cases/display.rs"]
+mod display;
 #[path = "operation_cases/lifecycle.rs"]
 mod lifecycle;
 #[path = "operation_cases/personal.rs"]
