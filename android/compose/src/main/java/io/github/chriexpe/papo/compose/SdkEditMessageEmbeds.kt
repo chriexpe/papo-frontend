@@ -158,6 +158,7 @@ internal fun SdkEditMessageEmbeds(
             saveError = state.error?.let { ui(it) }.orEmpty(),
             editingMessage = true,
             applyEnabled = allowed || state.localId != null,
+            editable = state.localId == null,
             applyLabel =
                 if (state.localId != null) R.string.sdk_message_check_status else R.string.save,
         )

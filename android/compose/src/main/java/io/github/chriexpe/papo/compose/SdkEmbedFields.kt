@@ -31,39 +31,60 @@ internal fun SdkEmbedForm(
     owner: SdkSessionOwner,
     draft: FfiEmbedInput,
     files: List<FfiOutgoingAttachment>,
+    enabled: Boolean = true,
     onChange: (FfiEmbedInput) -> Unit,
 ) {
-    SdkEmbedText(draft.title, R.string.embed_title, 256) { onChange(draft.copy(title = it)) }
-    SdkEmbedText(draft.description, R.string.embed_description, 4192, multiline = true) {
+    SdkEmbedText(draft.title, R.string.embed_title, 256, enabled = enabled) {
+        onChange(draft.copy(title = it))
+    }
+    SdkEmbedText(
+        draft.description,
+        R.string.embed_description,
+        4192,
+        multiline = true,
+        enabled = enabled,
+    ) {
         onChange(draft.copy(description = it))
     }
-    SdkEmbedText(draft.url, R.string.embed_url, 2048) { onChange(draft.copy(url = it)) }
-    SdkEmbedText(draft.color, R.string.embed_color, 7) { onChange(draft.copy(color = it)) }
-    SdkEmbedText(draft.siteName, R.string.embed_site, 256) { onChange(draft.copy(siteName = it)) }
+    SdkEmbedText(draft.url, R.string.embed_url, 2048, enabled = enabled) {
+        onChange(draft.copy(url = it))
+    }
+    SdkEmbedText(draft.color, R.string.embed_color, 7, enabled = enabled) {
+        onChange(draft.copy(color = it))
+    }
+    SdkEmbedText(draft.siteName, R.string.embed_site, 256, enabled = enabled) {
+        onChange(draft.copy(siteName = it))
+    }
     SdkEmbedSection(ui(R.string.embed_author_footer)) {
         val author = draft.author ?: FfiEmbedAuthorInput(null, null, null)
-        SdkEmbedText(author.name, R.string.embed_author, 256) {
+        SdkEmbedText(author.name, R.string.embed_author, 256, enabled = enabled) {
             onChange(draft.copy(author = author.copy(name = it)))
         }
-        SdkEmbedText(author.url, R.string.embed_author_url, 2048) {
+        SdkEmbedText(author.url, R.string.embed_author_url, 2048, enabled = enabled) {
             onChange(draft.copy(author = author.copy(url = it)))
         }
-        SdkEmbedText(author.iconUrl, R.string.embed_author_icon, 2048) {
+        SdkEmbedText(author.iconUrl, R.string.embed_author_icon, 2048, enabled = enabled) {
             onChange(draft.copy(author = author.copy(iconUrl = it)))
         }
-        SdkEmbedText(draft.footer?.text, R.string.embed_footer, 2048, multiline = true) {
+        SdkEmbedText(
+            draft.footer?.text,
+            R.string.embed_footer,
+            2048,
+            multiline = true,
+            enabled = enabled,
+        ) {
             onChange(draft.copy(footer = FfiEmbedFooterInput(it)))
         }
     }
     SdkEmbedSection(ui(R.string.embed_media)) {
         Text(ui(R.string.embed_media_note), style = MaterialTheme.typography.bodySmall)
-        SdkEmbedImageInput(owner, ui(R.string.embed_image), draft.image, files) {
+        SdkEmbedImageInput(owner, ui(R.string.embed_image), draft.image, files, enabled) {
             onChange(draft.copy(image = it))
         }
-        SdkEmbedImageInput(owner, ui(R.string.embed_thumbnail), draft.thumbnail, files) {
+        SdkEmbedImageInput(owner, ui(R.string.embed_thumbnail), draft.thumbnail, files, enabled) {
             onChange(draft.copy(thumbnail = it))
         }
-        SdkEmbedText(draft.video?.url, R.string.embed_video, 2048) { url ->
+        SdkEmbedText(draft.video?.url, R.string.embed_video, 2048, enabled = enabled) { url ->
             onChange(
                 draft.copy(
                     video =
@@ -78,10 +99,13 @@ internal fun SdkEmbedForm(
         draft.video?.let { video ->
             var menu by remember { mutableStateOf(false) }
             Box {
-                OutlinedButton(onClick = { menu = true }) { Text(video.mimeType.orEmpty()) }
+                OutlinedButton(enabled = enabled, onClick = { menu = true }) {
+                    Text(video.mimeType.orEmpty())
+                }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     listOf("video/mp4", "video/webm", "video/ogg").forEach { mime ->
                         DropdownMenuItem(
+                            enabled = enabled,
                             text = { Text(mime) },
                             onClick = {
                                 menu = false
@@ -102,24 +126,32 @@ internal fun SdkEmbedForm(
                         onChange(
                             draft.copy(fields = fields.toMutableList().also { it[index] = next })
                         )
-                    SdkEmbedText(field.name, R.string.embed_field_name, 256) {
+                    SdkEmbedText(field.name, R.string.embed_field_name, 256, enabled = enabled) {
                         update(field.copy(name = it.orEmpty()))
                     }
-                    SdkEmbedText(field.value, R.string.embed_field_value, 1024, multiline = true) {
+                    SdkEmbedText(
+                        field.value,
+                        R.string.embed_field_value,
+                        1024,
+                        multiline = true,
+                        enabled = enabled,
+                    ) {
                         update(field.copy(value = it.orEmpty()))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(ui(R.string.embed_field_inline), Modifier.weight(1f))
                         Switch(
                             field.inline == true,
+                            enabled = enabled,
                             onCheckedChange = { update(field.copy(inline = it)) },
                         )
                         IconButton(
+                            enabled = enabled,
                             onClick = {
                                 onChange(
                                     draft.copy(fields = fields.filterIndexed { i, _ -> i != index })
                                 )
-                            }
+                            },
                         ) {
                             Icon(Icons.Outlined.DeleteOutline, ui(R.string.embed_remove_field))
                         }
@@ -128,7 +160,7 @@ internal fun SdkEmbedForm(
             }
         }
         OutlinedButton(
-            enabled = fields.size < 25,
+            enabled = enabled && fields.size < 25,
             onClick = { onChange(draft.copy(fields = fields + FfiEmbedFieldInput("", "", false))) },
         ) {
             Text(ui(R.string.embed_add_field))
@@ -165,10 +197,12 @@ private fun SdkEmbedText(
     label: Int,
     limit: Int,
     multiline: Boolean = false,
+    enabled: Boolean = true,
     onChange: (String?) -> Unit,
 ) {
     OutlinedTextField(
         value.orEmpty(),
+        enabled = enabled,
         onValueChange = { onChange(it.takeUnless(String::isEmpty)) },
         label = { Text(ui(label)) },
         modifier = Modifier.fillMaxWidth().testTag("embed-field-$label"),
@@ -188,6 +222,7 @@ private fun SdkEmbedImageInput(
     label: String,
     value: FfiEmbedMediaInput?,
     files: List<FfiOutgoingAttachment>,
+    enabled: Boolean,
     onChange: (FfiEmbedMediaInput?) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -195,6 +230,7 @@ private fun SdkEmbedImageInput(
     if (!value?.attachmentName.isNullOrEmpty()) {
         InputChip(
             true,
+            enabled = enabled,
             onClick = { menu = true },
             label = {
                 Text(
@@ -204,7 +240,7 @@ private fun SdkEmbedImageInput(
                 )
             },
             trailingIcon = {
-                IconButton(onClick = { onChange(null) }) {
+                IconButton(enabled = enabled, onClick = { onChange(null) }) {
                     Icon(Icons.Outlined.Close, ui(R.string.remove))
                 }
             },
@@ -212,6 +248,7 @@ private fun SdkEmbedImageInput(
     } else
         OutlinedTextField(
             value?.url.orEmpty(),
+            enabled = enabled,
             onValueChange = { url ->
                 onChange(
                     url.takeIf { it.isNotBlank() }?.let { emptySdkEmbedMedia().copy(url = it) }
@@ -238,10 +275,13 @@ private fun SdkEmbedImageInput(
     }
     if (choices.isNotEmpty())
         Box {
-            TextButton(onClick = { menu = true }) { Text(ui(R.string.embed_use_attachment)) }
+            TextButton(enabled = enabled, onClick = { menu = true }) {
+                Text(ui(R.string.embed_use_attachment))
+            }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 choices.forEach { file ->
                     DropdownMenuItem(
+                        enabled = enabled,
                         text = { Text(file.filename) },
                         onClick = {
                             menu = false

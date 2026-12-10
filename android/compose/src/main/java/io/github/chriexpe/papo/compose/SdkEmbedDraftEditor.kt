@@ -45,12 +45,13 @@ internal fun SdkEmbedDraftEditor(
     editingMessage: Boolean = false,
     applyEnabled: Boolean = true,
     applyLabel: Int? = null,
+    editable: Boolean = true,
 ) {
     var confirmDiscard by remember { mutableStateOf(false) }
     val drafts = fields.drafts
     val current = fields.selected.coerceIn(0, (drafts.size - 1).coerceAtLeast(0))
     fun replace(next: List<FfiEmbedInput>) {
-        if (!saving && !owner.isRetiring) fields.drafts = next
+        if (editable && !saving && !owner.isRetiring) fields.drafts = next
     }
     fun close() {
         if (saving) return
@@ -102,7 +103,7 @@ internal fun SdkEmbedDraftEditor(
                     }
                     item {
                         AssistChip(
-                            enabled = !saving && drafts.size < 10,
+                            enabled = editable && !saving && drafts.size < 10,
                             onClick = {
                                 replace(drafts + emptySdkEmbed())
                                 fields.selected = drafts.size
@@ -130,7 +131,7 @@ internal fun SdkEmbedDraftEditor(
                     Spacer(Modifier.weight(1f))
                     if (drafts.isNotEmpty()) {
                         IconButton(
-                            enabled = !saving && current > 0,
+                            enabled = editable && !saving && current > 0,
                             onClick = {
                                 replace(
                                     drafts.toMutableList().also {
@@ -143,7 +144,7 @@ internal fun SdkEmbedDraftEditor(
                             Icon(Icons.Outlined.ArrowBack, ui(R.string.embed_move_before))
                         }
                         IconButton(
-                            enabled = !saving && current < drafts.lastIndex,
+                            enabled = editable && !saving && current < drafts.lastIndex,
                             onClick = {
                                 replace(
                                     drafts.toMutableList().also {
@@ -175,7 +176,12 @@ internal fun SdkEmbedDraftEditor(
                         )
                     } else
                         key(current) {
-                            SdkEmbedForm(owner, drafts[current], files) { next ->
+                            SdkEmbedForm(
+                                owner,
+                                drafts[current],
+                                files,
+                                enabled = editable && !saving && !owner.isRetiring,
+                            ) { next ->
                                 replace(drafts.toMutableList().also { it[current] = next })
                             }
                             OutlinedButton(
@@ -183,7 +189,7 @@ internal fun SdkEmbedDraftEditor(
                                     replace(drafts.filterIndexed { index, _ -> index != current })
                                     fields.selected = (current - 1).coerceAtLeast(0)
                                 },
-                                enabled = !saving,
+                                enabled = editable && !saving,
                             ) {
                                 Icon(Icons.Outlined.DeleteOutline, null)
                                 Spacer(Modifier.width(8.dp))
