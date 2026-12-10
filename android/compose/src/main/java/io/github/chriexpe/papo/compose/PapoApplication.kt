@@ -1,9 +1,7 @@
 package io.github.chriexpe.papo.compose
 
 import android.app.Application
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
+import androidx.work.WorkManager
 import com.papo.sdk.AndroidSdkClient
 import com.papo.sdk.NativeVideo
 import com.papo.sdk.SecretBytes
@@ -15,8 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 
 /** Owns process resources; screens retain only their original SDK capabilities and native state. */
-class PapoApplication : Application(), ViewModelStoreOwner {
-    override val viewModelStore = ViewModelStore()
+class PapoApplication : Application() {
     internal val updates: AppUpdates by lazy { AppUpdates(this) }
     internal val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -34,22 +31,18 @@ class PapoApplication : Application(), ViewModelStoreOwner {
         }
     }
 
-    // Construction is inert. The final SDK launcher and its worker share this process consumer.
+    // Construction is inert. The production launcher and worker share this process consumer.
     internal val sdkMessageAlerts: Deferred<SdkMessageAlerts> by lazy {
         processScope.async(Dispatchers.Main.immediate) {
             SdkMessageAlerts(this@PapoApplication, sdk.await().client, processScope)
         }
     }
 
-    // Temporary owner for the untouched legacy graph. The production cutover removes this
-    // property together with its MainActivity, notification and worker callers.
-    val model: PapoViewModel
-        get() =
-            ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory.getInstance(this))[
-                PapoViewModel::class.java]
-
     override fun onCreate() {
         super.onCreate()
         AppLanguage.update(this)
+        // Persisted legacy jobs must never open their former transport or domain owner.
+        // Their retired worker also succeeds without work if it races this cancellation.
+        WorkManager.getInstance(this).cancelAllWorkByTag("compose-reconcile")
     }
 }

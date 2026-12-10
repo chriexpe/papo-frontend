@@ -47,6 +47,7 @@ internal fun SdkAvatar(
     val context = LocalContext.current
     val image by
         produceState<Any?>(null, owner, source) {
+            value = null
             if (source != null)
                 try {
                     sdkImageDeliveries(SdkMediaInput.Source(owner, source)).collect { value = it }
