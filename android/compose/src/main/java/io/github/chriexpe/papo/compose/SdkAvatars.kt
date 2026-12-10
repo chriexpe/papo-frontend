@@ -46,16 +46,19 @@ internal fun SdkAvatar(
         }
     val context = LocalContext.current
     val image by
-        produceState<Any?>(null, owner, source) {
-            value = null
-            if (source != null)
-                try {
-                    sdkImageDeliveries(SdkMediaInput.Source(owner, source)).collect { value = it }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    value = null
-                }
+        key(owner, source) {
+            produceState<Any?>(null) {
+                if (source != null)
+                    try {
+                        sdkImageDeliveries(SdkMediaInput.Source(owner, source)).collect {
+                            value = it
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        value = null
+                    }
+            }
         }
     var loaded by remember(owner, source, image) { mutableStateOf(false) }
     val id =
