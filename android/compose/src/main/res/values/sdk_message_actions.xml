@@ -6,4 +6,16 @@
     <string name="sdk_reaction_failed">"Could not update your reaction. Its confirmed count is unchanged here."</string>
     <string name="sdk_embed_edit_unavailable">"These embeds cannot be edited without losing protected or unsupported content. You can still edit the message text."</string>
     <string name="sdk_embed_edit_failed">"Could not save these embeds. Your changes are still here."</string>
+    <string name="sdk_edit_saving">"Saving edit…"</string>
+    <string name="sdk_edit_failed">"Edit not saved · tap ⋯ for options"</string>
+    <string name="sdk_edit_unknown">"Edit unconfirmed · tap ⋯ for options"</string>
+    <string name="sdk_delete_pending">"Deleting…"</string>
+    <string name="sdk_delete_failed">"Could not delete · tap ⋯ for options"</string>
+    <string name="sdk_delete_unknown">"Deletion unconfirmed · tap ⋯ for options"</string>
+    <string name="sdk_discard_edit">"Discard edit"</string>
+    <string name="sdk_dismiss_deletion">"Dismiss deletion"</string>
+    <string name="sdk_retry_change_title">"Retry this change?"</string>
+    <string name="sdk_retry_change">"Try this change again?"</string>
+    <string name="sdk_retry_change_unknown">"The server may already have applied this change. Retrying sends the same edit or deletion again."</string>
+    <string name="sdk_change_action_failed">"Could not update this pending change. Check its current status and try again."</string>
 </resources>

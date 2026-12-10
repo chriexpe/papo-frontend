@@ -6,4 +6,16 @@
     <string name="sdk_reaction_failed">"Não foi possível atualizar sua reação. A contagem confirmada continua igual aqui."</string>
     <string name="sdk_embed_edit_unavailable">"Esses embeds não podem ser editados sem perder conteúdo protegido ou incompatível. Você ainda pode editar o texto da mensagem."</string>
     <string name="sdk_embed_edit_failed">"Não foi possível salvar esses embeds. Suas alterações continuam aqui."</string>
+    <string name="sdk_edit_saving">"Salvando edição…"</string>
+    <string name="sdk_edit_failed">"Edição não salva · toque em ⋯ para ver as opções"</string>
+    <string name="sdk_edit_unknown">"Edição não confirmada · toque em ⋯ para ver as opções"</string>
+    <string name="sdk_delete_pending">"Excluindo…"</string>
+    <string name="sdk_delete_failed">"Não foi possível excluir · toque em ⋯ para ver as opções"</string>
+    <string name="sdk_delete_unknown">"Exclusão não confirmada · toque em ⋯ para ver as opções"</string>
+    <string name="sdk_discard_edit">"Descartar edição"</string>
+    <string name="sdk_dismiss_deletion">"Dispensar exclusão"</string>
+    <string name="sdk_retry_change_title">"Tentar essa alteração novamente?"</string>
+    <string name="sdk_retry_change">"Tentar aplicar essa alteração novamente?"</string>
+    <string name="sdk_retry_change_unknown">"O servidor pode já ter aplicado essa alteração. Tentar novamente envia a mesma edição ou exclusão outra vez."</string>
+    <string name="sdk_change_action_failed">"Não foi possível atualizar essa alteração pendente. Confira o status atual e tente novamente."</string>
 </resources>
