@@ -247,12 +247,6 @@ internal fun MessageActionsSheet(
 /** The sheet's quick reactions, as before. */
 private const val QUICK_REACTIONS = 5
 
-private fun FfiReactionEmoji.key(): String =
-    when (this) {
-        is FfiReactionEmoji.Custom -> "custom/$emojiId"
-        is FfiReactionEmoji.Unicode -> "unicode/$glyph"
-    }
-
 /** A reaction as text: the glyph, or a custom emoji's :name:. */
 internal fun FfiReactionEmoji.token(scope: AccountScope): String =
     when (this) {

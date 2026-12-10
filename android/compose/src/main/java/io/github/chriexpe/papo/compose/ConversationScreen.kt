@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.papo.sdk.generated.FfiHistoryClosedReason
+import com.papo.sdk.generated.FfiReactionEmoji
 import com.papo.sdk.generated.FfiReadingPosition
 import com.papo.sdk.generated.FfiTimelineDirection
 import com.papo.sdk.generated.FfiTimelineItem
@@ -163,6 +164,8 @@ internal fun ConversationScreen(
     var editing by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
     var deleting by remember(draftKey) { mutableStateOf<MessageSheetResult.Delete?>(null) }
     var retrying by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
+    var reactionPeople by
+        remember(draftKey) { mutableStateOf<Pair<String, FfiReactionEmoji?>?>(null) }
     val pins = rememberConversationPins(scope, channelId)
     val readingBlocked =
         overlayBlocking ||
@@ -170,7 +173,8 @@ internal fun ConversationScreen(
             selected != null ||
             editing != null ||
             deleting != null ||
-            retrying != null
+            retrying != null ||
+            reactionPeople != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
     fun rowAt(index: Int): FfiTimelineItem = rows.newestFirst(index)
@@ -369,8 +373,8 @@ internal fun ConversationScreen(
                             !action.reaction.mine,
                         )
                     }
-                // The reactor list returns with its own step.
-                is TimelineInteraction.People -> {}
+                is TimelineInteraction.People ->
+                    reactionPeople = action.id to action.reaction.emoji()
             }
         }
     val routed = remember(draftKey) { TimelineInteractions(currentInteraction) }
@@ -495,13 +499,20 @@ internal fun ConversationScreen(
                     is MessageSheetResult.Edit -> editing = result.message
                     is MessageSheetResult.Delete -> deleting = result
                     is MessageSheetResult.Retry -> retrying = result.message
-                    is MessageSheetResult.Reactions -> {}
+                    is MessageSheetResult.Reactions -> reactionPeople = result.message.id to null
                 }
             }
     }
     editing?.let { EditMessageSheet(scope, channelId, it) { editing = null } }
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
+    reactionPeople?.let { (id, emoji) ->
+        val message = rows.firstNotNullOfOrNull { row ->
+            row.takeIf { it.messageId() == id }?.let { window?.item(it) }
+        }
+        if (message == null) reactionPeople = null
+        else ReactionPeople(scope, channelId, message, emoji) { reactionPeople = null }
+    }
     viewedMedia?.let { media ->
         CompositionLocalProvider(LocalPlaybackBookmarks provides playbackBookmarks) {
             MediaViewer(media) { viewedMedia = null }
