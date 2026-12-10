@@ -1,6 +1,7 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.test.platform.app.InstrumentationRegistry
+import com.papo.sdk.generated.waveformLimits
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -46,11 +47,11 @@ class AudioWaveformTest {
         val file = wav(false)
         try {
             val data = AudioWaveformDecoder.decode(file)
-            assertEquals(96, data.levels.size)
+            assertEquals(waveformLimits().audioFileBars.toInt(), data.levels.size)
             assertEquals(2000L, data.durationMs)
             assertTrue(data.levels.all { it.isFinite() && it in 0f..1f })
-            assertTrue(data.levels.take(35).average() < .3)
-            assertTrue(data.levels.takeLast(35).average() > .8)
+            assertTrue(data.levels.take(20).average() < .3)
+            assertTrue(data.levels.takeLast(20).average() > .8)
         } finally {
             file.delete()
         }
@@ -75,12 +76,32 @@ class AudioWaveformTest {
     }
 
     @Test
-    fun unknownDurationEnvelopeRetainsTimeOrderWithBoundedStorage() {
-        val peaks = PeakEnvelope()
-        repeat(300_000) { peaks.add(if (it < 150_000) .01f else 1f) }
-        val levels = peaks.finish()
-        assertEquals(96, levels.size)
-        assertTrue(levels.take(30).average() < .2)
-        assertTrue(levels.takeLast(30).average() > .9)
+    fun seekableNativeSourceDecodesWithoutLosingItsReaderLifetime() = runBlocking {
+        val file = wav(false)
+        var released = 0
+        var reads = 0
+        try {
+            val bytes = file.readBytes()
+            val source = encodedMediaExtractor {
+                EncodedMediaReader(
+                    bytes.size.toLong(),
+                    { offset, count ->
+                        reads++
+                        assertTrue(count <= EncodedMediaReader.MAX_READ_BYTES.toUInt())
+                        bytes.copyOfRange(offset.toInt(), offset.toInt() + count.toInt())
+                    },
+                ) {
+                    released++
+                }
+            }
+            val decoded = source.use { AudioWaveformDecoder.decode(it) }
+            assertEquals(2000L, decoded.durationMs)
+            assertTrue(decoded.levels.take(20).average() < .3)
+            assertTrue(decoded.levels.takeLast(20).average() > .8)
+            assertTrue(reads > 0)
+            assertEquals(1, released)
+        } finally {
+            file.delete()
+        }
     }
 }

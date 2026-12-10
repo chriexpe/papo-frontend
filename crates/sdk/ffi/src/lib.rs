@@ -54,6 +54,7 @@ pub mod export_facts;
 pub mod export_inspection;
 pub mod export_plan;
 pub mod expressions;
+pub mod fixed_image;
 pub mod gif_favorite;
 pub mod history_diagnostics;
 pub mod history_records;
