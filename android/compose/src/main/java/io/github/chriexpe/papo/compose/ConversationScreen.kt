@@ -101,8 +101,9 @@ internal fun ConversationScreen(
     var request by remember(draftKey) { mutableIntStateOf(0) }
     val windowOpening = rememberConversationWindow(scope, channelId, opening, request, seek)
     val window = (windowOpening as? WindowOpening.Open)?.window
+    val shown = windowOpening as? WindowOpening.Open
     // A newer request is still opening while the previous window stays shown.
-    val openingNewer = windowOpening.request != request
+    val openingNewer = windowOpening.request != request && shown?.failedRequest != request
     val closedReason = window?.closed ?: (windowOpening as? WindowOpening.Refused)?.reason
     val refused = windowOpening is WindowOpening.Refused || window?.closed != null
     // A channel that was deleted or removed leaves the conversation, as before.
@@ -115,7 +116,7 @@ internal fun ConversationScreen(
             onBack()
     }
     val rows = window?.rows?.rows?.items.orEmpty()
-    val live = seek == null && opening !is FfiTimelineOpen.FocusedAt
+    val live = shown?.live == true
     val reading = window?.reading
     val catchUp = reading?.catchUp
     val arrivals = reading?.arrivals?.count?.toInt() ?: 0
@@ -289,6 +290,20 @@ internal fun ConversationScreen(
         }
     }
     LaunchedEffect(windowOpening) {
+        val navigating = viewportPhase as? ViewportPhase.Navigating
+        // A jump the SDK refused, or that opened somewhere else (the message is gone), ends; the
+        // shown window stays.
+        if (
+            navigating != null &&
+                shown != null &&
+                (shown.failedRequest == request ||
+                    (shown.request == request &&
+                        shown.anchor != navigating.target &&
+                        rows.none { it.messageId() == navigating.target }))
+        )
+            dispatchViewport(
+                ViewportEvent.Terminal(navigating.serial, NavigationResult.Unavailable)
+            )
         if (windowOpening is WindowOpening.Refused) {
             (viewportPhase as? ViewportPhase.Navigating)?.let {
                 dispatchViewport(ViewportEvent.Terminal(it.serial, NavigationResult.Failed))
@@ -516,7 +531,9 @@ internal fun ConversationScreen(
                         is FfiTimelineItem.Date ->
                             ConversationDateHeader(java.time.LocalDate.ofEpochDay(row.day))
                         is FfiTimelineItem.Gap ->
-                            HistoryGapRow { window?.fillGap(row.gap) ?: false }
+                            HistoryGapRow(row.gap.direction == FfiTimelineDirection.NEWER) {
+                                window?.fillGap(row.gap) ?: false
+                            }
                         is FfiTimelineItem.Loading ->
                             Box(
                                 Modifier.fillMaxWidth().padding(12.dp),

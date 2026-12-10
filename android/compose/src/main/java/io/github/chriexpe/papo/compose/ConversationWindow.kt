@@ -188,7 +188,18 @@ internal sealed interface WindowOpening {
 
     data class Opening(override val request: Int) : WindowOpening
 
-    data class Open(val window: ConversationWindow, override val request: Int) : WindowOpening
+    /**
+     * [live] and [anchor] say what the SDK actually opened, which a fallback can change: a saved
+     * place too far back opens focused, a missing one opens at the newest. [failedRequest] is a
+     * later request the SDK refused while this window stayed shown.
+     */
+    data class Open(
+        val window: ConversationWindow,
+        override val request: Int,
+        val live: Boolean,
+        val anchor: String?,
+        val failedRequest: Int? = null,
+    ) : WindowOpening
 
     /** The SDK closed or refused the window; [reason] is null when it gave no closed reason. */
     data class Refused(val reason: FfiHistoryClosedReason?, override val request: Int) :
@@ -215,9 +226,14 @@ internal fun rememberConversationWindow(
         produceState<WindowOpening>(WindowOpening.Opening(request), scope, channelId, request) {
             // Subscribed before the first attempt so no publication between them is missed.
             val capabilities = scope.session.observeCapabilities(channelId)
+            // What was opened in the end: a catch-up window is not live until it reaches the head.
+            var opened: FfiTimelineOpen? = null
             suspend fun open(at: FfiTimelineOpen): FfiTimeline =
                 try {
-                    seek?.invoke() ?: scope.session.openTimeline(channelId, at, timelineConfig())
+                    seek?.invoke()
+                        ?: scope.session.openTimeline(channelId, at, timelineConfig()).also {
+                            opened = at
+                        }
                 } catch (failure: FfiTimelineException.AnchorTooFar) {
                     val anchor = (at as? FfiTimelineOpen.LiveAt)?.messageId ?: throw failure
                     open(FfiTimelineOpen.FocusedAt(anchor))
@@ -230,10 +246,18 @@ internal fun rememberConversationWindow(
                 while (true) {
                     try {
                         val timeline = open(opening)
+                        val at = opened
                         value =
                             WindowOpening.Open(
                                 ConversationWindow(scope, channelId, timeline, owner),
                                 request,
+                                live = at is FfiTimelineOpen.Live || at is FfiTimelineOpen.LiveAt,
+                                anchor =
+                                    when (at) {
+                                        is FfiTimelineOpen.LiveAt -> at.messageId
+                                        is FfiTimelineOpen.FocusedAt -> at.messageId
+                                        else -> null
+                                    },
                             )
                         return@produceState
                     } catch (cancellation: CancellationException) {
@@ -244,20 +268,20 @@ internal fun rememberConversationWindow(
                             is FfiHistoryFailure.Unverified,
                             is FfiHistoryFailure.AccessUnknown ->
                                 if (capabilities.next() == null) {
-                                    value = WindowOpening.Refused(null, request)
+                                    value = refusal(value, null, request)
                                     return@produceState
                                 }
                             is FfiHistoryFailure.Closed -> {
-                                value = WindowOpening.Refused(reason.reason, request)
+                                value = refusal(value, reason.reason, request)
                                 return@produceState
                             }
                             else -> {
-                                value = WindowOpening.Refused(null, request)
+                                value = refusal(value, null, request)
                                 return@produceState
                             }
                         }
                     } catch (_: Exception) {
-                        value = WindowOpening.Refused(null, request)
+                        value = refusal(value, null, request)
                         return@produceState
                     }
                 }
@@ -270,3 +294,12 @@ internal fun rememberConversationWindow(
     DisposableEffect(window) { onDispose { window?.close() } }
     return result
 }
+
+/** A refused request keeps a window that is already shown; only a first open shows refusal. */
+private fun refusal(
+    shown: WindowOpening,
+    reason: FfiHistoryClosedReason?,
+    request: Int,
+): WindowOpening =
+    if (shown is WindowOpening.Open) shown.copy(failedRequest = request)
+    else WindowOpening.Refused(reason, request)

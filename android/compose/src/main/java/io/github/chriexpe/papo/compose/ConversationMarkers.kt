@@ -71,7 +71,7 @@ internal fun ConversationReadMarkers(
  * the SDK to fill exactly this gap, and a failure offers Retry.
  */
 @Composable
-internal fun HistoryGapRow(fill: suspend () -> Boolean) {
+internal fun HistoryGapRow(newer: Boolean, fill: suspend () -> Boolean) {
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -91,7 +91,9 @@ internal fun HistoryGapRow(fill: suspend () -> Boolean) {
                 }
             ) {
                 Text(
-                    if (failed) ui(R.string.retry) else ui(R.string.load_earlier_messages),
+                    if (failed) ui(R.string.retry)
+                    else if (newer) ui(R.string.load_later_messages)
+                    else ui(R.string.load_earlier_messages),
                     color =
                         if (failed) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.primary,

@@ -222,6 +222,7 @@ internal fun BoxScope.MediaImage(
     mediaWidth: Int = 0,
     mediaHeight: Int = 0,
     onActions: (() -> Unit)? = null,
+    onFailed: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableStateOf(0) }
@@ -270,7 +271,10 @@ internal fun BoxScope.MediaImage(
                     if (image.width > 0 && image.height > 0)
                         imageRatio = image.width.toFloat() / image.height
                 },
-                onError = { decodeError = true },
+                onError = {
+                    decodeError = true
+                    onFailed?.invoke()
+                },
                 retentionKey = "image/${media?.identity}",
             )
         }
@@ -581,7 +585,9 @@ private fun BoxScope.PlayableMediaContent(
             }
         else {
             // The server's picture of the clip when it has one, else a frame read from the clip.
-            if (poster != null) MediaImage(poster, title, viewer = false)
+            var posterFailed by remember(poster) { mutableStateOf(false) }
+            if (poster != null && !posterFailed)
+                MediaImage(poster, title, viewer = false, onFailed = { posterFailed = true })
             else VideoPoster(media, title, id)
             PlayButton(title, activate)
         }
