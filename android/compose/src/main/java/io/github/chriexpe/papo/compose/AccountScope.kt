@@ -226,6 +226,16 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     /** A member's listing, for name colour and roles; null when not listed. */
     fun member(userId: String) = memberIndex[userId]?.member
 
+    /** Whether this account may mention everyone; false while unknown. */
+    val everyoneMessage: Boolean
+        get() {
+            capabilityObservation
+            return (capabilityImage?.global
+                    as? com.papo.sdk.generated.FfiGlobalPermissionsState.Available)
+                ?.value
+                ?.everyoneMessage == true
+        }
+
     // Avatars: a picture that failed to load is not asked for again until the SDK says the
     // picture changed; a change also gives the new picture a new cache identity.
     private val avatarRevisions = mutableStateMapOf<String, Int>()

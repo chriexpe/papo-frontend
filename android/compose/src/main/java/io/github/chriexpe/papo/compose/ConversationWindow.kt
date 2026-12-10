@@ -21,6 +21,7 @@ import com.papo.sdk.generated.FfiTimeline
 import com.papo.sdk.generated.FfiTimelineConfig
 import com.papo.sdk.generated.FfiTimelineDirection
 import com.papo.sdk.generated.FfiTimelineException
+import com.papo.sdk.generated.FfiTimelineItem
 import com.papo.sdk.generated.FfiTimelineOpen
 import com.papo.sdk.generated.FfiTimelineReadingEvent
 import com.papo.sdk.generated.FfiTimelineReadingState
@@ -75,6 +76,15 @@ internal class ConversationWindow(
         private set
 
     private var released = false
+
+    // Rows keep their identity across ordinary SDK edits, so each row's presentation is built
+    // once; entries leave with the rows that made them.
+    private val items = java.util.WeakHashMap<FfiTimelineItem, MessageItem?>()
+
+    /** The presentation of a message row, built once per SDK row; null for other rows. */
+    fun item(row: FfiTimelineItem): MessageItem? =
+        if (row.messageId() == null) null else items.getOrPut(row) { scope.rowItem(row) }
+
     private val collections: List<Job> =
         listOf(
             timeline.deliveries().collectWhileActive(owner, onFailure = {}) {

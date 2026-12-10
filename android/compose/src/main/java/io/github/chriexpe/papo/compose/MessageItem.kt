@@ -60,16 +60,11 @@ internal data class MessageItem(
     val highlightKind: String,
     val reactions: List<MessageReaction>,
     val delivery: Delivery?,
+    val hasMedia: Boolean,
     val message: FfiMessage?,
 ) {
     val pending: Boolean
         get() = delivery != null
-
-    val hasMedia: Boolean
-        get() =
-            message?.snapshot()?.let {
-                !it.attachments.isNullOrEmpty() || !it.embeds.isNullOrEmpty()
-            } == true
 }
 
 /**
@@ -118,6 +113,7 @@ internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem
                 )
             },
         delivery = row.pending?.let { delivery(it.state) },
+        hasMedia = !view.attachments.isNullOrEmpty() || !view.embeds.isNullOrEmpty(),
         message = row.message,
     )
 }
@@ -146,6 +142,7 @@ internal fun AccountScope.echoItem(row: FfiTimelineItem.LocalEcho): MessageItem?
         highlightKind = "",
         reactions = emptyList(),
         delivery = delivery(row.operation.state) ?: Delivery.Sending,
+        hasMedia = outgoing.attachments.isNotEmpty() || outgoing.gif != null,
         message = row.operation.message,
     )
 }

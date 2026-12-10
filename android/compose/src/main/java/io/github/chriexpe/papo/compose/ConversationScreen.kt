@@ -475,20 +475,13 @@ internal fun ConversationScreen(
                     when (val row = rowAt(index)) {
                         is FfiTimelineItem.Message,
                         is FfiTimelineItem.LocalEcho -> {
-                            val message =
-                                remember(row) {
-                                    when (row) {
-                                        is FfiTimelineItem.Message -> scope.messageItem(row)
-                                        is FfiTimelineItem.LocalEcho -> scope.echoItem(row)
-                                        else -> null
-                                    }
-                                } ?: return@items
+                            val message = window?.item(row) ?: return@items
                             // Reverse layout: the preceding (older) message is the next row; the
                             // unread marker between them is an overlay, not a break.
                             val olderRow = messageNeighbour(rows.size, index, +1, ::rowAt)
                             val newerRow = messageNeighbour(rows.size, index, -1, ::rowAt)
-                            val older = remember(olderRow) { olderRow?.let(scope::rowItem) }
-                            val newer = remember(newerRow) { newerRow?.let(scope::rowItem) }
+                            val older = olderRow?.let { window?.item(it) }
+                            val newer = newerRow?.let { window?.item(it) }
                             val grouped =
                                 groupingEnabled && older != null && continues(older, message)
                             TimelineMessage(
@@ -812,7 +805,9 @@ internal fun ConversationScreen(
                                                 else null,
                                             onFocusChange = { composerFocused = it },
                                             animationsAllowed = appearance.animations,
-                                            highlightEveryone = true,
+                                            // As before: only where everyone can be
+                                            // mentioned, never in a direct conversation.
+                                            highlightEveryone = !direct && scope.everyoneMessage,
                                         )
                                     },
                                     actions = {
