@@ -37,12 +37,14 @@ pub use link_preview::{
 mod provider_player;
 pub use provider_player::{PLAYER_ASPECT, PlayerKind, PlayerProvider, ProviderPlayer};
 mod media_box;
+mod media_cache;
 pub use media_box::{
     ALBUM_CELLS, ALBUM_GAP_PT, AlbumCell, AlbumLayout, CUSTOM_HEIGHT_PT, CUSTOM_STEP_PT,
     CUSTOM_WIDTH_PT, DIALOG_HEIGHT_SHARE, EMBED_CUSTOM_HEIGHT_PT, EmbedSizeSetting,
     HOST_HEIGHT_SHARE, MediaBounds, MediaBox, MediaFit, MediaSize, MediaSizeSetting, aspect_of,
     media_box, needed_long_px, sharp_enough,
 };
+pub use media_cache::clear_signed_in_media_cache;
 mod message_actions;
 mod message_presentation;
 pub use message_presentation::{MessagePresentation, message_presentation};

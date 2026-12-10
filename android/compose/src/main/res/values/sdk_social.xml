@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_social_saved_refresh_failed">Saved, but the latest state could not be refreshed.</string>
+</resources>

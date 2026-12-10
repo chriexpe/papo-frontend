@@ -14,6 +14,8 @@ mod content;
 mod lifecycle;
 #[path = "timeline/live_at.rs"]
 mod live_at;
+#[path = "timeline/media_cache.rs"]
+mod media_cache;
 #[path = "timeline/outgoing.rs"]
 mod outgoing;
 #[path = "timeline/outgoing_faults.rs"]

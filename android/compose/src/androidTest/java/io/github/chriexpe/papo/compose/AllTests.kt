@@ -8,6 +8,7 @@ import org.junit.runners.Suite
     LinkRecoveryTest::class,
     AccountEntryUiTest::class,
     AccountSettingsUiTest::class,
+    ProfileActionsUiTest::class,
     CoreBridgeTest::class,
     ChatStatePublicationTest::class,
     MediaEditorTest::class,

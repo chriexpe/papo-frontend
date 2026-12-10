@@ -3,4 +3,7 @@
     <string name="sdk_session_end_unconfirmed">Não foi possível confirmar se esta sessão foi encerrada. Atualize a lista antes de tentar novamente.</string>
     <string name="sdk_session_ended_refresh_failed">Sessão encerrada, mas não foi possível atualizar a lista de sessões.</string>
     <string name="sdk_settings_outcome_unknown">Não foi possível confirmar se a alteração foi salva. Ela não será enviada novamente automaticamente.</string>
+    <string name="sdk_account_appearance_unavailable">O cliente compartilhado atual não permite sincronizar o tamanho do texto e a densidade da conta. Esta prévia não salva esses valores. O modo extra compacto, o agrupamento e o empilhamento continuam como preferências locais desta conta.</string>
+    <string name="sdk_native_cache_unavailable">O tamanho exclusivo do cache não está disponível. A limpeza remove a mídia em cache sem proteção das contas conectadas e mantém os anexos preparados.</string>
+    <string name="sdk_native_compose_version">%1$s · Compose nativo · Papo SDK</string>
 </resources>
