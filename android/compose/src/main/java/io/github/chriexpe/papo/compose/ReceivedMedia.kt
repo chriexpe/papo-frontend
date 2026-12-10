@@ -425,7 +425,8 @@ private fun LinkCard(
     onActions: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val page = card.page?.address?.takeIf(::isPublicLink)
+    // The same rule as links in message text.
+    val page = card.page?.address?.let { markdownHref("", it) }
     val surface = MaterialTheme.colorScheme.background
     val strong = MaterialTheme.colorScheme.outline
     val rule =
