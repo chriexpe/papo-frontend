@@ -4486,6 +4486,7 @@ version = "0.1.0"
 dependencies = [
  "gstreamer",
  "jni 0.21.1",
+ "libc",
  "ndk-sys",
  "papo-call",
  "papo-ffi",
