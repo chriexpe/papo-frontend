@@ -334,11 +334,25 @@ internal class SdkComposerViewModel(
     }
 
     fun adoptAttachment(input: FfiOutgoingAttachment) {
-        if (!ready || owner.isRetiring || !viewModelScope.isActive || session.isClosed()) {
+        if (owner.isRetiring || !viewModelScope.isActive) releaseComposerAttachments(listOf(input))
+        else adoptRecording(input)
+    }
+
+    /**
+     * Retirement joins this admitted recorder before clearing the editor, even if its parent scope
+     * was already cancelled. New UI attachments still require the active-scope fence above.
+     */
+    fun adoptRecording(input: FfiOutgoingAttachment): Boolean {
+        if (!ready || session.isClosed()) {
             releaseComposerAttachments(listOf(input))
-            return
+            return false
         }
-        edit(editor.value.copy(attachments = editor.value.attachments + ComposerAttachment(input)))
+        editor.edit(
+            editor.value.copy(attachments = editor.value.attachments + ComposerAttachment(input))
+        )
+        draftDirty = true
+        saveDraft()
+        return true
     }
 
     fun report(message: Int) {
@@ -346,7 +360,8 @@ internal class SdkComposerViewModel(
     }
 
     /**
-     * A native owner retires before Compose disposal, so await its final original SDK save here.
+     * Drain the original recorder's completion before capturing the final SDK draft. Retirement
+     * already blocks new UI work; its admitted recording may still add an attachment during join.
      */
     private suspend fun flushForRetirement() {
         val work = viewModelScope.coroutineContext[Job]?.children?.toList().orEmpty()

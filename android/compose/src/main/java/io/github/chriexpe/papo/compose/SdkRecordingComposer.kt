@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import com.papo.sdk.generated.*
 import java.io.IOException
 import java.time.LocalDateTime
@@ -28,19 +29,20 @@ import kotlinx.coroutines.withContext
 /**
  * Native permission/focus and existing recording controls. The exact SDK recorder owns microphone
  * arbitration, encoded bytes and staging; no local recording file or elapsed-time poll is created.
- * onReady adopts the owned result even when this view has left its original conversation.
+ * The original composer joins this recording before its final draft save. onReady transfers the
+ * completed attachment synchronously, including when this view has left its conversation.
  */
 @Composable
 internal fun SdkRecordingComposer(
-    session: FfiSession,
-    channelId: String,
+    model: SdkComposerViewModel,
     onClose: () -> Unit,
     onReady: (FfiOutgoingAttachment, Boolean) -> Unit,
     maxBytes: ULong = ULong.MAX_VALUE,
     settings: FfiRecorderSettings = defaultRecorderSettings(),
 ) {
-    val sessionOwner = requireSdkMediaOwner(session)
-    val scope = rememberSdkSurfaceScope(sessionOwner)
+    val session = model.session
+    val channelId = model.channelId
+    val scope = model.viewModelScope
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var owner by remember(session, channelId) { mutableStateOf<FfiRecording?>(null) }
@@ -104,7 +106,7 @@ internal fun SdkRecordingComposer(
                     error = ui(R.string.microphone_permission_description)
                     return@launch
                 }
-                if (stopping) return@launch
+                if (stopping || model.owner.isRetiring) return@launch
                 val now = LocalDateTime.now()
                 val request =
                     FfiRecordingRequest(
