@@ -372,15 +372,6 @@ internal fun SdkConversationSearch(
 }
 
 @Composable
-private fun SdkSearchHeading(text: String) =
-    Text(
-        text,
-        Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-@Composable
 private fun SdkSearchNotice(text: String) =
     Text(
         text,

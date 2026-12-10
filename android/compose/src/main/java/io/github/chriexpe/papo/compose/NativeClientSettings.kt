@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 
-private data class SettingsDestination(
+private data class NativeSettingsDestination(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
@@ -32,42 +32,42 @@ private data class SettingsDestination(
 private val settingsDestinations
     get() =
         listOf(
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Appearance",
                 ui(R.string.theme_glass_and_conversations),
                 Icons.Outlined.Palette,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Notifications",
                 ui(R.string.messages_mentions_and_android_delivery),
                 Icons.Outlined.NotificationsNone,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Language",
                 ui(R.string.portugu_s_brasil_and_english),
                 Icons.Outlined.Language,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Links",
                 ui(R.string.confirmation_and_trusted_domains),
                 Icons.Outlined.OpenInNew,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Files",
                 ui(R.string.downloads_and_save_location),
                 Icons.Outlined.Folder,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Blocked",
                 ui(R.string.blocked_people_summary),
                 Icons.Outlined.PersonOff,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Sessions",
                 ui(R.string.manage_signed_in_sessions),
                 Icons.Outlined.Devices,
             ),
-            SettingsDestination(
+            NativeSettingsDestination(
                 "Diagnostics",
                 ui(R.string.connection_media_cache_and_app_info),
                 Icons.Outlined.MonitorHeart,
