@@ -11,7 +11,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -334,6 +340,10 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                             onProfile = {},
                                         )
                                     }
+                                else if (shown?.account != null)
+                                    // The SDK opens an account once the server confirms it; until
+                                    // then there is nothing of it to show.
+                                    AccountConnecting { client.reconnectAccount(shown.account.id) }
                             "Servers" ->
                                 ServerList(
                                     client,
@@ -505,5 +515,22 @@ private fun ConversationRoute(
             onRevealingChannels,
             focusMessage = focus.ifEmpty { null },
         )
+    }
+}
+
+/** An account whose server has not confirmed it yet: say so, and offer to try again now. */
+@Composable
+private fun AccountConnecting(onRetry: () -> Unit) {
+    Box(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+            Text(
+                ui(R.string.reconnecting),
+                Modifier.padding(top = 16.dp),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { runCatching(onRetry) }) { Text(ui(R.string.retry)) }
+        }
     }
 }
