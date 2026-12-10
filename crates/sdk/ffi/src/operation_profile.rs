@@ -91,6 +91,38 @@ impl From<sdk::PasswordResetPreparation> for FfiPasswordResetPreparation {
 }
 #[uniffi::export]
 impl FfiOperations {
+    /// Changes this account's password, retaining positive acknowledgment and dispatch uncertainty.
+    /// Authentication still owns credential renewal and secure persistence.
+    /// # Errors
+    /// Returns typed policy rejection, unavailable session or uncertain dispatch; never retries.
+    pub async fn change_password(
+        &self,
+        password: SecretBytes,
+    ) -> Result<FfiOperationResult, FfiOperationError> {
+        let password = crate::operation_administration::secret_text(password)?;
+        Ok(
+            self.ack(self.inner.change_password(password).await?, |value| {
+                FfiOperationValue::Generic {
+                    value: value.into(),
+                }
+            }),
+        )
+    }
+
+    /// Revokes only the selected backend connection; a device-list refresh is a separate read.
+    /// # Errors
+    /// Returns typed policy rejection, unavailable session or uncertain dispatch; never retries.
+    pub async fn revoke_connection(
+        &self,
+        connection_id: String,
+    ) -> Result<FfiOperationResult, FfiOperationError> {
+        Ok(
+            self.ack(self.inner.revoke_connection(connection_id).await?, |_| {
+                FfiOperationValue::Empty
+            }),
+        )
+    }
+
     /// Saves only the fields `change` sets. The backend replaces nickname, status message and
     /// description together, so the profile is read back first and the fields left unset are
     /// sent as the server holds them; the typing phrase is sent only when it changes, as the

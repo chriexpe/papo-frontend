@@ -12,6 +12,7 @@ use papo_sdk::{
 };
 
 use super::{Fixture, Result, setup};
+use serde_json::json;
 
 #[test]
 fn acknowledged_profile_refresh_retains_metadata_without_inline_avatar_bytes() -> Result {
@@ -378,4 +379,95 @@ fn accepted_dm_setting_does_not_claim_unavailable_backend_policy_readback() -> R
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     f.finish()
+}
+#[test]
+fn security_acknowledgments_remain_known_after_the_generation_changes() -> Result {
+    let f = Fixture::new(papo_test_server::Config::default())?;
+    f.run(async {
+        let (session, _, _) = setup(&f).await?;
+        for password in [true, false] {
+            crate::fixture::online(&session).await?;
+            let generation = session.generation();
+            let (method, path) = security_route(&session, password);
+            f.server()
+                .queue_operation_response(method, &path, 200, json!({}))
+                .await?;
+            let receipt = security_request(session.operations(), password).await?;
+            assert_eq!(receipt.account, session.account());
+            assert_eq!(receipt.generation, generation);
+            assert_eq!(receipt.refresh, RefreshStatus::NotRequired);
+            session.reconnect()?;
+            assert!(matches!(
+                receipt.validate(&session),
+                Err(OperationError::Session(ClientError::Superseded))
+            ));
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+#[test]
+fn dispatched_security_changes_are_unknown_and_never_replayed_after_reconnect() -> Result {
+    let f = Fixture::new(papo_test_server::Config::default())?;
+    f.run(async {
+        let (session, _, _) = setup(&f).await?;
+        for password in [true, false] {
+            crate::fixture::online(&session).await?;
+            let (method, path) = security_route(&session, password);
+            f.server()
+                .queue_operation_response(method, &path, 200, json!({}))
+                .await?;
+            let mut held = f.server().hold_next_rest(method, &path).await?;
+            let task = tokio::spawn(security_request(session.operations(), password));
+            held.wait_started().await?;
+            session.reconnect()?;
+            assert!(matches!(task.await?, Err(OperationError::Unknown(_))));
+            held.release();
+            let requests = f.server().take_operation_requests().await;
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|(m, p, _, _)| m == method && p == &path)
+                    .count(),
+                1
+            );
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
+fn security_route(session: &papo_sdk::Session, password: bool) -> (&'static str, String) {
+    if password {
+        (
+            "PUT",
+            format!("/users/{}/password", session.account().user()),
+        )
+    } else {
+        ("POST", "/auth/drop_connection".into())
+    }
+}
+
+async fn security_request(
+    operations: papo_sdk::Operations,
+    password: bool,
+) -> std::result::Result<papo_sdk::OperationReceipt<()>, OperationError> {
+    let (account, generation, refresh) = if password {
+        let receipt = operations
+            .change_password("synthetic-password".into())
+            .await?;
+        (receipt.account, receipt.generation, receipt.refresh)
+    } else {
+        let receipt = operations
+            .revoke_connection("synthetic-connection".into())
+            .await?;
+        (receipt.account, receipt.generation, receipt.refresh)
+    };
+    Ok(papo_sdk::OperationReceipt {
+        account,
+        generation,
+        refresh,
+        value: (),
+    })
 }

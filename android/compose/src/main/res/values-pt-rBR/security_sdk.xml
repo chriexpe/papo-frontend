@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_devices_unknown">O servidor não forneceu uma lista de dispositivos.</string>
+    <string name="sdk_revoke_refresh_warning">A sessão foi encerrada, mas não foi possível carregar a lista atual de dispositivos.</string>
+</resources>

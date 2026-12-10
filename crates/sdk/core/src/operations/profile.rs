@@ -77,6 +77,40 @@ impl PasswordResetLink {
 }
 
 impl Operations {
+    /// Changes this authenticated account's password under the backend reset policy.
+    /// Credential renewal and persistence remain with `AuthService`; this path preserves the
+    /// mutation's acknowledgment independently of a later presentation-generation change.
+    /// # Errors
+    /// Returns a definite backend rejection or an explicitly uncertain dispatched outcome.
+    pub async fn change_password(
+        &self,
+        password: String,
+    ) -> Result<OperationReceipt<GenericResponse>, OperationError> {
+        let user = self.session.account().user();
+        let request = papo_api::wire::ChangePasswordRequest { password };
+        self.mutate(
+            move |rest| async move { rest.change_password(user, &request).await },
+            Refresh::None,
+        )
+        .await
+    }
+
+    /// Revokes the explicitly selected backend connection with acknowledgment evidence.
+    /// Connected-device reads remain with `AuthService`; no device list is optimistically changed.
+    /// # Errors
+    /// Returns a definite backend rejection or an explicitly uncertain dispatched outcome.
+    pub async fn revoke_connection(
+        &self,
+        connection_id: String,
+    ) -> Result<OperationReceipt<papo_api::wire::DropConnectionResponse>, OperationError> {
+        let request = papo_api::wire::DropConnectionRequest { connection_id };
+        self.mutate(
+            move |rest| async move { rest.drop_connection(&request).await },
+            Refresh::None,
+        )
+        .await
+    }
+
     /// Saves this account's nickname, status message, bio and optional typing phrase.
     /// Backend length and authorization rules apply; no local optimistic profile is published.
     /// # Errors
