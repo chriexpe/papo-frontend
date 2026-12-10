@@ -1,0 +1,10 @@
+<resources>
+    <string name="sdk_embed_video_mime">Formato de vídeo</string>
+    <string name="sdk_embed_remove_confirm">Remover todos os cartões personalizados desta mensagem? Isso também removerá as mídias protegidas desses cartões.</string>
+    <string name="sdk_embed_kept">Os cartões personalizados existentes serão mantidos.</string>
+    <string name="sdk_embed_cleared">Todos os cartões personalizados serão removidos.</string>
+    <string name="sdk_embed_replaced">Seus cartões editados substituirão os cartões personalizados existentes.</string>
+    <string name="sdk_embed_protected">Os cartões recebidos contêm informações que não podem ser editadas com segurança. Você ainda pode editar o texto da mensagem sem substituir os cartões.</string>
+    <string name="sdk_embed_keep">Manter cartões existentes</string>
+    <string name="sdk_embed_remove_all">Remover todos os cartões</string>
+</resources>

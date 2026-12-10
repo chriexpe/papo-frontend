@@ -28,6 +28,7 @@ import org.junit.runners.Suite
     PickerHeightStateTest::class,
     MarkdownTest::class,
     SdkContentUiTest::class,
+    SdkEmbedUiTest::class,
     MessageLinksTest::class,
     MediaLifecycleTest::class,
     ProviderPlayerTest::class,

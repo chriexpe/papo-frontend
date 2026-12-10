@@ -1,0 +1,10 @@
+<resources>
+    <string name="sdk_embed_video_mime">Video format</string>
+    <string name="sdk_embed_remove_confirm">Remove all custom cards from this message? This will also remove protected media in those cards.</string>
+    <string name="sdk_embed_kept">Existing custom cards will be kept.</string>
+    <string name="sdk_embed_cleared">All custom cards will be removed.</string>
+    <string name="sdk_embed_replaced">Your staged cards will replace the existing custom cards.</string>
+    <string name="sdk_embed_protected">These received cards contain information that cannot be safely edited. You can still edit the message text without replacing its cards.</string>
+    <string name="sdk_embed_keep">Keep existing cards</string>
+    <string name="sdk_embed_remove_all">Remove all cards</string>
+</resources>
