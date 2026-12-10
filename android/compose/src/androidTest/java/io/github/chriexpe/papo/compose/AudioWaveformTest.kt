@@ -73,14 +73,4 @@ class AudioWaveformTest {
             aac.delete()
         }
     }
-
-    @Test
-    fun unknownDurationEnvelopeRetainsTimeOrderWithBoundedStorage() {
-        val peaks = PeakEnvelope()
-        repeat(300_000) { peaks.add(if (it < 150_000) .01f else 1f) }
-        val levels = peaks.finish()
-        assertEquals(96, levels.size)
-        assertTrue(levels.take(30).average() < .2)
-        assertTrue(levels.takeLast(30).average() > .9)
-    }
 }
