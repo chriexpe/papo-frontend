@@ -42,6 +42,7 @@ pub mod content;
 #[cfg(feature = "integration-proof")]
 pub mod credential_proof;
 pub mod direct;
+pub mod direct_media;
 pub mod discovery;
 pub mod disk;
 pub mod disk_records;

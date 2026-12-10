@@ -9,7 +9,8 @@ use crate::message_content::{
     custom_emojis::EmojiNames,
     fences::{normalize_fences, read_code_block},
     model::{
-        Block, Inline, ListItem, MAX_NESTING_DEPTH, MessageContent, TableAlignment, TextStyle,
+        Block, Inline, LinkOrigin, ListItem, MAX_NESTING_DEPTH, MessageContent, TableAlignment,
+        TextStyle,
     },
     preprocess::{
         CheckedOffsetEvents, escape_plus_list_markers, heading_level, is_inline_end, is_safe_href,
@@ -70,6 +71,7 @@ fn literal_fallback(source: &str, custom_emojis: EmojiNames<'_>) -> MessageConte
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }],
         custom_emojis,
     );
@@ -88,7 +90,7 @@ struct Builder<'a> {
     bold: u32,
     italic: u32,
     strikethrough: u32,
-    links: Vec<Option<String>>,
+    links: Vec<(Option<String>, LinkOrigin)>,
     image_alt: Vec<(String, String)>,
     task: Option<bool>,
     block_depth: usize,
@@ -104,7 +106,7 @@ impl Builder<'_> {
     }
 
     fn link(&self) -> Option<String> {
-        self.links.iter().rev().find_map(Clone::clone)
+        self.links.iter().rev().find_map(|(link, _)| link.clone())
     }
 
     const fn allow_tokens(&self) -> bool {
@@ -293,6 +295,54 @@ impl Builder<'_> {
         out
     }
 
+    fn push_inline_text(
+        &mut self,
+        text: pulldown_cmark::CowStr<'_>,
+        range: Range<usize>,
+        out: &mut Vec<InlinePiece>,
+    ) {
+        if let Some((_, alt)) = self.image_alt.last_mut() {
+            alt.push_str(&text);
+            return;
+        }
+        if let Some((link, origin)) = self.links.last() {
+            out.push(InlinePiece::Literal(Inline::Text {
+                text: text.into_string(),
+                style: self.style(),
+                link: link.clone(),
+                allow_tokens: false,
+                origin: *origin,
+            }));
+            return;
+        }
+        let leading_escaped_pipe = text.starts_with('|')
+            && (odd_trailing_backslashes(&self.source.as_bytes()[..range.start])
+                || (self.source.get(range.clone()) != Some(text.as_ref())
+                    && !self.source.get(range).is_some_and(|s| s.starts_with('|'))));
+        if leading_escaped_pipe {
+            out.push(InlinePiece::EscapedPipe {
+                style: self.style(),
+                link: self.link(),
+                allow_tokens: self.allow_tokens(),
+            });
+            if text.len() > 1 {
+                out.push(InlinePiece::Text {
+                    text: text[1..].to_owned(),
+                    style: self.style(),
+                    link: self.link(),
+                    allow_tokens: self.allow_tokens(),
+                });
+            }
+        } else {
+            out.push(InlinePiece::Text {
+                text: text.into_string(),
+                style: self.style(),
+                link: self.link(),
+                allow_tokens: self.allow_tokens(),
+            });
+        }
+    }
+
     fn push_inline_event(
         &mut self,
         event: Event<'_>,
@@ -300,38 +350,7 @@ impl Builder<'_> {
         out: &mut Vec<InlinePiece>,
     ) {
         match event {
-            Event::Text(text) => {
-                if let Some((_, alt)) = self.image_alt.last_mut() {
-                    alt.push_str(&text);
-                    return;
-                }
-                let leading_escaped_pipe = text.starts_with('|')
-                    && (odd_trailing_backslashes(&self.source.as_bytes()[..range.start])
-                        || (self.source.get(range.clone()) != Some(text.as_ref())
-                            && !self.source.get(range).is_some_and(|s| s.starts_with('|'))));
-                if leading_escaped_pipe {
-                    out.push(InlinePiece::EscapedPipe {
-                        style: self.style(),
-                        link: self.link(),
-                        allow_tokens: self.allow_tokens(),
-                    });
-                    if text.len() > 1 {
-                        out.push(InlinePiece::Text {
-                            text: text[1..].to_owned(),
-                            style: self.style(),
-                            link: self.link(),
-                            allow_tokens: self.allow_tokens(),
-                        });
-                    }
-                } else {
-                    out.push(InlinePiece::Text {
-                        text: text.into_string(),
-                        style: self.style(),
-                        link: self.link(),
-                        allow_tokens: self.allow_tokens(),
-                    });
-                }
-            }
+            Event::Text(text) => self.push_inline_text(text, range, out),
             Event::Code(code) => {
                 if let Some((_, alt)) = self.image_alt.last_mut() {
                     alt.push_str(&code);
@@ -355,9 +374,19 @@ impl Builder<'_> {
             Event::End(TagEnd::Strikethrough) => {
                 self.strikethrough = self.strikethrough.saturating_sub(1);
             }
-            Event::Start(Tag::Link { dest_url, .. }) => {
+            Event::Start(Tag::Link {
+                dest_url,
+                link_type,
+                ..
+            }) => {
                 let href = dest_url.into_string();
-                self.links.push(is_safe_href(&href).then_some(href));
+                let origin = if matches!(link_type, pulldown_cmark::LinkType::Autolink) {
+                    LinkOrigin::Bare
+                } else {
+                    LinkOrigin::Named
+                };
+                self.links
+                    .push((is_safe_href(&href).then_some(href), origin));
             }
             Event::End(TagEnd::Link) => {
                 self.links.pop();
@@ -367,15 +396,16 @@ impl Builder<'_> {
             }
             Event::End(TagEnd::Image) => {
                 if let Some((src, alt)) = self.image_alt.pop() {
-                    // No media nodes exist in the tree: fall back to safe link or alt/URL text.
+                    // Preserve a safe fallback and its explicit image provenance together.
                     let text = if alt.is_empty() { src.clone() } else { alt };
                     let link = is_safe_href(&src).then_some(src);
-                    out.push(InlinePiece::Text {
+                    out.push(InlinePiece::Literal(Inline::Text {
                         text,
                         style: self.style(),
                         link,
                         allow_tokens: false,
-                    });
+                        origin: LinkOrigin::Image,
+                    }));
                 }
             }
             _ => {}

@@ -29,6 +29,8 @@ mod embed_authoring;
 pub use embed_authoring::{
     EmbedEditComponent, EmbedEditError, EmbedEditField, EmbedEditMedia, editable_custom_embeds,
 };
+mod direct_media;
+pub use direct_media::{DirectMedia, DirectMediaProjection, direct_media};
 mod link_preview;
 pub use link_preview::{
     CardField, CardPicture, CardVideo, LinkCard, LinkPreview, MAX_FIELDS, MAX_PREVIEWS, PageLink,

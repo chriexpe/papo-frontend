@@ -102,6 +102,7 @@ fn plain_text_is_one_paragraph() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }]
     );
 }
@@ -348,6 +349,7 @@ fn escapes_entities_and_spoilers() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }])]
     );
     assert_eq!(
@@ -361,6 +363,7 @@ fn escapes_entities_and_spoilers() {
             },
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }])]
     );
     assert_eq!(
@@ -370,6 +373,7 @@ fn escapes_entities_and_spoilers() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }]
     );
     assert_eq!(
@@ -379,6 +383,7 @@ fn escapes_entities_and_spoilers() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }])]
     );
     assert_eq!(
@@ -388,6 +393,7 @@ fn escapes_entities_and_spoilers() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }]
     );
     assert_eq!(

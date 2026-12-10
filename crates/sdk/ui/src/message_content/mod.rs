@@ -38,8 +38,8 @@ pub use composer_mentions::{
 pub use custom_emojis::CustomEmojis;
 pub use fences::normalize_fenced_code_blocks;
 pub use model::{
-    Block, CustomEmojiRef, Inline, ListItem, MAX_NESTING_DEPTH, MessageContent, TableAlignment,
-    TextStyle,
+    Block, CustomEmojiRef, Inline, LinkOrigin, ListItem, MAX_NESTING_DEPTH, MessageContent,
+    TableAlignment, TextStyle,
 };
 pub use pair_closing::{
     PairClosing, PairEdit, TextChangeSource, on_pair_change, skip_pair_closer, track_pair_change,

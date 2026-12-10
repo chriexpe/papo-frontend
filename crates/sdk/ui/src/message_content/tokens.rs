@@ -8,7 +8,7 @@
 use crate::message_content::{
     autolinks::{self, Span},
     custom_emojis::EmojiNames,
-    model::{Block, CustomEmojiRef, Inline, ListItem, TextStyle},
+    model::{Block, CustomEmojiRef, Inline, LinkOrigin, ListItem, TextStyle},
     spoiler::{InlinePiece, push_coalesced},
 };
 use papo_sdk::MentionTarget;
@@ -54,6 +54,7 @@ pub(crate) fn expand_pieces(pieces: Vec<InlinePiece>, catalog: EmojiNames<'_>) -
                         style,
                         link,
                         allow_tokens: false,
+                        origin: LinkOrigin::None,
                     }));
                 }
             }
@@ -72,6 +73,7 @@ pub(crate) fn expand_pieces(pieces: Vec<InlinePiece>, catalog: EmojiNames<'_>) -
                                 style,
                                 link: Some(url),
                                 allow_tokens: false,
+                                origin: LinkOrigin::Bare,
                             }));
                         }
                         Span::Plain(range) => {
@@ -139,6 +141,7 @@ pub(crate) fn apply_tokens_to_inlines(
                 style,
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             } if needs_token_scan(&text, catalog) => {
                 split_text_tokens(&text, style, catalog, &mut out);
             }
@@ -211,6 +214,7 @@ fn apply_emoji_inlines(inlines: &[Inline], catalog: EmojiNames<'_>) -> Vec<Inlin
                 style,
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             } if text.contains(':') => {
                 split_text_tokens_with_options(text, *style, catalog, false, &mut out);
             }
@@ -297,6 +301,7 @@ fn flush_plain(text: &str, range: std::ops::Range<usize>, style: TextStyle, out:
                 style,
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             },
         );
     }
