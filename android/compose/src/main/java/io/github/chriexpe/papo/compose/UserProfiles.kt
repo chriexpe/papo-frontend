@@ -51,21 +51,10 @@ internal fun UserAvatar(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = CircleShape,
 ) {
-    val profileContext = LocalProfileContext.current
-    val profile = profileContext?.server?.profiles?.firstOrNull { it.id == id }
-    val revision = profile?.avatarRevision.orEmpty()
+    // The shown account's picture of this person; null keeps the letter tile.
+    val image = LocalAccountScope.current?.avatar(id)
     val context = LocalContext.current
-    val image =
-        remember(profileContext?.server?.url, profileContext?.server?.me, id, revision) {
-            if (profileContext == null || revision.isBlank()) null
-            else
-                CachedImage(
-                    "${profileContext.server.url}/${profileContext.server.me}/avatar/$id/$revision"
-                ) {
-                    profileContext.model.avatarImage(profileContext.server, id, revision)
-                }
-        }
-    key(profileContext?.server?.url, profileContext?.server?.me, id, revision) {
+    key(image?.identity) {
         var loaded by remember { mutableStateOf(false) }
         Box(
             modifier.size(40.dp).clip(shape).testTag("avatar-$id").semantics {
@@ -84,7 +73,7 @@ internal fun UserAvatar(
                     contentScale = ContentScale.Crop,
                     onSuccess = { loaded = true },
                     onError = { loaded = false },
-                    retentionKey = "avatar/$id/$revision",
+                    retentionKey = "avatar/${image.identity}",
                     eager = true,
                 )
         }

@@ -1004,4 +1004,5 @@
     <string name="sign_in_error_name_taken">"Esse nome já está em uso."</string>
     <string name="sign_in_error_keyring">"Não deu para guardar a senha neste aparelho."</string>
     <string name="sign_in_error_failed">"Algo deu errado."</string>
+    <string name="someone">"Alguém"</string>
 </resources>

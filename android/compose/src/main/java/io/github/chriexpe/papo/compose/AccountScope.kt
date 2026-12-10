@@ -1,0 +1,260 @@
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.papo.sdk.ChannelState
+import com.papo.sdk.DirectMessageState
+import com.papo.sdk.MemberGroupState
+import com.papo.sdk.channelDeliveries
+import com.papo.sdk.collectWhileActive
+import com.papo.sdk.connectionStates
+import com.papo.sdk.directMessageDeliveries
+import com.papo.sdk.generated.FfiAccountCapabilityView
+import com.papo.sdk.generated.FfiAccountId
+import com.papo.sdk.generated.FfiChannelBadges
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiConversationBadges
+import com.papo.sdk.generated.FfiMediaChange
+import com.papo.sdk.generated.FfiMediaSource
+import com.papo.sdk.generated.FfiServerCapabilities
+import com.papo.sdk.generated.FfiServerCapabilitiesState
+import com.papo.sdk.generated.FfiServerMetadata
+import com.papo.sdk.generated.FfiSession
+import com.papo.sdk.memberGroupDeliveries
+import com.papo.sdk.sdkObservation
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+/**
+ * One shown account's original session and the observations its screens share: channels, direct
+ * conversations, per-conversation badges, server facts, connection and account capabilities, plus
+ * its avatar pictures. Each observation starts the first time a screen reads it and runs while the
+ * Activity is started; [close] ends them all. Domain facts stay in the SDK; this only holds the
+ * images the SDK published, for one exact session that is never swapped for another.
+ */
+@Stable
+internal class AccountScope(val session: FfiSession, private val owner: LifecycleOwner) :
+    AutoCloseable {
+    val account: FfiAccountId = session.account()
+    private val collections = mutableListOf<Job>()
+    private var closed = false
+
+    /** Set when one of this account's observations ends with an SDK failure (sign-out, closure). */
+    var ended by mutableStateOf(false)
+        private set
+
+    private val channelsStart = lazy {
+        ChannelState().also { state -> start(session.channelDeliveries(), state::apply) }
+    }
+    val channels: ChannelState by channelsStart
+
+    /** This account's direct conversations alone; the global list observes every account. */
+    private val directsStart = lazy {
+        DirectMessageState().also { state ->
+            start(directMessageDeliveries(listOf(session)), state::apply)
+        }
+    }
+    val directs: DirectMessageState by directsStart
+
+    private val membersStart = lazy {
+        MemberGroupState().also { state -> start(session.memberGroupDeliveries(), state::apply) }
+    }
+    val members: MemberGroupState by membersStart
+
+    private var badgeImage by mutableStateOf<FfiConversationBadges?>(null)
+    private val badgeObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.observeConversationBadges() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) {
+            badgeImage = it
+        }
+    }
+
+    /** Badge evidence of one conversation; null until the SDK has evaluated it. */
+    fun badges(channelId: String): FfiChannelBadges? {
+        badgeObservation
+        val image = badgeImage?.takeIf { it.version != 0uL } ?: return null
+        return image.conversations.firstOrNull { it.channelId == channelId }?.badges
+    }
+
+    private var metadataImage by mutableStateOf<FfiServerMetadata?>(null)
+    private val metadataObservation by lazy {
+        start(session.serverMetadata()) { metadataImage = it }
+    }
+
+    val metadata: FfiServerMetadata?
+        get() {
+            metadataObservation
+            return metadataImage
+        }
+
+    private var connectionImage by mutableStateOf<FfiConnectionState?>(null)
+    private val connectionObservation by lazy {
+        start(session.connectionStates()) { connectionImage = it.state }
+    }
+
+    /** Null until the first status; connection does not mean history or reads have caught up. */
+    val connection: FfiConnectionState?
+        get() {
+            connectionObservation
+            return connectionImage
+        }
+
+    private var capabilityImage by mutableStateOf<FfiAccountCapabilityView?>(null)
+    private val capabilityObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.observeAccountCapabilities() },
+                initial = { it.snapshot() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) {
+            capabilityImage = it
+        }
+    }
+
+    /** Server-wide capabilities; null while unknown, which offers no action. */
+    val serverCapabilities: FfiServerCapabilities?
+        get() {
+            capabilityObservation
+            return (capabilityImage?.server as? FfiServerCapabilitiesState.Available)?.value
+        }
+
+    // Avatars: a picture that failed to load is not asked for again until the SDK says the
+    // person's picture changed; a change also gives the new picture a new cache identity.
+    private val avatarRevisions = mutableStateMapOf<String, Int>()
+    private val missingAvatars = mutableStateMapOf<String, Boolean>()
+    private val mediaObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.subscribeMediaChanges() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) { change ->
+            val source = (change as? FfiMediaChange.Source)?.source
+            if (source is FfiMediaSource.UserAvatar) {
+                missingAvatars.remove(source.user)
+                avatarRevisions[source.user] = (avatarRevisions[source.user] ?: 0) + 1
+            }
+            if (change is FfiMediaChange.Reset) {
+                missingAvatars.clear()
+                avatarRevisions.keys.toList().forEach {
+                    avatarRevisions[it] = (avatarRevisions[it] ?: 0) + 1
+                }
+            }
+        }
+    }
+
+    /** A person's avatar picture, or null when they have none (the letter tile shows). */
+    fun avatar(userId: String): CachedImage? {
+        mediaObservation
+        if (missingAvatars[userId] == true) return null
+        val revision = avatarRevisions[userId] ?: 0
+        return CachedImage("${account.serverId}/${account.userId}/avatar/$userId/$revision") {
+            try {
+                session.imageBytes(FfiMediaSource.UserAvatar(userId))
+            } catch (failure: Exception) {
+                if (failure !is kotlin.coroutines.cancellation.CancellationException)
+                    missingAvatars[userId] = true
+                throw failure
+            }
+        }
+    }
+
+    private fun <Event> start(flow: Flow<Event>, apply: (Event) -> Unit) {
+        if (closed) return
+        collections +=
+            flow.collectWhileActive(owner, onFailure = { ended = true }) { event ->
+                if (!closed) apply(event)
+            }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        collections.forEach { it.cancel() }
+        collections.clear()
+        // Only states that were started exist; reading an unstarted one would start it.
+        if (channelsStart.isInitialized()) channelsStart.value.close()
+        if (directsStart.isInitialized()) directsStart.value.close()
+        if (membersStart.isInitialized()) membersStart.value.close()
+    }
+}
+
+/** The account whose screens are showing, for components that need its pictures or facts. */
+internal val LocalAccountScope = compositionLocalOf<AccountScope?> { null }
+
+/** Every listed member, whichever presence group the SDK put them in. */
+internal val MemberGroupState.everyone
+    get() = unsorted.items + online.items + offline.items
+
+/**
+ * One scope per signed-in account, as each session becomes available. A scope whose account is no
+ * longer listed, or whose session the SDK replaced, is closed; the others keep their observations.
+ */
+@Composable
+internal fun rememberAccountScopes(
+    client: com.papo.sdk.generated.FfiClient,
+    accounts: List<FfiAccountId>,
+): Map<FfiAccountId, AccountScope> {
+    val owner = LocalLifecycleOwner.current
+    val sessions by
+        androidx.compose.runtime.produceState(
+            emptyMap<FfiAccountId, FfiSession>(),
+            client,
+            accounts,
+        ) {
+            value = value.filterKeys { it in accounts }
+            kotlinx.coroutines.coroutineScope {
+                accounts.forEach { account ->
+                    launch {
+                        val session =
+                            try {
+                                client.waitForSession(account)
+                            } catch (
+                                cancellation:
+                                    kotlin.coroutines.cancellation.CancellationException) {
+                                throw cancellation
+                            } catch (_: Exception) {
+                                return@launch
+                            }
+                        value = value + (account to session)
+                    }
+                }
+            }
+        }
+    val scopes = remember(owner) { mutableMapOf<FfiSession, AccountScope>() }
+    val current = sessions.mapValues { (_, session) ->
+        scopes.getOrPut(session) { AccountScope(session, owner) }
+    }
+    val retired = scopes.filterKeys { it !in sessions.values }
+    androidx.compose.runtime.SideEffect {
+        retired.forEach { (session, scope) ->
+            scope.close()
+            scopes.remove(session)
+        }
+    }
+    DisposableEffect(owner) {
+        onDispose {
+            scopes.values.forEach { it.close() }
+            scopes.clear()
+        }
+    }
+    return current
+}

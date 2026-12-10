@@ -1004,4 +1004,5 @@
     <string name="sign_in_error_name_taken">"That name is taken."</string>
     <string name="sign_in_error_keyring">"Couldn\'t save the password on this device."</string>
     <string name="sign_in_error_failed">"Something went wrong."</string>
+    <string name="someone">"Someone"</string>
 </resources>

@@ -244,19 +244,26 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
         val hinted = link.server?.let { runCatching { canonicalServerAddress(it).id }.getOrNull() }
         if (link.server != null && hinted != server)
             return R.string.select_the_server_this_recovery_link_belongs_to
+        val saved = known.firstOrNull { it.id == server }?.id
+        val serverId =
+            try {
+                saved ?: client.addServer(address, nowMicros()).id
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                logAccountFailure("recovery server", failure)
+                return discoveryFailure(failure)
+            }
         return try {
-            val saved = known.firstOrNull { it.id == server }?.id
-            val serverId = saved ?: client.addServer(address, nowMicros()).id
-            select(serverId)
             client.auth(serverId).use { it.passwordReset(link.token, password) }
+            select(serverId)
             null
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (failure: FfiDiscoveryException) {
-            logAccountFailure("recovery server", failure)
-            discoveryFailure(failure)
         } catch (failure: Exception) {
             logAccountFailure("recovery", failure)
+            // A server added only for this attempt does not stay behind when it fails.
+            if (saved == null) runCatching { client.removeServerIfEmpty(serverId) }
             resetFailure(failure)
         }
     }

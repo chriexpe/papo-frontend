@@ -25,6 +25,13 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.papo.sdk.DirectMessageState
+import com.papo.sdk.collectWhileActive
+import com.papo.sdk.directMessageDeliveries
+import com.papo.sdk.generated.FfiAccountId
+import com.papo.sdk.generated.FfiDirectMessageItem
+import com.papo.sdk.generated.displayName
 import dev.chrisbanes.haze.hazeSource
 import io.github.chriexpe.papo.core.InboxItem
 
@@ -65,64 +72,55 @@ internal fun GlobalAction(
 /** Shared by server-scoped and global lists; only the scope label changes. */
 @Composable
 internal fun DirectMessageItem(
-    server: ServerState,
-    model: PapoViewModel,
-    channel: Conversation,
+    scope: AccountScope,
+    dm: FfiDirectMessageItem,
     onOpen: () -> Unit,
     onProfile: () -> Unit,
-    showServer: Boolean = false,
+    serverName: String? = null,
 ) {
-    var options by remember(server.url, server.me, channel.id) { mutableStateOf(false) }
-    CompositionLocalProvider(LocalProfileContext provides ProfileContext(server, model)) {
-        DensityListItem(
-            headlineContent = {
-                Text(
-                    channel.name,
-                    color = userNameColor(channel.userId),
-                    fontWeight = if (channel.unread) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            supportingContent =
-                if (showServer)
-                    ({ Text(server.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                else null,
-            leadingContent = {
-                Box(
-                    Modifier.size(48.dp).clickable(onClick = onProfile),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    UserAvatar(
-                        channel.userId,
-                        channel.name,
-                        Modifier.size(LocalUiDimensions.current.listIcon),
-                    )
+    val name = displayName(dm.nickname, dm.username) ?: ui(R.string.someone)
+    val badge = ConversationBadge.of(scope.badges(dm.channelId))
+    DensityListItem(
+        headlineContent = {
+            Text(
+                name,
+                color = userNameColor(dm.userId),
+                fontWeight = if (badge.unread) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent =
+            if (serverName != null)
+                ({ Text(serverName, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            else null,
+        leadingContent = {
+            Box(
+                Modifier.size(48.dp).clickable(onClick = onProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalAccountScope provides scope) {
+                    UserAvatar(dm.userId, name, Modifier.size(LocalUiDimensions.current.listIcon))
                 }
-            },
-            trailingContent = {
-                if (channel.mentions > 0) Badge { Text(channel.mentions.toString()) }
-                else if (channel.unread)
-                    Box(
-                        Modifier.size(8.dp)
-                            .background(MaterialTheme.colorScheme.primary, CircleShape)
-                    )
-                else Icon(Icons.Outlined.ChevronRight, null)
-            },
-            modifier =
-                Modifier.testTag("dm-${server.key}-${channel.id}")
-                    .clip(RoundedCornerShape(18.dp))
-                    .combinedClickable(
-                        onClick = onOpen,
-                        onLongClick = { options = true },
-                        onLongClickLabel = ui(R.string.conversation_options),
-                    ),
-        )
-    }
-    if (options)
-        key(server.url, server.me, channel.id) {
-            DirectMessageOptions(server, model, channel) { options = false }
-        }
+            }
+        },
+        trailingContent = {
+            val label = badge.label
+            if (label != null) Badge { Text(label) }
+            else if (badge.unread)
+                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            else Icon(Icons.Outlined.ChevronRight, null)
+        },
+        // Conversation options (hide, block) move with the people group.
+        modifier =
+            Modifier.testTag("dm-${dm.account.serverId}-${dm.account.userId}-${dm.channelId}")
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = {},
+                    onLongClickLabel = ui(R.string.conversation_options),
+                ),
+    )
 }
 
 @Composable
@@ -147,39 +145,33 @@ private fun GlobalHeader(title: String, onBack: () -> Unit, action: @Composable 
     }
 }
 
-internal data class ScopedDirect(val server: ServerState, val channel: Conversation)
-
-internal fun globalDirects(state: PapoState, query: String) =
-    state.servers
-        .filter { it.screen == "chat" && it.me.isNotBlank() }
-        .flatMap { server ->
-            server.dms
-                .filter { dm ->
-                    listOf(
-                            dm.name,
-                            server.name,
-                            server.members.firstOrNull { it.id == dm.userId }?.username.orEmpty(),
-                        )
-                        .any { it.contains(query.trim(), true) }
-                }
-                .map { ScopedDirect(server, it) }
-        }
-        .sortedWith(
-            compareByDescending<ScopedDirect> { it.channel.unread }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.channel.name }
-                .thenBy { it.server.url }
-        )
-
+/**
+ * Every signed-in account's direct conversations in one list, in the SDK's newest-activity order.
+ * Each row keeps its own account; opening it uses that account, never the shown one.
+ */
 @Composable
 internal fun GlobalDirectMessages(
-    state: PapoState,
-    model: PapoViewModel,
+    scopes: Map<FfiAccountId, AccountScope>,
+    serverNames: Map<FfiAccountId, String>,
     onBack: () -> Unit,
-    onProfile: (ServerState, String) -> Unit,
-    onOpen: (ServerState, Conversation) -> Unit,
+    onProfile: (FfiAccountId, String) -> Unit,
+    onOpen: (FfiAccountId, String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     BackHandler(onBack = onBack)
+    val owner = LocalLifecycleOwner.current
+    val sessions = scopes.values.map { it.session }
+    val state = remember(sessions) { DirectMessageState() }
+    DisposableEffect(state, owner) {
+        val collection =
+            directMessageDeliveries(sessions).collectWhileActive(owner, onFailure = {}) {
+                state.apply(it)
+            }
+        onDispose {
+            collection.cancel()
+            state.close()
+        }
+    }
     Column(Modifier.fillMaxSize().testTag("global-direct-messages")) {
         GlobalHeader(ui(R.string.direct_messages), onBack)
         OutlinedTextField(
@@ -199,7 +191,14 @@ internal fun GlobalDirectMessages(
                     }
             },
         )
-        val rows = globalDirects(state, query)
+        val needle = query.trim()
+        val rows =
+            state.rows.items.filter { dm ->
+                needle.isEmpty() ||
+                    listOf(dm.nickname, dm.username, serverNames[dm.account]).any {
+                        it.orEmpty().contains(needle, true)
+                    }
+            }
         LazyColumn(
             Modifier.weight(1f).hazeSource(LocalHaze.current).testTag("global-direct-list"),
             contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 140.dp),
@@ -213,14 +212,17 @@ internal fun GlobalDirectMessages(
                         else ui(R.string.search_by_nickname_username_or_server_name),
                     )
                 }
-            items(rows, key = { "${it.server.url}/${it.server.me}/${it.channel.id}" }) { row ->
+            items(
+                rows,
+                key = { "${it.account.serverId}/${it.account.userId}/${it.channelId}" },
+            ) { dm ->
+                val scope = scopes[dm.account] ?: return@items
                 DirectMessageItem(
-                    row.server,
-                    model,
-                    row.channel,
-                    { onOpen(row.server, row.channel) },
-                    { onProfile(row.server, row.channel.userId) },
-                    showServer = true,
+                    scope,
+                    dm,
+                    { onOpen(dm.account, dm.channelId) },
+                    { onProfile(dm.account, dm.userId) },
+                    serverName = serverNames[dm.account].orEmpty(),
                 )
             }
         }

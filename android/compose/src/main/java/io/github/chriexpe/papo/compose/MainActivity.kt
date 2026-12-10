@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,6 +23,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiAuth
 import com.papo.sdk.generated.FfiAuthState
 import com.papo.sdk.generated.FfiClient
@@ -180,10 +182,10 @@ fun PapoApp() {
  */
 @Composable
 private fun PapoShell(client: FfiClient, application: PapoApplication) {
-    val scope = rememberCoroutineScope()
+    val coroutines = rememberCoroutineScope()
     var feedback by remember { mutableStateOf("") }
     val registry = rememberServerList(client) { feedback = ui(R.string.could_not_open_server) }
-    val entry = remember(client) { AccountEntry(client, scope) }
+    val entry = remember(client) { AccountEntry(client, coroutines) }
     RestoreSelection(entry)
     val servers = registry.list.shownServers()
     val shown =
@@ -218,12 +220,33 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
     val auth = shown?.let { rememberAuth(client, it) }
     val authState = auth?.stateWithLifecycle()?.value
     val signedIn = authState?.showsChat == true
+    val scopes = rememberAccountScopes(client, servers.mapNotNull { it.account?.id })
+    val scope = shown?.account?.let { scopes[it.id] }
+    val conversationStates = rememberSaveableStateHolder()
+    // The open conversation belongs to the account it was opened from, never a later one.
+    var conversationServer by rememberSaveable { mutableStateOf("") }
+    var conversationUser by rememberSaveable { mutableStateOf("") }
+    var conversationId by rememberSaveable { mutableStateOf("") }
+    val showingConversation =
+        conversationId.isNotEmpty() &&
+            scope != null &&
+            scope.account.serverId == conversationServer &&
+            scope.account.userId == conversationUser
+    fun enterConversation(account: FfiAccountId, channelId: String) {
+        if (shown?.account?.id != account) entry.select(account.serverId)
+        conversationServer = account.serverId
+        conversationUser = account.userId
+        conversationId = channelId
+        tab = if (tab == "Direct" || tab == "GlobalDirect") "Direct" else "Chats"
+    }
+    val leaveConversation: () -> Unit = { conversationId = "" }
 
     // Child dialogs, sheets and the IME consume Back first. Keep the activity alive until
     // navigation reaches the conversation list.
-    BackHandler(tab != "Chats" || adding) {
+    BackHandler(showingConversation || tab != "Chats" || adding) {
         when {
             adding -> adding = false
+            showingConversation -> leaveConversation()
             tab == "GlobalDirect" || tab == "GlobalNotifications" -> tab = "Servers"
             tab == "Settings" -> tab = settingsOrigin
             else -> tab = "Chats"
@@ -278,37 +301,86 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
             )
         } else {
             Box(Modifier.fillMaxSize()) {
-                when (tab) {
-                    "Servers" ->
-                        ServerList(
-                            client,
-                            servers,
-                            shown?.server?.id,
-                            directCount = 0,
-                            notificationCount = 0,
-                            demoShown = false,
-                            onAdd = { adding = true },
-                            onSelect = {
-                                entry.select(it)
-                                tab = "Chats"
-                            },
-                            onDirect = { tab = "GlobalDirect" },
-                            onNotifications = { tab = "GlobalNotifications" },
-                            onDemo = {},
+                CompositionLocalProvider(LocalAccountScope provides scope) {
+                    when (tab) {
+                        "Chats",
+                        "Direct" ->
+                            if (scope != null && shown != null)
+                                conversationStates.SaveableStateProvider(
+                                    "${scope.account.serverId}/${scope.account.userId}/$tab"
+                                ) {
+                                    ConversationList(
+                                        scope,
+                                        shown,
+                                        rememberServerIdentity(client, shown),
+                                        appError = feedback,
+                                        direct = tab == "Direct",
+                                        onSettings = {
+                                            settingsOrigin = tab
+                                            tab = "Settings"
+                                        },
+                                        onOpen = { enterConversation(scope.account, it) },
+                                        // Profiles move with the people group.
+                                        onProfile = {},
+                                    )
+                                }
+                        "Servers" ->
+                            ServerList(
+                                client,
+                                servers,
+                                shown?.server?.id,
+                                directCount =
+                                    scopes.values.sumOf { account ->
+                                        account.directs.rows.items.count {
+                                            ConversationBadge.of(account.badges(it.channelId))
+                                                .unread
+                                        }
+                                    },
+                                notificationCount = 0,
+                                demoShown = false,
+                                onAdd = { adding = true },
+                                onSelect = {
+                                    conversationId = ""
+                                    entry.select(it)
+                                    tab = "Chats"
+                                },
+                                onDirect = { tab = "GlobalDirect" },
+                                onNotifications = { tab = "GlobalNotifications" },
+                                onDemo = {},
+                            )
+                        "GlobalDirect" ->
+                            conversationStates.SaveableStateProvider("global/direct") {
+                                GlobalDirectMessages(
+                                    scopes,
+                                    scopes.mapValues { (_, account) ->
+                                        account.metadata?.server?.name
+                                            ?: servers
+                                                .firstOrNull {
+                                                    it.server.id == account.account.serverId
+                                                }
+                                                ?.let { addressLabel(it.server.address) }
+                                                .orEmpty()
+                                    },
+                                    onBack = { tab = "Servers" },
+                                    onProfile = { _, _ -> },
+                                    onOpen = ::enterConversation,
+                                )
+                            }
+                        // The global notification list and Settings move with their groups.
+                        else -> Box(Modifier.fillMaxSize().hazeSource(LocalHaze.current))
+                    }
+                    if (tab != "Settings" && !showingConversation)
+                        FloatingNavigation(
+                            if (tab == "GlobalDirect" || tab == "GlobalNotifications") "Servers"
+                            else tab,
+                            onSelect = { tab = it },
+                            Modifier.align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(16.dp),
                         )
-                    // Chats, Direct, the global lists and Settings move to the SDK with their
-                    // feature groups; until then this checkpoint shows only the shell around them.
-                    else -> Box(Modifier.fillMaxSize().hazeSource(LocalHaze.current))
+                    if (showingConversation && scope != null)
+                        ConversationRoute(scope, conversationId, onBack = leaveConversation)
                 }
-                if (tab != "Settings")
-                    FloatingNavigation(
-                        if (tab == "GlobalDirect" || tab == "GlobalNotifications") "Servers"
-                        else tab,
-                        onSelect = { tab = it },
-                        Modifier.align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(16.dp),
-                    )
             }
         }
         if (feedback.isNotBlank() && signedIn)
@@ -398,4 +470,10 @@ private fun SignIn(
             run("sign in") { signIn(auth, username, password, register) }
         },
     )
+}
+
+/** The open conversation; the timeline moves here next. */
+@Composable
+private fun ConversationRoute(scope: AccountScope, channelId: String, onBack: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 }
