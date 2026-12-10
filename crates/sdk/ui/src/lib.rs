@@ -9,6 +9,8 @@ mod avatar;
 pub use avatar::AvatarOwner;
 mod attachment_kind;
 pub use attachment_kind::{AttachmentKind, MAX_PICTURE_BYTES};
+mod attachment_preview;
+pub use attachment_preview::{ATTACHMENT_PREVIEW_HEAD_BYTES, classify_attachment_preview};
 mod hidden_attachment;
 mod moderation;
 pub use hidden_attachment::hidden_until_revealed;
@@ -37,12 +39,14 @@ pub use link_preview::{
 mod provider_player;
 pub use provider_player::{PLAYER_ASPECT, PlayerKind, PlayerProvider, ProviderPlayer};
 mod media_box;
+mod media_cache;
 pub use media_box::{
     ALBUM_CELLS, ALBUM_GAP_PT, AlbumCell, AlbumLayout, CUSTOM_HEIGHT_PT, CUSTOM_STEP_PT,
     CUSTOM_WIDTH_PT, DIALOG_HEIGHT_SHARE, EMBED_CUSTOM_HEIGHT_PT, EmbedSizeSetting,
     HOST_HEIGHT_SHARE, MediaBounds, MediaBox, MediaFit, MediaSize, MediaSizeSetting, aspect_of,
     media_box, needed_long_px, sharp_enough,
 };
+pub use media_cache::clear_signed_in_media_cache;
 mod message_actions;
 mod message_presentation;
 pub use message_presentation::{MessagePresentation, message_presentation};
@@ -84,7 +88,7 @@ pub use search::{
     DateSuggestion, MAX_SEARCH_SUGGESTIONS, SearchCount, SearchPageRefused, SearchResultItem,
     SearchResults, SearchService, SearchSubscription, SearchSuggestion, SearchUpdate, SearchWindow,
     SuggestedValue, localize_search, search_candidates, search_date_suggestions,
-    search_suggestions,
+    search_offered_filters, search_suggestions,
 };
 mod notifications;
 pub use notifications::{AccountInbox, NotificationClient, NotificationItem};

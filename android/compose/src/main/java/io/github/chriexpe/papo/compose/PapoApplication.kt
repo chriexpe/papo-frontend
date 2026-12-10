@@ -18,11 +18,12 @@ import kotlinx.coroutines.async
 class PapoApplication : Application(), ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
     internal val updates: AppUpdates by lazy { AppUpdates(this) }
+    internal val processScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Opening the client establishes local profile readiness. Individual account restoration
     // remains independent and never blocks presentation of another account.
     internal val sdk: Deferred<AndroidSdkClient> by lazy {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
+        processScope.async {
             val config =
                 ffiClientConfig(filesDir.resolve("sdk-profile").absolutePath)
                     .copy(
@@ -30,6 +31,13 @@ class PapoApplication : Application(), ViewModelStoreOwner {
                             BuildConfig.GIPHY_API_KEY.takeIf { it.isNotEmpty() }?.let(::SecretBytes)
                     )
             NativeVideo.openClient(this@PapoApplication, config)
+        }
+    }
+
+    // Construction is inert. The final SDK launcher and its worker share this process consumer.
+    internal val sdkMessageAlerts: Deferred<SdkMessageAlerts> by lazy {
+        processScope.async(Dispatchers.Main.immediate) {
+            SdkMessageAlerts(this@PapoApplication, sdk.await().client, processScope)
         }
     }
 

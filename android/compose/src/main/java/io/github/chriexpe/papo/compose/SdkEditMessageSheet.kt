@@ -71,7 +71,7 @@ internal fun SdkEditMessageSheet(
         val keyboard = LocalSoftwareKeyboardController.current
         var busy by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
-        val catalog by rememberComposerCatalog(owner)
+        val catalog by rememberSdkEmojiCatalog(owner)
         val entries = remember(catalog) { catalog?.snapshot()?.emojis.orEmpty() }
         val analysis = remember(draft) { draft.sdkAnalysis() }
         val everyone =

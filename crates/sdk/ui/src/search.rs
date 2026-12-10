@@ -3,10 +3,12 @@
 
 mod date_suggestions;
 mod local_days;
+mod offered_filters;
 mod results;
 mod suggestions;
 pub use date_suggestions::{DateSuggestion, search_date_suggestions};
 pub use local_days::{SearchWindow, localize_search};
+pub use offered_filters::search_offered_filters;
 pub use results::{SearchCount, SearchPageRefused, SearchResultItem, SearchResults};
 pub use suggestions::{
     MAX_SEARCH_SUGGESTIONS, SearchSuggestion, SuggestedValue, search_candidates, search_suggestions,

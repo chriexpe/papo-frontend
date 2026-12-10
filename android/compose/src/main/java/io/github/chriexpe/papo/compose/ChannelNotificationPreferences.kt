@@ -197,7 +197,7 @@ internal fun LazyListScope.channelNotificationPreferences(
 }
 
 @Composable
-private fun NotificationPolicyMenu(
+internal fun NotificationPolicyMenu(
     value: String,
     enabled: Boolean,
     modifier: Modifier,
@@ -226,7 +226,7 @@ private fun NotificationPolicyMenu(
 }
 
 @Composable
-private fun PolicyChoices(
+internal fun PolicyChoices(
     expanded: Boolean,
     onDismiss: () -> Unit,
     value: String,

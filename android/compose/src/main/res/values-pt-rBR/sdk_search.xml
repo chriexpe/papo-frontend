@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_search_from">"de:"</string>
+    <string name="sdk_search_in">"em:"</string>
+    <string name="sdk_search_has">"tem:"</string>
+    <string name="sdk_search_mentions">"mentions:"</string>
+    <string name="sdk_search_before">"antes:"</string>
+    <string name="sdk_search_after">"depois:"</string>
+    <string name="sdk_search_during">"durante:"</string>
+    <string name="sdk_search_filter_date">"%1$s  data"</string>
+    <string name="sdk_search_failed">"Não foi possível concluir a pesquisa. Tente novamente."</string>
+    <string name="sdk_search_source_unavailable">"Este resultado não está mais disponível na conversa original."</string>
+    <string name="sdk_search_continue_loading">"Continuar carregando esta mensagem"</string>
+</resources>

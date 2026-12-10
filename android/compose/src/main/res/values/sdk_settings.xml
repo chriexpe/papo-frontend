@@ -3,4 +3,7 @@
     <string name="sdk_session_end_unconfirmed">Couldn’t confirm whether this session ended. Refresh the list before another attempt.</string>
     <string name="sdk_session_ended_refresh_failed">Session ended, but the session list couldn’t be refreshed.</string>
     <string name="sdk_settings_outcome_unknown">Couldn’t confirm whether the change was saved. It will not be sent again automatically.</string>
+    <string name="sdk_account_appearance_unavailable">Account text size and density cannot be synchronized by the current shared client. This preview does not save them. Extra compact, grouping and stacking remain device preferences for this account.</string>
+    <string name="sdk_native_cache_unavailable">Cache-only size is unavailable. Clear removes unprotected cached media for signed-in accounts; prepared attachments are retained.</string>
+    <string name="sdk_native_compose_version">%1$s · Native Compose · Papo SDK</string>
 </resources>

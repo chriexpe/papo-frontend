@@ -141,33 +141,17 @@ pub(crate) fn plan(offered: &[Offered], held: usize, held_bytes: u64) -> Plan {
     Plan { taken, refused }
 }
 
-/// How many leading bytes [`kind_of`] reads: enough for an MP4's brand after a 64-bit box size.
-pub(crate) const HEAD_BYTES: usize = 24;
+/// Leading bytes needed by the shared local attachment preview rule.
+pub(crate) const HEAD_BYTES: usize = papo_sdk_ui::ATTACHMENT_PREVIEW_HEAD_BYTES;
 
-/// The tile a file named `name` makes, from its first bytes and size: a video or an audio as
-/// its sent message will be one (the label the server will give it, `server_label`, read with
-/// its name as the SDK reads a received attachment's), a picture Rune decodes (JPEG, PNG, WebP,
-/// GIF) small enough to decode, else a file.
-/// Only for drawing: what the SDK may clean is the SDK's to say.
+/// The native tile for the SDK's preview classification; media inspection remains in core.
 pub(crate) fn kind_of(head: &[u8], size_bytes: u64, name: &str) -> TileKind {
-    match AttachmentKind::from_file(server_label(head), Some(name), Some(size_bytes)) {
-        AttachmentKind::Video => return TileKind::Video,
-        AttachmentKind::Audio => return TileKind::Audio,
-        _ => {}
-    }
-    if size_bytes > THUMBNAIL_SOURCE_MAX_BYTES {
-        return TileKind::File;
-    }
-    let jpeg = head.starts_with(&[0xFF, 0xD8, 0xFF]);
-    let png = head.starts_with(b"\x89PNG\r\n\x1a\n");
-    let webp = head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP";
-    let gif = head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a");
-    if gif {
-        TileKind::Gif
-    } else if jpeg || png || webp {
-        TileKind::Image
-    } else {
-        TileKind::File
+    match papo_sdk_ui::classify_attachment_preview(head, size_bytes, name) {
+        AttachmentKind::Image => TileKind::Image,
+        AttachmentKind::Gif => TileKind::Gif,
+        AttachmentKind::Video => TileKind::Video,
+        AttachmentKind::Audio => TileKind::Audio,
+        _ => TileKind::File,
     }
 }
 
@@ -178,62 +162,6 @@ pub(crate) fn editable_video(head: &[u8], kind: &TileKind) -> bool {
     *kind == TileKind::Video
         && (head.get(4..8) == Some(b"ftyp") || head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]))
 }
-
-/// ISO media brands the server takes for audio (M4A and kin).
-const AUDIO_BRANDS: [&[u8; 4]; 4] = [b"M4A ", b"M4B ", b"M4P ", b"F4A "];
-
-/// ISO media brands the server takes for a picture (AVIF, HEIC).
-const PICTURE_BRANDS: [&[u8; 4]; 10] = [
-    b"avif", b"avis", b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
-];
-
-/// The media type the server will give a file starting with `head`, as far as playing it here
-/// goes (its `DetectMimeType`): an ISO media file (MP4, MOV, 3GP) is video unless its brand is
-/// an audio or picture one, Matroska and `WebM` are video, an AVI is video; an Ogg is
-/// `application/ogg`, an MP3 or a WAV audio; the rest is unlabelled here.
-fn server_label(head: &[u8]) -> &'static str {
-    if head.get(4..8) == Some(b"ftyp") {
-        let Some(size) = head
-            .get(..4)
-            .and_then(|size| <[u8; 4]>::try_from(size).ok())
-        else {
-            return UNLABELLED;
-        };
-        // A box size of 1 means a 64-bit size follows, and the brand after it.
-        let brand_at = if u32::from_be_bytes(size) == 1 { 16 } else { 8 };
-        let Some(brand) = head.get(brand_at..brand_at + 4) else {
-            return UNLABELLED;
-        };
-        if AUDIO_BRANDS.iter().any(|audio| brand == audio.as_slice()) {
-            return "audio/mp4";
-        }
-        if PICTURE_BRANDS
-            .iter()
-            .any(|picture| brand == picture.as_slice())
-        {
-            return UNLABELLED;
-        }
-        return "video/mp4";
-    }
-    let riff = |form: &[u8; 4]| head.starts_with(b"RIFF") && head.get(8..12) == Some(form);
-    let mpeg_frame = head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0;
-    if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        "video/webm"
-    } else if riff(b"AVI ") {
-        "video/x-msvideo"
-    } else if head.starts_with(b"OggS") {
-        "application/ogg"
-    } else if head.starts_with(b"ID3") || mpeg_frame {
-        "audio/mpeg"
-    } else if riff(b"WAVE") {
-        "audio/wave"
-    } else {
-        UNLABELLED
-    }
-}
-
-/// What the server labels a file it doesn't recognise.
-const UNLABELLED: &str = "application/octet-stream";
 
 /// The name for a pasted picture: `base` ("image.png") for the first,
 /// "image (2).png" and on for the next ones in the same message, skipping

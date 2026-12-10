@@ -4,6 +4,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import com.papo.sdk.generated.FfiSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,10 +20,12 @@ internal class SdkSessionOwner(
     val session: FfiSession,
     parentScope: CoroutineScope,
 ) : ViewModelStoreOwner {
+    val account = session.account()
     private val job = SupervisorJob(parentScope.coroutineContext[Job])
     val coroutineScope = CoroutineScope(job + Dispatchers.Main.immediate)
     override val viewModelStore = ViewModelStore()
     private val beforeClose = linkedSetOf<suspend () -> Unit>()
+    private val retired = CompletableDeferred<Unit>()
     var isRetiring = false
         private set
 
@@ -41,22 +44,29 @@ internal class SdkSessionOwner(
      * Clear native controllers and join their cancelled work before releasing the foreign handle.
      */
     suspend fun close() {
-        if (isRetiring) return
-        isRetiring = true
         withContext(NonCancellable) {
+            if (isRetiring) {
+                retired.await()
+                return@withContext
+            }
+            isRetiring = true
             try {
-                for (flush in beforeClose.toList()) flush()
-            } finally {
-                beforeClose.clear()
                 try {
-                    viewModelStore.clear()
+                    for (flush in beforeClose.toList()) flush()
                 } finally {
+                    beforeClose.clear()
                     try {
-                        job.cancelAndJoin()
+                        viewModelStore.clear()
                     } finally {
-                        session.close()
+                        try {
+                            job.cancelAndJoin()
+                        } finally {
+                            session.close()
+                        }
                     }
                 }
+            } finally {
+                retired.complete(Unit)
             }
         }
     }

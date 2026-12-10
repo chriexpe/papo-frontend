@@ -46,3 +46,63 @@ fn pins_stream_starts_once_fetched_and_follows_pin_events() -> Result {
     })??;
     fixture.finish()
 }
+
+#[test]
+fn pin_source_keeps_its_message_after_panel_close_and_unpin_until_original_account_ends() -> Result
+{
+    use std::sync::Arc;
+
+    let fixture = Fixture::new(6, vec![])?;
+    fixture.run(async {
+        let session = fixture.signed_in("pin-source").await?;
+        let timeline = Timeline::live(session.clone(), channel(), config()).await?;
+        let pins = ChannelPins::open(&session, channel()).await?;
+        let id = fixture.messages[5]
+            .id
+            .as_deref()
+            .ok_or("source without ID")?;
+        fixture
+            .server()
+            .set_message_pin(id, Some("2026-01-01T00:00:00.000001Z"))
+            .await?;
+        pins.refresh().await?;
+        let held = pins
+            .subscribe()
+            .await?
+            .pins
+            .and_then(|items| items.front().cloned())
+            .ok_or("missing pin")?;
+        let mut wrong_channel = (*held).clone();
+        wrong_channel.channel_id = Some("10000000-0000-4000-8000-000000000099".into());
+        assert!(matches!(
+            pins.observe_message(Arc::new(wrong_channel)).await,
+            Err(papo_sdk::HistoryError::InvalidPage)
+        ));
+        let mut source = pins.observe_message(held).await?;
+        drop(pins);
+        drop(timeline);
+        fixture.server().set_message_pin(id, None).await?;
+        let edited_at = "2026-01-01T03:00:00.123456Z";
+        fixture
+            .server()
+            .edit_message(id, "updated", edited_at)
+            .await?;
+        loop {
+            let message = source
+                .next_message()
+                .await
+                .ok_or("source ended before edit")?;
+            if message.edited_at.as_deref() == Some(edited_at) {
+                break;
+            }
+        }
+        fixture
+            .client()
+            .handle()
+            .remove_account(session.account())
+            .await?;
+        assert!(source.next_message().await.is_none());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}

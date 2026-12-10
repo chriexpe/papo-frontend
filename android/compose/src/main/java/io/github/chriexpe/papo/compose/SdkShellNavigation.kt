@@ -8,6 +8,7 @@ import com.papo.sdk.ServerListState
 import com.papo.sdk.generated.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -177,16 +178,32 @@ internal class SdkShellNavigation(val client: FfiClient) : ViewModel() {
 
     /** The caller transfers this wrapper even when its old entry has already been superseded. */
     fun signedIn(intent: Long, original: FfiSession) {
+        acceptSession(intent, original, null, null, fromEntry = true)
+    }
+
+    private fun acceptSession(
+        intent: Long,
+        original: FfiSession,
+        target: SdkConversationTarget?,
+        opening: FfiTimelineOpen?,
+        fromEntry: Boolean,
+    ) {
         if (closed || intent != entryEpoch || original.isClosed()) {
             original.close()
             return
         }
-        viewModelScope.launch {
+        preferenceIntent++
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             var transferred = false
+            var routedIntent = intent
             try {
                 preferenceWrites.withLock {
                     if (closed || intent != entryEpoch) return@withLock
                     val account = original.account()
+                    if (target is SdkConversationTarget.Direct && target.item.account != account) {
+                        error = ui(R.string.account_changed)
+                        return@withLock
+                    }
                     var preferenceFailure: Exception? = null
                     try {
                         withContext(NonCancellable) { original.makeActive() }
@@ -199,30 +216,45 @@ internal class SdkShellNavigation(val client: FfiClient) : ViewModel() {
                     selectionVersion = currentRegistryVersion()
                     selectedAccount = account
                     selectedServer = account.serverId
-                    replaceOwner(SdkSessionOwner(original, viewModelScope))
-                    entry.accountSaved()
+                    val current = owner
+                    if (
+                        current != null &&
+                            !current.isRetiring &&
+                            !current.session.isClosed() &&
+                            current.account == account
+                    )
+                        original.close()
+                    else replaceOwner(SdkSessionOwner(original, viewModelScope))
                     transferred = true
-                    // A verified sign-in survives failure to persist its optional native location.
-                    try {
-                        withContext(NonCancellable) {
-                            client.rememberPlace(FfiLastPlace.Server(account.serverId))
+                    if (fromEntry) entry.accountSaved()
+                    if (target != null) {
+                        if (tab != "GlobalDirect" && tab != "GlobalNotifications")
+                            tab = if (target.isDirect) "Direct" else "Chats"
+                        open(target, opening)
+                        routedIntent = entryEpoch
+                    } else {
+                        // A verified session survives optional native-location persistence failure.
+                        try {
+                            withContext(NonCancellable) {
+                                client.rememberPlace(FfiLastPlace.Server(account.serverId))
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            preferenceFailure = failure
                         }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        preferenceFailure = failure
                     }
-                    if (intent == entryEpoch)
+                    if (routedIntent == entryEpoch)
                         preferenceFailure?.let { error = accountFailureMessage(it) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (intent == entryEpoch) error = accountFailureMessage(failure)
+                if (routedIntent == entryEpoch) error = accountFailureMessage(failure)
             } finally {
                 if (!transferred) {
                     original.close()
-                    if (intent == entryEpoch && !closed) entryEpoch++
+                    if (fromEntry && intent == entryEpoch && !closed) entryEpoch++
                 }
             }
         }
@@ -277,41 +309,18 @@ internal class SdkShellNavigation(val client: FfiClient) : ViewModel() {
         target: SdkConversationTarget,
         opening: FfiTimelineOpen?,
     ) {
-        if (closed || original.isClosed()) {
-            original.close()
-            error = ui(R.string.account_changed)
+        entryEpoch++
+        acceptSession(entryEpoch, original, target, opening, fromEntry = false)
+    }
+
+    fun openIdentified(original: SdkSessionOwner, channelId: String, opening: FfiTimelineOpen?) {
+        if (closed || owner !== original || original.isRetiring || original.session.isClosed())
             return
-        }
-        var handled = false
-        try {
-            val version = currentRegistryVersion()
-            val account = original.account()
-            if (target is SdkConversationTarget.Direct && target.item.account != account) {
-                original.close()
-                handled = true
-                error = ui(R.string.account_changed)
-                return
-            }
-            entryEpoch++
-            selectedAccount = account
-            selectionVersion = version
-            selectedServer = account.serverId
-            val current = owner
-            if (
-                current != null &&
-                    !current.session.isClosed() &&
-                    current.session.account() == account
-            )
-                original.close()
-            else replaceOwner(SdkSessionOwner(original, viewModelScope))
-            handled = true
-            if (tab != "GlobalDirect" && tab != "GlobalNotifications")
-                tab = if (target.isDirect) "Direct" else "Chats"
-            open(target, opening)
-        } catch (failure: Exception) {
-            if (!handled) original.close()
-            error = accountFailureMessage(failure)
-        }
+        entryEpoch++
+        conversation = null
+        pendingChannel = channelId
+        requestedOpen = opening
+        savePreference(entryEpoch) { client.rememberChannel(original.account, channelId) }
     }
 
     fun resolveRemembered(target: SdkConversationTarget) {
@@ -338,6 +347,7 @@ internal class SdkShellNavigation(val client: FfiClient) : ViewModel() {
         replaceOwner(null)
         conversation = null
         pendingChannel = null
+        requestedOpen = null
     }
 
     private fun savePreference(intent: Long, write: suspend () -> Unit) {

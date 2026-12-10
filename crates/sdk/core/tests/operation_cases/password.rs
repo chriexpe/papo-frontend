@@ -26,7 +26,7 @@ fn password_change_validates_before_preparing_then_sends_once() -> Result {
                 .await,
             Err(OperationError::InvalidInput)
         ));
-        assert!(fixture.server().take_operation_requests().await.is_empty());
+        assert_eq!(fixture.server().take_operation_requests().await, Vec::new());
         let user = session.account().user();
         let reset = format!("/users/{user}/reset");
         let password = format!("/users/{user}/password");

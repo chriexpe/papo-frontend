@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_message_outcome_unknown">"The result could not be confirmed. Check the original message before trying this action again."</string>
+    <string name="sdk_message_check_status">"Check status"</string>
+    <string name="sdk_pin_saved_refresh_failed">"The pin change was saved, but the pin list could not be refreshed."</string>
+    <string name="sdk_reaction_failed">"Could not update your reaction. Its confirmed count is unchanged here."</string>
+    <string name="sdk_embed_edit_unavailable">"These embeds cannot be edited without losing protected or unsupported content. You can still edit the message text."</string>
+    <string name="sdk_embed_edit_failed">"Could not save these embeds. Your changes are still here."</string>
+</resources>

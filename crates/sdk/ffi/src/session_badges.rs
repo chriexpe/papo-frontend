@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn cancellation_ends_only_the_foreign_observer() -> crate::test_support::TestResult {
         let harness = crate::test_support::Harness::open(sdk::ClientConfig::default())?;
-        let session = harness.login("badge-observation")?;
+        let session = harness.login("badge-watch")?;
         harness.run(async {
             let original = session.observe_badges()?;
             let initial = original.next().await?.ok_or("badge baseline")?;
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_badge_observer_never_follows_a_replacement_login() -> crate::test_support::TestResult {
         let harness = crate::test_support::Harness::open(sdk::ClientConfig::default())?;
-        let session = harness.login("badge-replacement")?;
+        let session = harness.login("badge-replace")?;
         harness.run(async {
             let original = session.observe_badges()?;
             assert!(original.next().await?.is_some());
@@ -221,7 +221,7 @@ mod tests {
             let replacement = harness
                 .client
                 .auth(&harness.server_id.to_string())?
-                .login("badge-replacement".into(), "Aabcdefghijklmnop!".into(), 0)
+                .login("badge-replace".into(), "Aabcdefghijklmnop!".into(), 0)
                 .await?;
             assert!(original.next().await?.is_none());
             assert!(matches!(session.observe_badges(), Err(FfiError::Closed)));

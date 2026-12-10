@@ -127,7 +127,7 @@ internal fun DirectMessageItem(
 }
 
 @Composable
-private fun GlobalHeader(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
+internal fun GlobalHeader(title: String, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,

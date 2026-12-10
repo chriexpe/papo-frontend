@@ -30,7 +30,7 @@ internal fun SdkAccountSettings(
         }
     val state = viewModel<SdkAccountProfileState>(owner, "sdk-account-profile", factory)
     require(state.owner === owner)
-    val id = owner.session.account().userId
+    val id = owner.account.userId
     val activity = rememberSdkPersonActivity(owner, id)
     LaunchedEffect(state, profile, activity) {
         state.accept(profile)

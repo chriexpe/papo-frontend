@@ -38,16 +38,16 @@ internal class CachedImage(val identity: String, val open: suspend () -> InputSt
 
 /** The key describes decoded presentation only; the captured input remains the retrieval grant. */
 internal fun sdkMediaImage(input: SdkMediaInput, revisionKey: String = ""): CachedImage {
-    val account = input.session.account()
+    val account = input.identity.account
     val selector =
         when (input) {
             is SdkMediaInput.Source -> input.source.toString()
-            is SdkMediaInput.Staged -> "staged/${input.staged.digestHex()}"
+            is SdkMediaInput.Staged -> "staged/${input.digest}"
         }
     val key =
         MessageDigest.getInstance("SHA-256")
             .digest(
-                "${account.serverId}/${account.userId}/${input.session.generation()}/$selector/$revisionKey"
+                "${account.serverId}/${account.userId}/${input.identity.generation}/$selector/$revisionKey"
                     .toByteArray(Charsets.UTF_8)
             )
             .joinToString("") { "%02x".format(it) }

@@ -2,10 +2,12 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.papo.sdk.generated.FfiMediaChange
 import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.sdkObservation
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -55,6 +57,7 @@ internal fun sdkImageDeliveries(input: SdkMediaInput): Flow<Any> = channelFlow {
     var revision = 0L
     val deliveries =
         input.owner.coroutineScope.async {
+            if (input.owner.isRetiring) throw CancellationException("The media owner is retiring")
             sdkObservation(
                     open = { input.session.subscribeMediaChanges() },
                     next = { it.next() },
@@ -100,8 +103,13 @@ internal fun BoxScope.PlayableMedia(
     viewed: Boolean = false,
 ) =
     NativePlayableMedia(
-        sourceKey = input,
-        openSource = { NativePlaybackSource(input.uri(), sdkMediaFactory(input)) },
+        sourceKey = remember(input) { input.owner to sdkMediaImage(input).identity },
+        openSource = {
+            if (input is SdkMediaInput.Staged) {
+                val reader = input.openReader()
+                NativePlaybackSource(input.uri(), sdkPinnedMediaFactory(reader)) { reader.close() }
+            } else NativePlaybackSource(input.uri(), sdkMediaFactory(input))
+        },
         id = id,
         title = title,
         active = active,

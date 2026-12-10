@@ -51,6 +51,34 @@ internal fun FloatingEmojiPicker(
     onDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    NativeFloatingEmojiPicker(searchFocusRequested, modifier) { bodyModifier, expand ->
+        EmojiPickerBody(
+            server = server,
+            model = model,
+            query = query,
+            onQueryChange = onQueryChange,
+            onPick = onPick,
+            onDetail = onDetail,
+            showFavorites = true,
+            compact = true,
+            searchFocusRequested = searchFocusRequested,
+            onExpand = {
+                expand()
+                onSearchFocus()
+            },
+            onClose = onClose,
+            modifier = bodyModifier,
+        )
+    }
+}
+
+/** The original drag, measurement and IME geometry shared by both native data consumers. */
+@Composable
+internal fun NativeFloatingEmojiPicker(
+    searchFocusRequested: Boolean,
+    modifier: Modifier,
+    content: @Composable (Modifier, () -> Unit) -> Unit,
+) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.BottomCenter) {
         val density = LocalDensity.current
         val availablePx = with(density) { maxHeight.toPx() }
@@ -150,24 +178,7 @@ internal fun FloatingEmojiPicker(
                             )
                     )
                 }
-                EmojiPickerBody(
-                    server = server,
-                    model = model,
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    onPick = onPick,
-                    onDetail = onDetail,
-                    showFavorites = true,
-                    // Expansion only changes panel height. It never changes the header/grid UI.
-                    compact = true,
-                    searchFocusRequested = searchFocusRequested,
-                    onExpand = {
-                        expanded = true
-                        onSearchFocus()
-                    },
-                    onClose = onClose,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                content(Modifier.fillMaxWidth().weight(1f)) { expanded = true }
             }
         }
     }

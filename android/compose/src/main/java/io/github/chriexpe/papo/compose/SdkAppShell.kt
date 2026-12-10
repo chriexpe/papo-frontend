@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.papo.sdk.AndroidSdkClient
 import com.papo.sdk.collectWhileActive
 import com.papo.sdk.generated.*
+import com.papo.sdk.holdInteractiveWhileActive
 import com.papo.sdk.serverListDeliveries
 import kotlinx.coroutines.flow.onCompletion
 
@@ -32,8 +33,9 @@ internal class SdkAppShellSlots(
             () -> Unit,
             () -> Unit,
             (Boolean) -> Unit,
+            SdkConversationRoute,
         ) -> Unit,
-    val settings: @Composable (SdkSessionOwner, () -> Unit, () -> Unit) -> Unit,
+    val settings: @Composable (SdkSessionOwner, FfiSavedServer, () -> Unit, () -> Unit) -> Unit,
     val direct:
         @Composable
         (
@@ -49,8 +51,8 @@ internal class SdkAppShellSlots(
             (FfiSession, SdkConversationTarget, FfiTimelineOpen?) -> Unit,
         ) -> Unit,
     val demo: @Composable (() -> Unit) -> Unit,
-    val profile: (SdkSessionOwner, String) -> Unit,
-    val options: (SdkSessionOwner, SdkConversationTarget) -> Unit,
+    val profile: (SdkSessionOwner, String, SdkConversationRoute) -> Unit,
+    val options: (SdkSessionOwner, SdkConversationTarget, SdkConversationRoute) -> Unit,
 )
 
 /** Native original tabs and overlays over SDK registry/entry/session capabilities. */
@@ -62,6 +64,8 @@ internal fun SdkAppShell(
     onRecoveryHandled: () -> Unit,
     directCount: Int?,
     notificationCount: Int?,
+    notificationIntent: SdkNotificationIntent?,
+    onNotificationHandled: () -> Unit,
 ) {
     val client = sdk.client
     val navigation =
@@ -76,6 +80,11 @@ internal fun SdkAppShell(
     var revealingChannels by remember { mutableStateOf(false) }
     val listStates = rememberSaveableStateHolder()
     DisposableEffect(navigation, lifecycle) {
+        val interactive =
+            client.holdInteractiveWhileActive(
+                lifecycle,
+                onFailure = { navigation.error = accountFailureMessage(it) },
+            )
         val collection =
             client
                 .serverListDeliveries()
@@ -88,7 +97,10 @@ internal fun SdkAppShell(
                     onFailure = { navigation.error = accountFailureMessage(it) },
                     apply = navigation::apply,
                 )
-        onDispose { collection.cancel() }
+        onDispose {
+            collection.cancel()
+            interactive.cancel()
+        }
     }
     SdkConnectivity(client, registry.accounts.items) {
         navigation.error = accountFailureMessage(it)
@@ -98,6 +110,12 @@ internal fun SdkAppShell(
         else navigation.error = ui(R.string.local_network_permission_error)
     }
     LaunchedEffect(recoveryLink) { if (recoveryLink != null) recovery = recoveryLink }
+    LaunchedEffect(notificationIntent) {
+        notificationIntent?.let {
+            navigation.openNotification(it)
+            onNotificationHandled()
+        }
+    }
     val original = navigation.owner
     LaunchedEffect(navigation.conversation) {
         if (navigation.conversation == null) revealingChannels = false
@@ -232,8 +250,8 @@ internal fun SdkAppShell(
                         (LocalMediaOverlayBlocking.current || entry.adding || recovery != null),
                 ) {
                     if (navigation.tab == "Settings") {
-                        slots.settings(original, navigation::back) {
-                            navigation.sessionEnded(original)
+                        slots.settings(original, server, navigation::back) {
+                            navigation.logout(original)
                         }
                     } else {
                         listStates.SaveableStateProvider(
@@ -248,8 +266,12 @@ internal fun SdkAppShell(
                                 slots = slots.lists,
                                 onSettings = { navigation.selectTab("Settings") },
                                 onOpen = navigation::open,
-                                onProfile = { slots.profile(original, it) },
-                                onOptions = { slots.options(original, it) },
+                                onProfile = {
+                                    slots.profile(original, it, navigation.route(original))
+                                },
+                                onOptions = {
+                                    slots.options(original, it, navigation.route(original))
+                                },
                                 onFailure = { navigation.error = accountFailureMessage(it) },
                             )
                         }
@@ -287,6 +309,7 @@ internal fun SdkAppShell(
                     { navigation.openingHandled(opening) },
                     navigation::closeConversation,
                     { revealingChannels = it },
+                    navigation.route(original),
                 )
             }
         val feedback = navigation.error.ifBlank { if (entry.adding) "" else entry.error }

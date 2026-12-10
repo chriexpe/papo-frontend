@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_search_from">"from:"</string>
+    <string name="sdk_search_in">"in:"</string>
+    <string name="sdk_search_has">"has:"</string>
+    <string name="sdk_search_mentions">"mentions:"</string>
+    <string name="sdk_search_before">"before:"</string>
+    <string name="sdk_search_after">"after:"</string>
+    <string name="sdk_search_during">"during:"</string>
+    <string name="sdk_search_filter_date">"%1$s  date"</string>
+    <string name="sdk_search_failed">"Could not complete this search. Try again."</string>
+    <string name="sdk_search_source_unavailable">"This result is no longer available from its original conversation."</string>
+    <string name="sdk_search_continue_loading">"Continue loading this message"</string>
+</resources>

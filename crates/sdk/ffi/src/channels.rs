@@ -50,6 +50,8 @@ pub struct FfiChannelItem {
     pub topic: Option<String>,
     /// Exact backend timestamp.
     pub created_at: Option<String>,
+    /// Exact admitted backend account policy; absence and unknown values are not defaults.
+    pub notification_settings: Option<String>,
     /// Absent until this generation has verified read evidence.
     pub unread: Option<FfiReadState>,
     /// Shared notification-policy eligibility and count evidence.
@@ -66,6 +68,10 @@ impl From<&ui::ChannelListItem> for FfiChannelItem {
             parent_id: value.parent_id.map(|id| id.to_string()),
             topic: value.topic.clone(),
             created_at: value.created_at.clone(),
+            notification_settings: value
+                .notification_settings
+                .as_ref()
+                .map(|mode| mode.as_str().to_owned()),
             unread: value.unread.as_ref().map(Into::into),
             badges: value.badges.as_deref().map(Into::into),
         }

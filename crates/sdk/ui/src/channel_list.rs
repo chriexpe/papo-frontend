@@ -33,6 +33,8 @@ pub struct ChannelListItem {
     pub topic: Option<String>,
     /// Exact backend timestamp string, without reparsing or precision loss.
     pub created_at: Option<String>,
+    /// This account's admitted backend notification mode, including unknown future values.
+    pub notification_settings: Option<papo_sdk::BackendMode>,
     /// SDK read-point/coverage projection. Absent until this generation has verified read state.
     pub unread: Option<papo_sdk::ReadState>,
     /// Core-owned eligible mention count and unread evidence; absent before a matching image.

@@ -71,17 +71,9 @@ pub(crate) async fn storage_usage(client: ClientHandle) -> Option<StorageUsage> 
 /// removes the files no account refers to any more), then measures it
 /// again; true when every account's clear worked.
 pub(crate) async fn clear_media(client: ClientHandle) -> (bool, Option<StorageUsage>) {
-    let registry = std::sync::Arc::clone(&client.subscribe_registry().borrow());
-    let mut cleared = true;
-    for account in &registry.accounts {
-        let Ok(session) = client.session(account.id) else {
-            continue;
-        };
-        if let Err(error) = session.media().clear_cache().await {
-            log::warn!("an account's media cache was not cleared: {error}");
-            cleared = false;
-        }
-    }
+    let cleared = papo_sdk_ui::clear_signed_in_media_cache(&client)
+        .await
+        .unwrap_or(false);
     (cleared, storage_usage(client).await)
 }
 
