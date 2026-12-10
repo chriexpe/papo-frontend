@@ -37,6 +37,8 @@ internal fun AdministrationEmojiPicker(
     onPick: (EmojiChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Channel administration is still on the legacy model; the picker reads the shown account.
+    val accountScope = LocalAccountScope.current
     var open by remember(server.url, server.me) { mutableStateOf(false) }
     var query by remember(server.url, server.me) { mutableStateOf("") }
     var searching by remember(server.url, server.me) { mutableStateOf(false) }
@@ -50,14 +52,22 @@ internal fun AdministrationEmojiPicker(
     Box(modifier) {
         if (open && enabled) {
             FloatingEmojiPicker(
-                server = server,
-                model = model,
+                scope = accountScope ?: return@Box,
                 query = query,
                 onQueryChange = { query = it },
                 searchFocusRequested = searching,
                 onSearchFocus = { searching = true },
                 onClose = ::close,
-                onPick = onPick,
+                onPick = { picked ->
+                    when (picked) {
+                        is com.papo.sdk.generated.FfiReactionEmoji.Custom ->
+                            accountScope.emojis[picked.emojiId]?.let {
+                                onPick(EmojiChoice(it.id, true, it.name))
+                            }
+                        is com.papo.sdk.generated.FfiReactionEmoji.Unicode ->
+                            onPick(EmojiChoice(picked.glyph))
+                    }
+                },
                 onDetail = { detail = it },
                 modifier =
                     Modifier.align(Alignment.BottomCenter)
@@ -77,5 +87,7 @@ internal fun AdministrationEmojiPicker(
             }
         }
     }
-    detail?.let { id -> StickerDetails(server, model, id, onDismiss = { detail = null }) }
+    detail?.let { id ->
+        accountScope?.let { StickerDetails(it, id, onDismiss = { detail = null }) }
+    }
 }

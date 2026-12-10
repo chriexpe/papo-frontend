@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
+import com.papo.sdk.generated.FfiReactionEmoji
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -40,14 +41,13 @@ internal fun Modifier.emojiPickerHeight(heightPx: () -> Float): Modifier =
  */
 @Composable
 internal fun FloatingEmojiPicker(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
     query: String,
     onQueryChange: (String) -> Unit,
     searchFocusRequested: Boolean,
     onSearchFocus: () -> Unit,
     onClose: () -> Unit,
-    onPick: (EmojiChoice) -> Unit,
+    onPick: (FfiReactionEmoji) -> Unit,
     onDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -151,8 +151,7 @@ internal fun FloatingEmojiPicker(
                     )
                 }
                 EmojiPickerBody(
-                    server = server,
-                    model = model,
+                    scope = scope,
                     query = query,
                     onQueryChange = onQueryChange,
                     onPick = onPick,

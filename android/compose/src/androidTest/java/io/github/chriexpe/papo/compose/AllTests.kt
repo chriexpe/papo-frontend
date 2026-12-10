@@ -23,7 +23,6 @@ import org.junit.runners.Suite
     ComposerDraftTest::class,
     ComposerMarkdownTest::class,
     ComposerSuggestionsTest::class,
-    UnicodeEmojiCatalogStateTest::class,
     PickerHeightTest::class,
     PickerHeightStateTest::class,
     MarkdownTest::class,

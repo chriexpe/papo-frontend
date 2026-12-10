@@ -8,6 +8,7 @@ package io.github.chriexpe.papo.compose
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
@@ -23,6 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.papo.sdk.generated.FfiHistoryClosedReason
 import com.papo.sdk.generated.FfiReactionEmoji
@@ -60,6 +63,16 @@ internal fun ConversationScreen(
     scope.members
     val composerDraft = composer.draft
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var emojiPicker by remember(draftKey) { mutableStateOf(false) }
+    var pickerSearch by remember(draftKey) { mutableStateOf("") }
+    var pickerSearchRequested by remember(draftKey) { mutableStateOf(false) }
+    var pickerDetail by remember(draftKey) { mutableStateOf<String?>(null) }
+    var reactingTo by remember(draftKey) { mutableStateOf<String?>(null) }
+    fun closeEmojiPicker() {
+        emojiPicker = false
+        pickerSearchRequested = false
+        pickerSearch = ""
+    }
 
     // The window: what to open and how many times a new one was asked for.
     val savedPosition =
@@ -144,7 +157,7 @@ internal fun ConversationScreen(
         if (keyboardVisible || imeInsets.getBottom(density) > 0) {
             keyboard?.hide()
             focus.clearFocus()
-        } else onBack()
+        } else if (emojiPicker) closeEmojiPicker() else onBack()
     }
     var headerHeight by remember { mutableStateOf(90.dp) }
     var composerHeight by remember { mutableStateOf(90.dp) }
@@ -183,7 +196,9 @@ internal fun ConversationScreen(
             deleting != null ||
             retrying != null ||
             reactionPeople != null ||
-            showingPins
+            showingPins ||
+            emojiPicker ||
+            reactingTo != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
     fun rowAt(index: Int): FfiTimelineItem = rows.newestFirst(index)
@@ -495,8 +510,33 @@ internal fun ConversationScreen(
                 onCancelOpening = { jumpToLatest() },
                 onOpenOriginal = ::openOriginal,
                 onSent = { jumpToLatest() },
+                onEmoji = {
+                    keyboard?.hide()
+                    emojiPicker = true
+                },
                 onHeight = { composerHeight = it },
             )
+            if (emojiPicker)
+                FloatingEmojiPicker(
+                    scope = scope,
+                    query = pickerSearch,
+                    onQueryChange = { pickerSearch = it },
+                    searchFocusRequested = pickerSearchRequested,
+                    onSearchFocus = { pickerSearchRequested = true },
+                    onClose = ::closeEmojiPicker,
+                    onPick = { emoji ->
+                        val token = emoji.composerToken(scope)
+                        if (token.isNotEmpty()) composer.update(composer.draft.insert(token))
+                    },
+                    onDetail = { pickerDetail = it },
+                    modifier =
+                        Modifier.align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            // Equal 8 dp gaps below the header pill and above the composer.
+                            .padding(top = headerHeight + 8.dp, bottom = composerHeight + 8.dp)
+                            .zIndex(5f),
+                )
         }
     }
     selected?.let { id ->
@@ -514,12 +554,20 @@ internal fun ConversationScreen(
                     is MessageSheetResult.Delete -> deleting = result
                     is MessageSheetResult.Retry -> retrying = result.message
                     is MessageSheetResult.Reactions -> reactionPeople = result.message.id to null
+                    is MessageSheetResult.MoreReactions -> reactingTo = result.id
                 }
             }
     }
     editing?.let { EditMessageSheet(scope, channelId, it) { editing = null } }
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
+    pickerDetail?.let { id -> StickerDetails(scope, id) { pickerDetail = null } }
+    reactingTo?.let { id ->
+        EmojiPicker(scope, onDismiss = { reactingTo = null }) { emoji ->
+            reactingTo = null
+            scope.work.launch { scope.setReaction(channelId, id, emoji, add = true) }
+        }
+    }
     if (showingPins)
         PinnedMessages(
             scope,

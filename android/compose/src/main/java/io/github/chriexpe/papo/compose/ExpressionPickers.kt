@@ -9,8 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +29,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.papo.sdk.generated.FfiEmojiSuggestion
+import com.papo.sdk.generated.FfiReactionEmoji
+import com.papo.sdk.generated.searchUnicodeEmoji
+import com.papo.sdk.generated.unicodeEmojis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,19 +83,25 @@ internal fun EmojiGlyph(
     }
 }
 
+/** A picked emoji as composer text: a server sticker's :name:, or the glyph. */
+internal fun FfiReactionEmoji.composerToken(scope: AccountScope): String =
+    when (this) {
+        is FfiReactionEmoji.Custom -> scope.emojis[emojiId]?.let { ":${it.name}:" }.orEmpty()
+        is FfiReactionEmoji.Unicode -> glyph
+    }
+
+/** The emoji sheet for reacting with any emoji ("More reactions"). */
 @Composable
 internal fun EmojiPicker(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
     onDismiss: () -> Unit,
-    onPick: (EmojiChoice) -> Unit,
+    onPick: (FfiReactionEmoji) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    var detail by remember(server.url, server.me) { mutableStateOf<String?>(null) }
+    var detail by remember(scope) { mutableStateOf<String?>(null) }
     ModalBottomSheet(onDismissRequest = { if (detail == null) onDismiss() }) {
         EmojiPickerBody(
-            server,
-            model,
+            scope,
             query,
             { query = it },
             onPick,
@@ -104,17 +112,23 @@ internal fun EmojiPicker(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(.74f),
         )
     }
-    detail?.let { id -> StickerDetails(server, model, id, onDismiss = { detail = null }) }
+    detail?.let { id -> StickerDetails(scope, id, onDismiss = { detail = null }) }
 }
 
-/** Shared content: changing sheet height never replaces this grid or its scroll position. */
+/** The Unicode table and its alias search are the SDK's; a large search stays bounded. */
+private const val UNICODE_SEARCH_LIMIT = 400u
+
+/**
+ * Shared content: changing sheet height never replaces this grid or its scroll position. The first
+ * row is the SDK's ranking of the account's most used emoji; server stickers and the Unicode set
+ * follow, filtered by the SDK's search when there is a query.
+ */
 @Composable
 internal fun EmojiPickerBody(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
     query: String,
     onQueryChange: (String) -> Unit,
-    onPick: (EmojiChoice) -> Unit,
+    onPick: (FfiReactionEmoji) -> Unit,
     onDetail: (String) -> Unit,
     showFavorites: Boolean,
     compact: Boolean,
@@ -123,40 +137,26 @@ internal fun EmojiPickerBody(
     onClose: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val allLibraries by model.expressions.states.collectAsState()
-    val owner = model.expressions.owner(server)
-    val library = allLibraries[owner] ?: model.expressions.state(owner)
-    // The same usage ranking used by the quick-reaction row. No second history/counter.
-    val frequentlyUsed =
-        remember(library.usage, server.emojis) {
-            val available = server.emojis.map { it.id }.toSet()
-            (library.usage.map { it.first }.filter { !it.custom || it.value in available } +
-                    listOf("👍", "❤️", "😂", "🎉", "👀", "😭", "🔥", "💀", "🤔", "🙏", "🥹", "💜")
-                        .map { EmojiChoice(it) })
-                .distinctBy { it.key }
-        }
+    val frequentlyUsed = remember(scope, scope.emojis) { scope.frequentEmoji(12) }
     val favorites =
-        remember(library.favoriteStickers, server.emojis) {
-            library.favoriteStickers.mapNotNull { id ->
-                server.emojis.firstOrNull { it.id == id }?.let { EmojiChoice(it.id, true, it.name) }
-            }
-        }
-    val standard by rememberUnicodeEmojiCatalog()
+        scope.favoriteStickers.filter { it in scope.emojis }.map { FfiReactionEmoji.Custom(it) }
+    val trimmed = query.trim()
     val custom =
-        remember(server.emojis, query) {
-            server.emojis.filter { it.name.contains(query.trim(), true) }
+        remember(scope.emojis, trimmed) {
+            scope.emojis.values
+                .filter { it.name.contains(trimmed, true) }
+                .sortedWith(
+                    compareBy({ !it.name.startsWith(trimmed, true) }, { it.name.lowercase() })
+                )
         }
     val unicode =
-        remember(standard, query) {
-            val typed =
-                messageEmoji(query, server)
-                    .filter { !it.custom }
-                    .takeIf { it.size == 1 && it[0].value == query.trim() }
-                    .orEmpty()
-                    .map { UnicodeEmoji(it.value, it.value) }
-            (typed + matchingUnicodeEmoji(standard, query.trim())).distinctBy { it.glyph }
+        remember(trimmed) {
+            if (trimmed.isEmpty()) unicodeEmojis().map { it.glyph }
+            else
+                searchUnicodeEmoji(trimmed, UNICODE_SEARCH_LIMIT).mapNotNull {
+                    (it as? FfiEmojiSuggestion.Unicode)?.emoji?.glyph
+                }
         }
-
     val gridState = rememberLazyGridState()
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(searchFocusRequested) {
@@ -235,66 +235,25 @@ internal fun EmojiPickerBody(
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             // Same first row in both compact and expanded picker states.
-            if (query.isBlank() && frequentlyUsed.isNotEmpty())
+            if (trimmed.isEmpty() && frequentlyUsed.isNotEmpty())
                 item(span = { GridItemSpan(maxLineSpan) }, key = "frequent-row") {
-                    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                        val slots = (maxWidth / 52.dp).toInt().coerceAtLeast(1)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            frequentlyUsed.take(slots).forEach { choice ->
-                                Box(
-                                    Modifier.weight(1f)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .combinedClickable(
-                                            onClick = { onPick(choice) },
-                                            onLongClick =
-                                                if (choice.custom) ({ onDetail(choice.value) })
-                                                else null,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    EmojiGlyph(server, choice, 36, model)
-                                }
-                            }
-                        }
-                    }
+                    EmojiRow(frequentlyUsed, onPick, onDetail)
                 }
-            if (showFavorites && query.isBlank() && favorites.isNotEmpty())
+            if (showFavorites && trimmed.isEmpty() && favorites.isNotEmpty())
                 item(span = { GridItemSpan(maxLineSpan) }, key = "favorite-row") {
-                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Column(Modifier.fillMaxWidth()) {
                         Text(
                             ui(R.string.favorites),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val slots = (maxWidth / 52.dp).toInt().coerceAtLeast(1)
-                            Row(Modifier.fillMaxWidth()) {
-                                favorites.take(slots).forEach { choice ->
-                                    Box(
-                                        Modifier.weight(1f)
-                                            .height(52.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .combinedClickable(
-                                                onClick = { onPick(choice) },
-                                                onLongClick = { onDetail(choice.value) },
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        EmojiGlyph(server, choice, 36, model)
-                                    }
-                                }
-                            }
-                        }
+                        EmojiRow(favorites, onPick, onDetail)
                     }
                 }
             if (custom.isEmpty())
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        if (server.emojis.isEmpty()) ui(R.string.this_server_hasn_t_added_emoji_yet)
+                        if (scope.emojis.isEmpty()) ui(R.string.this_server_hasn_t_added_emoji_yet)
                         else ui(R.string.no_matching_server_emoji),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -302,7 +261,6 @@ internal fun EmojiPickerBody(
                     )
                 }
             items(custom, key = { "c/${it.id}" }) { e ->
-                val choice = EmojiChoice(e.id, true, e.name)
                 Box(
                     Modifier.fillMaxWidth()
                         .height(56.dp)
@@ -310,7 +268,7 @@ internal fun EmojiPickerBody(
                         .combinedClickable(
                             onClickLabel = ui(R.string.insert_sticker, e.name),
                             onLongClickLabel = ui(R.string.sticker_name_accessibility, e.name),
-                            onClick = { onPick(choice) },
+                            onClick = { onPick(FfiReactionEmoji.Custom(e.id)) },
                             onLongClick = { onDetail(e.id) },
                         )
                         .semantics {
@@ -318,7 +276,7 @@ internal fun EmojiPickerBody(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    EmojiGlyph(server, choice, 48, model)
+                    CustomEmojiGlyph(e.id, ":${e.name}:", 48)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -329,28 +287,55 @@ internal fun EmojiPickerBody(
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
             }
-            items(unicode, key = { "u/${it.glyph}" }) { (glyph, _) ->
+            items(unicode, key = { "u/$it" }) { glyph ->
                 Box(
                     Modifier.size(52.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onPick(EmojiChoice(glyph)) }
+                        .clickable { onPick(FfiReactionEmoji.Unicode(glyph)) }
                         .semantics { contentDescription = ui(R.string.emoji_value, glyph) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(glyph, fontSize = 28.sp)
                 }
             }
-            if (standard.isEmpty())
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    CircularProgressIndicator(Modifier.padding(vertical = 16.dp))
-                }
-            else if (custom.isEmpty() && unicode.isEmpty())
+            if (custom.isEmpty() && unicode.isEmpty())
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         ui(R.string.no_emoji_found_try_another_name),
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
                 }
+        }
+    }
+}
+
+/** One row of emoji, as many as fit, evenly spaced; a sticker's long press opens its details. */
+@Composable
+private fun EmojiRow(
+    emoji: List<FfiReactionEmoji>,
+    onPick: (FfiReactionEmoji) -> Unit,
+    onDetail: (String) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        val slots = (maxWidth / 52.dp).toInt().coerceAtLeast(1)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            emoji.take(slots).forEach { choice ->
+                Box(
+                    Modifier.weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .combinedClickable(
+                            onClick = { onPick(choice) },
+                            onLongClick =
+                                (choice as? FfiReactionEmoji.Custom)?.let { custom ->
+                                    { onDetail(custom.emojiId) }
+                                },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ReactionEmojiGlyph(choice, 36)
+                }
+            }
         }
     }
 }
@@ -517,150 +502,6 @@ internal fun GifPicker(
                         }
                     }
             }
-        }
-    }
-}
-
-@Composable
-internal fun ReactionPeople(
-    server: ServerState,
-    model: PapoViewModel,
-    messageId: String,
-    initial: EmojiChoice,
-    onDismiss: () -> Unit,
-) {
-    val message = server.messages.firstOrNull { it.id == messageId }
-    val openProfile = LocalOpenProfile.current
-    var selected by remember(messageId) { mutableStateOf(initial) }
-    val details = server.reactionDetails.firstOrNull { it.messageId == messageId }
-    val loading = messageId in server.reactionLoading
-    LaunchedEffect(messageId) {
-        model.command(
-            io.github.chriexpe.papo.core.Action.ReactionDetails(server.selected, messageId, false),
-            server.url,
-        )
-    }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .navigationBarsPadding()
-                .padding(20.dp)
-                .testTag("reaction-people")
-        ) {
-            Text(ui(R.string.reactions), style = MaterialTheme.typography.titleLarge)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(message?.reactions.orEmpty(), key = { "${it.custom}/${it.emoji}" }) { r ->
-                    val e =
-                        EmojiChoice(
-                            r.emoji,
-                            r.custom,
-                            server.emojis.firstOrNull { it.id == r.emoji }?.name ?: r.emoji,
-                        )
-                    FilterChip(
-                        selected.key == e.key,
-                        { selected = e },
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                EmojiGlyph(server, e, 24, model)
-                                Text(" ${r.count}")
-                            }
-                        },
-                    )
-                }
-            }
-            message?.let { m ->
-                val mine =
-                    m.reactions.any {
-                        it.emoji == selected.value && it.custom == selected.custom && it.mine
-                    }
-                TextButton(
-                    onClick = {
-                        model.react(server, m, selected)
-                        model.command(
-                            io.github.chriexpe.papo.core.Action.ReactionDetails(
-                                server.selected,
-                                messageId,
-                                false,
-                            ),
-                            server.url,
-                        )
-                    }
-                ) {
-                    Text(
-                        if (mine) ui(R.string.remove_my_reaction) else ui(R.string.add_my_reaction)
-                    )
-                }
-            }
-            val users =
-                details
-                    ?.groups
-                    ?.firstOrNull { it.emoji == selected.value && it.custom == selected.custom }
-                    ?.users
-                    .orEmpty()
-                    .distinctBy { it.id }
-            LazyColumn(Modifier.weight(1f, fill = false)) {
-                items(users, key = { it.id }) { person ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                onDismiss()
-                                openProfile(person.id)
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        UserAvatar(person.id, person.name)
-                        Text(person.name, color = userNameColor(person.id))
-                        if (person.id == server.me)
-                            Text(
-                                ui(R.string.you),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                    }
-                }
-            }
-            if (loading)
-                CircularProgressIndicator(Modifier.padding(16.dp).size(24.dp), strokeWidth = 2.dp)
-            else if (details == null)
-                TextButton(
-                    onClick = {
-                        model.command(
-                            io.github.chriexpe.papo.core.Action.ReactionDetails(
-                                server.selected,
-                                messageId,
-                                false,
-                            ),
-                            server.url,
-                        )
-                    }
-                ) {
-                    Text(ui(R.string.retry_loading_reactions))
-                }
-            else if (details.more)
-                TextButton(
-                    onClick = {
-                        model.command(
-                            io.github.chriexpe.papo.core.Action.ReactionDetails(
-                                server.selected,
-                                messageId,
-                                true,
-                            ),
-                            server.url,
-                        )
-                    }
-                ) {
-                    Text(ui(R.string.load_more_people))
-                }
-            else if (users.isEmpty())
-                Text(
-                    ui(R.string.no_reactions_yet),
-                    modifier = Modifier.padding(vertical = 16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
         }
     }
 }

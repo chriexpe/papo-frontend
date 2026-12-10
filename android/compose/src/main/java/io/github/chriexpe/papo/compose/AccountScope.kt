@@ -211,6 +211,27 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             .orEmpty()
     }
 
+    /**
+     * The SDK's ranking of this account's most used emoji, with its defaults while there is none.
+     */
+    fun frequentEmoji(count: Int): List<FfiReactionEmoji> {
+        emojiObservation
+        expressionObservation
+        val usage = expressionLibrary?.emojiUsage.orEmpty()
+        return emojiSearcher
+            ?.let { runCatching { it.frequent(usage, count.toUInt()) }.getOrNull() }
+            .orEmpty()
+    }
+
+    /** This account's favourite server stickers, by emoji id, in the library's order. */
+    val favoriteStickers: List<String>
+        get() {
+            expressionObservation
+            return expressionLibrary?.favorites.orEmpty().mapNotNull {
+                (it.id as? com.papo.sdk.generated.FfiExpressionId.Sticker)?.id
+            }
+        }
+
     /** One of this server's custom emoji, from the SDK catalog; null while unknown. */
     fun customEmoji(id: String): FfiCustomEmoji? {
         emojiObservation

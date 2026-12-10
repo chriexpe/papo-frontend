@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -112,6 +113,8 @@ internal sealed interface MessageSheetResult {
     data class Reactions(val message: MessageItem) : MessageSheetResult
 
     data class Retry(val message: MessageItem) : MessageSheetResult
+
+    data class MoreReactions(val id: String) : MessageSheetResult
 }
 
 /**
@@ -197,6 +200,9 @@ internal fun MessageActionsSheet(
                                 ReactionEmojiGlyph(emoji, 28)
                             }
                         }
+                    }
+                    IconButton(onClick = { finish(MessageSheetResult.MoreReactions(message.id)) }) {
+                        Icon(Icons.Outlined.AddReaction, ui(R.string.more_reactions))
                     }
                 }
             }

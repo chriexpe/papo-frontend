@@ -36,6 +36,7 @@ internal fun BoxScope.ConversationComposerBar(
     onCancelOpening: () -> Unit,
     onOpenOriginal: (String) -> Unit,
     onSent: () -> Unit,
+    onEmoji: () -> Unit,
     onHeight: (Dp) -> Unit,
 ) {
     val dimensions = LocalUiDimensions.current
@@ -161,15 +162,14 @@ internal fun BoxScope.ConversationComposerBar(
                                 )
                             },
                             actions = {
-                                // The emoji and GIF pickers move with the expressions
-                                // group.
-                                IconButton(onClick = {}, modifier = Modifier.size(48.dp)) {
+                                IconButton(onClick = onEmoji, modifier = Modifier.size(48.dp)) {
                                     Icon(
                                         Icons.Outlined.SentimentSatisfiedAlt,
                                         ui(R.string.emoji_and_stickers),
                                         Modifier.size(22.dp),
                                     )
                                 }
+                                // The GIF picker returns with its own step.
                                 IconButton(
                                     onClick = {},
                                     modifier = Modifier.size(48.dp),
