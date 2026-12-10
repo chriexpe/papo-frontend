@@ -51,7 +51,7 @@ internal class SdkAppShellSlots(
             () -> Unit,
             (FfiSession, SdkConversationTarget, FfiTimelineOpen?) -> Unit,
         ) -> Unit,
-    val demo: @Composable (() -> Unit) -> Unit,
+    val demo: @Composable (() -> Unit, () -> Unit) -> Unit,
     val profile: (SdkSessionOwner, String, SdkConversationRoute) -> Unit,
     val options: (SdkSessionOwner, SdkConversationTarget, SdkConversationRoute) -> Unit,
 )
@@ -162,7 +162,13 @@ internal fun SdkAppShell(
         }
     }
     if (demo) {
-        slots.demo { demo = false }
+        slots.demo(
+            { demo = false },
+            {
+                demo = false
+                showServers()
+            },
+        )
         return
     }
     val server = registry.servers.items.firstOrNull { it.id == navigation.selectedServer }
@@ -193,7 +199,9 @@ internal fun SdkAppShell(
                     onSwitch = { entry.show() },
                     onRecovery = { recovery = "" },
                 )
-            registry.servers.items.isEmpty() && registry.removals.items.isEmpty() ->
+            registry.servers.items.isEmpty() &&
+                registry.removals.items.isEmpty() &&
+                navigation.tab != "Servers" ->
                 Welcome(
                     entry.opening,
                     entry.error.ifBlank { navigation.error },

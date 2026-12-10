@@ -165,7 +165,7 @@ private fun SdkProviderPreview(
 }
 
 @Composable
-private fun SdkCustomEmbedCard(
+internal fun SdkCustomEmbedCard(
     card: FfiLinkCardView,
     original: FfiEmbed,
     onActions: () -> Unit,

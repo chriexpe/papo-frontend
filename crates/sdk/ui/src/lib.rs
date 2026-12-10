@@ -153,12 +153,14 @@ pub use server_badges::{
     ServerBadgesSubscription, ServerBadgesUpdate,
 };
 pub use server_metadata::{ServerMetadataService, ServerMetadataSubscription, ServerMetadataView};
+mod local_sample;
 mod timeline;
 mod timeline_arrivals;
 mod timeline_item;
 mod timeline_reading;
 mod timeline_seek;
 mod timeline_window;
+pub use local_sample::{LocalSampleLine, LocalSampleReply, local_sample_items};
 
 pub use papo_sdk::VisibilityContinuity;
 pub use timeline::{

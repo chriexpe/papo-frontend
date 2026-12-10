@@ -40,15 +40,53 @@ internal fun BoxScope.SdkConversationHeader(
     onReconnect: () -> Unit,
     onHeight: (Dp, Dp) -> Unit,
 ) {
+    NativeConversationHeader(
+        target.id,
+        target.title,
+        target.topic,
+        target.isDirect,
+        onBack,
+        onPins,
+        onMembers,
+        onHeight,
+    ) {
+        if (connection != FfiConnectionState.Online)
+            GlassPill(Modifier.padding(top = 8.dp), radius = 24) {
+                ConnectionBanner(
+                    if (
+                        connection is FfiConnectionState.Connecting ||
+                            connection is FfiConnectionState.Backoff
+                    )
+                        "connecting"
+                    else "offline",
+                    onReconnect,
+                )
+            }
+    }
+}
+
+/** Native header geometry also used by an explicit offline sample, without connection claims. */
+@Composable
+internal fun BoxScope.NativeConversationHeader(
+    id: String,
+    title: String,
+    topic: String,
+    direct: Boolean,
+    onBack: () -> Unit,
+    onPins: () -> Unit,
+    onMembers: () -> Unit,
+    onHeight: (Dp, Dp) -> Unit,
+    status: @Composable ColumnScope.() -> Unit = {},
+) {
     val appearance = LocalClientPreferences.current
     val dimensions = LocalUiDimensions.current
     val density = LocalDensity.current
     var expanded by
-        rememberSaveable(target.id) {
-            mutableStateOf(appearance.showDescription && target.topic.isNotBlank())
+        rememberSaveable(id) {
+            mutableStateOf(appearance.showDescription && topic.isNotBlank())
         }
-    var touched by remember(target.id) { mutableStateOf(false) }
-    LaunchedEffect(target.id) {
+    var touched by remember(id) { mutableStateOf(false) }
+    LaunchedEffect(id) {
         if (expanded) {
             delay(6000)
             if (!touched) expanded = false
@@ -109,7 +147,7 @@ internal fun BoxScope.SdkConversationHeader(
                         UpdateIndicator()
                     }
                     Text(
-                        target.title,
+                        title,
                         Modifier.weight(1f).padding(horizontal = 4.dp),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleMedium,
@@ -126,9 +164,8 @@ internal fun BoxScope.SdkConversationHeader(
                 }
                 if (expanded)
                     Text(
-                        target.topic.ifBlank {
-                            if (target.isDirect)
-                                ui(R.string.direct_conversation_with_1_s, target.title)
+                        topic.ifBlank {
+                            if (direct) ui(R.string.direct_conversation_with_1_s, title)
                             else ui(R.string.no_channel_description_yet)
                         },
                         Modifier.fillMaxWidth()
@@ -142,17 +179,6 @@ internal fun BoxScope.SdkConversationHeader(
                     )
             }
         }
-        if (connection != FfiConnectionState.Online)
-            GlassPill(Modifier.padding(top = 8.dp), radius = 24) {
-                ConnectionBanner(
-                    if (
-                        connection is FfiConnectionState.Connecting ||
-                            connection is FfiConnectionState.Backoff
-                    )
-                        "connecting"
-                    else "offline",
-                    onReconnect,
-                )
-            }
+        status()
     }
 }

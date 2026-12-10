@@ -11,6 +11,7 @@ import org.junit.runners.Suite
     AccountSettingsUiTest::class,
     ProfileActionsUiTest::class,
     SdkNotificationUiTest::class,
+    ExploreUiTest::class,
     CoreBridgeTest::class,
     ChatStatePublicationTest::class,
     MediaEditorTest::class,

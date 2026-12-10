@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_explore_action_gap">This action isn’t available in the local sample. Sign in to use it in a conversation.</string>
+    <string name="sdk_explore_search_gap">Searching the local sample isn’t available yet. Clear the search to browse its channels.</string>
+    <string name="sdk_explore_send_gap">Sending isn’t available in the local sample. Your text stays in this preview; no message was sent.</string>
+    <string name="sdk_explore_export_gap">Saving files isn’t available in the local sample.</string>
+</resources>

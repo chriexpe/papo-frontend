@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use imbl::Vector;
 use papo_sdk::{Message, Uuid};
-use papo_sdk_ui::message_content::MessageContent;
-use papo_sdk_ui::{ReplyOriginal, TimelineItem};
+use papo_sdk_ui::{LocalSampleLine, LocalSampleReply, TimelineItem, local_sample_items};
 use serde_json::{Value, json};
 
 use super::assets::Asset;
@@ -116,49 +115,21 @@ pub(super) fn items(lines: &[Line], channel: Uuid, time: &LocalTime) -> Vector<A
         .iter()
         .map(|(name, token)| (*name, token as &dyn std::fmt::Display))
         .collect();
-    let mut held: Vec<(Uuid, Arc<Message>, Arc<MessageContent>)> = Vec::new();
-    let mut items = Vector::new();
-    let mut day = None;
-    for line in lines {
+    local_sample_items(lines.iter().filter_map(|line| {
         let at_us =
             today_start_us + (line.minute - line.days_ago * MINUTES_PER_DAY) * MICROS_PER_MINUTE;
         let text = strings::showroom_line(line.text, &arguments);
-        let Some(message) = message(line, channel, &text, at_us) else {
-            continue;
-        };
-        let message = Arc::new(message);
-        let content = Arc::new(MessageContent::parse(&text));
-        let this_day = time.day_of(at_us);
-        if day != Some(this_day) {
-            day = Some(this_day);
-            items.push_back(Arc::new(TimelineItem::DateSeparator {
-                day: this_day,
-                before: line.id,
-            }));
-        }
-        let reply = match line.reply {
-            Reply::None => None,
-            Reply::Deleted => Some(ReplyOriginal::Deleted),
-            Reply::To(original) => {
-                held.iter()
-                    .find(|(id, _, _)| *id == original)
-                    .map(|(id, message, content)| ReplyOriginal::Held {
-                        id: *id,
-                        message: Arc::clone(message),
-                        content: Arc::clone(content),
-                    })
-            }
-        };
-        held.push((line.id, Arc::clone(&message), Arc::clone(&content)));
-        items.push_back(Arc::new(TimelineItem::Message {
+        Some(LocalSampleLine {
             id: line.id,
-            message,
-            content,
-            reply,
-            pending: None,
-        }));
-    }
-    items
+            message: Arc::new(message(line, channel, &text, at_us)?),
+            day: time.day_of(at_us),
+            reply: match line.reply {
+                Reply::None => LocalSampleReply::None,
+                Reply::Deleted => LocalSampleReply::Deleted,
+                Reply::To(original) => LocalSampleReply::To(original),
+            },
+        })
+    }))
 }
 
 /// The mention token each `{{name}}` place in a line takes.

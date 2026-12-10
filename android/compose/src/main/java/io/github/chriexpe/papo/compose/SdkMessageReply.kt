@@ -55,6 +55,25 @@ internal fun SdkMessageReply(
     val text =
         if (original == FfiReplyOriginal.Deleted) ui(R.string.sdk_reply_deleted)
         else snippet?.takeIf { it.isNotBlank() } ?: ui(R.string.reply_to_an_earlier_message)
+    NativeMessageReply(
+        id,
+        text,
+        view?.let { sdkAuthorName(it.author, members) },
+        target != null,
+    ) {
+        target?.let(onJump)
+    }
+}
+
+/** Original reply decoration over already-resolved native text, including local sample rows. */
+@Composable
+internal fun NativeMessageReply(
+    id: String,
+    text: String,
+    author: String?,
+    canOpen: Boolean,
+    onOpen: () -> Unit,
+) {
     val compact = LocalMessageAppearance.current.extraCompact
     val color = MaterialTheme.colorScheme.outlineVariant
     Row(
@@ -78,11 +97,11 @@ internal fun SdkMessageReply(
                 else Modifier.clip(RoundedCornerShape(8.dp))
             )
             .clickable(
-                enabled = target != null,
+                enabled = canOpen,
                 role = Role.Button,
                 onClickLabel = ui(R.string.open_original_message),
             ) {
-                target?.let(onJump)
+                onOpen()
             }
             .then(
                 if (compact) Modifier
@@ -99,9 +118,9 @@ internal fun SdkMessageReply(
         )
         Text(
             buildAnnotatedString {
-                if (compact && view != null) {
+                if (compact && author != null) {
                     withStyle(SpanStyle(fontWeight = FontWeight.Medium)) {
-                        append(sdkAuthorName(view.author, members))
+                        append(author)
                     }
                     append("  ")
                 }
