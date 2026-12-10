@@ -1,0 +1,384 @@
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.papo.sdk.SecretBytes
+import com.papo.sdk.ServerListDelivery
+import com.papo.sdk.ServerListState
+import com.papo.sdk.collectWhileActive
+import com.papo.sdk.generated.FfiAuth
+import com.papo.sdk.generated.FfiAuthException
+import com.papo.sdk.generated.FfiAuthFailure
+import com.papo.sdk.generated.FfiAuthState
+import com.papo.sdk.generated.FfiClient
+import com.papo.sdk.generated.FfiCreateServerRequest
+import com.papo.sdk.generated.FfiDiscoveryException
+import com.papo.sdk.generated.FfiDiscoveryFailure
+import com.papo.sdk.generated.FfiException
+import com.papo.sdk.generated.FfiLastPlace
+import com.papo.sdk.generated.FfiSavedAccount
+import com.papo.sdk.generated.FfiSavedServer
+import com.papo.sdk.generated.FfiServerSetup
+import com.papo.sdk.generated.FfiServerSetupException
+import com.papo.sdk.generated.FfiServerSetupResult
+import com.papo.sdk.generated.canonicalServerAddress
+import com.papo.sdk.generated.shownAccount
+import com.papo.sdk.serverListDeliveries
+import com.papo.sdk.states
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** A saved server and the account the SDK says it shows; no account means nobody signed in. */
+internal data class ShownServer(val server: FfiSavedServer, val account: FfiSavedAccount?)
+
+/** This Activity's image of the SDK registry, and whether its first image has arrived. */
+@Stable
+internal class Registry(val list: ServerListState) {
+    var loaded by mutableStateOf(false)
+        private set
+
+    fun apply(delivery: ServerListDelivery) {
+        list.apply(delivery)
+        loaded = true
+    }
+}
+
+/**
+ * The collection runs while the screen is started and ends with the composition; a replacement
+ * client gets a fresh image.
+ */
+@Composable
+internal fun rememberServerList(client: FfiClient, onFailure: (Exception) -> Unit): Registry {
+    val owner = LocalLifecycleOwner.current
+    val registry = remember(client) { Registry(ServerListState()) }
+    DisposableEffect(client, owner) {
+        val collection =
+            client.serverListDeliveries().collectWhileActive(owner, onFailure = onFailure) {
+                registry.apply(it)
+            }
+        onDispose {
+            collection.cancel()
+            registry.list.close()
+        }
+    }
+    return registry
+}
+
+/** The shown account of each saved server, in the registry's order. */
+internal fun ServerListState.shownServers(): List<ShownServer> =
+    servers.items.map { server ->
+        ShownServer(server, runCatching { shownAccount(accounts.items, server.id) }.getOrNull())
+    }
+
+/**
+ * The authentication capability for what a server shows: its shown account when there is one,
+ * otherwise the server's sign-in entry. Like a session wrapper, it is left to its cleaner: its
+ * state observation may still be opening on another thread when the composition leaves.
+ */
+@Composable
+internal fun rememberAuth(client: FfiClient, shown: ShownServer): FfiAuth? =
+    remember(client, shown.server.id, shown.account?.id) {
+        runCatching {
+            shown.account?.let { client.accountAuth(it.id) } ?: client.auth(shown.server.id)
+        }
+            .getOrNull()
+    }
+
+@Composable
+internal fun FfiAuth.stateWithLifecycle(): State<FfiAuthState> =
+    remember(this) { states().endQuietly() }.collectAsStateWithLifecycle(initialValue = state())
+
+/**
+ * Whether the account can show its conversations. Restoring and server-unavailable accounts keep
+ * their cache-first chat; signed-out, expired and private-server states need the sign-in screen.
+ */
+internal val FfiAuthState.showsChat: Boolean
+    get() =
+        when (this) {
+            FfiAuthState.READY,
+            FfiAuthState.NEEDS_SERVER,
+            FfiAuthState.RESTORING -> true
+            else -> false
+        }
+
+/** The sign-in screen's step; the composable keeps its established fields for each. */
+internal enum class AuthStep {
+    Starting,
+    Locked,
+    Credentials,
+    NameServer,
+}
+
+internal fun FfiAuthState.authStep(): AuthStep =
+    when (this) {
+        FfiAuthState.NEEDS_SERVER_PASSWORD -> AuthStep.Locked
+        FfiAuthState.RESTORING -> AuthStep.Starting
+        else -> AuthStep.Credentials
+    }
+
+/**
+ * The initial configuration of an unconfigured server. It holds the original SDK setup capability
+ * and, once entered, the owner's credentials in memory only until creation finishes or the flow is
+ * abandoned. Nothing here is saved.
+ */
+internal class PendingSetup(val address: String, val setup: FfiServerSetup) {
+    var owner by mutableStateOf<Pair<String, String>?>(null)
+}
+
+/**
+ * Native form state for adding a server and its first-time setup. The registry, discovery,
+ * provisioning and authentication all stay in the SDK; this only remembers which form is showing,
+ * whether it is busy and what it failed with.
+ */
+@Stable
+internal class AccountEntry(private val client: FfiClient, private val scope: CoroutineScope) {
+    var opening by mutableStateOf(false)
+        private set
+
+    var error by mutableStateOf("")
+
+    var setup by mutableStateOf<PendingSetup?>(null)
+        private set
+
+    var selectedServerId by mutableStateOf<String?>(null)
+        private set
+
+    fun restoreSelection() {
+        scope.launch {
+            val place = runCatching { client.rememberedPlace().place }.getOrNull()
+            if (selectedServerId == null && place is FfiLastPlace.Server)
+                selectedServerId = place.serverId
+        }
+    }
+
+    fun select(serverId: String) {
+        selectedServerId = serverId
+        scope.launch { runCatching { client.rememberPlace(FfiLastPlace.Server(serverId)) } }
+    }
+
+    /**
+     * Adds and selects a server. An already saved address is selected again rather than added
+     * twice; an unconfigured server starts its first-time setup instead.
+     */
+    fun addServer(address: String, known: List<FfiSavedServer>, onAdded: () -> Unit = {}) {
+        if (opening) return
+        opening = true
+        error = ""
+        scope.launch {
+            try {
+                val canonical = runCatching { canonicalServerAddress(address).id }.getOrNull()
+                val existing = known.firstOrNull { it.id == canonical }
+                if (existing != null) select(existing.id)
+                else select(client.addServer(address, nowMicros()).id)
+                onAdded()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: FfiDiscoveryException.Failed) {
+                logAccountFailure("add server", failure)
+                val unconfigured = failure.classification == FfiDiscoveryFailure.NOT_SET_UP
+                if (unconfigured) {
+                    beginSetup(address)
+                    onAdded()
+                } else error = discoveryFailureText(failure)
+            } catch (failure: Exception) {
+                logAccountFailure("add server", failure)
+                error = discoveryFailureText(failure)
+            } finally {
+                opening = false
+            }
+        }
+    }
+
+    private suspend fun beginSetup(address: String) {
+        try {
+            setup = PendingSetup(address, client.prepareServerSetup(address))
+        } catch (_: FfiServerSetupException.AlreadyConfigured) {
+            // Configured since discovery: it is an ordinary server again.
+            select(client.addServer(address, nowMicros()).id)
+        }
+    }
+
+    fun abandonSetup() {
+        setup?.setup?.let {
+            it.release()
+            it.close()
+        }
+        setup = null
+        error = ""
+    }
+
+    /**
+     * Records the owner's credentials for creation. A new account is registered first, through the
+     * setup's own SDK owner; registration never signs in by itself.
+     */
+    fun setupOwner(username: String, password: String, register: Boolean) {
+        val pending = setup ?: return
+        if (opening) return
+        opening = true
+        error = ""
+        scope.launch {
+            try {
+                if (register) pending.setup.registerOwner(username, secret(password))
+                pending.owner = username to password
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                logAccountFailure("setup owner", failure)
+                error = setupFailureText(failure)
+            } finally {
+                opening = false
+            }
+        }
+    }
+
+    /**
+     * Creates the server, then saves it and signs the owner in as an ordinary account. An uncertain
+     * creation is never repeated: the flow ends and the next attempt rediscovers what the server
+     * now reports.
+     */
+    fun createServer(name: String) {
+        val pending = setup ?: return
+        val (username, password) = pending.owner ?: return
+        if (opening) return
+        opening = true
+        error = ""
+        scope.launch {
+            try {
+                val outcome =
+                    pending.setup.provision(
+                        username,
+                        secret(password),
+                        // As before: a public server with no icon or shared password yet.
+                        FfiCreateServerRequest(name, null, null, null, public = true),
+                    )
+                when (val result = outcome.result) {
+                    is FfiServerSetupResult.Created,
+                    FfiServerSetupResult.AlreadyConfigured -> {
+                        abandonSetup()
+                        val added = client.addServer(pending.address, nowMicros())
+                        select(added.id)
+                        client.auth(added.id).use { signIn(it, username, password, false) }
+                    }
+                    is FfiServerSetupResult.AuthenticationFailed ->
+                        error = authFailureText(result.reason)
+                    is FfiServerSetupResult.Rejected -> error = ui(R.string.sign_in_error_failed)
+                    else -> {
+                        abandonSetup()
+                        error = ui(R.string.sign_in_error_failed)
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                logAccountFailure("create server", failure)
+                abandonSetup()
+                error = setupFailureText(failure)
+            } finally {
+                opening = false
+            }
+        }
+    }
+}
+
+/**
+ * Signs in through one original authentication owner and shows the signed-in account on its server.
+ * Registration is a separate backend step and never signs in by itself.
+ */
+internal suspend fun signIn(auth: FfiAuth, username: String, password: String, register: Boolean) {
+    if (register) auth.register(username, password)
+    val session = auth.login(username, password, nowMicros())
+    try {
+        session.makeActive()
+    } finally {
+        session.close()
+    }
+}
+
+/**
+ * Records which account step failed and its typed category, as desktop's sign-in does. The SDK's
+ * failure text is sanitized; credentials never reach it.
+ */
+internal fun logAccountFailure(step: String, failure: Exception) {
+    android.util.Log.i("Papo", "$step failed: ${failure.javaClass.simpleName}: ${failure.message}")
+}
+
+internal fun nowMicros(): Long = System.currentTimeMillis() * 1_000
+
+private fun secret(text: String) = SecretBytes(text.toByteArray())
+
+internal fun discoveryFailureText(failure: Exception): String =
+    when (failure) {
+        is FfiDiscoveryException.Failed ->
+            when (failure.classification) {
+                FfiDiscoveryFailure.NOT_PAPO -> ui(R.string.sign_in_error_not_papo)
+                FfiDiscoveryFailure.UNREACHABLE -> ui(R.string.sign_in_error_unreachable)
+                else ->
+                    if (failure.reason is FfiException.InvalidInput)
+                        ui(R.string.invalid_server_address)
+                    else ui(R.string.could_not_open_server)
+            }
+        else -> ui(R.string.could_not_open_server)
+    }
+
+/** The server refused sign-in until its shared password is given. */
+internal val Exception.accessRequired: Boolean
+    get() =
+        this is FfiAuthException.Failed && classification == FfiAuthFailure.SERVER_ACCESS_REQUIRED
+
+internal fun authFailureText(failure: Exception): String =
+    when (failure) {
+        is FfiAuthException.Failed ->
+            when (failure.classification) {
+                FfiAuthFailure.SERVER_ACCESS_REQUIRED ->
+                    ui(R.string.sign_in_error_wrong_server_password)
+                FfiAuthFailure.INVALID_CREDENTIALS -> ui(R.string.sign_in_error_wrong_credentials)
+                FfiAuthFailure.BANNED -> ui(R.string.sign_in_error_banned)
+                FfiAuthFailure.USERNAME_TAKEN -> ui(R.string.sign_in_error_name_taken)
+                FfiAuthFailure.RATE_LIMITED -> ui(R.string.sign_in_error_rate_limited)
+                FfiAuthFailure.NO_RESPONSE -> ui(R.string.sign_in_error_no_response)
+                else ->
+                    if (failure.reason is FfiException.Credential)
+                        ui(R.string.sign_in_error_keyring)
+                    else ui(R.string.sign_in_error_failed)
+            }
+        else -> ui(R.string.sign_in_error_failed)
+    }
+
+/** The server's own password was refused; anything else keeps its sign-in wording. */
+internal fun serverPasswordFailureText(failure: Exception): String =
+    if (
+        failure is FfiAuthException.Failed &&
+            failure.classification in
+                setOf(FfiAuthFailure.INVALID_CREDENTIALS, FfiAuthFailure.SERVER_ACCESS_REQUIRED)
+    )
+        ui(R.string.sign_in_error_wrong_server_password)
+    else authFailureText(failure)
+
+private fun setupFailureText(failure: Exception): String =
+    when (failure) {
+        is FfiServerSetupException.Discovery -> discoveryFailureText(failure.reason)
+        is FfiServerSetupException.RegistrationRejected -> authFailureText(failure.reason)
+        else -> ui(R.string.sign_in_error_failed)
+    }
+
+/** Restores the last shown server once the registry has delivered its first image. */
+@Composable
+internal fun RestoreSelection(entry: AccountEntry) {
+    LaunchedEffect(entry) { entry.restoreSelection() }
+}
+
+/** A value that becomes available once, for example a server's discovered name. */
+@Composable
+internal fun <T> rememberOnce(vararg keys: Any?, load: suspend () -> T?): T? =
+    produceState<T?>(null, *keys) { value = runCatching { load() }.getOrNull() }.value

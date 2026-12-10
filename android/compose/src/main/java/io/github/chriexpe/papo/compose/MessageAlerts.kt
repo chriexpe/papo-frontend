@@ -10,7 +10,6 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import io.github.chriexpe.papo.core.MessageAlert
 import io.github.chriexpe.papo.core.NotificationListener
-import io.github.chriexpe.papo.core.NotificationReconcile
 import io.github.chriexpe.papo.notifications.MessageNotifications
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -326,52 +325,15 @@ class PapoMessagingService : FirebaseMessagingService() {
     }
 }
 
-/** Bounded REST fallback, not a permanent service or a second live connection. */
+/**
+ * Retired: the previous client's REST reconciliation ran its own database and transport. Jobs it
+ * enqueued before this version still name this class, so it stays only to cancel them; the SDK's
+ * background sync replaces it when notifications move to the SDK.
+ */
 class MessageReconcileWorker(context: Context, parameters: WorkerParameters) :
     Worker(context, parameters) {
-    @Volatile private var reconcile: NotificationReconcile? = null
-
     override fun doWork(): Result {
-        MessageAlerts.start(applicationContext)
-        val server = inputData.getString("server") ?: return Result.failure()
-        val owner = inputData.getString("owner") ?: return Result.failure()
-        if (
-            MessageAlerts.owner(server) != owner ||
-                !MessageAlerts.listener.available() ||
-                MessageAlerts.registered(server, owner)
-        )
-            return Result.success()
-        val saved =
-            org.json.JSONArray(
-                applicationContext
-                    .getSharedPreferences("compose-client", 0)
-                    .getString("servers", "[]")
-            )
-        if ((0 until saved.length()).none { saved.optString(it) == server }) return Result.success()
-        val task = NotificationReconcile()
-        reconcile = task
-        return try {
-            if (isStopped) task.cancel()
-            if (
-                task.run(
-                    server,
-                    messageDatabasePath(applicationContext),
-                    AndroidSecrets(applicationContext),
-                    MessageAlerts.listener,
-                )
-            )
-                Result.retry()
-            else Result.success()
-        } catch (_: Exception) {
-            Result.retry()
-        } finally {
-            reconcile = null
-            task.destroy()
-        }
-    }
-
-    override fun onStopped() {
-        reconcile?.cancel()
-        super.onStopped()
+        WorkManager.getInstance(applicationContext).cancelAllWorkByTag("compose-reconcile")
+        return Result.success()
     }
 }

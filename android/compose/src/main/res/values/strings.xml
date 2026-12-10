@@ -994,4 +994,14 @@
     <string name="update_no_notes">No release notes available.</string>
     <string name="update_ignore_version">Ignore this version</string>
     <string name="update_permission">Android will ask you to allow installs from Papo before continuing.</string>
+    <string name="sign_in_error_unreachable">"Couldn\'t connect."</string>
+    <string name="sign_in_error_not_papo">"This isn\'t a Papo server."</string>
+    <string name="sign_in_error_wrong_server_password">"Wrong password."</string>
+    <string name="sign_in_error_wrong_credentials">"Wrong username or password."</string>
+    <string name="sign_in_error_banned">"This account is banned from the server."</string>
+    <string name="sign_in_error_rate_limited">"Too many attempts. Wait a moment."</string>
+    <string name="sign_in_error_no_response">"The server didn\'t respond."</string>
+    <string name="sign_in_error_name_taken">"That name is taken."</string>
+    <string name="sign_in_error_keyring">"Couldn\'t save the password on this device."</string>
+    <string name="sign_in_error_failed">"Something went wrong."</string>
 </resources>

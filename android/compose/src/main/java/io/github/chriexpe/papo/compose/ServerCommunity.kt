@@ -40,7 +40,6 @@ internal val Capabilities.canBanMembers
 
 @Composable
 internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     val revision = server.serverIconRevision
     val image =
         remember(server.url, server.me, revision) {
@@ -50,14 +49,20 @@ internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Mod
                     model.serverIcon(server)
                 }
         }
-    var loaded by remember(server.url, server.me, revision) { mutableStateOf(false) }
+    ServerIcon(server.name, image, modifier)
+}
+
+@Composable
+internal fun ServerIcon(name: String, image: CachedImage?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var loaded by remember(image) { mutableStateOf(false) }
     Box(
         modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).testTag("server-icon").semantics {
-            contentDescription = ui(R.string.label_1_s_server_icon, server.name)
+            contentDescription = ui(R.string.label_1_s_server_icon, name)
             stateDescription = if (loaded) ui(R.string.icon_loaded) else uiLabel("Initials")
         }
     ) {
-        if (!loaded) Avatar(server.name, Modifier.fillMaxSize())
+        if (!loaded) Avatar(name, Modifier.fillMaxSize())
         image?.let {
             ManagedAsyncImage(
                 it,
@@ -67,7 +72,7 @@ internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Mod
                 ContentScale.Crop,
                 onSuccess = { loaded = true },
                 onError = { loaded = false },
-                retentionKey = "server/${server.url}/$revision",
+                retentionKey = "server/${it.identity}",
                 eager = true,
             )
         }

@@ -994,4 +994,14 @@
     <string name="update_no_notes">Sem notas de versão.</string>
     <string name="update_ignore_version">Ignorar esta versão</string>
     <string name="update_permission">O Android pedirá permissão para instalar apps pelo Papo antes de continuar.</string>
+    <string name="sign_in_error_unreachable">"Não deu para conectar."</string>
+    <string name="sign_in_error_not_papo">"Isso não é um servidor Papo."</string>
+    <string name="sign_in_error_wrong_server_password">"Senha incorreta."</string>
+    <string name="sign_in_error_wrong_credentials">"Usuário ou senha incorretos."</string>
+    <string name="sign_in_error_banned">"Esta conta foi banida do servidor."</string>
+    <string name="sign_in_error_rate_limited">"Muitas tentativas. Espere um pouco."</string>
+    <string name="sign_in_error_no_response">"O servidor não respondeu."</string>
+    <string name="sign_in_error_name_taken">"Esse nome já está em uso."</string>
+    <string name="sign_in_error_keyring">"Não deu para guardar a senha neste aparelho."</string>
+    <string name="sign_in_error_failed">"Algo deu errado."</string>
 </resources>

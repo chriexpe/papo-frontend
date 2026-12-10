@@ -102,6 +102,12 @@ android {
                         .joinToString("") { "%02x".format(it) } +
                     "\"",
             )
+            // Provider search is optional; an unconfigured build has no GIF provider.
+            buildConfigField(
+                "String",
+                "GIPHY_API_KEY",
+                "\"" + (firebaseValue("PAPO_GIPHY_API_KEY") ?: "") + "\"",
+            )
             if (configured) config.forEach { (key, value) -> resValue("string", key, value!!) }
             resValue("string", "app_name", if (debug) "Papo Compose" else "Papo")
         }
@@ -123,6 +129,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":sdk"))
     implementation(libs.work.runtime)
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(platform(libs.firebase.bom))

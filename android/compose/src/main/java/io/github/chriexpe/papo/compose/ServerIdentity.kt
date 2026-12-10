@@ -1,0 +1,156 @@
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.papo.sdk.generated.FfiAdmittedServer
+import com.papo.sdk.generated.FfiClient
+import com.papo.sdk.generated.FfiMediaSource
+import com.papo.sdk.generated.FfiServerMetadata
+import com.papo.sdk.generated.FfiSession
+import com.papo.sdk.sdkObservation
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.withContext
+
+/**
+ * What a server row shows: its name and, when it has one, its icon. `private` is discovery's answer
+ * for a server nobody is signed in to: it needs its shared password before sign-in.
+ */
+internal data class ServerIdentity(
+    val name: String,
+    val icon: CachedImage?,
+    val private: Boolean = false,
+)
+
+/**
+ * The retained session of one account, once the SDK has restored it. Its generated wrapper is not
+ * closed from here: observations opened on it may still be starting on another thread, and the
+ * wrapper's own cleaner releases it after its last use. Subscriptions are retired by their flows.
+ */
+@Composable
+internal fun rememberSession(client: FfiClient, shown: ShownServer?): FfiSession? {
+    val account = shown?.account?.id
+    val session by
+        produceState<FfiSession?>(null, client, account) {
+            value = account?.let {
+                try {
+                    client.waitForSession(it)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+    return session
+}
+
+/** The account's admitted server facts: initial image, then every change. */
+internal fun FfiSession.serverMetadata(): Flow<FfiServerMetadata> =
+    sdkObservation(
+            open = { observeServerMetadata() },
+            initial = { it.snapshot() },
+            next = { it.next() },
+            cancel = { it.cancel() },
+        )
+        .endQuietly()
+
+@Composable
+internal fun FfiSession.admittedServer(): FfiAdmittedServer? {
+    val metadata by
+        remember(this) { serverMetadata() }.collectAsStateWithLifecycle(initialValue = null)
+    return metadata?.server
+}
+
+/**
+ * A signed-in account names its server from the SDK's admitted (cached) facts. A server nobody is
+ * signed in to is named by its public discovery answer. Until either answers, the address stands.
+ */
+@Composable
+internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): ServerIdentity {
+    val session = rememberSession(client, shown)
+    val admitted = session?.admittedServer()
+    val discovered =
+        rememberOnce(client, shown.server.address, shown.account == null) {
+            if (shown.account == null) client.discover(shown.server.address) else null
+        }
+    val fallback = addressLabel(shown.server.address)
+    return remember(session, admitted, discovered, shown.server.id) {
+        when {
+            session != null && admitted != null ->
+                ServerIdentity(
+                    admitted.name?.takeIf { it.isNotBlank() } ?: fallback,
+                    admitted.iconFormat?.let {
+                        CachedImage("${shown.server.id}/server-icon/${admitted.id}/$it") {
+                            session.imageBytes(FfiMediaSource.ServerIcon)
+                        }
+                    },
+                )
+            discovered != null ->
+                ServerIdentity(
+                    discovered.name?.takeIf { it.isNotBlank() } ?: fallback,
+                    discovered.icon
+                        ?.bytes
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { bytes ->
+                            CachedImage(
+                                "${shown.server.id}/discovered-icon/${bytes.contentHashCode()}"
+                            ) {
+                                bytes
+                            }
+                        },
+                    private = !discovered.public,
+                )
+            else -> ServerIdentity(fallback, null)
+        }
+    }
+}
+
+/** A server's host, standing in for its name until the server answers. */
+internal fun addressLabel(address: String): String =
+    runCatching { address.toUri().host }.getOrNull()?.takeIf { it.isNotBlank() } ?: address
+
+/** Images larger than this are not pictures a row or avatar can show. */
+private const val IMAGE_LIMIT_BYTES = 16L * 1024 * 1024
+
+/** Reads one SDK-authorized image representation in full, releasing the SDK read on return. */
+internal suspend fun FfiSession.imageBytes(source: FfiMediaSource): ByteArray =
+    withContext(Dispatchers.IO) {
+        val media = mediaFetch(source)
+        try {
+            val length = media.info().lengthBytes
+            require(length <= IMAGE_LIMIT_BYTES.toULong()) { "image too large" }
+            val bytes = ByteArray(length.toInt())
+            var offset = 0
+            while (offset < bytes.size) {
+                val chunk =
+                    media.read(
+                        offset.toULong(),
+                        minOf(READ_CHUNK_BYTES, bytes.size - offset).toUInt(),
+                    )
+                if (chunk.isEmpty()) break
+                chunk.copyInto(bytes, offset)
+                offset += chunk.size
+            }
+            if (offset == bytes.size) bytes else bytes.copyOf(offset)
+        } finally {
+            media.release()
+            media.close()
+        }
+    }
+
+private const val READ_CHUNK_BYTES = 256 * 1024
+
+/**
+ * Ends an observation when the SDK closes it (sign-out, removal, shutdown) instead of failing the
+ * composition that shows it; the screen keeps its last value. Cancellation still propagates.
+ */
+internal fun <T> Flow<T>.endQuietly(): Flow<T> = catch { failure ->
+    if (failure is CancellationException || failure !is Exception) throw failure
+}

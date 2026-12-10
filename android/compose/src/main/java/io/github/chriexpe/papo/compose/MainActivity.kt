@@ -11,11 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,14 +22,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
+import com.papo.sdk.generated.FfiAuth
+import com.papo.sdk.generated.FfiAuthState
+import com.papo.sdk.generated.FfiClient
 import dev.chrisbanes.haze.HazeState
-import io.github.chriexpe.papo.core.Action
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import dev.chrisbanes.haze.hazeSource
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val model: PapoViewModel by lazy { (application as PapoApplication).model }
+    private val application: PapoApplication
+        get() = getApplication() as PapoApplication
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(AppLanguage.context(base))
@@ -41,80 +42,45 @@ class MainActivity : ComponentActivity() {
         AppLanguage.update(this)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) MessageAlerts.target(intent)?.let(model::offerNotification)
         consumeRecovery(intent)
-        setContent { PapoApp(model) }
+        setContent { PapoApp() }
     }
 
     override fun onStart() {
         super.onStart()
-        MessageAlerts.foreground = true
-        MessageAlerts.refresh()
-        model.resume()
-        (application as PapoApplication).updates.check()
+        // Returning to the app is a reconnect hint, as on desktop after a resume.
+        application.sdk.reconnectAll()
+        application.updates.check()
     }
 
-    override fun onStop() {
-        MessageAlerts.foreground = false
-        super.onStop()
-    }
-
-    // Notification routes are consumed immediately. Keep the launch intent so
-    // recreating the Activity cannot replay a later navigation request.
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        MessageAlerts.target(intent)?.let(model::offerNotification)
         consumeRecovery(intent)
     }
 
     private fun consumeRecovery(intent: android.content.Intent?) {
         val raw = intent?.dataString ?: return
         if (isRecoveryIntent(raw)) {
-            model.offerRecovery(raw)
+            application.offerRecovery(raw)
             intent.data = null
         }
     }
 }
 
 @Composable
-fun PapoApp(
-    model: PapoViewModel = (LocalContext.current.applicationContext as PapoApplication).model
-) {
+fun PapoApp() {
     val context = LocalContext.current
-    val updates =
-        remember(context.applicationContext) {
-            (context.applicationContext as PapoApplication).updates
-        }
+    val application = context.applicationContext as PapoApplication
+    val updates = application.updates
     val localeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
     LaunchedEffect(localeConfiguration) { AppLanguage.update(context) }
-    val state by model.state.collectAsStateWithLifecycle()
-    LocalNetworkPermission(model, state.servers)
     val preferences = LocalContext.current.getSharedPreferences("compose-appearance", 0)
     val appearance = remember(preferences) { ClientPreferences(preferences) }
     DisposableEffect(appearance) { onDispose { appearance.close() } }
     val theme = appearance.theme
     val glass = appearance.glass
-    val messageAppearance = appearance.messageAppearance(state.active)
-    val accountOwners = state.servers.map { Triple(it.url, it.me, it.screen) }
-    LaunchedEffect(accountOwners) { model.accountAppearance.synchronize(state.servers) }
-    val appearanceServer = state.active
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    // Refresh on account/reconnect/app entry. The request itself belongs to the ViewModel.
-    LaunchedEffect(
-        appearanceServer?.url,
-        appearanceServer?.me,
-        appearanceServer?.screen,
-        appearanceServer?.connection,
-        lifecycle,
-    ) {
-        if (appearanceServer?.screen == "chat" && appearanceServer.me.isNotBlank()) {
-            lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                if (appearanceServer.connection == "online")
-                    model.accountAppearance.refresh(appearanceServer, force = true)
-                kotlinx.coroutines.awaitCancellation()
-            }
-        }
-    }
+    // Account appearance moves with the settings group; until then the device defaults apply.
+    val messageAppearance = appearance.messageAppearance(null)
     val dark =
         when (theme) {
             "Dark" -> true
@@ -182,381 +148,239 @@ fun PapoApp(
             LocalGlass provides glass,
             LocalContentColor provides colors.onSurface,
         ) {
-            ExternalLinkHost(model::offerRecovery) {
-                val recoveryLink by model.recoveryLink.collectAsStateWithLifecycle()
-                if (recoveryLink != null)
-                    AccountRecovery(
-                        recoveryLink!!,
-                        state.active?.url?.takeUnless { it.startsWith("demo:") }.orEmpty(),
-                        model::consumeRecovery,
-                    )
-                var adding by rememberSaveable { mutableStateOf(false) }
-                var tab by rememberSaveable { mutableStateOf("Chats") }
-                var settingsOrigin by rememberSaveable { mutableStateOf("Chats") }
-                var inConversation by rememberSaveable { mutableStateOf(false) }
-                var revealingChannels by remember { mutableStateOf(false) }
-                val server = state.active
-                val conversationStates = rememberSaveableStateHolder()
-                var conversationScope by rememberSaveable { mutableStateOf("") }
-                val showingConversation =
-                    inConversation && conversationScope == "${server?.url}/${server?.me}"
-                var conversationId by rememberSaveable { mutableStateOf("") }
-                fun enterConversation(target: ServerState) {
-                    conversationScope = "${target.url}/${target.me}"
-                    conversationId =
-                        model.state.value.servers
-                            .firstOrNull {
-                                it.url == target.url && it.me == target.me
-                            }
-                            ?.selectedChannel
-                            .orEmpty()
-                    inConversation = true
+            ExternalLinkHost(application::offerRecovery) {
+                val recoveryLink by application.recoveryLink.collectAsStateWithLifecycle()
+                recoveryLink?.let { link ->
+                    AccountRecovery(link, "", application::consumeRecovery)
                 }
-                // Arm removal detection only after this composition has observed
-                // the route. Empty bootstrap snapshots must not close a restored chat.
-                var conversationWasPresent by
-                    remember(server?.url, server?.me, conversationId) {
-                        mutableStateOf(false)
-                    }
-                LaunchedEffect(showingConversation, server?.channels, server?.dms, conversationId) {
-                    if (showingConversation && conversationId.isNotBlank()) {
-                        val present =
-                            (server?.channels.orEmpty() + server?.dms.orEmpty()).any {
-                                it.id == conversationId
-                            }
-                        if (present) conversationWasPresent = true
-                        else if (conversationWasPresent) inConversation = false
-                    }
-                }
-                var profileId by remember { mutableStateOf<String?>(null) }
-                var profileServerUrl by remember { mutableStateOf("") }
-                var profileOwner by remember { mutableStateOf("") }
-                val openScopedProfile: (ServerState, String) -> Unit = { target, id ->
-                    profileServerUrl = target.url
-                    profileOwner = target.me
-                    profileId = id
-                }
-                val profileServer =
-                    state.servers.firstOrNull {
-                        it.url == profileServerUrl && it.me == profileOwner && it.screen == "chat"
-                    }
-                var externalProfile by
-                    remember(state.activeUrl) {
-                        mutableStateOf<io.github.chriexpe.papo.core.ExternalAuthorView?>(null)
-                    }
-                val openProfile: (String) -> Unit = { id ->
-                    externalProfile = null
-                    server?.let { openScopedProfile(it, id) }
-                }
-                val leaveConversation: () -> Unit = { inConversation = false }
-                SideEffect {
-                    model.visibleConversation(
-                        if (showingConversation && profileId == null && externalProfile == null)
-                            server?.url.orEmpty()
-                        else ""
-                    )
-                }
-                val notificationTarget by model.notificationTarget.collectAsStateWithLifecycle()
-                LaunchedEffect(notificationTarget) {
-                    val target = notificationTarget ?: return@LaunchedEffect
-                    val matches =
-                        kotlinx.coroutines
-                            .withTimeoutOrNull(20_000) {
-                                model.state
-                                    .map { current ->
-                                        current.servers.filter { candidate ->
-                                            candidate.screen == "chat" &&
-                                                candidate.me.isNotBlank() &&
-                                                (target.server.isBlank() ||
-                                                    target.server == candidate.url) &&
-                                                (target.owner.isBlank() ||
-                                                    target.owner == candidate.me) &&
-                                                (candidate.channels + candidate.dms).any {
-                                                    it.id == target.channel
-                                                }
-                                        }
-                                    }
-                                    .first { it.isNotEmpty() }
-                            }
-                            .orEmpty()
-                    if (matches.size == 1) {
-                        val destination = matches.single()
-                        model.consumeNotification(target)
-                        model.navigate(
-                            destination,
-                            Action.SelectChannel(target.channel),
-                            target.message,
-                        ) {
-                            adding = false
-                            profileId = null
-                            externalProfile = null
-                            tab = "Chats"
-                            enterConversation(destination)
-                        }
-                    } else
-                        model.consumeNotification(
-                            target,
-                            ui(
-                                R.string
-                                    .this_notification_no_longer_matches_a_signed_in_conversation
-                            ),
-                        )
-                }
-
-                CompositionLocalProvider(
-                    LocalProfileContext provides server?.let { ProfileContext(it, model) },
-                    LocalOpenProfile provides openProfile,
-                    LocalOpenExternalProfile provides
-                        { author ->
-                            profileId = null
-                            externalProfile = author
-                        },
-                    LocalMediaOverlayBlocking provides
-                        (profileId != null || externalProfile != null),
-                ) {
-                    // Child dialogs, sheets and the IME consume Back first. Keep the
-                    // activity alive until navigation reaches the conversation list.
-                    BackHandler(
-                        showingConversation ||
-                            tab != "Chats" ||
-                            profileId != null ||
-                            externalProfile != null ||
-                            adding
-                    ) {
-                        when {
-                            adding -> adding = false
-                            profileId != null -> profileId = null
-                            externalProfile != null -> externalProfile = null
-                            showingConversation -> leaveConversation()
-                            tab == "GlobalDirect" || tab == "GlobalNotifications" -> tab = "Servers"
-                            tab == "Settings" -> tab = settingsOrigin
-                            else -> tab = "Chats"
-                        }
-                    }
-                    Box(Modifier.fillMaxSize().background(colors.background)) {
-                        if (state.servers.isEmpty()) {
-                            Welcome(
-                                state.opening,
-                                state.error,
-                                model::clearError,
-                                model::exploreDemo,
-                                { model.offerRecovery("") },
-                            ) {
-                                model.addServer(it)
-                            }
-                        } else if (server == null) {
+                val opening by application.sdk.opening.collectAsStateWithLifecycle()
+                Box(Modifier.fillMaxSize().background(colors.background)) {
+                    when (val profile = opening) {
+                        is SdkOpening.Ready -> PapoShell(profile.client, application)
+                        else -> {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator()
                             }
-                        } else if (
-                            server.screen != "chat" &&
-                                tab !in listOf("Servers", "GlobalDirect", "GlobalNotifications")
-                        ) {
-                            Authentication(
-                                server,
-                                state.error,
-                                onBack = { tab = "Servers" },
-                                onSwitch = { adding = true },
-                                onRecovery = { model.offerRecovery("") },
-                                command = { model.command(it) },
-                            )
-                        } else {
-                            val conversationShown =
-                                showingConversation && server.conversation != null
-                            LaunchedEffect(conversationShown) {
-                                if (!conversationShown) revealingChannels = false
-                            }
-                            Box(Modifier.fillMaxSize()) {
-                                // Keep the existing channel list and its saved scroll state below
-                                // the conversation, but only compose it when revealing or absent.
-                                if (!conversationShown || revealingChannels) {
-                                    Box(Modifier.fillMaxSize()) {
-                                        when (tab) {
-                                            "Chats",
-                                            "Direct" ->
-                                                conversationStates.SaveableStateProvider(
-                                                    "${server.url}/${server.me}/$tab"
-                                                ) {
-                                                    ConversationList(
-                                                        server,
-                                                        model,
-                                                        appError = state.error,
-                                                        direct = tab == "Direct",
-                                                        onSettings = {
-                                                            settingsOrigin = tab
-                                                            tab = "Settings"
-                                                        },
-                                                        onOpen = { id ->
-                                                            model.navigate(
-                                                                server,
-                                                                Action.SelectChannel(id),
-                                                            ) {
-                                                                enterConversation(server)
-                                                            }
-                                                        },
-                                                        onProfile = openProfile,
-                                                        onMessage = { channelId, messageId ->
-                                                            model.navigate(
-                                                                server,
-                                                                Action.SelectChannel(channelId),
-                                                                messageId,
-                                                            ) {
-                                                                enterConversation(server)
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                            "Servers" ->
-                                                ServerList(
-                                                    state,
-                                                    model,
-                                                    onAdd = { adding = true },
-                                                    onSelect = {
-                                                        inConversation = false
-                                                        model.activate(it)
-                                                        tab = "Chats"
-                                                    },
-                                                    onDirect = { tab = "GlobalDirect" },
-                                                    onNotifications = {
-                                                        tab = "GlobalNotifications"
-                                                    },
-                                                    onDemo = {
-                                                        inConversation = false
-                                                        tab = "Chats"
-                                                        model.exploreDemo()
-                                                    },
-                                                )
-                                            "GlobalDirect" ->
-                                                conversationStates.SaveableStateProvider(
-                                                    "global/direct"
-                                                ) {
-                                                    GlobalDirectMessages(
-                                                        state,
-                                                        model,
-                                                        onBack = { tab = "Servers" },
-                                                        onProfile = openScopedProfile,
-                                                        onOpen = { target, channel ->
-                                                            model.navigate(
-                                                                target,
-                                                                Action.SelectChannel(channel.id),
-                                                            ) {
-                                                                enterConversation(target)
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                            "GlobalNotifications" ->
-                                                conversationStates.SaveableStateProvider(
-                                                    "global/notifications"
-                                                ) {
-                                                    GlobalNotifications(
-                                                        state,
-                                                        model,
-                                                        onBack = { tab = "Servers" },
-                                                        onOpen = { target, item ->
-                                                            model.navigate(
-                                                                target,
-                                                                Action.SelectChannel(
-                                                                    item.channelId
-                                                                ),
-                                                                item.messageId.takeIf {
-                                                                    it.isNotBlank()
-                                                                },
-                                                            ) {
-                                                                enterConversation(target)
-                                                            }
-                                                        },
-                                                    )
-                                                }
-                                            else ->
-                                                ClientSettings(
-                                                    server,
-                                                    model,
-                                                    onBack = { tab = settingsOrigin },
-                                                    onLogout = {
-                                                        if (server.isDemo) model.leaveDemo()
-                                                        else model.command(Action.Logout)
-                                                    },
-                                                )
-                                        }
-                                        if (tab != "Settings")
-                                            FloatingNavigation(
-                                                if (
-                                                    tab == "GlobalDirect" ||
-                                                        tab == "GlobalNotifications"
-                                                )
-                                                    "Servers"
-                                                else tab,
-                                                onSelect = { tab = it },
-                                                Modifier.align(Alignment.BottomCenter)
-                                                    .navigationBarsPadding()
-                                                    .padding(16.dp),
-                                            )
-                                    }
-                                }
-                                if (conversationShown) {
-                                    ConversationScreen(
-                                        server,
-                                        model,
-                                        onBack = leaveConversation,
-                                        onRevealingChannels = { revealingChannels = it },
-                                    )
-                                }
-                            }
-                        }
-                        val error =
-                            if (state.servers.isEmpty()) ""
-                            else state.error.ifBlank { server?.error.orEmpty() }
-                        if (error.isNotBlank() && server?.screen == "chat") {
-                            FeedbackPill(
-                                error,
-                                {
-                                    model.clearError()
-                                },
-                                Modifier.align(Alignment.TopCenter)
-                                    .statusBarsPadding()
-                                    .padding(12.dp),
-                            )
-                        }
-                    }
-                    UpdateSheet(updates)
-                    if (server?.screen == "chat")
-                        externalProfile?.let { author ->
-                            ExternalProfileSheet(server, author) { externalProfile = null }
-                        }
-                    profileServer?.let { target ->
-                        profileId?.let { id ->
-                            CompositionLocalProvider(
-                                LocalProfileContext provides ProfileContext(target, model)
-                            ) {
-                                UserProfileSheet(
-                                    target,
-                                    model,
-                                    id,
-                                    onDismiss = { profileId = null },
-                                    onMessage = { user ->
-                                        profileId = null
-                                        model.navigate(target, Action.OpenDm(user)) {
-                                            enterConversation(target)
-                                        }
-                                    },
+                            if (profile is SdkOpening.Failed)
+                                FeedbackPill(
+                                    ui(R.string.could_not_open_server),
+                                    application.sdk::retry,
+                                    Modifier.align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(12.dp),
                                 )
-                            }
                         }
                     }
                 }
-                if (adding)
-                    ModalBottomSheet(onDismissRequest = { adding = false }) {
-                        AddServerForm(
-                            state.opening,
-                            state.error,
-                            modifier = Modifier.padding(horizontal = 24.dp).navigationBarsPadding(),
-                        ) {
-                            model.addServer(it) { adding = false }
-                        }
-                        Spacer(Modifier.height(24.dp))
-                    }
+                UpdateSheet(updates)
             }
         }
     }
+}
+
+/**
+ * The established navigation shell over the SDK registry: Welcome until a server is saved, the
+ * sign-in screen while the shown account cannot show its chats, otherwise the tabs.
+ */
+@Composable
+private fun PapoShell(client: FfiClient, application: PapoApplication) {
+    val scope = rememberCoroutineScope()
+    var feedback by remember { mutableStateOf("") }
+    val registry = rememberServerList(client) { feedback = ui(R.string.could_not_open_server) }
+    val entry = remember(client) { AccountEntry(client, scope) }
+    RestoreSelection(entry)
+    val servers = registry.list.shownServers()
+    val shown =
+        servers.firstOrNull { it.server.id == entry.selectedServerId } ?: servers.firstOrNull()
+    LocalNetworkPermission(
+        servers.map { it.server.address },
+        onAllowed = application.sdk::reconnectAll,
+        onDenied = { feedback = ui(R.string.local_network_permission_error) },
+    )
+    val localNetwork =
+        rememberLocalNetworkRequest(
+            onDenied = { entry.error = ui(R.string.local_network_permission_error) }
+        )
+    fun addServer(address: String, onAdded: () -> Unit = {}) =
+        localNetwork(address) { entry.addServer(address, registry.list.servers.items, onAdded) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf("Chats") }
+    var settingsOrigin by rememberSaveable { mutableStateOf("Chats") }
+    val setup = entry.setup
+    val auth = shown?.let { rememberAuth(client, it) }
+    val authState = auth?.stateWithLifecycle()?.value
+    val signedIn = authState?.showsChat == true
+
+    // Child dialogs, sheets and the IME consume Back first. Keep the activity alive until
+    // navigation reaches the conversation list.
+    BackHandler(tab != "Chats" || adding) {
+        when {
+            adding -> adding = false
+            tab == "GlobalDirect" || tab == "GlobalNotifications" -> tab = "Servers"
+            tab == "Settings" -> tab = settingsOrigin
+            else -> tab = "Chats"
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (!registry.loaded) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (setup != null) {
+            Authentication(
+                name = addressLabel(setup.address),
+                address = setup.address,
+                step = if (setup.owner == null) AuthStep.Credentials else AuthStep.NameServer,
+                busy = entry.opening,
+                error = entry.error,
+                onBack = {
+                    entry.abandonSetup()
+                    tab = "Servers"
+                },
+                onSwitch = { adding = true },
+                onRecovery = { application.offerRecovery("") },
+                onUnlock = {},
+                onCreateServer = entry::createServer,
+                onSignIn = entry::setupOwner,
+            )
+        } else if (servers.isEmpty()) {
+            Welcome(
+                entry.opening,
+                entry.error,
+                { entry.error = "" },
+                {},
+                { application.offerRecovery("") },
+            ) {
+                addServer(it)
+            }
+        } else if (
+            shown != null &&
+                auth != null &&
+                !signedIn &&
+                tab !in listOf("Servers", "GlobalDirect", "GlobalNotifications")
+        ) {
+            SignIn(
+                client,
+                shown,
+                auth,
+                authState,
+                onBack = { tab = "Servers" },
+                onSwitch = { adding = true },
+                onRecovery = { application.offerRecovery("") },
+            )
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                when (tab) {
+                    "Servers" ->
+                        ServerList(
+                            client,
+                            servers,
+                            shown?.server?.id,
+                            directCount = 0,
+                            notificationCount = 0,
+                            demoShown = false,
+                            onAdd = { adding = true },
+                            onSelect = {
+                                entry.select(it)
+                                tab = "Chats"
+                            },
+                            onDirect = { tab = "GlobalDirect" },
+                            onNotifications = { tab = "GlobalNotifications" },
+                            onDemo = {},
+                        )
+                    // Chats, Direct, the global lists and Settings move to the SDK with their
+                    // feature groups; until then this checkpoint shows only the shell around them.
+                    else -> Box(Modifier.fillMaxSize().hazeSource(LocalHaze.current))
+                }
+                if (tab != "Settings")
+                    FloatingNavigation(
+                        if (tab == "GlobalDirect" || tab == "GlobalNotifications") "Servers"
+                        else tab,
+                        onSelect = { tab = it },
+                        Modifier.align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(16.dp),
+                    )
+            }
+        }
+        if (feedback.isNotBlank() && signedIn)
+            FeedbackPill(
+                feedback,
+                { feedback = "" },
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp),
+            )
+    }
+    if (adding)
+        ModalBottomSheet(onDismissRequest = { adding = false }) {
+            AddServerForm(
+                entry.opening,
+                entry.error,
+                modifier = Modifier.padding(horizontal = 24.dp).navigationBarsPadding(),
+            ) {
+                addServer(it) { adding = false }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+}
+
+/** The sign-in screen for a saved server, through that server's own authentication owner. */
+@Composable
+private fun SignIn(
+    client: FfiClient,
+    shown: ShownServer,
+    auth: FfiAuth,
+    state: FfiAuthState?,
+    onBack: () -> Unit,
+    onSwitch: () -> Unit,
+    onRecovery: () -> Unit,
+) {
+    val identity = rememberServerIdentity(client, shown)
+    val scope = rememberCoroutineScope()
+    var busy by remember(auth) { mutableStateOf(false) }
+    var error by remember(auth) { mutableStateOf("") }
+    // A private server asks for its shared password first, as discovery said, until it accepts one.
+    var unlocked by remember(auth) { mutableStateOf(false) }
+    val locked =
+        state == FfiAuthState.NEEDS_SERVER_PASSWORD ||
+            (identity.private && !unlocked && state == FfiAuthState.SIGNED_OUT)
+    fun run(step: String, action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            try {
+                action()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                logAccountFailure(step, failure)
+                if (failure.accessRequired) unlocked = false
+                error =
+                    if (step == "server password") serverPasswordFailureText(failure)
+                    else authFailureText(failure)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Authentication(
+        name = identity.name,
+        address = shown.server.address,
+        step = if (locked) AuthStep.Locked else state?.authStep() ?: AuthStep.Starting,
+        busy = busy || state == FfiAuthState.SIGNING_IN,
+        error = error,
+        onBack = onBack,
+        onSwitch = onSwitch,
+        onRecovery = onRecovery,
+        onUnlock = { password ->
+            run("server password") {
+                auth.serverLogin(password)
+                unlocked = true
+            }
+        },
+        onCreateServer = {},
+        onSignIn = { username, password, register ->
+            run("sign in") { signIn(auth, username, password, register) }
+        },
+    )
 }

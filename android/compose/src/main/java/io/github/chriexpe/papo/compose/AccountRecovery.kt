@@ -20,12 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.chriexpe.papo.core.RecoveryReceipt
-import io.github.chriexpe.papo.core.recoverAccount
-import io.github.chriexpe.papo.core.recoveryServer
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal fun isRecoveryIntent(raw: String): Boolean = runCatching {
     val uri = android.net.Uri.parse(raw)
@@ -49,8 +45,10 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var success by remember { mutableStateOf(false) }
-    val hint = remember(link) { runCatching { recoveryServer(link) }.getOrNull() }
-    val scope = rememberCoroutineScope()
+    // Gap: neither the SDK nor desktop reads a recovery link's token and server hint yet. The SDK
+    // consumes a token through FfiAuth.passwordReset once one is available; until then the
+    // dialog keeps its fields and reports that recovery is unavailable.
+    val hint: String? = null
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties =
@@ -89,7 +87,6 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
                             enabled = !busy,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            isError = link.isNotBlank() && hint == null,
                         )
                         if (!hint.isNullOrBlank())
                             Text(
@@ -142,31 +139,11 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
                         Button(
                             enabled =
                                 !busy &&
-                                    hint != null &&
+                                    link.isNotBlank() &&
                                     server.isNotBlank() &&
                                     password.isNotEmpty() &&
                                     password == confirmation,
-                            onClick = {
-                                busy = true
-                                error = ""
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            recoverAccount(server.trim(), link.trim(), password)
-                                        }
-                                        password = ""
-                                        confirmation = ""
-                                        link = ""
-                                        success = true
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        error = recoveryFailure(e)
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            },
+                            onClick = { error = ui(R.string.recovery_unavailable) },
                             modifier = Modifier.fillMaxWidth().testTag("recover-account"),
                         ) {
                             if (busy)
