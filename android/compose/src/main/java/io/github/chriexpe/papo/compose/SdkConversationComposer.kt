@@ -183,13 +183,13 @@ internal fun SdkConversationComposer(
                 GlassPill(radius = 28) {
                     if (uiState.recording)
                         SdkRecordingComposer(
-                            session,
-                            model.channelId,
+                            model,
                             onClose = { uiState.recording = false },
                             onReady = { input, sendNow ->
-                                model.adoptAttachment(input)
+                                val adopted = model.adoptRecording(input)
                                 uiState.recording = false
-                                if (sendNow) model.send(catalog)
+                                if (adopted && sendNow && !model.owner.isRetiring)
+                                    model.send(catalog)
                             },
                         )
                     else
