@@ -2,17 +2,24 @@
 
 use std::{collections::BTreeSet, io::Read};
 
-use papo_sdk::{MediaError, MediaSource, Uuid};
+use papo_sdk::{MediaError, MediaSource, RegisterRequest, Uuid};
 use papo_test_server::EncodedMedia;
 
-use super::support::{Fixture, Result};
+use super::support::{Fixture, Result, login, online, password};
 
 #[test]
 fn clear_signed_in_caches_retires_both_accounts_refs_and_preserves_prepared_input() -> Result {
     let fixture = Fixture::new(0, vec![])?;
     fixture.run(async {
         let first = fixture.signed_in("cache-first").await?;
-        let second = fixture.signed_in("cache-second").await?;
+        let auth = fixture.client().handle().auth(first.account().server())?;
+        auth.register(RegisterRequest {
+            username: "cache-second".into(),
+            password: password(),
+        })
+        .await?;
+        let second = login(&auth, "cache-second").await?;
+        online(&second).await?;
         let source = MediaSource::Attachment(Uuid::from_u128(0xCA_C4_E0));
         fixture
             .server()
