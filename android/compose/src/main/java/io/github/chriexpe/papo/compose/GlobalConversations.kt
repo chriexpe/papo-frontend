@@ -32,7 +32,7 @@ import io.github.chriexpe.papo.core.InboxItem
 internal fun GlobalAction(
     title: String,
     icon: ImageVector,
-    count: Int,
+    count: Int?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -47,7 +47,8 @@ internal fun GlobalAction(
         ) {
             BadgedBox(
                 badge = {
-                    if (count > 0) Badge { Text(if (count > 99) "99+" else count.toString()) }
+                    if (count != null && count > 0)
+                        Badge { Text(if (count > 99) "99+" else count.toString()) }
                 }
             ) {
                 Icon(icon, null, Modifier.size(24.dp))

@@ -170,6 +170,7 @@ pub mod secret;
 pub mod server_lists;
 pub mod server_metadata;
 pub mod session;
+pub mod session_badges;
 pub mod shutdown;
 pub mod spotlight;
 pub mod staged_reader;
