@@ -43,6 +43,17 @@ internal fun BoxScope.ConversationComposerBar(
     val appearance = LocalClientPreferences.current
     val composerDraft = composer.draft
     var focused by remember(channelId) { mutableStateOf(false) }
+    var options by remember(channelId) { mutableStateOf<String?>(null) }
+    options?.let { key ->
+        val tile = composer.tiles.firstOrNull { it.key == key }
+        if (tile == null) options = null
+        else
+            AttachmentOptions(
+                tile,
+                onApply = { changed -> composer.change(key) { changed } },
+                onDismiss = { options = null },
+            )
+    }
     Column(
         Modifier.align(Alignment.BottomCenter)
             .fillMaxWidth()
@@ -73,6 +84,7 @@ internal fun BoxScope.ConversationComposerBar(
             horizontalArrangement = Arrangement.spacedBy(dimensions.composerGap),
             verticalAlignment = Alignment.Bottom,
         ) {
+            AttachmentActions(composer, enabled = composer.unsettled == 0)
             Column(Modifier.weight(1f)) {
                 TypingIndicator(scope.typingNames(channelId), "")
                 GlassPill(radius = 28) {
@@ -119,6 +131,12 @@ internal fun BoxScope.ConversationComposerBar(
                                     )
                                 }
                             }
+                        PendingAttachments(
+                            composer.tiles,
+                            enabled = composer.unsettled == 0,
+                            edit = { options = it.key },
+                            remove = { composer.remove(it.key) },
+                        )
                         AdaptiveComposer(
                             draft = composerDraft,
                             editor = { inputModifier, markdown ->
@@ -163,7 +181,7 @@ internal fun BoxScope.ConversationComposerBar(
                                     )
                                 }
                                 ComposerSendButton(
-                                    canSend = composerDraft.text.isNotBlank(),
+                                    canSend = composer.canSend,
                                     enabled = composer.unsettled == 0,
                                     busy = composer.unsettled > 0,
                                     onEmbeds = {},

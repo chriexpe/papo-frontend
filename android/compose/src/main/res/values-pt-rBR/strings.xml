@@ -1012,4 +1012,5 @@
     <string name="embed_provider_author">"%1$s · %2$s"</string>
     <string name="couldn_t_load_these_messages">"Não foi possível carregar estas mensagens"</string>
     <string name="couldn_t_search_messages">"Não foi possível pesquisar mensagens. Tente de novo."</string>
+    <string name="couldn_t_attach_this_file">"Não foi possível anexar este arquivo"</string>
 </resources>

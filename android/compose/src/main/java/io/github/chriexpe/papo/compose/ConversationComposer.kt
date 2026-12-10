@@ -1,5 +1,7 @@
 package io.github.chriexpe.papo.compose
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -11,6 +13,7 @@ import com.papo.sdk.ComposerAdmission
 import com.papo.sdk.ComposerEditor
 import com.papo.sdk.ComposerSave
 import com.papo.sdk.ComposerSubmission
+import com.papo.sdk.generated.FfiAttachmentPayload
 import com.papo.sdk.generated.FfiDraftBody
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOutgoingMessage
@@ -18,12 +21,17 @@ import com.papo.sdk.generated.encodeComposerMentions
 import com.papo.sdk.generated.parseMessageContent
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** How long typing settles before the draft is saved; the capture is taken at the edit itself. */
 private const val AUTOSAVE_DELAY_MS = 400L
+
+/** Bytes copied into the SDK's staging per write. */
+private const val COPY_CHUNK_BYTES = 256 * 1024
 
 /**
  * One conversation's composer: the native editor value (text, selection, IME, mention bindings) and
@@ -44,6 +52,10 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     var problem by mutableStateOf("")
         private set
 
+    /** The files to send with the text, in order; part of the draft. */
+    var tiles by mutableStateOf<List<ComposerTile>>(emptyList())
+        private set
+
     /** Sends whose admission is not settled yet: their tickets keep the original payload. */
     var unsettled by mutableStateOf(0)
         private set
@@ -57,6 +69,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             message = ::message,
             restore = { original, payload ->
                 reply = (payload.replyTo as? FfiMessageTarget.Remote)?.id
+                tiles = restoredTiles(payload)
                 original
             },
         )
@@ -79,6 +92,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
                     ?: return@launch
             editor.edit(ComposerDraft.fromDecoded(decoded))
             reply = (body.replyTo as? FfiMessageTarget.Remote)?.id
+            if (tiles.isEmpty()) tiles = restoredTiles(body)
         }
     }
 
@@ -94,6 +108,83 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     fun replyTo(messageId: String?) {
         reply = messageId
         editor.edit(editor.value)
+        scheduleSave()
+    }
+
+    /**
+     * Adds picked files to the tray. Each is copied into the SDK's staging as it arrives; the tile
+     * shows at once, and a file that cannot be read leaves the tray with a note.
+     */
+    fun attach(
+        context: Context,
+        uris: List<Uri>,
+        name: String? = null,
+        afterCopy: () -> Unit = {},
+    ) {
+        uris.forEach { uri ->
+            val picked =
+                context.describe(uri).let { if (name != null) it.copy(name = name) else it }
+            val input =
+                runCatching { scope.session.beginAttachmentInput() }.getOrNull() ?: return@forEach
+            val key = UUID.randomUUID().toString()
+            tiles =
+                tiles +
+                    ComposerTile(
+                        key,
+                        picked.name,
+                        picked.mime,
+                        picked.sizeBytes,
+                        uri,
+                        FfiAttachmentPayload.Pending(input.pending()),
+                        copying = true,
+                    )
+            scheduleSave()
+            scope.work.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val stream =
+                            context.contentResolver.openInputStream(uri) ?: error("unreadable")
+                        stream.use {
+                            val buffer = ByteArray(COPY_CHUNK_BYTES)
+                            while (true) {
+                                val read = it.read(buffer)
+                                if (read < 0) break
+                                if (read > 0) input.write(buffer.copyOf(read))
+                            }
+                        }
+                    }
+                    input.finish()
+                    tiles = tiles.map { tile ->
+                        if (tile.key == key) tile.copy(copying = false) else tile
+                    }
+                } catch (cancellation: CancellationException) {
+                    input.cancel()
+                    throw cancellation
+                } catch (_: Exception) {
+                    input.cancel()
+                    tiles = tiles.filterNot { it.key == key }
+                    problem = ui(R.string.couldn_t_attach_this_file)
+                } finally {
+                    afterCopy()
+                }
+                scheduleSave()
+            }
+        }
+    }
+
+    /** Shows [text] under the composer until the next edit. */
+    fun note(text: String) {
+        problem = text
+    }
+
+    fun remove(key: String) {
+        tiles = tiles.filterNot { it.key == key }
+        scheduleSave()
+    }
+
+    /** Replaces one tile's choices (spoiler, name, cleaning); the bytes stay as staged. */
+    fun change(key: String, change: (ComposerTile) -> ComposerTile) {
+        tiles = tiles.map { if (it.key == key) change(it) else it }
         scheduleSave()
     }
 
@@ -123,12 +214,13 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
      * the SDK outbox, never by sending again.
      */
     fun send(onAdmitted: () -> Unit) {
-        if (editor.value.text.isBlank()) return
+        if (!canSend) return
         pendingSave?.close()
         pendingSave = null
         saveJob?.cancel()
         val submission = editor.captureAndClear(UUID.randomUUID().toString(), nowMicros())
         reply = null
+        tiles = emptyList()
         unsettled++
         scope.work.launch {
             try {
@@ -179,11 +271,30 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             content,
             reply?.let { FfiMessageTarget.Remote(it) },
             emptyList(),
-            emptyList(),
+            tiles.map(ComposerTile::outgoing),
             null,
             emoji,
         )
     }
+
+    /** Text or at least one file. */
+    val canSend: Boolean
+        get() = editor.value.text.isNotBlank() || tiles.isNotEmpty()
+
+    /** A saved or refused draft's files, back in the tray without their thumbnails. */
+    private fun restoredTiles(message: FfiOutgoingMessage): List<ComposerTile> =
+        message.attachments.map {
+            ComposerTile(
+                UUID.randomUUID().toString(),
+                it.filename,
+                mimeOf(it.filename),
+                -1,
+                null,
+                it.payload,
+                it.edit,
+                it.spoiler,
+            )
+        }
 
     override fun close() {
         // A pending autosave and unsettled sends still run in the account's work scope; the

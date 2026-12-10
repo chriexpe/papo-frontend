@@ -2,12 +2,8 @@
 
 package io.github.chriexpe.papo.compose
 
-import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.media.MediaRecorder
-import android.os.SystemClock
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,14 +17,43 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,85 +65,65 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Anchored to the left of the composer; the roll-up overlays the timeline. */
+/**
+ * The composer's attach button: a press opens the photo picker; a long press shows Choose files and
+ * Camera above it, as before. Picked files go to the composer's tray.
+ */
 @Composable
 internal fun AttachmentActions(
-    key: String,
-    model: PapoViewModel,
+    composer: ConversationComposer,
     enabled: Boolean,
-    onRecord: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var expanded by remember(key) { mutableStateOf(false) }
+    val coroutines = rememberCoroutineScope()
+    var expanded by remember(composer) { mutableStateOf(false) }
     var cameraPath by rememberSaveable { mutableStateOf("") }
-    var cameraKey by rememberSaveable { mutableStateOf("") }
-    var pickerKey by rememberSaveable { mutableStateOf("") }
-    var galleryKey by rememberSaveable { mutableStateOf("") }
+    var cameraName by rememberSaveable { mutableStateOf("") }
+    fun keep(uris: List<Uri>) {
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+        }
+        composer.attach(context, uris)
+    }
     val gallery =
         rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) {
-            uris ->
-            uris.forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-            }
-            model.attachments.stage(galleryKey, uris)
+            keep(it)
         }
     val files =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            uris.forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-            }
-            model.attachments.stage(pickerKey, uris)
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+            keep(it)
         }
     val camera =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { accepted ->
             val path = cameraPath
             cameraPath = ""
-            if (path.isNotEmpty()) {
-                val file = File(path)
-                if (accepted)
-                    model.attachments.captured(
-                        cameraKey,
-                        file,
-                        captureName("Photo", "jpg"),
-                        "image/jpeg",
-                    )
-                else file.delete()
-            }
-        }
-    val microphone =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-            if (allowed) onRecord()
-            else
-                model.attachments.report(
-                    key,
-                    ui(R.string.microphone_permission_description),
+            if (path.isEmpty()) return@rememberLauncherForActivityResult
+            val file = File(path)
+            if (accepted)
+                composer.attach(
+                    context,
+                    listOf(
+                        FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                    ),
+                    name = cameraName,
+                    afterCopy = { file.delete() },
                 )
+            else file.delete()
         }
     BackHandler(expanded) { expanded = false }
     Box(modifier.size(LocalUiDimensions.current.attachmentSize)) {
@@ -136,37 +141,27 @@ internal fun AttachmentActions(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.width(184.dp),
                 ) {
-                    AttachmentAction(ui(R.string.record_audio), Icons.Outlined.Mic) {
-                        expanded = false
-                        if (
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.RECORD_AUDIO,
-                            ) == PackageManager.PERMISSION_GRANTED
-                        )
-                            onRecord()
-                        else microphone.launch(Manifest.permission.RECORD_AUDIO)
-                    }
+                    // Record audio returns with the recording group.
                     AttachmentAction(ui(R.string.choose_files), Icons.Outlined.AttachFile) {
                         expanded = false
-                        pickerKey = key
                         runCatching { files.launch(arrayOf("*/*")) }
                             .onFailure {
-                                model.attachments.report(
-                                    key,
-                                    ui(R.string.no_file_picker_is_available_on_this_device),
+                                composer.note(
+                                    ui(R.string.no_file_picker_is_available_on_this_device)
                                 )
                             }
                     }
                     AttachmentAction("Camera", Icons.Outlined.PhotoCamera) {
                         expanded = false
-                        scope.launch {
+                        coroutines.launch {
                             val file =
                                 withContext(Dispatchers.IO) {
-                                    AttachmentFiles.create(context, "jpg")
+                                    File(context.cacheDir, "captures")
+                                        .apply { mkdirs() }
+                                        .let { File.createTempFile("photo-", ".jpg", it) }
                                 }
                             cameraPath = file.absolutePath
-                            cameraKey = key
+                            cameraName = captureName("Photo", "jpg")
                             try {
                                 camera.launch(
                                     FileProvider.getUriForFile(
@@ -175,12 +170,11 @@ internal fun AttachmentActions(
                                         file,
                                     )
                                 )
-                            } catch (e: Exception) {
+                            } catch (_: Exception) {
                                 file.delete()
                                 cameraPath = ""
-                                model.attachments.report(
-                                    key,
-                                    ui(R.string.no_camera_app_is_available_on_this_device),
+                                composer.note(
+                                    ui(R.string.no_camera_app_is_available_on_this_device)
                                 )
                             }
                         }
@@ -199,7 +193,6 @@ internal fun AttachmentActions(
                         onLongClickLabel = ui(R.string.more_attachment_options),
                         onClick = {
                             expanded = false
-                            galleryKey = key
                             runCatching {
                                 gallery.launch(
                                     PickVisualMediaRequest(
@@ -207,12 +200,6 @@ internal fun AttachmentActions(
                                     )
                                 )
                             }
-                                .onFailure {
-                                    model.attachments.report(
-                                        key,
-                                        ui(R.string.no_gallery_picker_is_available_on_this_device),
-                                    )
-                                }
                         },
                         onLongClick = { expanded = !expanded },
                     )
@@ -249,60 +236,32 @@ private fun AttachmentAction(label: String, icon: ImageVector, onClick: () -> Un
     }
 }
 
+/** The tray: one tile per file, in order; a tile opens its options, its ✕ removes it. */
 @Composable
 internal fun PendingAttachments(
-    draft: AttachmentDraft,
-    edit: (PendingAttachment) -> Unit,
-    remove: (PendingAttachment) -> Unit,
+    tiles: List<ComposerTile>,
+    enabled: Boolean,
+    edit: (ComposerTile) -> Unit,
+    remove: (ComposerTile) -> Unit,
 ) {
-    if (draft.files.isNotEmpty())
-        Row(
-            Modifier.fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            draft.files.forEach { file ->
-                PendingAttachmentTile(
-                    file,
-                    enabled = !draft.sending && !draft.preparing && !draft.uncertain,
-                    removable = !draft.sending && !draft.preparing,
-                    edit = { edit(file) },
-                    remove = { remove(file) },
-                )
-            }
+    if (tiles.isEmpty()) return
+    Row(
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tiles.forEach { tile ->
+            PendingAttachmentTile(tile, enabled, edit = { edit(tile) }, remove = { remove(tile) })
         }
-
-    if (draft.preparing || draft.sending)
-        Row(
-            Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (draft.sending) ui(R.string.sending_attachments)
-                else ui(R.string.preparing_attachments),
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-    if (draft.error.isNotBlank())
-        Text(
-            draft.error,
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-        )
+    }
 }
 
-/**
- * Compact tiles leave room for several selections; the thumbnail opens the shared sheet pattern.
- */
+/** Compact tiles leave room for several files; the thumbnail opens the options sheet. */
 @Composable
 private fun PendingAttachmentTile(
-    file: PendingAttachment,
+    tile: ComposerTile,
     enabled: Boolean,
-    removable: Boolean,
     edit: () -> Unit,
     remove: () -> Unit,
 ) {
@@ -311,27 +270,32 @@ private fun PendingAttachmentTile(
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .clickable(enabled = enabled, role = Role.Button, onClick = edit)
-            .semantics { contentDescription = ui(R.string.attachment_options_named, file.wireName) }
+            .semantics { contentDescription = ui(R.string.attachment_options_named, tile.filename) }
             .padding(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(Modifier.fillMaxWidth().height(72.dp)) {
-            AttachmentThumbnail(file.path, file.mime, file.spoiler, Modifier.fillMaxSize())
+            AttachmentThumbnail(tile.preview, tile.mime, tile.spoiler, Modifier.fillMaxSize())
+            if (tile.copying)
+                CircularProgressIndicator(
+                    Modifier.align(Alignment.Center).size(20.dp),
+                    strokeWidth = 2.dp,
+                )
             FilledTonalIconButton(
                 onClick = remove,
-                enabled = removable,
+                enabled = enabled,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.align(Alignment.TopEnd).size(32.dp),
             ) {
                 Icon(
                     Icons.Outlined.Close,
-                    ui(R.string.remove_named, file.name),
+                    ui(R.string.remove_named, tile.filename),
                     Modifier.size(18.dp),
                 )
             }
         }
         Text(
-            file.wireName,
+            tile.filename,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall,
@@ -341,18 +305,18 @@ private fun PendingAttachmentTile(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                attachmentSize(file.uploadSize),
+                if (tile.sizeBytes >= 0) attachmentSize(tile.sizeBytes) else "",
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (file.spoiler)
+            if (tile.spoiler)
                 Icon(
                     Icons.Outlined.VisibilityOff,
                     ui(R.string.attachment_spoiler),
                     Modifier.size(12.dp),
                 )
-            if (file.sanitized != null)
+            if (tile.anonymized)
                 Icon(
                     Icons.Outlined.Shield,
                     ui(R.string.attachment_metadata_removed),
@@ -362,181 +326,5 @@ private fun PendingAttachmentTile(
     }
 }
 
-private fun captureName(prefix: String, extension: String) =
+internal fun captureName(prefix: String, extension: String) =
     "$prefix ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(Date())}.$extension"
-
-private class AudioCapture(private val context: Context) {
-    private var recorder: MediaRecorder? = null
-    private var file: File? = null
-
-    @Synchronized
-    fun start() {
-        val output = AttachmentFiles.create(context, "m4a")
-        file = output
-        val input = MediaRecorder(context)
-        recorder = input
-        try {
-            input.setAudioSource(MediaRecorder.AudioSource.MIC)
-            input.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            input.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            input.setAudioEncodingBitRate(96_000)
-            input.setAudioSamplingRate(44_100)
-            input.setOutputFile(output.absolutePath)
-            input.prepare()
-            input.start()
-        } catch (e: Exception) {
-            stop(false)
-            throw e
-        }
-    }
-
-    @Synchronized fun amplitude(): Int = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
-
-    @Synchronized
-    fun stop(keep: Boolean): File? {
-        val input = recorder ?: return null
-        recorder = null
-        val output = file
-        file = null
-        val stopped = runCatching { input.stop() }.isSuccess
-        input.release()
-        return if (keep && stopped && output?.isFile == true && output.length() > 0) output
-        else {
-            output?.delete()
-            null
-        }
-    }
-}
-
-/** Waveform bars are peaks measured from the active recorder, never animation fixtures. */
-@Composable
-internal fun RecordingComposer(
-    key: String,
-    model: PapoViewModel,
-    onClose: () -> Unit,
-    onSend: () -> Unit,
-) {
-    val context = LocalContext.current
-    val capture = remember { AudioCapture(context.applicationContext) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var recording by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    var started by remember { mutableLongStateOf(0L) }
-    var elapsed by remember { mutableLongStateOf(0L) }
-    val samples = remember { mutableStateListOf<Float>() }
-    val finish: (Boolean, Boolean) -> Unit = { keep, send ->
-        if (!busy) {
-            busy = true
-            model.attachments.finishCapture(
-                key,
-                keep && recording,
-                captureName(ui(R.string.voice_note), "m4a"),
-                capture::stop,
-            ) { staged ->
-                onClose()
-                if (staged && send) onSend()
-            }
-        }
-    }
-    val latestFinish by rememberUpdatedState(finish)
-    // Leaving the recorder creates an unsent attachment rather than navigating
-    // away from the conversation or silently losing the captured audio.
-    BackHandler { finish(true, false) }
-    LaunchedEffect(capture) {
-        try {
-            withContext(Dispatchers.IO) { capture.start() }
-            started = SystemClock.elapsedRealtime()
-            recording = true
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = ui(R.string.microphone_unavailable)
-        }
-    }
-    LaunchedEffect(recording, busy) {
-        while (recording && !busy) {
-            elapsed = (SystemClock.elapsedRealtime() - started) / 1000
-            val peak = withContext(Dispatchers.IO) { capture.amplitude() }
-            samples.add(kotlin.math.sqrt(peak / 32767f).coerceIn(0f, 1f))
-            if (samples.size > 96) samples.removeAt(0)
-            delay(80)
-        }
-    }
-    DisposableEffect(capture, lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) latestFinish(true, false)
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            if (!busy) {
-                busy = true
-                model.attachments.finishCapture(
-                    key,
-                    true,
-                    captureName(ui(R.string.voice_note), "m4a"),
-                    capture::stop,
-                ) {}
-            }
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        IconButton(onClick = { finish(false, false) }, enabled = !busy) {
-            Icon(
-                Icons.Outlined.DeleteOutline,
-                ui(R.string.discard_recording),
-                tint = MaterialTheme.colorScheme.error,
-            )
-        }
-        Text(
-            "%d:%02d".format(elapsed / 60, elapsed % 60),
-            style = MaterialTheme.typography.labelLarge,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-        )
-        if (error.isNotEmpty())
-            Text(
-                error,
-                Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        else {
-            val color = MaterialTheme.colorScheme.primary
-            androidx.compose.foundation.Canvas(
-                Modifier.weight(1f).height(28.dp).semantics {
-                    contentDescription = ui(R.string.live_microphone_waveform)
-                }
-            ) {
-                val gap = 4.dp.toPx()
-                val count = (size.width / gap).toInt().coerceAtLeast(1)
-                val visible = samples.takeLast(count)
-                visible.forEachIndexed { index, level ->
-                    val x = size.width - (visible.size - index) * gap + gap / 2
-                    val half = (level * size.height / 2).coerceAtLeast(1.dp.toPx())
-                    drawLine(
-                        color,
-                        androidx.compose.ui.geometry.Offset(x, size.height / 2 - half),
-                        androidx.compose.ui.geometry.Offset(x, size.height / 2 + half),
-                        2.dp.toPx(),
-                        androidx.compose.ui.graphics.StrokeCap.Round,
-                    )
-                }
-            }
-        }
-        FilledIconButton(
-            onClick = { finish(true, true) },
-            enabled = recording && !busy,
-            modifier = Modifier.size(48.dp),
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Outlined.ArrowUpward, ui(R.string.send_recording))
-        }
-    }
-}
