@@ -32,6 +32,16 @@ impl FfiSession {
 
 #[uniffi::export]
 impl FfiSession {
+    /// Retains this exact revocable incarnation in an independently owned foreign wrapper.
+    /// No account registry lookup, connection or replacement-session admission occurs.
+    ///
+    /// # Errors
+    /// Returns `Closed` when this original incarnation was already revoked.
+    pub fn retain(&self) -> Result<Arc<Self>, FfiError> {
+        self.ensure_open()?;
+        Ok(Self::from_sdk(self.inner.clone()))
+    }
+
     /// Exact server-and-user identity retained by this handle, including after revocation.
     #[must_use]
     pub fn account(&self) -> FfiAccountId {
@@ -64,5 +74,37 @@ impl FfiSession {
     /// Returns the SDK's lifecycle failure if the original session can no longer reconnect.
     pub fn reconnect(&self) -> Result<(), FfiError> {
         Ok(self.inner.reconnect()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Native ownership transfer retains the original revocation boundary.
+
+    use super::*;
+    use crate::test_support::{Harness, TestResult};
+
+    #[test]
+    fn retained_wrapper_outlives_its_donor_but_never_follows_a_new_login() -> TestResult {
+        let harness = Harness::open(sdk::ClientConfig::default())?;
+        let original = harness.login("retain-owner")?;
+        let retained = original.retain()?;
+        assert_eq!(retained.account(), original.account());
+        drop(original);
+        assert!(!retained.is_closed());
+        harness.run(async {
+            retained.auth().logout().await?;
+            let replacement = harness
+                .client
+                .auth(&harness.server_id.to_string())?
+                .login("retain-owner".into(), "Aabcdefghijklmnop!".into(), 0)
+                .await?;
+            assert_eq!(retained.account(), replacement.account());
+            assert!(retained.is_closed());
+            assert!(!replacement.is_closed());
+            assert!(matches!(retained.retain(), Err(FfiError::Closed)));
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })??;
+        Ok(())
     }
 }

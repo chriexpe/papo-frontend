@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -34,7 +35,7 @@ import com.papo.sdk.generated.FfiAvatarOwner
 /** Original native row geometry, shared by received messages and the SDK's local echoes. */
 @Composable
 internal fun SdkMessageFrame(
-    owner: SdkSessionOwner,
+    owner: SdkSessionOwner?,
     id: String,
     author: String,
     avatar: FfiAvatarOwner?,
@@ -45,6 +46,7 @@ internal fun SdkMessageFrame(
     grouped: Boolean = false,
     afterMedia: Boolean = false,
     highlight: Boolean = false,
+    dimmed: Boolean = false,
     attentionColor: Color? = null,
     joinPrevious: Boolean = false,
     joinNext: Boolean = false,
@@ -60,7 +62,9 @@ internal fun SdkMessageFrame(
     pinned: Boolean = false,
     content: @Composable (MessageTextPrefix?) -> Unit,
     afterContent: @Composable () -> Unit = {},
+    avatarContent: @Composable ((Modifier) -> Unit)? = null,
 ) {
+    require(owner != null || avatarContent != null) { "a row needs its owner or local avatar" }
     val appearance = LocalClientPreferences.current
     val messageAppearance = LocalMessageAppearance.current
     val extraCompact = messageAppearance.extraCompact
@@ -92,6 +96,7 @@ internal fun SdkMessageFrame(
     SwipeToReply(id, canReply, onReply) {
         Row(
             Modifier.fillMaxWidth()
+                .alpha(if (dimmed) .5f else 1f)
                 .padding(horizontal = 8.dp)
                 .testTag("message-$id")
                 .background(
@@ -147,15 +152,14 @@ internal fun SdkMessageFrame(
                 CompactMessageTime(time, showCompactTime, hasReply, id)
             if (appearance.avatars && !extraCompact) {
                 if (grouped) Spacer(Modifier.width(48.dp))
-                else
-                    SdkAvatar(
-                        owner,
-                        avatar,
-                        author,
+                else {
+                    val avatarModifier =
                         Modifier.size(48.dp)
                             .then(authorAction)
-                            .padding(LocalUiDimensions.current.avatarInset),
-                    )
+                            .padding(LocalUiDimensions.current.avatarInset)
+                    if (avatarContent != null) avatarContent(avatarModifier)
+                    else if (owner != null) SdkAvatar(owner, avatar, author, avatarModifier)
+                }
             }
             Column(
                 Modifier.weight(1f),

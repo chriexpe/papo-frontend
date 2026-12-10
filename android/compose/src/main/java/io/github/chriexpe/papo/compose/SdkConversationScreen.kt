@@ -389,6 +389,7 @@ internal fun SdkConversationScreen(
                     !snapshot.attachments.isNullOrEmpty() || !snapshot.embeds.isNullOrEmpty(),
                     onDismiss = { editing = null },
                     resourceVersion = members.version,
+                    original = original,
                 )
             }
         }

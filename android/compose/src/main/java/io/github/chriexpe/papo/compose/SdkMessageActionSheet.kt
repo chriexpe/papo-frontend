@@ -46,9 +46,10 @@ internal fun SdkMessageActionSheet(
     val catalog by rememberSdkEmojiCatalog(owner)
     val catalogView = remember(catalog) { catalog?.snapshot() }
     val expressions by (LocalSdkExpressions.current ?: rememberSdkExpressions(owner))
+    val text = (facts?.pending?.kind as? FfiOperationKind.Edit)?.content ?: view.content.orEmpty()
     val content =
-        remember(message, catalog) {
-            catalog?.parse(view.content.orEmpty()) ?: parseMessageContent(view.content.orEmpty())
+        remember(text, catalog) {
+            catalog?.parse(text) ?: parseMessageContent(text)
         }
     DisposableEffect(content) { onDispose { content.close() } }
     val pin: SdkPinActionState =
@@ -192,7 +193,7 @@ internal fun SdkMessageActionSheet(
                 }
             if (selected.result || facts != null)
                 SheetAction(ui(R.string.copy_text), Icons.Outlined.ContentCopy) {
-                    clipboard.setText(AnnotatedString(view.content.orEmpty()))
+                    clipboard.setText(AnnotatedString(text))
                     onDismiss()
                 }
             SdkMessageLinkActions(message, content)
@@ -213,6 +214,7 @@ internal fun SdkMessageActionSheet(
                 SheetAction(ui(R.string.delete_message), Icons.Outlined.DeleteOutline) {
                     selected.panel = SdkMessagePanel.Delete
                 }
+            SdkPendingChangeActions(owner, facts?.pending, onDismiss)
             if (failed)
                 Text(
                     ui(R.string.conversation_unavailable),

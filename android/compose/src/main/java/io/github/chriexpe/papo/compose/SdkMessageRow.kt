@@ -41,6 +41,13 @@ internal fun SdkMessageRow(
     val view = remember(item.message) { item.message.snapshot() }
     val before = remember(previous?.message) { previous?.message?.snapshot() }
     val after = remember(next?.message) { next?.message?.snapshot() }
+    val catalog by rememberSdkEmojiCatalog(owner)
+    val edit = item.pending?.kind as? FfiOperationKind.Edit
+    val editedContent =
+        remember(edit?.content, catalog) {
+            edit?.let { catalog?.parse(it.content) ?: parseMessageContent(it.content) }
+        }
+    DisposableEffect(editedContent) { onDispose { editedContent?.close() } }
     var presentation by
         remember(owner, item.message) { mutableStateOf<FfiMessagePresentation?>(null) }
     var attention by remember(owner, item.message) { mutableStateOf<FfiMessageAttention?>(null) }
@@ -103,6 +110,15 @@ internal fun SdkMessageRow(
             view.author is FfiAuthorIdentity.External || view.author == FfiAuthorIdentity.App,
         time = sdkDisplayTime(at),
         edited = !view.editedAt.isNullOrBlank(),
+        dimmed =
+            item.pending?.kind is FfiOperationKind.Delete &&
+                item.pending?.state in
+                    setOf(
+                        FfiOperationState.PREPARING,
+                        FfiOperationState.QUEUED,
+                        FfiOperationState.SENDING,
+                        FfiOperationState.SENT,
+                    ),
         grouped = grouped,
         afterMedia =
             before?.let { !it.attachments.isNullOrEmpty() || !it.embeds.isNullOrEmpty() } == true,
@@ -129,7 +145,14 @@ internal fun SdkMessageRow(
                     Arrangement.spacedBy(LocalMessageAppearance.current.contentGap)
             ) {
                 if (!view.hidesText)
-                    MessageText(item.content, session, members, prefix, onProfile, onSticker)
+                    MessageText(
+                        editedContent ?: item.content,
+                        session,
+                        members,
+                        prefix,
+                        onProfile,
+                        onSticker,
+                    )
                 else if (prefix != null) MarkdownPrefix(prefix)
                 SdkMessageMedia(
                     owner,
@@ -152,6 +175,7 @@ internal fun SdkMessageRow(
                     { onReactionPeople(item.message, it) },
                 )
             }
+            SdkPendingMessageChange(item.pending, actions)
         },
     )
 }

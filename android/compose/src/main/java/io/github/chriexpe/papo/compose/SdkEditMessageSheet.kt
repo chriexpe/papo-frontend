@@ -37,6 +37,7 @@ internal fun SdkEditMessageSheet(
     hasNonTextContent: Boolean,
     onDismiss: () -> Unit,
     resourceVersion: ULong = 0uL,
+    original: FfiMessage? = null,
 ) =
     key(owner, channelId, target) {
         val session = owner.session
@@ -111,16 +112,26 @@ internal fun SdkEditMessageSheet(
                 }
             }
         }
-        LaunchedEffect(session, channelId, target) {
-            if (!loaded)
-                try {
-                    draft = session.decodeComposerMentions(originalContent).nativeDraft()
-                    loaded = true
-                } catch (_: Exception) {
-                    failed = true
-                }
-            // Recreation can cancel an enqueue waiter. The original ID is never regenerated here.
-            if (localId != null) check()
+        DisposableEffect(scope, session, channelId, target) {
+            val job = scope.launch {
+                if (!loaded)
+                    try {
+                        val pending = original?.let {
+                            session.messagePresentation(it, null).pending
+                        }
+                        val content =
+                            (pending?.kind as? FfiOperationKind.Edit)?.content ?: originalContent
+                        draft = session.decodeComposerMentions(content).nativeDraft()
+                        loaded = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    }
+                // Recreation can cancel an enqueue waiter. The original ID is never regenerated.
+                if (localId != null) check()
+            }
+            onDispose { job.cancel() }
         }
         LaunchedEffect(loaded) {
             if (loaded) {

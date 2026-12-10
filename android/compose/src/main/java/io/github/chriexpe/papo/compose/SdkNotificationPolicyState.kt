@@ -132,6 +132,23 @@ internal class SdkNotificationPolicyState(val owner: SdkSessionOwner) :
         if (!busy) error = ui(R.string.sdk_notification_channel_read_gap)
     }
 
+    fun markServerRead() {
+        if (busy || owner.isRetiring) return
+        busy = true
+        error = ""
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) { owner.session.markAllRead() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = ui(R.string.sdk_notification_server_read_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun muteDuration(channelId: String, durationMs: Long) {
         try {
             mute(
