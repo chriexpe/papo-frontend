@@ -276,6 +276,17 @@ internal fun ConversationScreen(
                 latestPhase = LatestPhase.FirstNew
         }
     }
+    // A focused window that paged down to the newest reopens live at what is shown, as desktop
+    // does, so it follows new messages. The list keeps its place by row key across the swap.
+    LaunchedEffect(window, live, window?.newerExhausted, openingNewer) {
+        val current = window ?: return@LaunchedEffect
+        if (live || openingNewer || !current.newerExhausted) return@LaunchedEffect
+        val shownId =
+            listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { it.key as? String }
+                .firstOrNull(::isMessageKey) ?: return@LaunchedEffect
+        open(FfiTimelineOpen.LiveAt(shownId))
+    }
     HistoryPrefetch(
         listState,
         "$draftKey/$request",
