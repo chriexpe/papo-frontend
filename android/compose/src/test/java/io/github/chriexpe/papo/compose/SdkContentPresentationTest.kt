@@ -28,4 +28,27 @@ class SdkContentPresentationTest {
             )
         assertEquals(listOf("https://example.test/named"), sdkMessageLinks(blocks))
     }
+
+    @Test
+    fun unrelatedSourceUpdatesKeepAViewerButRemovalReplacementAndNewConcealmentCloseIt() {
+        val original =
+            SdkMessageMediaItem(
+                FfiMediaSource.EmbedImage("embed", "revision"),
+                FfiAttachmentKind.IMAGE,
+                "original",
+            )
+        assertTrue(viewerSourceRetained(original, listOf(original.copy(title = "edited caption"))))
+        assertFalse(viewerSourceRetained(original, emptyList()))
+        assertFalse(
+            viewerSourceRetained(
+                original,
+                listOf(original.copy(source = FfiMediaSource.EmbedImage("embed", "replacement"))),
+            )
+        )
+        assertFalse(
+            viewerSourceRetained(original, listOf(original.copy(kind = FfiAttachmentKind.VIDEO)))
+        )
+        assertFalse(viewerSourceRetained(original, listOf(original.copy(hidden = true))))
+        assertFalse(viewerSourceRetained(original, listOf(original.copy(blocked = true))))
+    }
 }
