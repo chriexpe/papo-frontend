@@ -26,6 +26,8 @@ import com.papo.sdk.generated.FfiDiscoveryException
 import com.papo.sdk.generated.FfiDiscoveryFailure
 import com.papo.sdk.generated.FfiException
 import com.papo.sdk.generated.FfiLastPlace
+import com.papo.sdk.generated.FfiProblemKind
+import com.papo.sdk.generated.FfiRequestFailure
 import com.papo.sdk.generated.FfiSavedAccount
 import com.papo.sdk.generated.FfiSavedServer
 import com.papo.sdk.generated.FfiServerSetup
@@ -171,7 +173,8 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
      * Adds and selects a server. An already saved address is selected again rather than added
      * twice; an unconfigured server starts its first-time setup instead.
      */
-    fun addServer(address: String, known: List<FfiSavedServer>, onAdded: () -> Unit = {}) {
+    fun addServer(typed: String, known: List<FfiSavedServer>, onAdded: () -> Unit = {}) {
+        val address = withDefaultScheme(typed)
         if (opening) return
         opening = true
         error = ""
@@ -219,6 +222,44 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
             error = setupFailureText(failure)
             false
         }
+
+    /**
+     * Resets a password with a recovery link on the server the person confirmed. The link's own
+     * server hint must name that same server; the token goes only to the SDK's authentication for
+     * it. A server not saved yet is added first, so its sign-in follows. Returns the problem to
+     * show, or null when the password was changed.
+     */
+    suspend fun resetPassword(
+        typedServer: String,
+        raw: String,
+        password: String,
+        known: List<FfiSavedServer>,
+    ): Int? {
+        val link = readRecoveryLink(raw) ?: return R.string.invalid_recovery_link
+        if (password.isEmpty()) return R.string.enter_a_new_password
+        val address = withDefaultScheme(typedServer)
+        val server =
+            runCatching { canonicalServerAddress(address).id }.getOrNull()
+                ?: return R.string.invalid_server_address
+        val hinted = link.server?.let { runCatching { canonicalServerAddress(it).id }.getOrNull() }
+        if (link.server != null && hinted != server)
+            return R.string.select_the_server_this_recovery_link_belongs_to
+        return try {
+            val saved = known.firstOrNull { it.id == server }?.id
+            val serverId = saved ?: client.addServer(address, nowMicros()).id
+            select(serverId)
+            client.auth(serverId).use { it.passwordReset(link.token, password) }
+            null
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: FfiDiscoveryException) {
+            logAccountFailure("recovery server", failure)
+            discoveryFailure(failure)
+        } catch (failure: Exception) {
+            logAccountFailure("recovery", failure)
+            resetFailure(failure)
+        }
+    }
 
     fun abandonSetup() {
         setup?.setup?.let {
@@ -388,6 +429,18 @@ internal fun serverPasswordFailure(failure: Exception): Int =
     )
         R.string.sign_in_error_wrong_server_password
     else authFailure(failure)
+
+/** A refused or failed reset, in the dialog's established wording. */
+internal fun resetFailure(failure: Exception): Int {
+    val auth = failure as? FfiAuthException.Failed
+    val problem = ((auth?.reason as? FfiException.Request)?.reason as? FfiRequestFailure.Problem)
+    return when {
+        problem?.kind == FfiProblemKind.RESET_LINK_INVALID -> R.string.invalid_recovery_link
+        auth?.classification == FfiAuthFailure.RATE_LIMITED -> R.string.recovery_rate_limited
+        auth?.classification == FfiAuthFailure.NO_RESPONSE -> R.string.recovery_network
+        else -> R.string.recovery_unavailable
+    }
+}
 
 internal fun setupFailure(failure: Exception): Int =
     when (failure) {

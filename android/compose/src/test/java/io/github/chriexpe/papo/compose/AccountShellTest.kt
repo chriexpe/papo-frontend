@@ -7,6 +7,8 @@ import com.papo.sdk.generated.FfiCredentialError
 import com.papo.sdk.generated.FfiDiscoveryException
 import com.papo.sdk.generated.FfiDiscoveryFailure
 import com.papo.sdk.generated.FfiException
+import com.papo.sdk.generated.FfiProblemKind
+import com.papo.sdk.generated.FfiRequestFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,5 +103,25 @@ class AccountShellTest {
             R.string.could_not_open_server,
             discoveryFailure(failed(null, FfiException.Closed())),
         )
+    }
+
+    @Test
+    fun aSpentOrUnknownRecoveryTokenSaysTheLinkIsInvalid() {
+        fun refused(kind: FfiProblemKind) =
+            FfiAuthException.Failed(
+                null,
+                FfiException.Request(FfiRequestFailure.Problem(410u, kind)),
+            )
+        assertEquals(
+            R.string.invalid_recovery_link,
+            resetFailure(refused(FfiProblemKind.RESET_LINK_INVALID)),
+        )
+        assertEquals(
+            R.string.recovery_rate_limited,
+            resetFailure(
+                FfiAuthException.Failed(FfiAuthFailure.RATE_LIMITED, FfiException.Closed())
+            ),
+        )
+        assertEquals(R.string.recovery_unavailable, resetFailure(IllegalStateException()))
     }
 }

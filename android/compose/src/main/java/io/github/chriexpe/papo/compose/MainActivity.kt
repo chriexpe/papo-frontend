@@ -198,11 +198,18 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
             onDenied = { entry.error = ui(R.string.local_network_permission_error) }
         )
     fun addServer(address: String, onAdded: () -> Unit = {}) =
-        localNetwork(address) { entry.addServer(address, registry.list.servers.items, onAdded) }
+        localNetwork(withDefaultScheme(address)) {
+            entry.addServer(address, registry.list.servers.items, onAdded)
+        }
     // A link offered before the profile opened waits in the application until now.
     val recoveryLink by application.recoveryLink.collectAsStateWithLifecycle()
     recoveryLink?.let { link ->
-        AccountRecovery(link, shown?.server?.address.orEmpty(), application::consumeRecovery)
+        AccountRecovery(link, shown?.server?.address.orEmpty(), application::consumeRecovery) {
+            server,
+            raw,
+            password ->
+            entry.resetPassword(server, raw, password, registry.list.servers.items)
+        }
     }
     var adding by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("Chats") }

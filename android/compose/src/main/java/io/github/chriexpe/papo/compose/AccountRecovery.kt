@@ -37,7 +37,12 @@ internal fun isRecoveryIntent(raw: String): Boolean = runCatching {
  * navigation arguments or the diagnostic action stream.
  */
 @Composable
-internal fun AccountRecovery(initialLink: String, initialServer: String, onDismiss: () -> Unit) {
+internal fun AccountRecovery(
+    initialLink: String,
+    initialServer: String,
+    onDismiss: () -> Unit,
+    reset: suspend (server: String, link: String, password: String) -> Int?,
+) {
     var link by remember { mutableStateOf(initialLink) }
     var server by remember { mutableStateOf(initialServer) }
     var password by remember { mutableStateOf("") }
@@ -45,10 +50,9 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var success by remember { mutableStateOf(false) }
-    // Gap: neither the SDK nor desktop reads a recovery link's token and server hint yet. The SDK
-    // consumes a token through FfiAuth.passwordReset once one is available; until then the
-    // dialog keeps its fields and reports that recovery is unavailable.
-    val hint: String? = null
+    // Null until the link reads as a recovery link; empty when it names no server.
+    val hint = remember(link) { readRecoveryLink(link)?.let { it.server.orEmpty() } }
+    val scope = rememberCoroutineScope()
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties =
@@ -87,6 +91,7 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
                             enabled = !busy,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            isError = link.isNotBlank() && hint == null,
                         )
                         if (!hint.isNullOrBlank())
                             Text(
@@ -139,11 +144,27 @@ internal fun AccountRecovery(initialLink: String, initialServer: String, onDismi
                         Button(
                             enabled =
                                 !busy &&
-                                    link.isNotBlank() &&
+                                    hint != null &&
                                     server.isNotBlank() &&
                                     password.isNotEmpty() &&
                                     password == confirmation,
-                            onClick = { error = ui(R.string.recovery_unavailable) },
+                            onClick = {
+                                busy = true
+                                error = ""
+                                scope.launch {
+                                    try {
+                                        val problem = reset(server.trim(), link.trim(), password)
+                                        if (problem == null) {
+                                            password = ""
+                                            confirmation = ""
+                                            link = ""
+                                            success = true
+                                        } else error = ui(problem)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().testTag("recover-account"),
                         ) {
                             if (busy)

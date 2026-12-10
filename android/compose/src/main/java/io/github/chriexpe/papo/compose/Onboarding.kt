@@ -214,7 +214,8 @@ internal fun Authentication(
     onSignIn: (username: String, password: String, register: Boolean) -> Unit,
 ) {
     val locked = step == AuthStep.Locked
-    var username by rememberSaveable(address) { mutableStateOf("") }
+    // The server name starts empty rather than keeping the username typed on the step before.
+    var username by rememberSaveable(address, step == AuthStep.NameServer) { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var register by rememberSaveable(address) { mutableStateOf(false) }
     Column(
