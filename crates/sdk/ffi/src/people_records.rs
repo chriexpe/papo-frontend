@@ -95,6 +95,8 @@ pub struct FfiProfileItem {
     pub status_message: Option<String>,
     /// Original backend membership timestamp.
     pub member_since: Option<String>,
+    /// Admitted account-authorized banner; image access still belongs to the original session.
+    pub banner_source: Option<crate::media_source::FfiMediaSource>,
 }
 impl From<&ui::ProfileItem> for FfiProfileItem {
     fn from(value: &ui::ProfileItem) -> Self {
@@ -104,6 +106,7 @@ impl From<&ui::ProfileItem> for FfiProfileItem {
             typing_phrase: value.typing_phrase.clone(),
             status_message: value.status_message.clone(),
             member_since: value.member_since.clone(),
+            banner_source: value.banner_source.clone().map(Into::into),
         }
     }
 }

@@ -70,6 +70,8 @@ pub struct ProfileItem {
     /// When the person's account was created (backend RFC 3339 `created_at`), for "Member
     /// since"; clients format it.
     pub member_since: Option<String>,
+    /// Account-authorized banner selected from the admitted backend profile, without image bytes.
+    pub banner_source: Option<papo_sdk::MediaSource>,
 }
 
 /// Observable people resources bound to exactly one account.
@@ -176,6 +178,11 @@ fn profile(snapshot: &ResourceSnapshot, id: Uuid) -> ProfileItem {
             .users
             .get(id)
             .and_then(|user| user.created_at.clone()),
+        banner_source: snapshot
+            .profiles
+            .get(id)
+            .and_then(|profile| profile.banner_media.clone())
+            .map(papo_sdk::MediaSource::Blob),
     }
 }
 

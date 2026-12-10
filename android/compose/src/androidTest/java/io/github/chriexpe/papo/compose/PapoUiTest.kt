@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.papo.sdk.generated.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.junit.After
@@ -169,6 +170,118 @@ class PapoUiTest {
         compose.runOnIdle { assertFalse(reviewed) }
         compose.onNodeWithTag("operation-allow-new-attempt").performClick()
         compose.runOnIdle { assertTrue(reviewed) }
+    }
+
+    @Test
+    fun sdkProfileMessageReopensOnlyOnExplicitClicksAndUnknownRemainsDisabled() {
+        val person = "00000000-0000-0000-0000-000000000001"
+        val channel = "00000000-0000-0000-0000-000000000002"
+        val requested = mutableListOf<String>()
+        val opened = mutableListOf<String>()
+        var unknown = false
+        val shown = androidx.compose.runtime.mutableStateOf(true)
+        val session =
+            object : FfiSession(NoHandle) {
+                override fun operations(): FfiOperations =
+                    object : FfiOperations(NoHandle) {
+                        override suspend fun openDirectConversation(
+                            userId: String
+                        ): FfiOperationResult {
+                            requested += userId
+                            if (unknown) throw FfiOperationException.Unknown(FfiException.Timeout())
+                            return FfiOperationResult(
+                                context =
+                                    object : FfiOperationContext(NoHandle) {
+                                        override fun validate() = Unit
+                                    },
+                                kind = FfiOperationResultKind.ACKNOWLEDGED,
+                                value =
+                                    FfiOperationValue.Direct(
+                                        FfiDirectConversation(
+                                            channel,
+                                            FfiUserSummary(
+                                                person,
+                                                "reader",
+                                                FfiNullableText.Missing,
+                                                false,
+                                                null,
+                                                FfiNullableText.Missing,
+                                                FfiNullableText.Missing,
+                                                null,
+                                                null,
+                                                null,
+                                            ),
+                                            "2026-01-01T00:00:00Z",
+                                            null,
+                                            null,
+                                            null,
+                                            0L,
+                                        )
+                                    ),
+                                refresh = FfiRefreshStatus.NotRequired,
+                            )
+                        }
+                    }
+            }
+        val form = SdkOperationForm(session)
+        try {
+            activity.onActivity { host ->
+                host.setContent {
+                    androidx.compose.material3.MaterialTheme {
+                        if (shown.value) {
+                            androidx.compose.runtime.DisposableEffect(form) {
+                                form.visible = true
+                                onDispose { form.visible = false }
+                            }
+                            SdkProfileMessageAction(form, "Reader", person) {
+                                opened += it
+                                shown.value = false
+                            }
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithTag("profile-message").performClick()
+            compose.onNodeWithTag("profile-message").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(listOf(person), requested)
+                assertEquals(listOf(channel), opened)
+                assertTrue(form.acknowledged)
+                shown.value = true
+            }
+            compose.onNodeWithTag("profile-message").assertIsEnabled()
+            compose.runOnIdle { assertEquals(listOf(person), requested) }
+            compose.onNodeWithTag("profile-message").performClick()
+            compose.onNodeWithTag("profile-message").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(listOf(person, person), requested)
+                assertEquals(listOf(channel, channel), opened)
+                unknown = true
+                shown.value = true
+            }
+            compose.onNodeWithTag("profile-message").assertIsEnabled()
+            compose.runOnIdle { assertEquals(listOf(person, person), requested) }
+            compose.onNodeWithTag("profile-message").performClick()
+            compose.onNodeWithTag("profile-message").assertIsNotEnabled()
+            compose.runOnIdle {
+                assertTrue(form.unknown)
+                shown.value = false
+            }
+            compose.onNodeWithTag("profile-message").assertDoesNotExist()
+            compose.runOnIdle { shown.value = true }
+            compose.onNodeWithTag("profile-message").assertIsNotEnabled().performTouchInput {
+                click()
+            }
+            compose.runOnIdle {
+                assertEquals(listOf(person, person, person), requested)
+                assertEquals(listOf(channel, channel), opened)
+            }
+        } finally {
+            activity.onActivity { it.setContent {} }
+            compose.waitForIdle()
+            kotlinx.coroutines.runBlocking { form.closeForm() }
+            session.close()
+        }
     }
 
     @Test

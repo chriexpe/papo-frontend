@@ -20,6 +20,7 @@ fn member_updates_keep_unrelated_rows_and_invalidate_requested_profiles_without_
                 username: Some("view-member".into()),
                 nickname: "first".into(),
                 description: Some("about".into()),
+                banner_media: Some("profile-banner-one".into()),
                 created_at: Some("2025-03-03T12:00:00Z".into()),
                 ..UserProfile::default()
             })
@@ -42,6 +43,10 @@ fn member_updates_keep_unrelated_rows_and_invalidate_requested_profiles_without_
         let image = session.subscribe_resources().borrow().clone();
         let profile = requested_profile(&image, user).ok_or("requested profile missing")?;
         assert_eq!(profile.description.as_deref(), Some("about"));
+        assert_eq!(
+            profile.banner_source,
+            Some(papo_sdk::MediaSource::Blob("profile-banner-one".into()))
+        );
         assert_eq!(
             profile.member_since.as_deref(),
             Some("2025-03-03T12:00:00Z")
