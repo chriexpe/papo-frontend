@@ -6,6 +6,7 @@ import org.junit.runners.Suite
 @RunWith(Suite::class)
 @Suite.SuiteClasses(
     LinkRecoveryTest::class,
+    AccountEntryUiTest::class,
     CoreBridgeTest::class,
     ChatStatePublicationTest::class,
     MediaEditorTest::class,

@@ -72,7 +72,7 @@ class ComposeBuildScriptTests(unittest.TestCase):
         result = self.run_script("--arm64", "--release", "--run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(":compose:assembleRelease", (self.root / "gradle.log").read_text())
-        self.assertIn("-PpapoAbis=arm64-v8a", (self.root / "gradle.log").read_text())
+        self.assertIn("-PpapoSdkAbis=arm64-v8a", (self.root / "gradle.log").read_text())
         self.assertIn("outputs/apk/release/compose-release.apk", result.stdout)
         self.assertIn(
             "am start -n io.github.chriexpe.papo/io.github.chriexpe.papo.compose.MainActivity",
@@ -83,7 +83,7 @@ class ComposeBuildScriptTests(unittest.TestCase):
         result = self.run_script("--x86_64", "--run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(":compose:assembleDebug", (self.root / "gradle.log").read_text())
-        self.assertIn("-PpapoAbis=x86_64", (self.root / "gradle.log").read_text())
+        self.assertIn("-PpapoSdkAbis=x86_64", (self.root / "gradle.log").read_text())
         self.assertIn(
             "am start -n io.github.chriexpe.papo.compose/io.github.chriexpe.papo.compose.MainActivity",
             (self.root / "adb.log").read_text(),

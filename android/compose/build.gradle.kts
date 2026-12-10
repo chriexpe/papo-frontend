@@ -15,14 +15,22 @@ val cargoVersion =
         .trim('"')
 val parts = cargoVersion.substringBefore('-').split('.').map(String::toInt)
 val papoAbis =
-    providers
-        .gradleProperty("papoAbis")
-        .orElse("arm64-v8a,x86_64")
-        .get()
-        .split(',')
-        .map(String::trim)
+    providers.gradleProperty("papoSdkAbis").orElse("arm64-v8a,x86_64").get().split(',').distinct()
 
-require(papoAbis.all { it in setOf("arm64-v8a", "x86_64") }) { "Unsupported papoAbis" }
+require(papoAbis.isNotEmpty() && papoAbis.all { it in setOf("arm64-v8a", "x86_64") }) {
+    "papoSdkAbis must contain arm64-v8a and/or x86_64"
+}
+
+require(!providers.gradleProperty("papoAbis").isPresent) {
+    "Use papoSdkAbis so Compose and the SDK package the same native ABIs"
+}
+
+val giphyKey =
+    providers
+        .environmentVariable("PAPO_GIPHY_API_KEY")
+        .orElse(providers.gradleProperty("PAPO_GIPHY_API_KEY"))
+        .orNull
+        ?.takeIf { it.isNotBlank() }
 
 // Official releases retain Papo's existing Android identity and Firebase app.
 // Debug builds stay beside it, preserving Compose development installations.
@@ -54,6 +62,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["class"] = "io.github.chriexpe.papo.compose.AllTests"
         ndk { abiFilters += papoAbis }
+        // The SDK accepts the provider credential at construction. A byte literal preserves
+        // arbitrary UTF-8 input without embedding it in a quoted Java expression or logging it.
+        buildConfigField(
+            "byte[]",
+            "GIPHY_API_KEY",
+            giphyKey
+                .orEmpty()
+                .toByteArray(Charsets.UTF_8)
+                .joinToString(
+                    prefix = "new byte[] {",
+                    postfix = "}",
+                ),
+        )
     }
     signingConfigs {
         if (releaseKeystore != null)
@@ -123,6 +144,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":sdk"))
     implementation(libs.work.runtime)
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(platform(libs.firebase.bom))
@@ -156,8 +178,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-// Android Studio and Gradle builds must build the real shared core too.
-// -PpapoAbis=x86_64 speeds up emulator-only builds; default APKs support both.
+// The remaining legacy callers still need these generated types and their native image.
+// Delete this block and android-compose-native.sh when the final production switch removes
+// the last io.github.chriexpe.papo.core caller. The SDK owns its build in android/sdk.
+// -PpapoSdkAbis=x86_64 selects the same ABI for both images during the cutover.
 // Keep native debug/release artifacts and bindings separate: the official
 // release must not accidentally package a development-profile Rust library.
 listOf("debug", "release", "benchmark").forEach { variant ->

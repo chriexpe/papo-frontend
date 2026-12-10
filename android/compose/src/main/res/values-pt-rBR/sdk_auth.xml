@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_account_banned">"Esta conta foi banida do servidor."</string>
+    <string name="sdk_account_observation_ended">"Esta conta não está mais disponível. Volte aos seus servidores para continuar."</string>
+    <string name="sdk_account_request_failed">"Não foi possível concluir a solicitação. Tente novamente quando o servidor estiver disponível."</string>
+    <string name="sdk_account_storage_failure">"O Papo não conseguiu salvar a alteração da conta neste dispositivo."</string>
+    <string name="sdk_account_unsupported">"Esta versão do Papo não oferece suporte a este estado da conta."</string>
+    <string name="sdk_cleanup_blocks_sign_in">"Conclua a limpeza pendente ou escolha Esquecer localmente antes de adicionar esta conta novamente."</string>
+    <string name="sdk_credentials_unavailable">"O Papo não conseguiu acessar os dados protegidos de entrada."</string>
+    <string name="sdk_invalid_credentials">"O nome de usuário ou a senha não foram aceitos."</string>
+    <string name="sdk_invalid_input">"Verifique os dados e tente novamente."</string>
+    <string name="sdk_recovery_link_unavailable">Links de recuperação ainda não estão disponíveis nesta versão. Nenhuma redefinição de senha foi enviada.</string>
+    <string name="sdk_registration_unknown">"Não foi possível confirmar o cadastro. Tente entrar antes de criar a conta novamente."</string>
+    <string name="sdk_server_already_configured">"O servidor já está configurado. Continue com a descoberta e a entrada."</string>
+    <string name="sdk_server_not_configured">"Este servidor ainda não foi configurado."</string>
+    <string name="sdk_server_not_papo">"Este endereço não retornou um servidor Papo."</string>
+    <string name="sdk_setup_consumed">"Esta tentativa de configuração terminou. Verifique o servidor antes de tentar novamente."</string>
+    <string name="sdk_setup_owner_verification_unavailable">A configuração inicial do servidor ainda não está disponível nesta versão. Seu acesso não foi verificado e nenhum servidor foi criado.</string>
+    <string name="sdk_username_taken">"Este nome de usuário já está em uso."</string>
+</resources>

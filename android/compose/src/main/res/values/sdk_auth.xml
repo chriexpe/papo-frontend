@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_account_banned">"This account is banned from the server."</string>
+    <string name="sdk_account_observation_ended">"This account is no longer available. Return to your servers to continue."</string>
+    <string name="sdk_account_request_failed">"The request could not be completed. Try again when the server is available."</string>
+    <string name="sdk_account_storage_failure">"Papo could not save the account change on this device."</string>
+    <string name="sdk_account_unsupported">"This account state is not supported by this version of Papo."</string>
+    <string name="sdk_cleanup_blocks_sign_in">"Finish the pending cleanup or choose Forget locally before adding this account again."</string>
+    <string name="sdk_credentials_unavailable">"Papo could not access the protected sign-in information."</string>
+    <string name="sdk_invalid_credentials">"The username or password was not accepted."</string>
+    <string name="sdk_invalid_input">"Check the details and try again."</string>
+    <string name="sdk_recovery_link_unavailable">Recovery links are not available in this build yet. No password reset was sent.</string>
+    <string name="sdk_registration_unknown">"Registration could not be confirmed. Try signing in before creating the account again."</string>
+    <string name="sdk_server_already_configured">"The server is already configured. Continue through discovery and sign-in."</string>
+    <string name="sdk_server_not_configured">"This server has not been configured yet."</string>
+    <string name="sdk_server_not_papo">"This address did not return a Papo server."</string>
+    <string name="sdk_setup_consumed">"This setup attempt has ended. Check the server before starting another attempt."</string>
+    <string name="sdk_setup_owner_verification_unavailable">Initial server setup is not available in this build yet. Your sign-in has not been verified and no server was created.</string>
+    <string name="sdk_username_taken">"This username is already in use."</string>
+</resources>
