@@ -1005,4 +1005,10 @@
     <string name="sign_in_error_keyring">"Não deu para guardar a senha neste aparelho."</string>
     <string name="sign_in_error_failed">"Algo deu errado."</string>
     <string name="someone">"Alguém"</string>
+    <string name="link_preview_label">"Pré-visualização de link, %1$s: %2$s"</string>
+    <string name="link_preview_label_untitled">"Pré-visualização de link, %1$s"</string>
+    <string name="provider_video_label">"Vídeo do %1$s, %2$s"</string>
+    <string name="provider_video_label_untitled">"Vídeo do %1$s"</string>
+    <string name="embed_provider_author">"%1$s · %2$s"</string>
+    <string name="couldn_t_load_these_messages">"Não foi possível carregar estas mensagens"</string>
 </resources>

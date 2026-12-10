@@ -9,22 +9,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.InsertDriveFile
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,13 +37,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import com.papo.sdk.generated.FfiAttachment
 import com.papo.sdk.generated.FfiAttachmentKind
 import com.papo.sdk.generated.FfiCardPicture
@@ -74,15 +82,11 @@ internal fun MessageMedia(
     val view = remember(source) { source.snapshot() }
     val previews =
         remember(source) { runCatching { source.linkPreviews() }.getOrDefault(emptyList()) }
-    // Cards a webhook or bot wrote keep the plain card; fetched link cards use the social card.
-    val custom =
-        remember(view) {
-            view.embeds.orEmpty().filter { it.sourceType == "custom" }.mapNotNull { it.id }.toSet()
-        }
     view.attachments.orEmpty().forEach { attachment ->
         ReceivedAttachment(scope, attachment, activePlayer, onPlayer, onActions)
     }
-    previews.forEach { preview ->
+    // At most three previews, in link order (design §15.1); a fourth link stays text.
+    previews.take(MAX_PREVIEWS).forEach { preview ->
         when (preview) {
             is FfiLinkPreview.Media ->
                 PreviewPicture(
@@ -95,11 +99,13 @@ internal fun MessageMedia(
                 )
             is FfiLinkPreview.Card -> {
                 val card = remember(preview) { preview.card.snapshot() }
-                LinkCard(scope, card, card.embedId in custom, activePlayer, onPlayer, onActions)
+                LinkCard(scope, card, activePlayer, onPlayer, onActions)
             }
         }
     }
 }
+
+private const val MAX_PREVIEWS = 3
 
 private fun FfiMediaSize.pixels(): Pair<Int, Int> =
     when (this) {
@@ -212,7 +218,7 @@ private fun FileAttachment(media: SdkMedia, name: String, mime: String, sizeByte
             .padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.InsertDriveFile, null, Modifier.padding(end = 12.dp))
+            Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, Modifier.padding(end = 12.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -255,7 +261,7 @@ private fun FileAttachment(media: SdkMedia, name: String, mime: String, sizeByte
                         }
                     }
                 ) {
-                    Icon(Icons.Outlined.OpenInNew, ui(R.string.open_named, name))
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, ui(R.string.open_named, name))
                 }
         }
         if (error.isNotBlank())
@@ -319,11 +325,15 @@ private fun BoxScope.CardVisual(
         )
 }
 
-/** A card's clip: the server's relay of the video, or a provider's player behind a play button. */
+/**
+ * A card's media: the server's relay of a clip, a provider's player behind its poster (a press
+ * anywhere on the poster plays it, design §15.3), or the picture, which opens the viewer.
+ */
 @Composable
 private fun CardMedia(
     scope: AccountScope,
     card: FfiLinkCardView,
+    rule: Color,
     activePlayer: String?,
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
@@ -331,223 +341,252 @@ private fun CardMedia(
     val title = card.title.orEmpty()
     val picture = card.picture
     val provider: FfiProviderPlayer? = (card.video as? FfiCardVideo.Provider)?.player ?: card.track
-    when (val video = card.video) {
-        is FfiCardVideo.Clip -> {
-            val (width, height) = video.size.pixels()
-            val media = scope.media(video.source)
-            ReservedMedia(width, height, tag = "embed-${card.embedId}", heightLimit = null) {
-                VideoPreview(
-                    ViewerMedia(
-                        media.identity,
-                        title.ifBlank { uiLabel("Video") },
-                        "video",
-                        video.mime,
-                        width,
-                        height,
-                        media = media,
-                        poster = picture?.let { scope.media(it.source) },
-                    ),
-                    onPlayer = onPlayer,
-                    onActions = onActions,
-                )
-            }
-            return
+    val video = card.video
+    if (video is FfiCardVideo.Clip) {
+        val (width, height) = video.size.pixels()
+        val media = scope.media(video.source)
+        ReservedMedia(width, height, tag = "embed-${card.embedId}") {
+            VideoPreview(
+                ViewerMedia(
+                    media.identity,
+                    title.ifBlank { uiLabel("Video") },
+                    "video",
+                    video.mime,
+                    width,
+                    height,
+                    media = media,
+                    poster = picture?.let { scope.media(it.source) },
+                ),
+                onPlayer = onPlayer,
+                onActions = onActions,
+            )
         }
-        else -> {}
+        return
     }
     if (provider != null) {
         val (width, height) = picture?.size?.pixels() ?: (0 to 0)
         val id = "${scope.account.serverId}/${scope.account.userId}/player/${card.embedId}"
+        val name = card.provider.orEmpty()
         ReservedMedia(width, height, tag = "embed-${card.embedId}") {
             if (activePlayer == id) ProviderPlayer(provider.address(), onPlayer)
             else {
-                if (picture != null) MediaImage(scope.media(picture.source), title, viewer = false)
-                PlayButton(title.ifBlank { ui(R.string.youtube_video) }) { onPlayer(id) }
+                Box(
+                    Modifier.matchParentSize()
+                        .combinedClickable(
+                            onClickLabel =
+                                if (title.isBlank())
+                                    ui(R.string.provider_video_label_untitled, name)
+                                else ui(R.string.provider_video_label, name, title),
+                            onClick = { onPlayer(id) },
+                            onLongClick = onActions,
+                        )
+                ) {
+                    if (picture != null)
+                        MediaImage(scope.media(picture.source), title, viewer = false)
+                }
+                if (name.isNotBlank())
+                    Row(
+                        Modifier.align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = .55f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LetterTile(name, rule)
+                        Text(name, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                PlayButton(title.ifBlank { name }) { onPlayer(id) }
             }
         }
         return
     }
     if (picture != null) {
         val (width, height) = picture.size.pixels()
-        ReservedMedia(width, height, tag = "embed-${card.embedId}", heightLimit = null) {
+        // Without the server's size, a card picture reserves 1.91 : 1 (design §15.1).
+        ReservedMedia(width, height, fallback = 1.91f, tag = "embed-${card.embedId}") {
             CardVisual(scope, title, picture, onPlayer, onActions)
         }
     }
 }
 
 /**
- * One link card. Fetched pages use the social card (author, caption, statistics, media, provider
- * and footer); cards a webhook or bot wrote use the plain card.
+ * One link card (design §15.1): a 2 dp rule in the embed's colour, then each part the server sent,
+ * in order: the provider line, the title (the page's link), two lines of description, the fields
+ * three to a row, the media, and the footer. One anatomy for every kind of page.
  */
 @Composable
 private fun LinkCard(
     scope: AccountScope,
     card: FfiLinkCardView,
-    custom: Boolean,
     activePlayer: String?,
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     val page = card.page?.address?.takeIf(::isPublicLink)
-    if (!custom) {
-        val activity = rememberMediaActivity()
-        val details = remember(card) { card.presentation() }
-        Box(Modifier.fillMaxWidth().then(activity.modifier)) {
-            Surface(
-                Modifier.fillMaxWidth().testTag("social-embed-${card.embedId}"),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(14.dp),
-                ) {
-                    CardAuthor(details)
-                    if (details.title.isNotBlank())
-                        EmbedCaption(details.title, MaterialTheme.typography.titleSmall)
-                    if (details.caption.isNotBlank()) EmbedCaption(details.caption)
-                    card.fields.forEach { field ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(field.label, style = MaterialTheme.typography.labelLarge)
-                            EmbedCaption(field.value)
-                        }
-                    }
-                    if (details.statistics.isNotBlank())
-                        Text(
-                            details.statistics,
-                            modifier = Modifier.testTag("embed-statistics"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    CardMedia(scope, card, activePlayer, onPlayer, onActions)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            listOfNotNull(card.provider, card.footer)
-                                .filter(String::isNotBlank)
-                                .distinct()
-                                .joinToString(" · "),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (page != null)
-                            IconButton(onClick = { runCatching { uriHandler.openUri(page) } }) {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.OpenInNew,
-                                    ui(R.string.open_original),
-                                )
-                            }
-                    }
-                }
-            }
+    val surface = MaterialTheme.colorScheme.background
+    val strong = MaterialTheme.colorScheme.outline
+    val rule =
+        remember(card.colour, surface, strong) {
+            card.colour?.let {
+                cardRule(Color(it.red.toInt(), it.green.toInt(), it.blue.toInt()), surface)
+            } ?: strong
         }
-        return
-    }
-    val accent =
-        card.colour?.let {
-            Color(it.red.toInt(), it.green.toInt(), it.blue.toInt())
+    val provider = card.provider ?: card.page?.host
+    val cardProvider = card.provider
+    val cardAuthor = card.author
+    val words =
+        if (cardProvider != null && cardAuthor != null)
+            ui(R.string.embed_provider_author, cardProvider, cardAuthor)
+        else cardProvider ?: cardAuthor
+    val title = card.title
+    val label =
+        when {
+            title != null -> ui(R.string.link_preview_label, provider.orEmpty(), title)
+            else -> ui(R.string.link_preview_label_untitled, provider.orEmpty())
         }
-    Column(
+    Row(
         Modifier.fillMaxWidth()
-            .testTag("custom-embed-${card.embedId}")
+            // The 2 dp rule, drawn behind: the card's height is its parts', media included.
+            .drawBehind { drawRect(rule, size = Size(2.dp.toPx(), size.height)) }
+            .testTag("link-card-${card.embedId}")
+            .semantics(mergeDescendants = false) { contentDescription = label }
             .combinedClickable(onClick = {}, onLongClick = onActions)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 3.dp)
-            .then(if (accent != null) Modifier.background(accent.copy(alpha = .08f)) else Modifier)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            card.provider
-                ?.takeIf { it.isNotBlank() }
-                ?.let {
+        Column(
+            Modifier.padding(start = 12.dp).weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (words != null)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LetterTile(words, rule)
                     Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
+                        words,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            card.author
-                ?.takeIf { it.isNotBlank() }
-                ?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium)
-                }
-            val title = card.title.orEmpty()
-            if (title.isNotBlank() || page != null)
+            if (title != null)
                 Text(
-                    title.ifBlank { page.orEmpty() },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier =
                         if (page != null)
-                            Modifier.clickable { runCatching { uriHandler.openUri(page) } }
+                            Modifier.clickable(onClickLabel = ui(R.string.open_original)) {
+                                runCatching { uriHandler.openUri(page) }
+                            }
                         else Modifier,
                 )
-            card.description
-                ?.takeIf { it.isNotBlank() }
-                ?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
-                }
-            card.fields.forEach { field ->
-                Column(Modifier.fillMaxWidth()) {
-                    Text(field.label, style = MaterialTheme.typography.labelLarge)
-                    Text(field.value, style = MaterialTheme.typography.bodyMedium)
-                }
+            card.description?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        }
-        CardMedia(scope, card, activePlayer, onPlayer, onActions)
-        card.footer
-            ?.takeIf { it.isNotBlank() }
-            ?.let {
+            if (card.fields.isNotEmpty())
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    card.fields.take(MAX_FIELDS).chunked(FIELDS_PER_ROW).forEach { line ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            line.forEach { field ->
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        field.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        field.value,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            // A short last row keeps its columns where the full rows have them.
+                            repeat(FIELDS_PER_ROW - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            CardMedia(scope, card, rule, activePlayer, onPlayer, onActions)
+            card.footer?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(14.dp),
                 )
             }
+        }
     }
 }
 
-/** The social card's author line: a letter tile (the SDK card carries no author picture). */
+private const val MAX_FIELDS = 6
+private const val FIELDS_PER_ROW = 3
+
+/** A 12 dp tile with the first letter of [name], standing in for the favicon (design §15.2). */
 @Composable
-private fun CardAuthor(details: EmbedPresentation) {
-    if (details.author.isBlank()) return
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+private fun LetterTile(name: String, fill: Color) {
+    val letter = name.firstOrNull { it.isLetterOrDigit() }?.uppercase().orEmpty()
+    val ink =
+        if (
+            ColorUtils.calculateContrast(android.graphics.Color.WHITE, fill.toArgb()) >=
+                ColorUtils.calculateContrast(android.graphics.Color.BLACK, fill.toArgb())
+        )
+            Color.White
+        else Color.Black
+    Box(
+        Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(fill),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                details.author.substring(0, details.author.offsetByCodePoints(0, 1)).uppercase(),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                details.author,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            if (details.handle.isNotBlank())
-                Text(
-                    details.handle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-        }
+        Text(
+            letter,
+            color = ink,
+            fontSize = 8.sp,
+            lineHeight = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+/** Contrast a card's rule holds on the message list (design §15.1). */
+private const val CARD_RULE_CONTRAST = 3.0
+
+/**
+ * A card's rule in its embed's [colour]: its hue kept, its lightness moved toward the text until it
+ * holds 3:1 on [surface]. A colour that already does keeps its lightness.
+ */
+internal fun cardRule(colour: Color, surface: Color): Color {
+    val background = surface.toArgb()
+    val lab = DoubleArray(3)
+    ColorUtils.colorToLAB(colour.toArgb(), lab)
+    val surfaceLab = DoubleArray(3)
+    ColorUtils.colorToLAB(background, surfaceLab)
+    // Toward the text: darker on a light list, lighter on a dark one.
+    val step = if (surfaceLab[0] > 50) -2.0 else 2.0
+    var lightness = lab[0]
+    while (true) {
+        val candidate = ColorUtils.LABToColor(lightness, lab[1], lab[2])
+        val next = lightness + step
+        if (
+            ColorUtils.calculateContrast(candidate, background) >= CARD_RULE_CONTRAST ||
+                next !in 0.0..100.0
+        )
+            return Color(candidate)
+        lightness = next
     }
 }

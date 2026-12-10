@@ -1005,4 +1005,10 @@
     <string name="sign_in_error_keyring">"Couldn\'t save the password on this device."</string>
     <string name="sign_in_error_failed">"Something went wrong."</string>
     <string name="someone">"Someone"</string>
+    <string name="link_preview_label">"Link preview, %1$s: %2$s"</string>
+    <string name="link_preview_label_untitled">"Link preview, %1$s"</string>
+    <string name="provider_video_label">"Video from %1$s, %2$s"</string>
+    <string name="provider_video_label_untitled">"Video from %1$s"</string>
+    <string name="embed_provider_author">"%1$s · %2$s"</string>
+    <string name="couldn_t_load_these_messages">"Couldn’t load these messages"</string>
 </resources>

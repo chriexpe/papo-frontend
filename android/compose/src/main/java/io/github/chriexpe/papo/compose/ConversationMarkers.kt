@@ -1,7 +1,7 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,9 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
@@ -38,7 +35,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /**
  * This is the only composition that observes the moving read boundaries: the SDK's first unread
@@ -66,39 +62,19 @@ internal fun ConversationReadMarkers(
     ReadBoundaryOverlay(list, boundaries, topPadding, bottomPadding, avatars)
 }
 
-/**
- * Unknown history between two known parts of the conversation. It never counts as read; Load asks
- * the SDK to fill exactly this gap, and a failure offers Retry.
- */
+/** A gap whose fill failed: it stays unknown, never read, until Retry. */
 @Composable
-internal fun HistoryGapRow(newer: Boolean, fill: suspend () -> Boolean) {
-    val scope = rememberCoroutineScope()
-    var loading by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    Box(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("history-gap"),
-        contentAlignment = Alignment.Center,
+internal fun HistoryGapFailed(onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("history-gap-failed"),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        else
-            TextButton(
-                onClick = {
-                    loading = true
-                    scope.launch {
-                        failed = !fill()
-                        loading = false
-                    }
-                }
-            ) {
-                Text(
-                    if (failed) ui(R.string.retry)
-                    else if (newer) ui(R.string.load_later_messages)
-                    else ui(R.string.load_earlier_messages),
-                    color =
-                        if (failed) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.primary,
-                )
-            }
+        Text(
+            ui(R.string.couldn_t_load_these_messages),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        TextButton(onClick = onRetry) { Text(ui(R.string.retry)) }
     }
 }
 

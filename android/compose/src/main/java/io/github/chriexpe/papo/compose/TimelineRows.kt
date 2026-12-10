@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -27,6 +29,7 @@ import com.papo.sdk.generated.FfiTimelineDirection
 import com.papo.sdk.generated.FfiTimelineItem
 import dev.chrisbanes.haze.hazeSource
 import java.util.Date
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A message row's backend or local id; null for dates, gaps and markers. */
 internal fun FfiTimelineItem.messageId(): String? =
@@ -115,6 +118,26 @@ internal fun ConversationRows(
 ) {
     val groupingEnabled = LocalMessageAppearance.current.grouped
     fun rowAt(index: Int) = rows.newestFirst(index)
+    // A gap within a few rows of the visible ones fills itself, one at a time (desktop's rule).
+    LaunchedEffect(window, list) {
+        val current = window ?: return@LaunchedEffect
+        snapshotFlow {
+            val visible = list.layoutInfo.visibleItemsInfo
+            val first = (visible.minOfOrNull { it.index } ?: 0) - GAP_AHEAD_ROWS
+            val last = (visible.maxOfOrNull { it.index } ?: -1) + GAP_AHEAD_ROWS
+            val shown = current.rows.rows.items
+            (first.coerceAtLeast(0)..minOf(last, shown.size - 1))
+                .map { shown.newestFirst(it) }
+                .firstNotNullOfOrNull { row ->
+                    (row as? FfiTimelineItem.Gap)?.gap?.takeIf {
+                        it.cursor.id !in current.failedGaps
+                    }
+                }
+                ?.takeIf { current.filling == null }
+        }
+            .distinctUntilChanged()
+            .collect { gap -> if (gap != null) current.fillNear(gap) }
+    }
     LazyColumn(
         state = list,
         reverseLayout = true,
@@ -177,19 +200,24 @@ internal fun ConversationRows(
                 is FfiTimelineItem.Date ->
                     ConversationDateHeader(java.time.LocalDate.ofEpochDay(row.day))
                 is FfiTimelineItem.Gap ->
-                    HistoryGapRow(row.gap.direction == FfiTimelineDirection.NEWER) {
-                        window?.fillGap(row.gap) ?: false
-                    }
-                is FfiTimelineItem.Loading ->
-                    Box(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
+                    if (window != null && row.gap.cursor.id in window.failedGaps)
+                        HistoryGapFailed { window.retryGap(row.gap.cursor.id) }
+                    // A gap fills itself as it nears; its loading row stands for it.
+                    else HistoryLoadingRow()
+                is FfiTimelineItem.Loading -> HistoryLoadingRow()
                 // The unread boundary is drawn by the read-marker overlay below.
                 else -> Spacer(Modifier.height(0.dp))
             }
         }
+    }
+}
+
+/** Rows past the visible ones within which a gap fills itself. */
+private const val GAP_AHEAD_ROWS = 10
+
+@Composable
+private fun HistoryLoadingRow() {
+    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     }
 }

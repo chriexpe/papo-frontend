@@ -128,16 +128,37 @@ internal class ConversationWindow(
         }
     }
 
-    /** Fills exactly the gap the SDK supplied. Returns whether it was filled. */
-    suspend fun fillGap(gap: FfiHistoryGap): Boolean =
+    /** The gap being filled now; one fill runs at a time, as desktop does. */
+    var filling by mutableStateOf<String?>(null)
+        private set
+
+    /** Gaps whose fill failed, by cursor id: they show Retry instead of filling themselves. */
+    var failedGaps by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /**
+     * Fills a gap that came near the visible rows, unless another fill runs or this one failed.
+     * Gaps fill themselves as the reader nears them (design §3); only a failed one waits for Retry.
+     */
+    suspend fun fillNear(gap: FfiHistoryGap) {
+        val id = gap.cursor.id
+        if (filling != null || id in failedGaps || released) return
+        filling = id
         try {
             timeline.fillGap(gap)
-            true
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
-            false
+            failedGaps = failedGaps + id
+        } finally {
+            filling = null
         }
+    }
+
+    /** Retry on a failed gap: it fills itself again once it is near. */
+    fun retryGap(cursorId: String) {
+        failedGaps = failedGaps - cursorId
+    }
 
     /**
      * Reports the messages the person actually saw, with the stamp of the rows they were shown in.
