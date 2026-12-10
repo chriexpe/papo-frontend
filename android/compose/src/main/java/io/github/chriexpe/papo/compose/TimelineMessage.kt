@@ -40,6 +40,7 @@ internal fun TimelineMessage(
     joinNext: Boolean = false,
     viewport: Rect,
     mediaVisible: Boolean,
+    activePlayer: String?,
     interactions: TimelineInteractions,
     showCompactTime: Boolean = true,
 ) {
@@ -62,8 +63,14 @@ internal fun TimelineMessage(
             onActions = { interactions.send(TimelineInteraction.Select(message.id)) },
             onReaction = { interactions.send(TimelineInteraction.React(message.id, it)) },
             onReactionPeople = { interactions.send(TimelineInteraction.People(message.id, it)) },
-            // Attachments, embeds and link previews move with the media group.
-            media = {},
+            media = {
+                MessageMedia(
+                    message,
+                    activePlayer,
+                    onPlayer = { interactions.send(TimelineInteraction.Player(it)) },
+                    onActions = { interactions.send(TimelineInteraction.Select(message.id)) },
+                )
+            },
             showCompactTime = showCompactTime,
         )
     }

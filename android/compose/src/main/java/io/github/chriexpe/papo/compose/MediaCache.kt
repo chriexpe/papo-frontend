@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -541,4 +543,59 @@ private constructor(
             }
         }
     }
+}
+
+/** Only legacy groups not moved to the SDK yet use this; it leaves with them. */
+/*
+ * Shared network pool, never a global authenticated cookie jar. Each request is pinned to its
+ * server origin; provider iframes get no Papo headers.
+ */
+internal object MediaNetwork {
+    private val base =
+        OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+    fun client(source: MediaRequest): OkHttpClient =
+        base
+            .newBuilder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val allowed = source.origin.toHttpUrl()
+                if (
+                    request.url.scheme != allowed.scheme ||
+                        request.url.host != allowed.host ||
+                        request.url.port != allowed.port
+                )
+                    throw IOException(ui(R.string.the_media_address_changed))
+                val builder = request.newBuilder()
+                source.headers.forEach { (key, value) -> builder.header(key, value) }
+                chain.proceed(builder.build())
+            }
+            .build()
+
+    suspend fun download(context: Context, source: MediaRequest, name: String): File =
+        withContext(Dispatchers.IO) {
+            val directory = File(context.cacheDir, "media-exports").apply { mkdirs() }
+            directory
+                .listFiles()
+                .orEmpty()
+                .filter { System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L }
+                .forEach { it.delete() }
+            val extension =
+                name.substringAfterLast('.', "bin").filter(Char::isLetterOrDigit).take(12).ifBlank {
+                    "bin"
+                }
+            val temporary = File.createTempFile("media-", ".$extension", directory)
+            try {
+                MediaCache.get(context).export(source, temporary)
+                temporary
+            } catch (e: Exception) {
+                temporary.delete()
+                throw e
+            }
+        }
 }

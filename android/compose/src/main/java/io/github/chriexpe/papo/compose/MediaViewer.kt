@@ -38,9 +38,6 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.request.ImageRequest
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.EmbedDetailsView
-import io.github.chriexpe.papo.core.EmbedView
-import io.github.chriexpe.papo.core.MediaResource
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -48,6 +45,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * What the shared viewer shows: one picture, clip or audio of a message, read through the SDK.
+ * [poster] is a clip's picture; [playback] hands over an inline player so playback continues.
+ */
 internal data class ViewerMedia(
     val id: String,
     val title: String,
@@ -55,13 +56,9 @@ internal data class ViewerMedia(
     val mime: String = "",
     val width: Int = 0,
     val height: Int = 0,
-    val resource: MediaResource? = null,
-    val embed: EmbedView? = null,
-    val gif: GifChoice? = null,
-    val url: String = "",
+    val media: SdkMedia? = null,
+    val poster: SdkMedia? = null,
     val playback: PlaybackHandle? = null,
-    val details: EmbedDetailsView? = null,
-    val embedSource: String = "",
 )
 
 internal val LocalMediaViewer =
@@ -78,8 +75,6 @@ private tailrec fun Context.activity(): Activity? =
 
 @Composable
 internal fun MediaViewer(
-    server: ServerState,
-    model: PapoViewModel,
     media: ViewerMedia,
     onClose: () -> Unit,
 ) {
@@ -107,12 +102,6 @@ internal fun MediaViewer(
     var download by rememberSaveable(media.id) { mutableStateOf("") }
     var saving by remember(media.id) { mutableStateOf(false) }
     var controlsVisible by remember(media.id) { mutableStateOf(true) }
-    val resolvedDetails =
-        media.embed
-            ?.takeIf { media.kind == "video" && it.sourceType != "custom" }
-            ?.let {
-                rememberEmbedDetails(it, server, model, media.embedSource.ifBlank { it.url }, true)
-            } ?: media.details
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haze = remember { HazeState() }
@@ -242,24 +231,13 @@ internal fun MediaViewer(
                                         }
                                 )
                         ) {
-                            if (media.kind in listOf("video", "audio")) {
+                            val clip = media.media
+                            if (media.kind in listOf("video", "audio") && clip != null) {
                                 val waveform by
                                     produceState(WaveformState(), media.id) {
                                         if (media.kind == "audio")
                                             try {
-                                                value =
-                                                    WaveformState(
-                                                        if (media.resource != null)
-                                                            model.audioWaveform(
-                                                                server,
-                                                                media.resource,
-                                                            )
-                                                        else
-                                                            model.publicAudioWaveform(
-                                                                server,
-                                                                media.url,
-                                                            )
-                                                    )
+                                                value = WaveformState(AudioWaveforms.load(clip))
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: Exception) {
@@ -267,16 +245,14 @@ internal fun MediaViewer(
                                             }
                                     }
                                 PlayableMedia(
-                                    server,
-                                    model,
                                     media.id,
                                     media.title,
                                     true,
                                     {},
-                                    media.resource,
+                                    clip,
                                     audio = media.kind == "audio",
+                                    poster = media.poster,
                                     waveform = waveform,
-                                    publicUrl = media.url,
                                     onVideoRatio = { ratio = it },
                                     videoScale = scale,
                                     videoPan = bounded,
@@ -285,11 +261,7 @@ internal fun MediaViewer(
                                     onFullscreen = { onClose() },
                                     onControlsVisible = { controlsVisible = it },
                                 )
-                                if (media.kind == "video" && controlsVisible)
-                                    media.embed?.let {
-                                        EmbedVideoOverlay(it, server, model, resolvedDetails)
-                                    }
-                            } else ViewerImage(server, model, media, onRatio = { ratio = it })
+                            } else ViewerImage(media, onRatio = { ratio = it })
                         }
                     }
                     if (media.kind != "video" || controlsVisible)
@@ -313,8 +285,6 @@ internal fun MediaViewer(
                                                 try {
                                                     downloadViewerMedia(
                                                         context,
-                                                        server,
-                                                        model,
                                                         media,
                                                     )
                                                     download =
@@ -344,7 +314,6 @@ internal fun MediaViewer(
                                             else ui(R.string.download_media),
                                         )
                                     }
-                                media.gif?.let { GifStar(server, model, it, light = true) }
                                 IconButton(onClick = onClose) {
                                     Icon(
                                         Icons.Outlined.Close,
@@ -370,7 +339,7 @@ internal fun MediaViewer(
                     if (
                         download.isBlank() &&
                             (media.kind != "video" || controlsVisible) &&
-                            !(media.kind == "video" && media.embed != null)
+                            media.media != null
                     )
                         Text(
                             media.title,
@@ -390,64 +359,16 @@ internal fun MediaViewer(
 }
 
 @Composable
-private fun BoxScope.ViewerImage(
-    server: ServerState,
-    model: PapoViewModel,
-    media: ViewerMedia,
-    onRatio: (Float) -> Unit,
-) {
+private fun BoxScope.ViewerImage(media: ViewerMedia, onRatio: (Float) -> Unit) {
     val context = LocalContext.current
     var retry by remember(media.id) { mutableIntStateOf(0) }
-    var failed by remember(media.id, retry) { mutableStateOf(false) }
+    var failed by remember(media.id, retry) { mutableStateOf(media.media == null) }
     var loaded by remember(media.id, retry) { mutableStateOf(false) }
-    val data by
-        produceState<Any?>(null, media.id, retry) {
-            value = null
-            try {
-                val gif = media.gif
-                when {
-                    gif != null &&
-                        model.expressions.file(model.expressions.owner(server), gif.key).isFile ->
-                        value = model.expressions.file(model.expressions.owner(server), gif.key)
-                    media.embed != null ->
-                        value = model.embedImage(server, media.embed.id, media.embed.revision)
-                    gif?.embed?.isNotBlank() == true ->
-                        value = model.embedImage(server, gif.embed, gif.revision)
-                    else -> {
-                        val source =
-                            when {
-                                gif?.attachment?.isNotBlank() == true ->
-                                    model.mediaRequest(
-                                        server.url,
-                                        MediaResource.Attachment(gif.attachment, false),
-                                    )
-                                gif != null ->
-                                    model.publicMediaRequest(
-                                        server,
-                                        (if (gif.url.isBlank() && gif.providerId.isNotBlank())
-                                                model.gifItem(server, gif.providerId)
-                                            else gif)
-                                            .url,
-                                        gif = true,
-                                    )
-                                media.url.isNotBlank() ->
-                                    model.publicMediaRequest(server, media.url)
-                                else ->
-                                    model.mediaRequest(server.url, requireNotNull(media.resource))
-                            }
-                        MediaCache.get(context).images(source).collect { value = it }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                failed = true
-            }
-        }
+    val data = media.media
     val loader = remember(context) { MediaImages.loader(context) }
     if (data != null && !failed)
         ManagedAsyncImage(
-            ImageRequest.Builder(context).data(data).build(),
+            remember(data, retry) { ImageRequest.Builder(context).data(data).build() },
             media.title,
             imageLoader = loader,
             modifier =
@@ -464,67 +385,15 @@ private fun BoxScope.ViewerImage(
                     onRatio(image.width.toFloat() / image.height)
             },
         )
-    else if (!failed)
+    if (!loaded && !failed)
         CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
     if (failed) TextButton(onClick = { retry++ }) { Text(ui(R.string.image_unavailable_retry)) }
 }
 
-private suspend fun downloadViewerMedia(
-    context: Context,
-    server: ServerState,
-    model: PapoViewModel,
-    media: ViewerMedia,
-) {
+private suspend fun downloadViewerMedia(context: Context, media: ViewerMedia) {
     var temporary: File? = null
     try {
-        val file =
-            when {
-                media.gif != null &&
-                    model.expressions.file(model.expressions.owner(server), media.gif.key).isFile ->
-                    model.expressions.file(model.expressions.owner(server), media.gif.key)
-                media.gif?.embed?.isNotBlank() == true ->
-                    withContext(Dispatchers.IO) {
-                        File.createTempFile("download-image-", ".bin", context.cacheDir).also {
-                            temporary = it
-                            it.writeBytes(
-                                model.embedImage(server, media.gif.embed, media.gif.revision)
-                            )
-                        }
-                    }
-                media.gif != null -> {
-                    val gif = media.gif
-                    val source =
-                        if (gif.attachment.isNotBlank())
-                            model.mediaRequest(
-                                server.url,
-                                MediaResource.Attachment(gif.attachment, false),
-                            )
-                        else
-                            model.publicMediaRequest(
-                                server,
-                                (if (gif.url.isBlank() && gif.providerId.isNotBlank())
-                                        model.gifItem(server, gif.providerId)
-                                    else gif)
-                                    .url,
-                                gif = true,
-                            )
-                    MediaNetwork.download(context, source, media.title).also { temporary = it }
-                }
-                media.embed != null && media.kind in listOf("image", "gif") ->
-                    withContext(Dispatchers.IO) {
-                        val bytes = model.embedImage(server, media.embed.id, media.embed.revision)
-                        File.createTempFile("download-image-", ".bin", context.cacheDir).also {
-                            temporary = it
-                            it.writeBytes(bytes)
-                        }
-                    }
-                else -> {
-                    val source =
-                        if (media.url.isNotBlank()) model.publicMediaRequest(server, media.url)
-                        else model.mediaRequest(server.url, requireNotNull(media.resource))
-                    MediaNetwork.download(context, source, media.title).also { temporary = it }
-                }
-            }
+        val file = requireNotNull(media.media).export(context, media.title).also { temporary = it }
         val imageMime =
             if (media.kind in listOf("image", "gif"))
                 withContext(Dispatchers.IO) {

@@ -140,6 +140,8 @@ internal fun ConversationScreen(
                 remember { LazyLayoutCacheWindow(aheadFraction = 2f, behindFraction = 2f) }
         )
     val playbackBookmarks = remember(draftKey) { PlaybackBookmarks() }
+    var activeMedia by remember(draftKey) { mutableStateOf<String?>(null) }
+    var viewedMedia by remember(draftKey) { mutableStateOf<ViewerMedia?>(null) }
     val mediaVisibility = remember(draftKey) { MediaVisibilityRegistry() }
     DisposableEffect(mediaVisibility) { onDispose { mediaVisibility.close() } }
     var listBounds by remember { mutableStateOf(Rect.Zero) }
@@ -180,7 +182,7 @@ internal fun ConversationScreen(
     var latestPhase by remember(draftKey) { mutableStateOf(LatestPhase.FirstNew) }
     val groupingEnabled = LocalMessageAppearance.current.grouped
     // Sheets and pickers that cover the list join this gate as their groups move.
-    val readingBlocked = overlayBlocking
+    val readingBlocked = overlayBlocking || viewedMedia != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
     // Rows newest first for the reversed list, without copying the SDK list: index from its end.
@@ -420,6 +422,7 @@ internal fun ConversationScreen(
                     keyboard?.show()
                 }
                 is TimelineInteraction.Jump -> openOriginal(action.id)
+                is TimelineInteraction.Player -> activeMedia = action.id
                 // Reactions, reactor lists and media players move with their groups.
                 else -> {}
             }
@@ -427,6 +430,13 @@ internal fun ConversationScreen(
     val routed = remember(draftKey) { TimelineInteractions(currentInteraction) }
 
     CompositionLocalProvider(
+        LocalMediaViewer provides
+            { media ->
+                activeMedia = if (media.playback != null) media.id else null
+                viewedMedia = media
+            },
+        LocalViewedMedia provides viewedMedia,
+        LocalInlinePlayer provides activeMedia,
         LocalPlaybackBookmarks provides playbackBookmarks,
         LocalMediaVisibilityRegistry provides mediaVisibility,
     ) {
@@ -488,7 +498,7 @@ internal fun ConversationScreen(
                                 message,
                                 grouped = grouped,
                                 afterMedia = grouped && older?.hasMedia == true,
-                                canReply = !overlayBlocking,
+                                canReply = !overlayBlocking && viewedMedia == null,
                                 highlighted = highlighted == message.id,
                                 joinPrevious =
                                     message.highlightKind.isNotBlank() &&
@@ -497,7 +507,8 @@ internal fun ConversationScreen(
                                     message.highlightKind.isNotBlank() &&
                                         newer?.highlightKind == message.highlightKind,
                                 viewport = listBounds,
-                                mediaVisible = !overlayBlocking,
+                                mediaVisible = !overlayBlocking && viewedMedia == null,
+                                activePlayer = activeMedia,
                                 interactions = routed,
                                 showCompactTime = !grouped,
                             )
@@ -851,6 +862,11 @@ internal fun ConversationScreen(
                     }
                 }
             }
+        }
+    }
+    viewedMedia?.let { media ->
+        CompositionLocalProvider(LocalPlaybackBookmarks provides playbackBookmarks) {
+            MediaViewer(media) { viewedMedia = null }
         }
     }
 }

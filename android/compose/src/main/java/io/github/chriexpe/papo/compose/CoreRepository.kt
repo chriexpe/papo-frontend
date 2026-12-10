@@ -140,7 +140,6 @@ class PapoViewModel(application: Application) : AndroidViewModel(application) {
     private val secrets = AndroidSecrets(application)
     private val handles = linkedMapOf<String, NativeClient>()
     internal val mediaCache = MediaCache.get(application)
-    private val waveforms = AudioWaveforms(application, viewModelScope)
     private val snapshots = linkedMapOf<String, ServerState>()
     private val publications = ChatStatePublication()
     val state = publications.state
@@ -647,7 +646,6 @@ class PapoViewModel(application: Application) : AndroidViewModel(application) {
                 .filter { it.name.startsWith("download-image-") }
                 .forEach { it.delete() }
         }
-        waveforms.forgetAllMemory()
         withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
             MediaImages.loader(getApplication()).memoryCache?.clear()
             android.webkit.WebView(getApplication()).apply {
@@ -1328,26 +1326,6 @@ class PapoViewModel(application: Application) : AndroidViewModel(application) {
             attachments.report(draftKey, e.message ?: ui(R.string.couldn_t_attach_this_gif))
         }
     }
-
-    internal suspend fun audioWaveform(
-        server: ServerState,
-        resource: MediaResource,
-    ): AudioWaveform {
-        val source =
-            withContext(dispatcher) {
-                check(snapshots[server.url]?.me == server.me) { ui(R.string.account_changed) }
-                mediaCache.scoped(
-                    (handles[server.url] ?: error(ui(R.string.server_is_closed))).mediaRequest(
-                        resource
-                    ),
-                    server.url,
-                )
-            }
-        return waveforms.load(source)
-    }
-
-    internal suspend fun publicAudioWaveform(server: ServerState, url: String): AudioWaveform =
-        waveforms.load(publicMediaRequest(server, url))
 
     suspend fun embedImage(
         server: ServerState,
