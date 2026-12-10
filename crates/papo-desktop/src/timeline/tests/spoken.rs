@@ -51,6 +51,7 @@ fn words(text: &str) -> Inline {
         style: TextStyle::default(),
         link: None,
         allow_tokens: true,
+        origin: papo_sdk_ui::message_content::LinkOrigin::None,
     }
 }
 

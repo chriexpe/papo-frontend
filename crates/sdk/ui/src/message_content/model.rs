@@ -51,6 +51,20 @@ impl From<&EmojiMetadata> for CustomEmojiRef {
     }
 }
 
+/// Provenance retained by the shared parser for passive direct-media admission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkOrigin {
+    /// Ordinary text, without an implicit media request.
+    #[default]
+    None,
+    /// A visible bare web address, including `CommonMark` autolinks.
+    Bare,
+    /// An explicitly labelled Markdown link.
+    Named,
+    /// An explicit Markdown image; its label remains available to assistive text.
+    Image,
+}
+
 /// One inline leaf or container inside a paragraph, heading or table cell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inline {
@@ -68,6 +82,8 @@ pub enum Inline {
         /// [`MessageContent::with_custom_emojis`] leaves those ranges literal just like
         /// [`MessageContent::parse_with_custom_emojis`].
         allow_tokens: bool,
+        /// How this link entered the tree; native renderers do not infer it from text.
+        origin: LinkOrigin,
     },
     /// Inline code span (backtick-delimited); mentions, spoilers and emoji remain literal inside.
     Code(String),

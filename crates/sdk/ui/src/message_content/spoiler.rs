@@ -1,6 +1,6 @@
 //! Inline `||spoiler||` resolution over `CommonMark` inline streams within depth limits.
 
-use crate::message_content::model::{Inline, TextStyle};
+use crate::message_content::model::{Inline, LinkOrigin, TextStyle};
 
 /// Pre-merged inline piece keeping escaped `\|` pipes separate from unescaped `||` delimiters.
 #[derive(Clone, Debug)]
@@ -144,6 +144,8 @@ fn pieces_without_spoilers(pieces: Vec<InlinePiece>) -> Vec<Inline> {
                         style,
                         link,
                         allow_tokens,
+
+                        origin: LinkOrigin::None,
                     },
                 );
             }
@@ -158,6 +160,8 @@ fn pieces_without_spoilers(pieces: Vec<InlinePiece>) -> Vec<Inline> {
                     style,
                     link,
                     allow_tokens,
+
+                    origin: LinkOrigin::None,
                 },
             ),
             InlinePiece::Literal(inline) => push_coalesced(&mut out, inline),
@@ -185,6 +189,7 @@ fn split_delim_atoms(pieces: Vec<InlinePiece>) -> Vec<Atom> {
                         style,
                         link,
                         allow_tokens: false,
+                        origin: LinkOrigin::None,
                     }));
                 }
             }
@@ -201,6 +206,7 @@ fn split_delim_atoms(pieces: Vec<InlinePiece>) -> Vec<Atom> {
                             style,
                             link,
                             allow_tokens: true,
+                            origin: LinkOrigin::None,
                         }));
                     }
                     continue;
@@ -213,6 +219,7 @@ fn split_delim_atoms(pieces: Vec<InlinePiece>) -> Vec<Atom> {
                             style,
                             link: link.clone(),
                             allow_tokens: true,
+                            origin: LinkOrigin::None,
                         }));
                     }
                     atoms.push(Atom::Delim {
@@ -231,6 +238,7 @@ fn split_delim_atoms(pieces: Vec<InlinePiece>) -> Vec<Atom> {
                         style,
                         link,
                         allow_tokens: true,
+                        origin: LinkOrigin::None,
                     }));
                 }
             }
@@ -244,6 +252,8 @@ fn split_delim_atoms(pieces: Vec<InlinePiece>) -> Vec<Atom> {
                     style,
                     link,
                     allow_tokens,
+
+                    origin: LinkOrigin::None,
                 }));
             }
             InlinePiece::Literal(inline) => atoms.push(Atom::Inline(inline)),
@@ -262,6 +272,7 @@ fn push_text(frame: &mut Frame, text: &str, style: TextStyle, link: Option<Strin
             style,
             link,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         },
     );
 }
@@ -280,16 +291,19 @@ pub(crate) fn push_coalesced(target: &mut Vec<Inline>, item: Inline) {
                 style: existing_style,
                 link: existing_link,
                 allow_tokens: existing_allow_tokens,
+                origin: existing_origin,
             }),
             Inline::Text {
                 text: addition,
                 style: addition_style,
                 link: addition_link,
                 allow_tokens: addition_allow_tokens,
+                origin: addition_origin,
             },
         ) if *existing_style == addition_style
             && *existing_link == addition_link
-            && *existing_allow_tokens == addition_allow_tokens =>
+            && *existing_allow_tokens == addition_allow_tokens
+            && *existing_origin == addition_origin =>
         {
             existing.push_str(&addition);
         }

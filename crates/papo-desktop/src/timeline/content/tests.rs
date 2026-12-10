@@ -77,6 +77,7 @@ fn a_spoiler_inside_a_hidden_one_copies_inside_it_and_comes_second() {
         style: TextStyle::default(),
         link: None,
         allow_tokens: true,
+        origin: papo_sdk_ui::message_content::LinkOrigin::None,
     };
     let content = MessageContent {
         blocks: vec![Block::Paragraph(vec![Inline::Spoiler(vec![

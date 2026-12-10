@@ -152,12 +152,14 @@ fn escaped_backslash_pairs_and_blank_marker_literal_do_not_corrupt_output() {
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             },
             Inline::Spoiler(vec![Inline::Text {
                 text: "secret".into(),
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             }]),
         ]
     );
@@ -168,6 +170,7 @@ fn escaped_backslash_pairs_and_blank_marker_literal_do_not_corrupt_output() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: true,
+            origin: LinkOrigin::None,
         }]
     );
     assert_eq!(
@@ -255,12 +258,14 @@ fn unsafe_links_images_and_html_blocks_keep_tokens_literal_and_flush_paragraphs(
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             },
             Inline::Text {
                 text: "@everyone".into(),
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: false,
+                origin: LinkOrigin::Named,
             },
         ]
     );
@@ -273,6 +278,7 @@ fn unsafe_links_images_and_html_blocks_keep_tokens_literal_and_flush_paragraphs(
             style: TextStyle::default(),
             link: Some("https://a.com/x.png".into()),
             allow_tokens: false,
+            origin: LinkOrigin::Image,
         }]
     );
 
@@ -320,12 +326,14 @@ fn with_custom_emojis_matches_direct_parse_for_rejected_links_and_images() {
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: true,
+                origin: LinkOrigin::None,
             },
             Inline::Text {
                 text: ":wave:".into(),
                 style: TextStyle::default(),
                 link: None,
                 allow_tokens: false,
+                origin: LinkOrigin::Named,
             },
         ]
     );
@@ -339,6 +347,7 @@ fn with_custom_emojis_matches_direct_parse_for_rejected_links_and_images() {
             style: TextStyle::default(),
             link: None,
             allow_tokens: false,
+            origin: LinkOrigin::Image,
         }]
     );
 }
