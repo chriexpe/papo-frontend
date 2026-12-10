@@ -132,71 +132,71 @@ internal fun SdkMessageInteractionOverlays(
             val id = view.id
             if (channel == null || id == null) {
                 LaunchedEffect(source) { closeSelection() }
-                return@key
-            }
-            val capabilities by rememberConversationCapabilities(owner, channel)
-            val pins = rememberSdkPins(owner, channel)
-            val pinned = pins.contains(id)
-            var facts by remember(message) { mutableStateOf<FfiMessagePresentation?>(null) }
-            DisposableEffect(message, admitted, capabilities, outgoingRevision, pinned) {
-                val job = scope.launch {
-                    facts = null
-                    if (admitted)
-                        try {
-                            facts = owner.session.messagePresentation(message, pinned)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            sourceFailed = true
-                        }
-                }
-                onDispose { job.cancel() }
-            }
-            when (source.panel) {
-                SdkMessagePanel.Menu ->
-                    SdkMessageActionSheet(
-                        owner,
-                        source,
-                        message,
-                        facts,
-                        pinned,
-                        members,
-                        sourceFailed,
-                        interactions.reactions,
-                        ::closeSelection,
-                    )
-                SdkMessagePanel.Emoji ->
-                    SdkEmojiPicker(owner, ::closeSelection) { choice ->
-                        if (admitted) interactions.reactions.toggle(message, choice.reaction())
-                        closeSelection()
+            } else {
+                val capabilities by rememberConversationCapabilities(owner, channel)
+                val pins = rememberSdkPins(owner, channel)
+                val pinned = pins.contains(id)
+                var facts by remember(message) { mutableStateOf<FfiMessagePresentation?>(null) }
+                DisposableEffect(message, admitted, capabilities, outgoingRevision, pinned) {
+                    val job = scope.launch {
+                        facts = null
+                        if (admitted)
+                            try {
+                                facts = owner.session.messagePresentation(message, pinned)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                sourceFailed = true
+                            }
                     }
-                SdkMessagePanel.Reactions ->
-                    SdkReactionPeople(
-                        owner,
-                        message,
-                        facts,
-                        source.filter,
-                        members,
-                        onProfile,
-                        { emoji -> interactions.reactions.toggle(message, emoji) },
-                        ::closeSelection,
-                    )
-                SdkMessagePanel.Delete ->
-                    SdkDeleteMessageDialog(
-                        owner,
-                        message,
-                        pinned,
-                        admitted && facts?.actions?.delete != null,
-                        ::closeSelection,
-                    )
-                SdkMessagePanel.Embeds ->
-                    SdkEditMessageEmbeds(
-                        owner,
-                        message,
-                        source.embedId,
-                        admitted && facts?.actions?.edit == true,
-                        ::closeSelection,
-                    )
+                    onDispose { job.cancel() }
+                }
+                when (source.panel) {
+                    SdkMessagePanel.Menu ->
+                        SdkMessageActionSheet(
+                            owner,
+                            source,
+                            message,
+                            facts,
+                            pinned,
+                            members,
+                            sourceFailed,
+                            interactions.reactions,
+                            ::closeSelection,
+                        )
+                    SdkMessagePanel.Emoji ->
+                        SdkEmojiPicker(owner, ::closeSelection) { choice ->
+                            if (admitted) interactions.reactions.toggle(message, choice.reaction())
+                            closeSelection()
+                        }
+                    SdkMessagePanel.Reactions ->
+                        SdkReactionPeople(
+                            owner,
+                            message,
+                            facts,
+                            source.filter,
+                            members,
+                            onProfile,
+                            { emoji -> interactions.reactions.toggle(message, emoji) },
+                            ::closeSelection,
+                        )
+                    SdkMessagePanel.Delete ->
+                        SdkDeleteMessageDialog(
+                            owner,
+                            message,
+                            pinned,
+                            admitted && facts?.actions?.delete != null,
+                            ::closeSelection,
+                        )
+                    SdkMessagePanel.Embeds ->
+                        SdkEditMessageEmbeds(
+                            owner,
+                            message,
+                            source.embedId,
+                            admitted && facts?.actions?.edit == true,
+                            ::closeSelection,
+                        )
+                }
             }
         }
     }

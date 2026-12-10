@@ -98,16 +98,20 @@ class NativeComposerUiTest {
     fun multilineComposerUsesFullWidthWithoutLosingFocusAndReturnsToCompactPlacement() {
         content()
         val input = compose.onNodeWithTag("composer-input")
-        input.performClick().performTextInput("x")
+        input.performClick()
+        input.performTextInput("x")
         val compactWidth = input.fetchSemanticsNode().boundsInRoot.width
         val text = "A longer draft that should have room across the composer.\nSecond line 🙂"
-        input.performTextReplacement(text).assertIsFocused()
+        input.performTextReplacement(text)
+        input.assertIsFocused()
         val expanded = input.fetchSemanticsNode().boundsInRoot
         val actions = compose.onNodeWithTag("composer-actions").fetchSemanticsNode().boundsInRoot
         assertTrue(expanded.width > compactWidth)
         assertTrue(expanded.bottom <= actions.top)
-        input.performTextInput(" more").assertIsFocused().assertTextEquals(text + " more")
-        input.performTextReplacement("x").assertIsFocused()
+        input.performTextInput(" more")
+        input.assertIsFocused().assertTextEquals(text + " more")
+        input.performTextReplacement("x")
+        input.assertIsFocused()
         assertEquals(compactWidth, input.fetchSemanticsNode().boundsInRoot.width, 1f)
     }
 
@@ -115,9 +119,8 @@ class NativeComposerUiTest {
     fun compactComposerKeepsActionsReachableAtNarrowWidthAndDoubleSystemTextSize() {
         content(narrow = true)
         val input = compose.onNodeWithTag("composer-input")
-        input
-            .performTextInput("A multiline draft with larger text\nand a second line")
-            .assertIsFocused()
+        input.performTextInput("A multiline draft with larger text\nand a second line")
+        input.assertIsFocused()
         val actions = compose.onNodeWithTag("composer-actions").fetchSemanticsNode().boundsInRoot
         assertTrue(input.fetchSemanticsNode().boundsInRoot.bottom <= actions.top)
         val pixels =
@@ -154,7 +157,8 @@ class NativeComposerUiTest {
         input.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("# Test"))
         )
-        input.performTextInputSelection(TextRange(2, 6)).performTextInput("Renamed")
+        input.performTextInputSelection(TextRange(2, 6))
+        input.performTextInput("Renamed")
         input.assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.InputText,
@@ -194,7 +198,8 @@ class NativeComposerUiTest {
     fun enterToSendDefaultsOffPreservesMultilineInputAndUsesBothKeyboardSendPaths() {
         content()
         val input = compose.onNodeWithTag("composer-input")
-        input.performClick().performTextInput("First")
+        input.performClick()
+        input.performTextInput("First")
         input.performKeyInput { pressKey(Key.Enter) }
         compose.runOnIdle { assertTrue(sent.isEmpty()) }
         input.assertTextEquals("First\n")

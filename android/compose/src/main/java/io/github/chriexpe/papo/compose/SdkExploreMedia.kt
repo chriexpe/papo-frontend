@@ -46,7 +46,7 @@ internal fun exploreMedia(item: SdkMessageMediaItem): ExploreMedia? {
             is FfiMediaSource.Attachment -> source.id
             is FfiMediaSource.Thumbnail -> source.id
             is FfiMediaSource.EmbedImage -> source.embed
-            is FfiMediaSource.EmbedVideo -> source.embed
+            is FfiMediaSource.EmbedVideo -> source.id
             else -> return null
         }
     val asset =
