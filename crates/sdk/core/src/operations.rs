@@ -11,6 +11,7 @@ mod metadata;
 pub mod records;
 pub use metadata::MetadataScope;
 pub mod moderation;
+pub mod password;
 pub mod profile;
 pub mod reactions;
 mod refresh;

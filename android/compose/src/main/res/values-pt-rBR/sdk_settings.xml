@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_session_end_unconfirmed">Não foi possível confirmar se esta sessão foi encerrada. Atualize a lista antes de tentar novamente.</string>
+    <string name="sdk_session_ended_refresh_failed">Sessão encerrada, mas não foi possível atualizar a lista de sessões.</string>
+    <string name="sdk_settings_outcome_unknown">Não foi possível confirmar se a alteração foi salva. Ela não será enviada novamente automaticamente.</string>
+</resources>

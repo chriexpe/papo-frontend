@@ -242,7 +242,8 @@ impl Operations {
 
     /// Explicitly prepares a self-reset or asks the owner-only backend endpoint for a reset link.
     /// A failed refresh remains a warning on an acknowledged receipt. No link is persisted or sent.
-    /// Existing `AuthService` owns password change, reset consumption and connected-session revocation.
+    /// `Self::change_password` composes self-preparation and password change for native forms.
+    /// `AuthService` retains low-level reset consumption and connected-session revocation.
     /// # Errors
     /// Returns typed rejection, stale generation, or uncertain dispatch; never retries.
     pub async fn prepare_password_reset(

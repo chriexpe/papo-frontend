@@ -97,6 +97,7 @@ pub mod operation_emoji_records;
 pub mod operation_emojis;
 pub mod operation_interactions;
 pub mod operation_moderation;
+pub mod operation_password;
 pub mod operation_profile;
 pub mod operation_profile_records;
 pub mod operation_reactor_records;
