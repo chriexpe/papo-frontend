@@ -35,7 +35,24 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 internal fun ProviderPlayer(url: String, onPlayer: (String?) -> Unit) {
     val activity = rememberMediaActivity()
     Box(Modifier.fillMaxSize().then(activity.modifier)) {
-        if (activity.retained) ProviderPlayerContent(url, onPlayer, activity.visible)
+        if (activity.retained)
+            ProviderPlayerContent(url, onPlayer, activity.visible) { address ->
+                // Temporary legacy caller, retired with the E10 entry point.
+                val target = android.net.Uri.parse(address)
+                target.scheme == "https" &&
+                    target.host in listOf("www.youtube.com", "www.youtube-nocookie.com")
+            }
+    }
+}
+
+/** The SDK player capability decides every navigation after explicit native play consent. */
+@Composable
+internal fun ProviderPlayer(player: com.papo.sdk.generated.FfiProviderPlayer, onClose: () -> Unit) {
+    val activity = rememberMediaActivity()
+    val address = remember(player) { player.address() }
+    Box(Modifier.fillMaxSize().then(activity.modifier)) {
+        if (activity.retained)
+            ProviderPlayerContent(address, { onClose() }, activity.visible, player::keeps)
     }
 }
 
@@ -152,7 +169,12 @@ internal class ProviderFullscreen(private val activity: Activity) : WebChromeCli
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-private fun ProviderPlayerContent(url: String, onPlayer: (String?) -> Unit, visible: Boolean) {
+private fun ProviderPlayerContent(
+    url: String,
+    onPlayer: (String?) -> Unit,
+    visible: Boolean,
+    keeps: (String) -> Boolean,
+) {
     val context = LocalContext.current
     val externalLinks by rememberUpdatedState(LocalUriHandler.current)
     val stopPlayer by rememberUpdatedState(onPlayer)
@@ -179,12 +201,7 @@ private fun ProviderPlayerContent(url: String, onPlayer: (String?) -> Unit, visi
                         ): Boolean {
                             val target = request?.url ?: return true
                             if (!request.isForMainFrame) return false
-                            if (
-                                target.scheme == "https" &&
-                                    target.host in
-                                        listOf("www.youtube.com", "www.youtube-nocookie.com")
-                            )
-                                return false
+                            if (keeps(target.toString())) return false
                             if (isPublicLink(target.toString()))
                                 runCatching { externalLinks.openUri(target.toString()) }
                             return true
