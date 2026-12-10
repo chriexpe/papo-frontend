@@ -3,7 +3,7 @@ package io.github.chriexpe.papo.compose
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 
-/** Device preferences have one observable source; account data stays in core. */
+/** Device preferences have one observable source; account data stays in the SDK. */
 @Stable
 internal class ClientPreferences(private val storage: SharedPreferences? = null) {
     private var values by mutableStateOf(storage?.all.orEmpty().toMap())
@@ -65,52 +65,6 @@ internal class ClientPreferences(private val storage: SharedPreferences? = null)
         get() =
             UiDensity.entries.firstOrNull { it.value == string("ui-density", "normal") }
                 ?: UiDensity.Normal
-
-    fun messageAppearance(server: ServerState?): MessageAppearance {
-        val prefix = server?.appearanceOwner()?.cachePrefix().orEmpty()
-        val remote = server?.appearance
-        val font = remote?.fontSize ?: string(prefix + "font", "medium")
-        val density = remote?.messageDensity ?: string(prefix + "density")
-        // Keep the former layout while its conditional, once-per-account import is pending.
-        // Existing non-default server choices always win over the old global switch.
-        val importCompact =
-            !boolean(prefix + "migrated", false) &&
-                compact &&
-                (density.isBlank() || density == "normal")
-        // A one-time compatibility read preserves earlier Extra compact choices,
-        // while the new controls are independent of the selected density.
-        val wasExtraCompact = boolean(prefix + "extra-compact", false)
-        val stackedKey = prefix + "extra-compact-stack"
-        val legacyStackedKey = prefix + "extra-compact-stacked"
-        val stacked =
-            if (values.containsKey(stackedKey)) boolean(stackedKey)
-            else if (wasExtraCompact && values.containsKey(legacyStackedKey))
-                boolean(legacyStackedKey)
-            else true
-        val grouped = boolean(prefix + "message-grouped", true)
-        return MessageAppearance(
-            font = AccountFontSize.from(font),
-            density =
-                if (wasExtraCompact || density.startsWith("extra-compact"))
-                    MessageDensity.ExtraCompact
-                else if (importCompact) MessageDensity.Compact else MessageDensity.from(density),
-            stacked = stacked,
-            grouped = grouped,
-        )
-    }
-
-    fun setExtraCompact(server: ServerState, enabled: Boolean) {
-        val prefix = server.appearanceOwner().cachePrefix()
-        set(prefix + "extra-compact", enabled)
-    }
-
-    fun setExtraCompactStacked(server: ServerState, enabled: Boolean) {
-        set(server.appearanceOwner().cachePrefix() + "extra-compact-stack", enabled)
-    }
-
-    fun setMessageGrouping(server: ServerState, enabled: Boolean) {
-        set(server.appearanceOwner().cachePrefix() + "message-grouped", enabled)
-    }
 
     val replyNotifications
         get() = boolean("reply-notifications")

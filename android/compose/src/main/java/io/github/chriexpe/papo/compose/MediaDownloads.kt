@@ -7,33 +7,11 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
-import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-
-/** Android Downloads publish after copying; document providers remove incomplete saves. */
-internal suspend fun saveMediaDownload(
-    context: Context,
-    file: File,
-    name: String,
-    mime: String,
-): Uri =
-    saveMediaDownload(context, name, mime) { output ->
-        file.inputStream().use { input ->
-            val work = kotlinx.coroutines.currentCoroutineContext()
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                work.ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count == 0) throw IOException("Media download made no progress")
-                output.write(buffer, 0, count)
-            }
-        }
-    }
 
 /**
  * The selected content URI belongs to Android; source ownership never becomes a filesystem path.
@@ -52,7 +30,7 @@ internal suspend fun saveMediaDownload(
             }
         val tree =
             context
-                .getSharedPreferences("compose-appearance", 0)
+                .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
                 .getString("download-tree", "")
                 .orEmpty()
         if (tree.isNotBlank()) {
@@ -125,12 +103,12 @@ internal suspend fun saveMediaDownload(
 internal fun downloadLocation(context: Context): String {
     val tree =
         context
-            .getSharedPreferences("compose-appearance", 0)
+            .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
             .getString("download-tree", "")
             .orEmpty()
     if (tree.isBlank()) return "Downloads/Papo"
     return context
-        .getSharedPreferences("compose-appearance", 0)
+        .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
         .getString("download-label", "Selected folder")
         .orEmpty()
         .ifBlank { ui(R.string.selected_folder) }

@@ -33,46 +33,7 @@ internal fun Modifier.emojiPickerHeight(heightPx: () -> Float): Modifier =
         layout(child.width, child.height) { child.placeRelative(0, 0) }
     }
 
-/**
- * A non-modal overlay attached to the TOP of the composer, not a Scaffold sheet. Only compose this
- * when the user opens the picker. The parent has already applied IME insets; keyboard/composer
- * movement automatically moves this overlay with it.
- */
-@Composable
-internal fun FloatingEmojiPicker(
-    server: ServerState,
-    model: PapoViewModel,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    searchFocusRequested: Boolean,
-    onSearchFocus: () -> Unit,
-    onClose: () -> Unit,
-    onPick: (EmojiChoice) -> Unit,
-    onDetail: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    NativeFloatingEmojiPicker(searchFocusRequested, modifier) { bodyModifier, expand ->
-        EmojiPickerBody(
-            server = server,
-            model = model,
-            query = query,
-            onQueryChange = onQueryChange,
-            onPick = onPick,
-            onDetail = onDetail,
-            showFavorites = true,
-            compact = true,
-            searchFocusRequested = searchFocusRequested,
-            onExpand = {
-                expand()
-                onSearchFocus()
-            },
-            onClose = onClose,
-            modifier = bodyModifier,
-        )
-    }
-}
-
-/** The original drag, measurement and IME geometry shared by both native data consumers. */
+/** The original drag, measurement and IME geometry used by the native SDK picker. */
 @Composable
 internal fun NativeFloatingEmojiPicker(
     searchFocusRequested: Boolean,

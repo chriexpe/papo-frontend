@@ -9,7 +9,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
-import io.github.chriexpe.papo.core.NativeClient
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -19,7 +18,14 @@ class ComposerMarkdownTest {
         val text = "# Test\n🙂 **bold** *italic* ~~gone~~ `**literal**`"
         val value = TextFieldValue(text, TextRange(12, 16), TextRange(12, 16))
         val draft = ComposerDraft(value)
-        val projection = ComposerProjection(draft, emptyList(), emptySet(), Color.Blue)
+        val projection =
+            ComposerProjection(
+                draft,
+                emptyList(),
+                emptySet(),
+                Color.Blue,
+                markdown = draft.sdkAnalysis().nativePreview(),
+            )
         assertEquals(text, projection.annotated.text)
         assertEquals(value, draft.value)
         for (index in 0..text.length) {
@@ -62,56 +68,56 @@ class ComposerMarkdownTest {
     fun boundNamesCannotIntroduceMarkdownAndTransientSurrogatesStayEditable() {
         val text = "@**Ana** plain *italic*"
         val draft =
-            ComposerDraft(TextFieldValue(text), listOf(ComposerMention(0, "**Ana**", "ana")))
-        val spans = composerMarkdownSpans(draft)
+            ComposerDraft(
+                TextFieldValue(text),
+                listOf(ComposerMention(0, "**Ana**", "11111111-1111-4111-8111-111111111111")),
+            )
+        val spans = draft.sdkAnalysis().nativePreview()
         assertEquals(listOf("italic"), spans.map { it.kind })
         assertEquals(
             "*italic*",
             text.substring(spans.single().start.toInt(), spans.single().end.toInt()),
         )
         assertTrue(
-            composerMarkdownSpans(ComposerDraft(TextFieldValue("\uD83D **bold**"))).isEmpty()
+            ComposerDraft(TextFieldValue("\uD83D **bold**")).sdkAnalysis().nativePreview().isEmpty()
         )
-        assertTrue(composerMarkdownSpans(ComposerDraft(TextFieldValue("**unfinished"))).isEmpty())
-        assertTrue(composerMarkdownSpans(ComposerDraft(TextFieldValue("\\*literal\\*"))).isEmpty())
+        assertTrue(
+            ComposerDraft(TextFieldValue("**unfinished")).sdkAnalysis().nativePreview().isEmpty()
+        )
+        assertTrue(
+            ComposerDraft(TextFieldValue("\\*literal\\*")).sdkAnalysis().nativePreview().isEmpty()
+        )
     }
 
     @Test
     fun stickerCompressionKeepsFollowingStylesAndCodeShortcodesLiteral() {
-        val client = NativeClient.demo()
-        try {
-            val text = ":papo_wave: 🙂 **bold** `:papo_wave:`\n\n```\n:papo_wave:\n```"
-            val draft = ComposerDraft(TextFieldValue(text))
-            val markdown = composerMarkdownSpans(draft)
-            val stickers = composerStickers(text, client.poll().emojis, markdown)
-            assertEquals(1, stickers.size)
-            val projection =
-                ComposerProjection(
-                    draft,
-                    stickers,
-                    setOf("demo-wave"),
-                    Color.Blue,
-                    markdown = markdown,
-                )
-            assertEquals("\u3000" + text.substring(11), projection.annotated.text)
-            val bold =
-                projection.annotated.spanStyles.single { it.item.fontWeight == FontWeight.Bold }
-            assertEquals("**bold**", projection.annotated.text.substring(bold.start, bold.end))
-            assertEquals(5, bold.start)
-            val mapping = projection.mapping
-            assertEquals(
-                (0..text.length).map(mapping::originalToTransformed).sorted(),
-                (0..text.length).map(mapping::originalToTransformed),
+        val text = ":papo_wave: 🙂 **bold** `:papo_wave:`\n\n```\n:papo_wave:\n```"
+        val draft = ComposerDraft(TextFieldValue(text))
+        val markdown = draft.sdkAnalysis().nativePreview()
+        val stickers = composerStickers(text, mapOf("papo_wave" to "demo-wave"), markdown)
+        assertEquals(1, stickers.size)
+        val projection =
+            ComposerProjection(
+                draft,
+                stickers,
+                setOf("demo-wave"),
+                Color.Blue,
+                markdown = markdown,
             )
-            for (offset in 11..text.length) {
-                assertEquals(
-                    offset,
-                    mapping.transformedToOriginal(mapping.originalToTransformed(offset)),
-                )
-            }
-        } finally {
-            client.shutdown()
-            client.close()
+        assertEquals("\u3000" + text.substring(11), projection.annotated.text)
+        val bold = projection.annotated.spanStyles.single { it.item.fontWeight == FontWeight.Bold }
+        assertEquals("**bold**", projection.annotated.text.substring(bold.start, bold.end))
+        assertEquals(5, bold.start)
+        val mapping = projection.mapping
+        assertEquals(
+            (0..text.length).map(mapping::originalToTransformed).sorted(),
+            (0..text.length).map(mapping::originalToTransformed),
+        )
+        for (offset in 11..text.length) {
+            assertEquals(
+                offset,
+                mapping.transformedToOriginal(mapping.originalToTransformed(offset)),
+            )
         }
     }
 
@@ -128,6 +134,7 @@ class ComposerMarkdownTest {
                 emptyList(),
                 emptySet(),
                 Color.Blue,
+                markdown = ComposerDraft(TextFieldValue(text)).sdkAnalysis().nativePreview(),
                 typography = typography,
             )
         val heading = projection.annotated.spanStyles.first()

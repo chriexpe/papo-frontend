@@ -21,7 +21,7 @@ internal fun AdaptiveComposer(
     draft: ComposerDraft,
     editor: @Composable (Modifier, List<ComposerMarkdownSpan>) -> Unit,
     actions: @Composable () -> Unit,
-    markdown: List<ComposerMarkdownSpan> = rememberComposerMarkdown(draft),
+    markdown: List<ComposerMarkdownSpan>,
 ) {
     val dimensions = LocalUiDimensions.current
     val density = LocalDensity.current

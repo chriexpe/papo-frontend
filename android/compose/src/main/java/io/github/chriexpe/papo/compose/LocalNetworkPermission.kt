@@ -33,13 +33,6 @@ internal fun localServer(url: String): Boolean {
 }
 
 @Composable
-internal fun LocalNetworkPermission(model: PapoViewModel, servers: List<ServerState>) {
-    LocalNetworkPermission(servers.map { it.url }) { allowed ->
-        if (allowed) model.resume() else model.reportLocalNetworkPermissionDenied()
-    }
-}
-
-@Composable
 internal fun LocalNetworkPermission(addresses: List<String>, onResult: (Boolean) -> Unit) {
     val context = LocalContext.current
     var asked by rememberSaveable { mutableStateOf(false) }

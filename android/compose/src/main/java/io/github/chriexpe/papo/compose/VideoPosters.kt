@@ -15,10 +15,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import coil3.request.ImageRequest
-import io.github.chriexpe.papo.core.EmbedView
-import io.github.chriexpe.papo.core.MediaRequest
-import io.github.chriexpe.papo.core.MediaResource
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,28 +28,9 @@ import kotlinx.coroutines.withContext
 internal object VideoPosters {
     private val decoders = Semaphore(2)
 
-    // Legacy encoded derivative is retired with MediaCache at E10. SDK callers retain only the
-    // bounded native bitmap, and never publish another encoded cache representation.
-    suspend fun load(cache: MediaCache, source: MediaRequest, revision: String = ""): ByteArray =
-        cache.blob(
-            cache.derivedIdentity(source, "video-poster-v2/$revision"),
-            limit = 2 * 1024 * 1024,
-        ) {
-            val frame = decode { cache.extractorSource(source) }
-            try {
-                ByteArrayOutputStream()
-                    .also {
-                        check(frame.compress(Bitmap.CompressFormat.JPEG, 85, it))
-                    }
-                    .toByteArray()
-            } finally {
-                frame.recycle()
-            }
-        }
-
     suspend fun load(input: SdkMediaInput): Bitmap = decode { sdkMediaExtractor(input) }
 
-    private suspend fun decode(acquire: suspend () -> MediaDataSource): Bitmap {
+    internal suspend fun decode(acquire: suspend () -> MediaDataSource): Bitmap {
         var frame: Bitmap? = null
         try {
             return decoders.withPermit {
@@ -136,33 +113,6 @@ internal object VideoPosters {
     }
 }
 
-// Temporary old-route adapter; remove with the last legacy media caller at E10.
-@Composable
-internal fun BoxScope.VideoPoster(
-    server: ServerState,
-    model: PapoViewModel,
-    resource: MediaResource?,
-    publicUrl: String,
-    embed: EmbedView,
-) {
-    val context = LocalContext.current
-    NativeVideoPoster(
-        sourceKey = listOf(server.url, server.me, embed.id, embed.revision, resource, publicUrl),
-        id = embed.id,
-        title = embed.title,
-        load = {
-            val source =
-                if (publicUrl.isNotBlank()) model.publicMediaRequest(server, publicUrl)
-                else model.mediaRequest(server.url, requireNotNull(resource))
-            VideoPosters.load(MediaCache.get(context), source, embed.revision)
-        },
-        fallback = {
-            if (embed.hasImage)
-                MediaImage(server, model, embed.title, embed = embed, viewer = false)
-        },
-    )
-}
-
 @Composable
 internal fun BoxScope.VideoPoster(
     input: SdkMediaInput,
@@ -179,7 +129,7 @@ internal fun BoxScope.VideoPoster(
     )
 
 @Composable
-private fun BoxScope.NativeVideoPoster(
+internal fun BoxScope.NativeVideoPoster(
     sourceKey: Any,
     id: String,
     title: String,
@@ -190,17 +140,20 @@ private fun BoxScope.NativeVideoPoster(
     val activity = rememberMediaActivity()
     var failed by remember(sourceKey) { mutableStateOf(false) }
     val image by
-        produceState<Any?>(null, sourceKey, activity.retained) {
-            if (activity.retained && value == null && !failed) {
-                try {
-                    value = load()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    failed = true
+        key(sourceKey) {
+            produceState<Any?>(null, activity.retained) {
+                if (activity.retained && value == null && !failed) {
+                    try {
+                        value = load()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                    }
                 }
             }
         }
+
     Box(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)

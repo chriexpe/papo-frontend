@@ -65,7 +65,9 @@ class ProviderPlayerTest {
                                             onLongClick = { actions++ },
                                         )
                                 ) {
-                                    ProviderPlayer("about:blank") {}
+                                    ProviderPlayerContent("about:blank", {}, true) {
+                                        it == "about:blank"
+                                    }
                                 }
                             }
                     }

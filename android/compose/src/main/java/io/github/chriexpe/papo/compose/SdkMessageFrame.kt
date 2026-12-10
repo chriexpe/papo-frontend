@@ -63,6 +63,7 @@ internal fun SdkMessageFrame(
 ) {
     val appearance = LocalClientPreferences.current
     val messageAppearance = LocalMessageAppearance.current
+    val continued = grouped && messageAppearance.grouped
     val extraCompact = messageAppearance.extraCompact
     val headingHeight =
         maxOf(
@@ -115,7 +116,7 @@ internal fun SdkMessageFrame(
                     if (highlight) stateDescription = ui(R.string.original_message)
                     else if (attentionColor != null)
                         stateDescription = ui(R.string.message_mentions_you)
-                    else if (grouped)
+                    else if (continued)
                         stateDescription =
                             ui(R.string.continued_message_from_1_s_at_2_s, author, time)
                     if (canReply)
@@ -136,7 +137,7 @@ internal fun SdkMessageFrame(
                     start = if (extraCompact) 0.dp else 12.dp,
                     end = if (extraCompact) 0.dp else 12.dp,
                     top =
-                        if (!grouped) messageAppearance.authorGap
+                        if (!continued) messageAppearance.authorGap
                         else if (afterMedia)
                             maxOf(messageAppearance.continuationGap, messageAppearance.contentGap)
                         else messageAppearance.continuationGap,
@@ -146,7 +147,7 @@ internal fun SdkMessageFrame(
             if (extraCompact && appearance.timestamps)
                 CompactMessageTime(time, showCompactTime, hasReply, id)
             if (appearance.avatars && !extraCompact) {
-                if (grouped) Spacer(Modifier.width(48.dp))
+                if (continued) Spacer(Modifier.width(48.dp))
                 else
                     SdkAvatar(
                         owner,
@@ -161,7 +162,7 @@ internal fun SdkMessageFrame(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(messageAppearance.headingGap),
             ) {
-                if (!extraCompact && !grouped)
+                if (!extraCompact && !continued)
                     SdkMessageHeading(
                         id,
                         author,
@@ -193,13 +194,13 @@ internal fun SdkMessageFrame(
                         )
                     }
                 val prefix =
-                    if (!grouped && (extraCompact || messageAppearance.inlineAuthor))
+                    if (!continued && (extraCompact || messageAppearance.inlineAuthor))
                         sdkCompactAuthorPrefix(id, author, external, authorColor, onAuthor)
                     else null
                 if (extraCompact && !messageAppearance.inlineAuthor && prefix != null)
                     MarkdownPrefix(prefix)
                 content(prefix.takeIf { messageAppearance.inlineAuthor })
-                if ((grouped || extraCompact) && edited)
+                if ((continued || extraCompact) && edited)
                     Text(
                         if (appearance.timestamps) "${ui(R.string.edited)} · $time"
                         else ui(R.string.edited),
