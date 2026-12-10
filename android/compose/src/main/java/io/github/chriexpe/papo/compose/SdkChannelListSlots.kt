@@ -12,6 +12,7 @@ internal class SdkChannelListSlots(
         @Composable
         (
             SdkSessionOwner,
+            SdkChannelLists,
             Boolean,
             (SdkConversationTarget, FfiTimelineOpen?) -> Unit,
             Modifier,

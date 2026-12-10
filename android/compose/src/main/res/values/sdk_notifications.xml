@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_notification_policy_refresh">Saved. The current channel setting could not be refreshed.</string>
+    <string name="sdk_notification_policy_unknown">The server may have saved this setting. Check its current value before making another change.</string>
+    <string name="sdk_notification_mute_failed">Couldn’t save this channel mute.</string>
+    <string name="sdk_notification_settings_unknown">Current setting unavailable</string>
+    <string name="sdk_notification_bulk_gap">Applying a policy to all channels with individual results is not available in the shared client yet. You can change each channel below.</string>
+    <string name="sdk_notification_channel_read_gap">Marking only this channel as read is not available in the shared client yet.</string>
+    <string name="sdk_notification_reply_gap">This preference is saved on this device. Reply mentions are not supported by the shared sending contract yet.</string>
+    <string name="sdk_notification_push_gated">Live alerts and background checks are available. Push delivery is not enabled for this client.</string>
+    <string name="sdk_notification_account_unavailable">Sign in to this account to load its notifications.</string>
+    <string name="sdk_notification_open_failed">This notification’s original conversation is unavailable. Refresh the inbox and try again.</string>
+    <string name="sdk_notification_inbox_unknown">The read request may have completed. Refresh the inbox before trying it again.</string>
+    <string name="sdk_notification_mark_loaded_gap">Marking loaded notifications across accounts, or more than 1,000 at once, is not available in the shared client yet. You can mark individual notifications as read.</string>
+    <string name="sdk_notification_read_unknown">Read status unavailable</string>
+</resources>

@@ -14,6 +14,7 @@ fn channel(id: u128) -> Arc<ChannelListItem> {
         parent_id: None,
         topic: None,
         created_at: None,
+        notification_settings: None,
         unread: None,
         badges: None,
     })

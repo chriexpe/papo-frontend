@@ -81,6 +81,7 @@ mod notification_boundary_tests;
 pub mod notification_device;
 pub mod notification_error;
 pub mod notification_inboxes;
+pub mod notification_presentation;
 pub mod notification_push;
 pub mod notification_records;
 pub mod notification_settings;

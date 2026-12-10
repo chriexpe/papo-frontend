@@ -37,6 +37,7 @@ class SdkShellUiTest {
                 parentId = null,
                 topic = "Conversation topic",
                 createdAt = null,
+                notificationSettings = null,
                 unread = null,
                 badges = FfiChannelBadges(null, FfiUnreadCount.AtLeast(2uL), false),
             )

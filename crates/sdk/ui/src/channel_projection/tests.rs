@@ -51,6 +51,28 @@ fn initial_empty_snapshot_preserves_version_and_epoch() {
 }
 
 #[test]
+fn backend_notification_mode_changes_publish_without_inventing_a_default() {
+    let original = channel(1, 0);
+    let (sender, receiver) = watch::channel(source(1, 1, vec![original.clone()]));
+    let mut subscription = subscribe(receiver);
+    assert_eq!(subscription.snapshot[0].notification_settings, None);
+    let mut changed = original;
+    changed.notification_settings = Some("future-mode".to_owned());
+    sender.send_replace(source(2, 1, vec![changed]));
+    let update = subscription.stream.next().now_or_never().unwrap().unwrap();
+    for diff in update.diffs {
+        diff.apply(&mut subscription.snapshot);
+    }
+    assert_eq!(
+        subscription.snapshot[0]
+            .notification_settings
+            .as_ref()
+            .map(papo_sdk::BackendMode::as_str),
+        Some("future-mode"),
+    );
+}
+
+#[test]
 fn baseline_captures_latest_publication_without_double_apply() {
     let (sender, receiver) = watch::channel(source(0, 1, vec![]));
     sender.send_replace(source(1, 2, vec![channel(1, 0)]));

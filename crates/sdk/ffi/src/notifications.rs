@@ -36,6 +36,29 @@ pub struct FfiNotifications {
 }
 
 impl FfiNotifications {
+    pub(crate) fn from_session(session: sdk::Session) -> Arc<Self> {
+        let service = session.notifications();
+        let deliveries = stream::unfold(Some(service.clone()), |service| async move {
+            let service = service?;
+            Some(match service.next_delivery().await {
+                Ok(delivery) => (Ok(delivery), Some(service)),
+                Err(error) => (Err(error), None),
+            })
+        });
+        Arc::new(Self {
+            owner: Mutex::new(Some(Owner {
+                session,
+                service,
+                observations: Observations::default(),
+            })),
+            deliveries: PullStream::new(deliveries),
+        })
+    }
+
+    pub(crate) fn original_session(&self) -> Result<sdk::Session, FfiNotificationError> {
+        self.with_owner(|owner| owner.session.clone())
+    }
+
     pub(crate) fn service(&self) -> Result<sdk::NotificationService, FfiNotificationError> {
         self.with_owner(|owner| owner.service.clone())
     }
@@ -66,22 +89,7 @@ impl FfiSession {
     /// Returns `Closed` after this exact session incarnation has been revoked.
     pub fn notifications(&self) -> Result<Arc<FfiNotifications>, FfiError> {
         self.ensure_open()?;
-        let service = self.inner.notifications();
-        let deliveries = stream::unfold(Some(service.clone()), |service| async move {
-            let service = service?;
-            Some(match service.next_delivery().await {
-                Ok(delivery) => (Ok(delivery), Some(service)),
-                Err(error) => (Err(error), None),
-            })
-        });
-        Ok(Arc::new(FfiNotifications {
-            owner: Mutex::new(Some(Owner {
-                session: self.inner.clone(),
-                service,
-                observations: Observations::default(),
-            })),
-            deliveries: PullStream::new(deliveries),
-        }))
+        Ok(FfiNotifications::from_session(self.inner.clone()))
     }
 }
 
@@ -138,6 +146,21 @@ impl FfiNotifications {
         Ok(self.service()?.validate_target(&target.inner)?)
     }
 
+    /// Transfers an independently owned wrapper for this validated target's original session.
+    /// The wrapper remains revocable and never reacquires an account by registry identity.
+    ///
+    /// # Errors
+    /// Rejects released ownership, a foreign target, stale generation or inaccessible channel.
+    pub fn session_for_target(
+        &self,
+        target: &Arc<FfiNotificationTarget>,
+    ) -> Result<Arc<FfiSession>, FfiNotificationError> {
+        self.with_owner(|owner| {
+            owner.service.validate_target(&target.inner)?;
+            Ok(FfiSession::from_sdk(owner.session.clone()))
+        })?
+    }
+
     /// Revalidates a tap after reconnect within this exact session; never retargets a replacement account.
     ///
     /// # Errors
@@ -185,7 +208,11 @@ impl FfiNotifications {
                 reason => FfiNotificationError::Session { reason },
             })?
             .ok_or(FfiNotificationError::Released)??;
-        Ok(Arc::new(FfiNotificationDelivery { inner: delivery }))
+        let source = self.original_session().and_then(|session| {
+            session.notifications().validate_target(&delivery.target)?;
+            Ok(session)
+        });
+        Ok(FfiNotificationDelivery::new(delivery, source))
     }
 
     /// Builds shared sender/place/snippet facts only after validating the handoff's provenance.

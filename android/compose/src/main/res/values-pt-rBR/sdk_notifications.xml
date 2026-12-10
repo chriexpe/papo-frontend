@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_notification_policy_refresh">Salvo. Não foi possível atualizar a configuração atual do canal.</string>
+    <string name="sdk_notification_policy_unknown">O servidor pode ter salvo esta configuração. Confira o valor atual antes de fazer outra alteração.</string>
+    <string name="sdk_notification_mute_failed">Não foi possível salvar o silenciamento deste canal.</string>
+    <string name="sdk_notification_settings_unknown">Configuração atual indisponível</string>
+    <string name="sdk_notification_bulk_gap">Aplicar uma política a todos os canais com resultados individuais ainda não está disponível no cliente compartilhado. Você pode alterar cada canal abaixo.</string>
+    <string name="sdk_notification_channel_read_gap">Marcar somente este canal como lido ainda não está disponível no cliente compartilhado.</string>
+    <string name="sdk_notification_reply_gap">Esta preferência é salva neste dispositivo. O contrato de envio compartilhado ainda não oferece menções nas respostas.</string>
+    <string name="sdk_notification_push_gated">Alertas ao vivo e verificações em segundo plano estão disponíveis. A entrega por push não está habilitada neste cliente.</string>
+    <string name="sdk_notification_account_unavailable">Entre nesta conta para carregar as notificações.</string>
+    <string name="sdk_notification_open_failed">A conversa original desta notificação está indisponível. Atualize a caixa de entrada e tente novamente.</string>
+    <string name="sdk_notification_inbox_unknown">A solicitação de leitura pode ter sido concluída. Atualize a caixa de entrada antes de tentar novamente.</string>
+    <string name="sdk_notification_mark_loaded_gap">Marcar notificações carregadas de várias contas, ou mais de 1.000 de uma vez, ainda não está disponível no cliente compartilhado. Você pode marcar cada notificação como lida.</string>
+    <string name="sdk_notification_read_unknown">Estado de leitura indisponível</string>
+</resources>

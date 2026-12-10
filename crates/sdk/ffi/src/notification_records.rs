@@ -2,7 +2,8 @@
 
 use crate::{
     history_records::FfiChronologicalPoint, identity::FfiAccountId,
-    message_fields::FfiExternalAuthor,
+    message_fields::FfiExternalAuthor, notification_error::FfiNotificationError,
+    notifications::FfiNotifications,
 };
 use papo_sdk_ui::sdk;
 use std::sync::Arc;
@@ -168,6 +169,16 @@ impl From<sdk::InboxPage> for FfiInboxPage {
 #[derive(uniffi::Object)]
 pub struct FfiNotificationDelivery {
     pub(crate) inner: sdk::NotificationDelivery,
+    source: Result<sdk::Session, FfiNotificationError>,
+}
+
+impl FfiNotificationDelivery {
+    pub(crate) fn new(
+        inner: sdk::NotificationDelivery,
+        source: Result<sdk::Session, FfiNotificationError>,
+    ) -> Arc<Self> {
+        Arc::new(Self { inner, source })
+    }
 }
 
 /// At-most-once delivery identity and policy outcomes. Text comes from the shared SDK UI projection.
@@ -187,6 +198,19 @@ pub struct FfiNotificationDeliveryView {
 
 #[uniffi::export]
 impl FfiNotificationDelivery {
+    /// Acquires a separately owned service from the original source captured at boundary admission.
+    /// No registry lookup occurs here or after this capability has been returned.
+    ///
+    /// # Errors
+    /// Preserves failed source admission or shared validation after replacement, reconnect or revocation.
+    pub fn source(&self) -> Result<Arc<FfiNotifications>, FfiNotificationError> {
+        let session = self.source.as_ref().map_err(Clone::clone)?;
+        session
+            .notifications()
+            .validate_target(&self.inner.target)?;
+        Ok(FfiNotifications::from_session(session.clone()))
+    }
+
     /// Reads already-claimed handoff metadata; does not create a new durable claim.
     pub fn snapshot(&self) -> FfiNotificationDeliveryView {
         FfiNotificationDeliveryView {

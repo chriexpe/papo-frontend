@@ -11,6 +11,9 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+mod tests;
+
 /// Native scheduler cancellation, distinct from account removal and client shutdown.
 #[derive(uniffi::Object)]
 pub struct FfiBackgroundCancellation {
@@ -99,8 +102,8 @@ pub struct FfiBackgroundReport {
     pub deliveries: Vec<Arc<FfiNotificationDelivery>>,
 }
 
-impl From<sdk::BackgroundReport> for FfiBackgroundReport {
-    fn from(value: sdk::BackgroundReport) -> Self {
+impl FfiBackgroundReport {
+    fn from_sdk(value: sdk::BackgroundReport, client: &sdk::ClientHandle) -> Self {
         Self {
             accounts: value
                 .accounts
@@ -113,7 +116,17 @@ impl From<sdk::BackgroundReport> for FfiBackgroundReport {
             deliveries: value
                 .deliveries
                 .into_iter()
-                .map(|inner| Arc::new(FfiNotificationDelivery { inner }))
+                .map(|inner| {
+                    let source = client
+                        .session(inner.target.account)
+                        .map_err(sdk::NotificationError::from)
+                        .and_then(|session| {
+                            session.notifications().validate_target(&inner.target)?;
+                            Ok(session)
+                        })
+                        .map_err(Into::into);
+                    FfiNotificationDelivery::new(inner, source)
+                })
                 .collect(),
         }
     }
@@ -148,11 +161,11 @@ impl FfiClient {
         let deadline = tokio::time::Instant::now()
             .checked_add(Duration::from_millis(timeout_ms))
             .ok_or(FfiError::InvalidInput)?;
-        Ok(self
+        let report = self
             .handle
             .background_sync_cancelable(deadline, cancellation.cancel.clone())
-            .await?
-            .into())
+            .await?;
+        Ok(FfiBackgroundReport::from_sdk(report, &self.handle))
     }
 
     /// Uses a push payload only as an account wake hint, then fetches authoritative SDK records.
@@ -173,7 +186,9 @@ impl FfiClient {
         tokio::select! {
             biased;
             () = cancellation.cancel.cancelled() => Err(FfiError::Cancelled),
-            report = self.handle.push_wake(account, deadline) => Ok(report?.into()),
+            report = self.handle.push_wake(account, deadline) => {
+                Ok(FfiBackgroundReport::from_sdk(report?, &self.handle))
+            },
         }
     }
 }

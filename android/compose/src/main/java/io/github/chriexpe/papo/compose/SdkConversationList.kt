@@ -139,7 +139,7 @@ internal fun SdkConversationList(
                     }
                 }
         }
-        slots.search(owner, direct, onOpen, Modifier.weight(1f)) {
+        slots.search(owner, lists, direct, onOpen, Modifier.weight(1f)) {
             val results =
                 rememberLazyListState(
                     cacheWindow =

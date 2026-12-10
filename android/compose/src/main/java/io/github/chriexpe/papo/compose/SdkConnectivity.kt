@@ -21,9 +21,10 @@ internal fun SdkConnectivity(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val alerts = LocalSdkMessageAlerts.current
     val currentAccounts by rememberUpdatedState(accounts)
     val failed by rememberUpdatedState(onFailure)
-    DisposableEffect(client, context, lifecycle) {
+    DisposableEffect(client, context, lifecycle, alerts) {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         var previous = networkHint(connectivity)
         fun hint() = sdkReconnectAccounts(client, currentAccounts, failed)
@@ -58,7 +59,10 @@ internal fun SdkConnectivity(
             // The existing Android permission flow supplies a fresh hint when access is granted.
         }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) hint()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hint()
+                alerts?.refresh()
+            }
         }
         lifecycle.lifecycle.addObserver(observer)
         onDispose {

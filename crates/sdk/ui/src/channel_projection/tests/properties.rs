@@ -28,6 +28,7 @@ fn expected(channels: &[Channel]) -> Vector<Arc<ChannelListItem>> {
                 parent_id: channel.parent_id.as_deref().map(|id| id.parse().unwrap()),
                 topic: channel.topic.clone(),
                 created_at: channel.created_at.clone(),
+                notification_settings: channel.notification_settings.clone().map(Into::into),
                 unread: None,
                 badges: None,
             })
