@@ -45,6 +45,7 @@ internal fun ConversationScreen(
     channelId: String,
     onBack: () -> Unit,
     onRevealingChannels: (Boolean) -> Unit = {},
+    focusMessage: String? = null,
 ) {
     val channelRow = scope.channels.rows.items.firstOrNull { it.id == channelId }
     val directRow = scope.directs.rows.items.firstOrNull { it.channelId == channelId }
@@ -69,7 +70,9 @@ internal fun ConversationScreen(
     var opening by
         remember(draftKey) {
             mutableStateOf<FfiTimelineOpen>(
-                savedPosition?.let { FfiTimelineOpen.LiveAt(it.messageId) } ?: FfiTimelineOpen.Live
+                focusMessage?.let { FfiTimelineOpen.FocusedAt(it) }
+                    ?: savedPosition?.let { FfiTimelineOpen.LiveAt(it.messageId) }
+                    ?: FfiTimelineOpen.Live
             )
         }
     var seek by
@@ -150,6 +153,10 @@ internal fun ConversationScreen(
         remember(draftKey) { mutableStateOf<ViewportPhase>(ViewportPhase.Restoring) }
     fun dispatchViewport(event: ViewportEvent) {
         viewportPhase = reduceViewport(viewportPhase, event)
+    }
+    // Opened at a message (a search hit): bring it into view and highlight it, as a jump does.
+    LaunchedEffect(draftKey) {
+        focusMessage?.let { dispatchViewport(ViewportEvent.JumpRequested(0uL, it)) }
     }
     val positionReady = viewportPhase !is ViewportPhase.Restoring
     val nearBottom by remember {

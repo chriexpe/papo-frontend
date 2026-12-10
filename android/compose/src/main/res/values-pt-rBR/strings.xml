@@ -1011,4 +1011,5 @@
     <string name="provider_video_label_untitled">"Vídeo do %1$s"</string>
     <string name="embed_provider_author">"%1$s · %2$s"</string>
     <string name="couldn_t_load_these_messages">"Não foi possível carregar estas mensagens"</string>
+    <string name="couldn_t_search_messages">"Não foi possível pesquisar mensagens. Tente de novo."</string>
 </resources>

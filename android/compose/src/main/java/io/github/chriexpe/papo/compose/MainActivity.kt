@@ -227,13 +227,16 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
     var conversationServer by rememberSaveable { mutableStateOf("") }
     var conversationUser by rememberSaveable { mutableStateOf("") }
     var conversationId by rememberSaveable { mutableStateOf("") }
+    // A message to open the conversation at (a search hit); empty opens it as usual.
+    var conversationFocus by rememberSaveable { mutableStateOf("") }
     val showingConversation =
         conversationId.isNotEmpty() &&
             scope != null &&
             scope.account.serverId == conversationServer &&
             scope.account.userId == conversationUser
-    fun enterConversation(account: FfiAccountId, channelId: String) {
+    fun enterConversation(account: FfiAccountId, channelId: String, focus: String = "") {
         if (shown?.account?.id != account) entry.select(account.serverId)
+        conversationFocus = focus
         conversationServer = account.serverId
         conversationUser = account.userId
         conversationId = channelId
@@ -324,6 +327,9 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                                 tab = "Settings"
                                             },
                                             onOpen = { enterConversation(scope.account, it) },
+                                            onOpenMessage = { channel, message ->
+                                                enterConversation(scope.account, channel, message)
+                                            },
                                             // Profiles move with the people group.
                                             onProfile = {},
                                         )
@@ -386,6 +392,7 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                         ConversationRoute(
                             scope,
                             conversationId,
+                            conversationFocus,
                             onBack = leaveConversation,
                             onRevealingChannels = { revealingChannels = it },
                         )
@@ -486,8 +493,17 @@ private fun SignIn(
 private fun ConversationRoute(
     scope: AccountScope,
     channelId: String,
+    focus: String,
     onBack: () -> Unit,
     onRevealingChannels: (Boolean) -> Unit,
 ) {
-    key(scope, channelId) { ConversationScreen(scope, channelId, onBack, onRevealingChannels) }
+    key(scope, channelId, focus) {
+        ConversationScreen(
+            scope,
+            channelId,
+            onBack,
+            onRevealingChannels,
+            focusMessage = focus.ifEmpty { null },
+        )
+    }
 }
