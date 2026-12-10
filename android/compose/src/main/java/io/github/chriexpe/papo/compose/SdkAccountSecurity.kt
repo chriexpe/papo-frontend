@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
+import com.papo.sdk.SecretBytes
 import com.papo.sdk.generated.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -29,7 +30,7 @@ private class SdkPasswordFields(session: FfiSession) : SdkOperationForm(session)
         val original = password.toByteArray(Charsets.UTF_8)
         submit(acknowledged = ::clearPasswords) {
             try {
-                it.changePassword(original)
+                it.changePassword(SecretBytes(original))
             } finally {
                 original.fill(0)
             }
