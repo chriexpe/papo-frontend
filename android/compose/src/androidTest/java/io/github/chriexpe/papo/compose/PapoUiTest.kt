@@ -135,6 +135,43 @@ class PapoUiTest {
     }
 
     @Test
+    fun sdkAcknowledgedAdministrationRefreshDoesNotOfferAnotherWrite() {
+        var refreshes = 0
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    SdkOperationFeedback(true, false, false, true, null, { refreshes++ }) {
+                        error("An acknowledged operation must not offer a new attempt")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("operation-saved").assertIsDisplayed()
+        compose.onNodeWithTag("operation-allow-new-attempt").assertDoesNotExist()
+        compose.onNodeWithTag("operation-refresh").performClick()
+        compose.runOnIdle { assertEquals(1, refreshes) }
+        compose.onNodeWithTag("operation-saved").assertIsDisplayed()
+    }
+
+    @Test
+    fun sdkUnknownAdministrationNeedsExplicitReviewBeforeAnotherAttempt() {
+        var reviewed = false
+        activity.onActivity { host ->
+            host.setContent {
+                androidx.compose.material3.MaterialTheme {
+                    SdkOperationFeedback(false, true, false, false, null, null) { reviewed = true }
+                }
+            }
+        }
+        compose.onNodeWithText(ui(R.string.sdk_operation_unknown)).assertIsDisplayed()
+        compose.onNodeWithTag("operation-saved").assertDoesNotExist()
+        compose.onNodeWithTag("operation-refresh").assertDoesNotExist()
+        compose.runOnIdle { assertFalse(reviewed) }
+        compose.onNodeWithTag("operation-allow-new-attempt").performClick()
+        compose.runOnIdle { assertTrue(reviewed) }
+    }
+
+    @Test
     fun sdkUnknownOutgoingRequiresDuplicateAcknowledgementBeforeRetry() {
         val operation = sdkOutgoingFixture(com.papo.sdk.generated.FfiOperationState.UNKNOWN)
         val decisions = mutableListOf<com.papo.sdk.generated.FfiRetryDecision>()

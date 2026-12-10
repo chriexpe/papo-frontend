@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_operation_saved">Salvo no servidor.</string>
+    <string name="sdk_operation_refresh_warning">A alteração foi salva, mas não foi possível carregar os dados mais recentes.</string>
+    <string name="sdk_operation_refresh">Recarregar dados</string>
+    <string name="sdk_operation_unknown">O servidor pode ter salvo esta alteração. Confira o estado atual antes de tentar novamente. Repetir a alteração pode criar uma duplicata.</string>
+    <string name="sdk_operation_reviewed">Conferi; permitir nova tentativa</string>
+    <string name="sdk_operation_image_failed">Não foi possível preparar esta imagem. Escolha outra imagem ou ajuste a edição.</string>
+</resources>
