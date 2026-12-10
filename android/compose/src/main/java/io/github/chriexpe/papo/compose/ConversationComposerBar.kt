@@ -37,6 +37,7 @@ internal fun BoxScope.ConversationComposerBar(
     onOpenOriginal: (String) -> Unit,
     onSent: () -> Unit,
     onEmoji: () -> Unit,
+    onGif: () -> Unit,
     onHeight: (Dp) -> Unit,
 ) {
     val dimensions = LocalUiDimensions.current
@@ -169,9 +170,8 @@ internal fun BoxScope.ConversationComposerBar(
                                         Modifier.size(22.dp),
                                     )
                                 }
-                                // The GIF picker returns with its own step.
                                 IconButton(
-                                    onClick = {},
+                                    onClick = onGif,
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(

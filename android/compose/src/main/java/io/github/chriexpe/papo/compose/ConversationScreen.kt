@@ -68,6 +68,7 @@ internal fun ConversationScreen(
     var pickerSearchRequested by remember(draftKey) { mutableStateOf(false) }
     var pickerDetail by remember(draftKey) { mutableStateOf<String?>(null) }
     var reactingTo by remember(draftKey) { mutableStateOf<String?>(null) }
+    var gifPicker by remember(draftKey) { mutableStateOf(false) }
     fun closeEmojiPicker() {
         emojiPicker = false
         pickerSearchRequested = false
@@ -198,6 +199,7 @@ internal fun ConversationScreen(
             reactionPeople != null ||
             showingPins ||
             emojiPicker ||
+            gifPicker ||
             reactingTo != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
@@ -514,6 +516,10 @@ internal fun ConversationScreen(
                     keyboard?.hide()
                     emojiPicker = true
                 },
+                onGif = {
+                    keyboard?.hide()
+                    gifPicker = true
+                },
                 onHeight = { composerHeight = it },
             )
             if (emojiPicker)
@@ -562,6 +568,11 @@ internal fun ConversationScreen(
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
     pickerDetail?.let { id -> StickerDetails(scope, id) { pickerDetail = null } }
+    if (gifPicker)
+        GifPicker(scope, onDismiss = { gifPicker = false }) { gif ->
+            gifPicker = false
+            composer.sendGif(gif) { jumpToLatest() }
+        }
     reactingTo?.let { id ->
         EmojiPicker(scope, onDismiss = { reactingTo = null }) { emoji ->
             reactingTo = null

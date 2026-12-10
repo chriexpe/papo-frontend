@@ -15,9 +15,12 @@ import com.papo.sdk.ComposerSave
 import com.papo.sdk.ComposerSubmission
 import com.papo.sdk.generated.FfiAttachmentPayload
 import com.papo.sdk.generated.FfiDraftBody
+import com.papo.sdk.generated.FfiGif
 import com.papo.sdk.generated.FfiMessageTarget
+import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOutgoingMessage
 import com.papo.sdk.generated.encodeComposerMentions
+import com.papo.sdk.generated.gifMessage
 import com.papo.sdk.generated.parseMessageContent
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -168,6 +171,39 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
                     afterCopy()
                 }
                 scheduleSave()
+            }
+        }
+    }
+
+    /**
+     * Sends a picked GIF at once as its own message (its link, which the server makes a GIF embed),
+     * as a reply when one is open; the text being written stays. The SDK queues it.
+     */
+    fun sendGif(gif: FfiGif, onQueued: () -> Unit) {
+        val message =
+            runCatching { gifMessage(gif) }.getOrNull()
+                ?: run {
+                    problem = ui(R.string.couldn_t_attach_this_gif)
+                    return
+                }
+        val replying = reply
+        replyTo(null)
+        val outgoing = message.copy(replyTo = replying?.let { FfiMessageTarget.Remote(it) })
+        scope.work.launch {
+            try {
+                scope.session
+                    .outgoing()
+                    .enqueue(
+                        channelId,
+                        UUID.randomUUID().toString(),
+                        FfiOperationKind.Message(outgoing),
+                        nowMicros(),
+                    )
+                onQueued()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                problem = ui(R.string.couldn_t_attach_this_gif)
             }
         }
     }

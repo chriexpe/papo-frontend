@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -30,6 +33,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.papo.sdk.generated.FfiEmojiSuggestion
+import com.papo.sdk.generated.FfiGif
+import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.generated.FfiReactionEmoji
 import com.papo.sdk.generated.searchUnicodeEmoji
 import com.papo.sdk.generated.unicodeEmojis
@@ -340,53 +345,54 @@ private fun EmojiRow(
     }
 }
 
+/** A GIF's grid picture: its small rendition, else the original (desktop's rule). */
+internal fun FfiGif.tileUrl(): String = previewUrl.ifEmpty { url }
+
+/**
+ * The GIF sheet, in the established layout: search, then Favorites, Recent and Trending from the
+ * SDK (the provider is asked only once the sheet is open). A star keeps a GIF in Favorites.
+ */
 @Composable
-internal fun GifPicker(
-    server: ServerState,
-    model: PapoViewModel,
-    onDismiss: () -> Unit,
-    onPick: (GifChoice) -> Unit,
-) {
+internal fun GifPicker(scope: AccountScope, onDismiss: () -> Unit, onPick: (FfiGif) -> Unit) {
     var tab by remember { mutableIntStateOf(2) }
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<GifChoice>>(emptyList()) }
-    var more by remember { mutableStateOf(false) }
-    var offset by remember { mutableIntStateOf(0) }
+    var results by remember { mutableStateOf<List<FfiGif>>(emptyList()) }
+    var next by remember { mutableStateOf<UInt?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var retry by remember { mutableIntStateOf(0) }
-    // Pagination runs in a separate coroutine. Ignore its late response after a query/tab change.
+    // A later page that lands after the query or tab changed is ignored.
     var requestEpoch by remember { mutableIntStateOf(0) }
-    val all by model.expressions.states.collectAsState()
-    val owner = model.expressions.owner(server)
-    val library = all[owner] ?: model.expressions.state(owner)
+    val searching = query.isNotBlank()
     val displayed =
-        if (query.isNotBlank() || tab == 2) results
-        else (if (tab == 0) library.favorites else library.recent)
+        if (searching || tab == 2) results
+        else if (tab == 0) scope.favoriteGifs else scope.recentGifs
+    val favorites = scope.favoriteGifs.map { it.id }.toSet()
+    suspend fun page(offset: UInt) =
+        if (searching) scope.session.searchGifs(query.trim(), offset)
+        else scope.session.trendingGifs(offset)
     LaunchedEffect(query, tab, retry) {
         requestEpoch++
         error = ""
         loading = false
-        more = false
-        if (tab != 2 && query.isBlank()) return@LaunchedEffect
+        next = null
+        if (tab != 2 && !searching) return@LaunchedEffect
         results = emptyList()
-        offset = 0
         loading = true
         try {
-            if (query.isNotBlank()) delay(300)
-            val page = model.gifPage(server, query, 0)
-            results = page.items.map(GifChoice::from)
-            offset = 24
-            more = page.more
+            if (searching) delay(300)
+            val first = page(0u)
+            results = first.gifs
+            next = first.nextOffset
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.message ?: ui(R.string.couldn_t_load_gifs)
+        } catch (_: Exception) {
+            error = ui(R.string.couldn_t_load_gifs)
         } finally {
             loading = false
         }
     }
-    val scope = rememberCoroutineScope()
+    val coroutines = rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth()
@@ -418,7 +424,7 @@ internal fun GifPicker(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Favorites", "Recent", "Trending").forEachIndexed { i, label ->
                     FilterChip(
-                        query.isBlank() && tab == i,
+                        !searching && tab == i,
                         {
                             tab = i
                             query = ""
@@ -442,10 +448,10 @@ internal fun GifPicker(
                 }
             if (displayed.isEmpty() && !loading && error.isBlank())
                 Text(
-                    when (tab) {
-                        0 -> ui(R.string.star_a_gif_in_chat_to_keep_it_here)
-                        1 -> ui(R.string.recent_gifs_hint)
-                        else -> ui(R.string.no_gifs_found_try_another_search)
+                    when {
+                        searching || tab == 2 -> ui(R.string.no_gifs_found_try_another_search)
+                        tab == 0 -> ui(R.string.star_a_gif_in_chat_to_keep_it_here)
+                        else -> ui(R.string.recent_gifs_hint)
                     },
                     modifier = Modifier.padding(vertical = 24.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -457,39 +463,28 @@ internal fun GifPicker(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                items(displayed, key = { it.key }) { gif ->
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .height(132.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                    ) {
-                        GifArtwork(server, model, gif, preview = true, onClick = { onPick(gif) })
-                        GifStar(server, model, gif, Modifier.align(Alignment.TopEnd))
-                    }
+                items(displayed, key = { it.id }) { gif ->
+                    GifTile(scope, gif, favorite = gif.id in favorites) { onPick(gif) }
                 }
-                if (more && error.isBlank() && (tab == 2 || query.isNotBlank()))
+                val offset = next
+                if (offset != null && error.isBlank() && (tab == 2 || searching))
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         TextButton(
                             onClick = {
-                                scope.launch {
+                                coroutines.launch {
                                     val epoch = requestEpoch
                                     loading = true
                                     try {
-                                        val page = model.gifPage(server, query, offset)
+                                        val more = page(offset)
                                         if (epoch == requestEpoch) {
-                                            results =
-                                                (results + page.items.map(GifChoice::from))
-                                                    .distinctBy { it.key }
-                                            offset += 24
-                                            more = page.more
+                                            results = (results + more.gifs).distinctBy { it.id }
+                                            next = more.nextOffset
                                         }
                                     } catch (e: CancellationException) {
                                         throw e
-                                    } catch (e: Exception) {
+                                    } catch (_: Exception) {
                                         if (epoch == requestEpoch)
-                                            error =
-                                                e.message ?: ui(R.string.couldn_t_load_more_gifs)
+                                            error = ui(R.string.couldn_t_load_more_gifs)
                                     } finally {
                                         if (epoch == requestEpoch) loading = false
                                     }
@@ -502,6 +497,38 @@ internal fun GifPicker(
                         }
                     }
             }
+        }
+    }
+}
+
+/** One GIF in the grid: its picture through the SDK, a press picks it, the star keeps it. */
+@Composable
+private fun GifTile(scope: AccountScope, gif: FfiGif, favorite: Boolean, onPick: () -> Unit) {
+    val coroutines = rememberCoroutineScope()
+    Box(
+        Modifier.fillMaxWidth()
+            .height(132.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClickLabel = gif.title.ifBlank { ui(R.string.gifs) }, onClick = onPick)
+    ) {
+        MediaImage(
+            scope.media(FfiMediaSource.External(gif.tileUrl())),
+            gif.title.ifBlank { "GIF" },
+            viewer = false,
+            gif = true,
+        )
+        IconButton(
+            onClick = {
+                coroutines.launch { runCatching { scope.session.favoriteGif(gif, !favorite) } }
+            },
+            modifier = Modifier.align(Alignment.TopEnd),
+        ) {
+            Icon(
+                if (favorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                if (favorite) ui(R.string.favorited) else ui(R.string.favorite),
+                tint = if (favorite) MaterialTheme.colorScheme.primary else Color.White,
+            )
         }
     }
 }

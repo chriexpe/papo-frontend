@@ -232,6 +232,20 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             }
         }
 
+    /** This account's favourite GIFs, newest first, from the SDK's expression library. */
+    val favoriteGifs: List<com.papo.sdk.generated.FfiGif>
+        get() {
+            expressionObservation
+            return expressionLibrary?.favorites.orEmpty().mapNotNull { it.gif }
+        }
+
+    /** The GIFs this account sent lately, from the SDK's expression library. */
+    val recentGifs: List<com.papo.sdk.generated.FfiGif>
+        get() {
+            expressionObservation
+            return expressionLibrary?.recents.orEmpty().mapNotNull { it.gif }
+        }
+
     /** One of this server's custom emoji, from the SDK catalog; null while unknown. */
     fun customEmoji(id: String): FfiCustomEmoji? {
         emojiObservation
