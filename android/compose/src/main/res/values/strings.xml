@@ -1013,4 +1013,5 @@
     <string name="couldn_t_load_these_messages">"Couldn’t load these messages"</string>
     <string name="couldn_t_search_messages">"Couldn’t search messages. Try again."</string>
     <string name="couldn_t_attach_this_file">"Couldn’t attach this file"</string>
+    <string name="attachment_cleaned_random_name">"A cleaned file is sent under a random name."</string>
 </resources>

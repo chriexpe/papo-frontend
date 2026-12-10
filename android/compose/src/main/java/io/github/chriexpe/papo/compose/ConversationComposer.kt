@@ -80,6 +80,9 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     val draft: ComposerDraft
         get() = editor.value
 
+    // Copies still running, by tile: removing a tile cancels its copy.
+    private val copies = mutableMapOf<String, Job>()
+
     private var pendingSave: ComposerSave? = null
     private var saveJob: Job? = null
     private var closed = false
@@ -142,36 +145,49 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
                         copying = true,
                     )
             scheduleSave()
-            scope.work.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        val stream =
-                            context.contentResolver.openInputStream(uri) ?: error("unreadable")
-                        stream.use {
-                            val buffer = ByteArray(COPY_CHUNK_BYTES)
-                            while (true) {
-                                val read = it.read(buffer)
-                                if (read < 0) break
-                                if (read > 0) input.write(buffer.copyOf(read))
+            copies[key] =
+                scope.work.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val stream =
+                                context.contentResolver.openInputStream(uri) ?: error("unreadable")
+                            stream.use {
+                                val buffer = ByteArray(COPY_CHUNK_BYTES)
+                                while (true) {
+                                    val read = it.read(buffer)
+                                    if (read < 0) break
+                                    if (read > 0) input.write(buffer.copyOf(read))
+                                }
                             }
                         }
+                        input.finish()
+                        tiles = tiles.map { tile ->
+                            if (tile.key == key) tile.copy(copying = false) else tile
+                        }
+                        // Staging succeeded; an inspection that cannot run leaves the file unread.
+                        val inspection = runCatching {
+                            scope.inspect(input.pending().wait())
+                        }
+                            .getOrDefault(TileInspection.Unknown)
+                        tiles = tiles.map { tile ->
+                            if (tile.key == key) tile.copy(inspection = inspection) else tile
+                        }
+                    } catch (cancellation: CancellationException) {
+                        input.cancel()
+                        throw cancellation
+                    } catch (_: Exception) {
+                        input.cancel()
+                        // A tile removed while it copied is no failure.
+                        if (tiles.any { it.key == key }) {
+                            tiles = tiles.filterNot { it.key == key }
+                            problem = ui(R.string.couldn_t_attach_this_file)
+                        }
+                    } finally {
+                        copies.remove(key)
+                        afterCopy()
                     }
-                    input.finish()
-                    tiles = tiles.map { tile ->
-                        if (tile.key == key) tile.copy(copying = false) else tile
-                    }
-                } catch (cancellation: CancellationException) {
-                    input.cancel()
-                    throw cancellation
-                } catch (_: Exception) {
-                    input.cancel()
-                    tiles = tiles.filterNot { it.key == key }
-                    problem = ui(R.string.couldn_t_attach_this_file)
-                } finally {
-                    afterCopy()
+                    scheduleSave()
                 }
-                scheduleSave()
-            }
         }
     }
 
@@ -215,6 +231,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
 
     fun remove(key: String) {
         tiles = tiles.filterNot { it.key == key }
+        copies.remove(key)?.cancel()
         scheduleSave()
     }
 

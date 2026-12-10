@@ -6,8 +6,13 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.papo.sdk.generated.FfiAnonymize
 import com.papo.sdk.generated.FfiAttachmentEdit
+import com.papo.sdk.generated.FfiAttachmentInspection
 import com.papo.sdk.generated.FfiAttachmentPayload
+import com.papo.sdk.generated.FfiAvException
+import com.papo.sdk.generated.FfiImageException
 import com.papo.sdk.generated.FfiOutgoingAttachment
+import com.papo.sdk.generated.FfiOutgoingException
+import com.papo.sdk.generated.FfiStagedAttachment
 import com.papo.sdk.generated.defaultAttachmentEdit
 
 /**
@@ -25,6 +30,7 @@ internal data class ComposerTile(
     val edit: FfiAttachmentEdit = unchangedEdit(),
     val spoiler: Boolean = false,
     val copying: Boolean = false,
+    val inspection: TileInspection = TileInspection.Unknown,
 ) {
     val image: Boolean
         get() = mime.startsWith("image/")
@@ -32,12 +38,52 @@ internal data class ComposerTile(
     val video: Boolean
         get() = mime.startsWith("video/")
 
-    /** Whether the file is sent cleaned of what does not show the picture or play the sound. */
+    /**
+     * Whether the file is sent cleaned of what does not show the picture or play the sound: Remove
+     * metadata on, and a file the SDK cleans (desktop's rule). A cleaned file goes under a random
+     * name.
+     */
     val anonymized: Boolean
-        get() = edit.anonymize != FfiAnonymize.OFF
+        get() = edit.anonymize != FfiAnonymize.OFF && inspection == TileInspection.Cleanable
+
+    /** Whether it goes under a random name: chosen, or cleaned. */
+    val renamed: Boolean
+        get() = anonymized || edit.randomName
 
     fun outgoing() = FfiOutgoingAttachment(filename, payload, edit, spoiler)
 }
+
+/** What the SDK found the staged file to be, as far as cleaning it goes. */
+internal enum class TileInspection {
+    /** Not read yet, or the read failed for a reason that says nothing of the file. */
+    Unknown,
+    /** A picture, audio or video the SDK can rewrite. */
+    Cleanable,
+    /** A file the SDK recognises but cannot clean: cleaning it would be refused at Send. */
+    Uncleanable,
+    /** Any other file: it goes as it is. */
+    Other,
+}
+
+/** Desktop's reading of an inspection's outcome. */
+internal suspend fun AccountScope.inspect(staged: FfiStagedAttachment): TileInspection =
+    try {
+        when (session.inspectAttachment(staged)) {
+            is FfiAttachmentInspection.Image,
+            is FfiAttachmentInspection.Media -> TileInspection.Cleanable
+            else -> TileInspection.Other
+        }
+    } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
+        throw cancellation
+    } catch (failure: FfiOutgoingException.Image) {
+        if (failure.reason is FfiImageException.Source) TileInspection.Unknown
+        else TileInspection.Uncleanable
+    } catch (failure: FfiOutgoingException.Media) {
+        if (failure.reason is FfiAvException.Source) TileInspection.Unknown
+        else TileInspection.Uncleanable
+    } catch (_: Exception) {
+        TileInspection.Unknown
+    }
 
 /** The SDK's default edit: the bytes go as staged. */
 internal fun unchangedEdit(): FfiAttachmentEdit = defaultAttachmentEdit()

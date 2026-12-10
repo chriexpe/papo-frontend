@@ -37,6 +37,8 @@ class MessageGroupsTest {
             highlightKind = "",
             reactions = emptyList(),
             delivery = null,
+            operationId = null,
+            operationDelivery = null,
             hasMedia = false,
             message = null,
         )

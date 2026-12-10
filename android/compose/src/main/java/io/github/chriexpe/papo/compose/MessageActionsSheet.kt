@@ -234,13 +234,18 @@ internal fun MessageActionsSheet(
                 SheetAction(ui(R.string.delete_message), Icons.Outlined.DeleteOutline) {
                     finish(MessageSheetResult.Delete(message, deleteAs))
                 }
-            if (message.delivery == Delivery.Failed || message.delivery == Delivery.Unknown) {
+            val operation = message.operationId
+            if (
+                operation != null &&
+                    (message.operationDelivery == Delivery.Failed ||
+                        message.operationDelivery == Delivery.Unknown)
+            ) {
                 SheetAction(ui(R.string.retry_sending), Icons.Outlined.Refresh) {
                     finish(MessageSheetResult.Retry(message))
                 }
                 SheetAction(ui(R.string.discard_unsent_message), Icons.Outlined.DeleteOutline) {
                     coroutines.launch {
-                        runCatching { scope.session.outgoing().discard(message.id) }
+                        runCatching { scope.session.outgoing().discard(operation) }
                     }
                     onDismiss()
                 }
@@ -458,7 +463,8 @@ internal fun DeleteMessageDialog(
  */
 @Composable
 internal fun RetrySendingDialog(scope: AccountScope, message: MessageItem, onDismiss: () -> Unit) {
-    val unknown = message.delivery == Delivery.Unknown
+    val operation = message.operationId ?: return
+    val unknown = message.operationDelivery == Delivery.Unknown
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(ui(R.string.retry_sending_2)) },
@@ -475,7 +481,7 @@ internal fun RetrySendingDialog(scope: AccountScope, message: MessageItem, onDis
                         if (unknown) FfiRetryDecision.ACCEPT_POSSIBLE_DUPLICATE
                         else FfiRetryDecision.DEFINITE_FAILURE
                     scope.work.launch {
-                        runCatching { scope.session.outgoing().retry(message.id, decision) }
+                        runCatching { scope.session.outgoing().retry(operation, decision) }
                     }
                     onDismiss()
                 }

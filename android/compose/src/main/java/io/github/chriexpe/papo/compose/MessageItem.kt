@@ -61,7 +61,12 @@ internal data class MessageItem(
     val mine: Boolean,
     val highlightKind: String,
     val reactions: List<MessageReaction>,
+    /** Where this unsent message stands; null for a message the server has. */
     val delivery: Delivery?,
+    /** The local id of the operation still pending on this message (its send, edit or delete). */
+    val operationId: String?,
+    /** Where that operation stands; null when none is pending. */
+    val operationDelivery: Delivery?,
     val hasMedia: Boolean,
     val message: FfiMessage?,
 ) {
@@ -136,7 +141,10 @@ private fun AccountScope.messageItem(
                     own.any { it.emojiId == total.emojiId && it.unicode == total.unicode },
                 )
             },
-        delivery = pending?.let { delivery(it.state) },
+        // The message itself is the server's; only its pending operation can still fail.
+        delivery = null,
+        operationId = pending?.id,
+        operationDelivery = pending?.let { delivery(it.state) },
         hasMedia = !view.attachments.isNullOrEmpty() || !view.embeds.isNullOrEmpty(),
         message = message,
     )
@@ -166,6 +174,8 @@ internal fun AccountScope.echoItem(row: FfiTimelineItem.LocalEcho): MessageItem?
         highlightKind = "",
         reactions = emptyList(),
         delivery = delivery(row.operation.state) ?: Delivery.Sending,
+        operationId = row.operation.id,
+        operationDelivery = delivery(row.operation.state) ?: Delivery.Sending,
         hasMedia = outgoing.attachments.isNotEmpty() || outgoing.gif != null,
         message = row.operation.message,
     )

@@ -46,11 +46,8 @@ internal fun AttachmentOptions(
     var error by remember { mutableStateOf("") }
     val filename = stem + if (extension.isEmpty()) "" else ".$extension"
     val valid = validAttachmentName(stem) && validAttachmentName(filename)
-    // The SDK cleans pictures, audio and video; other files go as they are.
-    val canStrip =
-        tile.mime.startsWith("image/") ||
-            tile.mime.startsWith("audio/") ||
-            tile.mime.startsWith("video/")
+    // Only a file the SDK found it can clean offers cleaning; any other would be refused at Send.
+    val canStrip = tile.inspection == TileInspection.Cleanable
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -132,6 +129,12 @@ internal fun AttachmentOptions(
                 ) {
                     removeMetadata = it
                 }
+            if (canStrip && removeMetadata)
+                Text(
+                    ui(R.string.attachment_cleaned_random_name),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             if (error.isNotEmpty())
                 Text(
                     error,
