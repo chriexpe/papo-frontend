@@ -6,6 +6,17 @@ import org.junit.Test
 
 class SdkContentPresentationTest {
     @Test
+    fun messageClockUsesTheDeviceZoneForTheSameBackendInstant() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        assertEquals("12:40", sdkMessageTime("2026-12-09T15:40:00Z", java.util.Locale.US, zone))
+        assertEquals(
+            "12:40",
+            sdkMessageTime("2026-12-09T19:40:00+04:00", java.util.Locale.US, zone),
+        )
+        assertEquals("", sdkMessageTime("unknown", java.util.Locale.US, zone))
+    }
+
+    @Test
     fun linkMenusKeepAdmittedLabelsButExcludeLiteralCodeAndConcealedSpoilers() {
         val link =
             FfiInline.Text("named", FfiTextStyle(false, false, false), "https://example.test/named")
