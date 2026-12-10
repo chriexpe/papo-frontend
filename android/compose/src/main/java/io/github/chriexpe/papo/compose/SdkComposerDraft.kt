@@ -144,11 +144,18 @@ internal fun ComposerDraft.insertSdk(
     val start = query?.range?.start?.toInt() ?: value.selection.min
     var end = query?.range?.end?.toInt() ?: value.selection.max
     while (end < text.length && (text[end] == ' ' || text[end] == '\t')) end++
-    val next = text.replaceRange(start, end, "$token ")
-    val edited = edited(TextFieldValue(next, TextRange(start + token.length + 1)))
+    // Holding an author's name inserts at the caret without a completion query. Preserve the
+    // original native editor's separating space so the admitted person stays a valid binding.
+    val prefix =
+        if (query == null && mention != null && start > 0 && !text[start - 1].isWhitespace()) " "
+        else ""
+    val inserted = "$prefix$token "
+    val next = text.replaceRange(start, end, inserted)
+    val edited = edited(TextFieldValue(next, TextRange(start + inserted.length)))
     val target = mention?.target as? FfiMentionTarget.User ?: return edited
     return edited.copy(
-        mentions = edited.mentions + ComposerMention(start, mention.name, target.userId)
+        mentions =
+            edited.mentions + ComposerMention(start + prefix.length, mention.name, target.userId)
     )
 }
 

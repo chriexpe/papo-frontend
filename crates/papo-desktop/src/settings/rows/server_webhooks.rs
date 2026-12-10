@@ -32,10 +32,10 @@ pub(crate) struct CopyValue {
 const HIDDEN: &str = "••••••••••••••••";
 
 /// The longest name the backend takes for a webhook.
-pub(crate) const WEBHOOK_NAME_MOST: usize = 80;
+pub(crate) use papo_sdk_ui::WEBHOOK_NAME_MAX_CHARS as WEBHOOK_NAME_MOST;
 
 /// The longest display name the backend takes for a webhook.
-pub(crate) const DISPLAY_NAME_MOST: usize = 100;
+pub(crate) use papo_sdk_ui::WEBHOOK_DISPLAY_NAME_MAX_CHARS as DISPLAY_NAME_MOST;
 
 pub(super) fn of(page: PageId, facts: &ServerFacts) -> Vec<Group> {
     match page {
@@ -51,10 +51,7 @@ pub(super) fn of(page: PageId, facts: &ServerFacts) -> Vec<Group> {
 
 /// Where a webhook posts its messages, on the server at `server_url`.
 pub(crate) fn post_url(server_url: &str, webhook: Uuid) -> String {
-    format!(
-        "{}/webhooks/{webhook}/messages",
-        server_url.trim_end_matches('/')
-    )
+    papo_sdk_ui::webhook_post_url(server_url, webhook)
 }
 
 fn list(facts: &ServerFacts) -> Vec<Group> {

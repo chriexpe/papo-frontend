@@ -29,46 +29,19 @@ internal fun SdkServerHeader(
     var settingsFromInfo by remember { mutableStateOf(false) }
     val dimensions = LocalUiDimensions.current
     val name = metadata?.name ?: server.address
-    GlassPill(modifier.fillMaxWidth(), radius = 24) {
-        Row(
-            Modifier.fillMaxWidth()
-                .height(dimensions.headerHeight)
-                .testTag("server-header")
-                .clickable(onClickLabel = ui(R.string.server_information)) { panel = "info" }
-                .padding(horizontal = dimensions.surfaceInset),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(dimensions.touchSize), contentAlignment = Alignment.Center) {
-                UpdateIndicator {
-                    slots.serverImage(
-                        owner.session,
-                        metadata,
-                        name,
-                        Modifier.size(dimensions.headerIcon),
-                    )
-                }
-            }
-            Text(
-                name,
-                Modifier.weight(1f).testTag("server-header-name"),
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (canAdmin)
-                IconButton(
-                    onClick = {
-                        settingsFromInfo = false
-                        panel = "settings"
-                    }
-                ) {
-                    Icon(Icons.Outlined.Settings, ui(R.string.server_settings))
-                }
-            else Spacer(Modifier.size(dimensions.touchSize))
-        }
-    }
+    NativeServerHeader(
+        name,
+        canAdmin,
+        onInfo = { panel = "info" },
+        onSettings = {
+            settingsFromInfo = false
+            panel = "settings"
+        },
+        icon = {
+            slots.serverImage(owner.session, metadata, name, Modifier.size(dimensions.headerIcon))
+        },
+        modifier = modifier,
+    )
     if (panel == "info")
         slots.serverInfo(
             owner,
@@ -84,4 +57,45 @@ internal fun SdkServerHeader(
     if (panel == "settings" && canAdmin)
         slots.serverSettings(owner, server) { panel = if (settingsFromInfo) "info" else "" }
     LaunchedEffect(canAdmin) { if (!canAdmin && panel == "settings") panel = "" }
+}
+
+/** Native server header fields and controls, also used by the explicitly local sample. */
+@Composable
+internal fun NativeServerHeader(
+    name: String,
+    showSettings: Boolean,
+    onInfo: () -> Unit,
+    onSettings: () -> Unit,
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dimensions = LocalUiDimensions.current
+    GlassPill(modifier.fillMaxWidth(), radius = 24) {
+        Row(
+            Modifier.fillMaxWidth()
+                .height(dimensions.headerHeight)
+                .testTag("server-header")
+                .clickable(onClickLabel = ui(R.string.server_information), onClick = onInfo)
+                .padding(horizontal = dimensions.surfaceInset),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(dimensions.touchSize), contentAlignment = Alignment.Center) {
+                UpdateIndicator(fallback = icon)
+            }
+            Text(
+                name,
+                Modifier.weight(1f).testTag("server-header-name"),
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showSettings)
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Outlined.Settings, ui(R.string.server_settings))
+                }
+            else Spacer(Modifier.size(dimensions.touchSize))
+        }
+    }
 }

@@ -7,6 +7,10 @@
 uniffi::setup_scaffolding!();
 
 pub mod activity;
+pub mod administration_audit;
+pub mod administration_channels;
+pub mod administration_text;
+pub mod administration_webhooks;
 pub mod admission;
 pub mod attachment_edit;
 pub mod attachment_input;
@@ -64,6 +68,8 @@ pub mod io_error;
 pub mod last_place;
 pub mod link_previews;
 pub mod list_diff;
+pub mod local_sample;
+pub mod local_sample_fields;
 pub mod media;
 #[cfg(test)]
 mod media_boundary_tests;

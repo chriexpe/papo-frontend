@@ -20,8 +20,8 @@ use crate::settings::{PageId, RowId};
 use crate::strings;
 
 /// The longest channel name and topic the backend takes.
-pub(crate) const CHANNEL_NAME_MOST: usize = 32;
-pub(crate) const CHANNEL_TOPIC_MOST: usize = 512;
+pub(crate) use papo_sdk_ui::CHANNEL_NAME_MAX_CHARS as CHANNEL_NAME_MOST;
+pub(crate) use papo_sdk_ui::CHANNEL_TOPIC_MAX_CHARS as CHANNEL_TOPIC_MOST;
 
 pub(super) fn of(page: PageId, facts: &ServerFacts) -> Vec<Group> {
     match page {
@@ -65,10 +65,11 @@ pub(crate) fn siblings(facts: &ServerFacts, id: Uuid) -> Vec<&ChannelFacts> {
     let Some(this) = facts.channel(id) else {
         return Vec::new();
     };
+    let group = papo_sdk_ui::channel_move_group(this.is_category(), this.parent);
     facts
         .channels
         .iter()
-        .filter(|c| c.is_category() == this.is_category() && c.parent == this.parent)
+        .filter(|c| papo_sdk_ui::channel_move_group(c.is_category(), c.parent) == group)
         .collect()
 }
 

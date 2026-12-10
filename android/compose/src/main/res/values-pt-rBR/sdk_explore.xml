@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_explore_action_gap">Esta ação não está disponível na demonstração local. Entre na sua conta para usá-la em uma conversa.</string>
+    <string name="sdk_explore_search_gap">A busca na demonstração local ainda não está disponível. Limpe a busca para ver seus canais.</string>
+    <string name="sdk_explore_send_gap">O envio não está disponível na demonstração local. Seu texto fica nesta prévia; nenhuma mensagem foi enviada.</string>
+    <string name="sdk_explore_export_gap">Salvar arquivos não está disponível na demonstração local.</string>
+</resources>

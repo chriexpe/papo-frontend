@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun MessageText(
     content: FfiContent,
-    session: FfiSession,
+    session: FfiSession?,
     members: List<FfiMemberItem>,
     prefix: MessageTextPrefix? = null,
     onProfile: (String) -> Unit = {},
@@ -40,7 +40,7 @@ internal fun MessageText(
 @Composable
 internal fun MessageBlocks(
     blocks: List<FfiBlock>,
-    session: FfiSession,
+    session: FfiSession?,
     members: List<FfiMemberItem>,
     prefix: MessageTextPrefix? = null,
     onProfile: (String) -> Unit = {},

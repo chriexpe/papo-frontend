@@ -138,17 +138,7 @@ fn in_srgb(lightness: f32, chroma: f32, hue_degrees: f32) -> bool {
 /// `text` as the backend stores a colour (`#RRGGBB`): `#` optional, three digits doubled; none
 /// when it isn't one.
 pub(crate) fn typed_colour(text: &str) -> Option<String> {
-    let text = text.trim();
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    let wide: String = match digits.len() {
-        3 => digits.chars().flat_map(|c| [c, c]).collect(),
-        6 => digits.to_owned(),
-        _ => return None,
-    };
-    if !wide.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    Some(format!("#{}", wide.to_ascii_uppercase()))
+    papo_sdk_ui::typed_role_colour(text)
 }
 
 /// Whether `text` can be saved in the colour's field: a colour, or nothing (no colour).

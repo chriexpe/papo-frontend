@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_admin_password_rules">Use at least eight characters, an uppercase letter and a symbol.</string>
+    <string name="sdk_admin_webhook_combined_gap">Saving a new photo and a changed display name together is not available yet. Your changes have not been sent.</string>
+    <string name="sdk_admin_webhook_created">Webhook created</string>
+    <string name="sdk_admin_permission_unavailable">These server management controls are unavailable for this account.</string>
+    <string name="sdk_admin_webhook_unknown">Check the webhook list to see what changed. This attempt cannot be confirmed here.</string>
+</resources>

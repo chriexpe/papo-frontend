@@ -38,13 +38,34 @@ internal fun SdkChannelItem(
     onOpen: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    val badges = channel.badges
-    val mentions = sdkMentionLabel(badges?.mentionCount)
-    val unread = badges?.hasUnread == true
+    NativeChannelRow(
+        channel.name.orEmpty(),
+        channel.topic,
+        channel.kind == FfiChannelKind.VOICE,
+        muted,
+        sdkMentionLabel(channel.badges?.mentionCount),
+        channel.badges?.hasUnread == true,
+        onOpen,
+        onSettings,
+    )
+}
+
+/** Presentation fields only; live badges and permissions are still supplied by the SDK wrapper. */
+@Composable
+internal fun NativeChannelRow(
+    name: String,
+    topic: String?,
+    voice: Boolean,
+    muted: Boolean?,
+    mentions: String?,
+    unread: Boolean,
+    onOpen: () -> Unit,
+    onSettings: () -> Unit,
+) {
     DensityListItem(
         headlineContent = {
             Text(
-                channel.name.orEmpty(),
+                name,
                 fontWeight = if (muted != true && unread) FontWeight.Bold else FontWeight.Medium,
                 color =
                     MaterialTheme.colorScheme.onSurface.copy(
@@ -53,7 +74,7 @@ internal fun SdkChannelItem(
             )
         },
         supportingContent =
-            channel.topic
+            topic
                 ?.takeIf { it.isNotBlank() }
                 ?.let { topic ->
                     { Text(topic, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -65,7 +86,7 @@ internal fun SdkChannelItem(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (channel.kind == FfiChannelKind.VOICE)
+                if (voice)
                     Icon(
                         Icons.Outlined.VolumeUp,
                         ui(R.string.voice_channel),
@@ -137,9 +158,33 @@ internal fun SdkDirectRow(
     onOptions: () -> Unit,
     server: String? = null,
 ) {
-    val name = displayName(item.nickname, item.username).orEmpty()
-    val mentions = sdkMentionLabel(badges?.mentionCount)
-    val unread = badges?.hasUnread == true
+    NativeDirectRow(
+        displayName(item.nickname, item.username).orEmpty(),
+        sdkMentionLabel(badges?.mentionCount),
+        badges?.hasUnread == true,
+        nameColor,
+        avatar,
+        onOpen,
+        onProfile,
+        onOptions,
+        "dm-${item.account.serverId}-${item.channelId}",
+        server,
+    )
+}
+
+@Composable
+internal fun NativeDirectRow(
+    name: String,
+    mentions: String?,
+    unread: Boolean,
+    nameColor: Color,
+    avatar: @Composable (Modifier) -> Unit,
+    onOpen: () -> Unit,
+    onProfile: () -> Unit,
+    onOptions: () -> Unit,
+    tag: String,
+    server: String? = null,
+) {
     DensityListItem(
         headlineContent = {
             Text(
@@ -172,7 +217,7 @@ internal fun SdkDirectRow(
             }
         },
         modifier =
-            Modifier.testTag("dm-${item.account.serverId}-${item.channelId}")
+            Modifier.testTag(tag)
                 .clip(RoundedCornerShape(18.dp))
                 .combinedClickable(
                     onClick = onOpen,

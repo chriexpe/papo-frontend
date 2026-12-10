@@ -19,7 +19,7 @@
         </provider>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync" tools:node="merge" />
-        <service android:name=".PapoMessagingService" android:exported="false">
+        <service android:name=".SdkMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
         <receiver android:name=".SdkNotificationDismissedReceiver" android:exported="false" />

@@ -1,85 +1,105 @@
 package io.github.chriexpe.papo.compose
 
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.chriexpe.papo.core.Action
-import io.github.chriexpe.papo.core.MediaResource
-import io.github.chriexpe.papo.core.NativeClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 
 class EmbedPresentationTest {
+    @get:Rule val compose = createComposeRule()
+
     @Test
-    fun socialTitlesKeepAuthorAndHandleSeparateFromCaptionAndStatistics() {
-        val client = NativeClient.demo()
+    fun posterDecodesTheBoundedNativeReaderAndClosesItsPin() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bytes = context.assets.open("demo/clip.mp4").use { it.readBytes() }
+        var released = 0
+        var reads = 0
+        val bitmap = VideoPosters.decode {
+            encodedMediaExtractor {
+                EncodedMediaReader(
+                    bytes.size.toLong(),
+                    { offset, count ->
+                        reads++
+                        assertTrue(count <= EncodedMediaReader.MAX_READ_BYTES.toUInt())
+                        bytes.copyOfRange(offset.toInt(), offset.toInt() + count.toInt())
+                    },
+                ) {
+                    released++
+                }
+            }
+        }
         try {
-            client.dispatch(Action.SelectChannel("media"))
-            val embed =
-                client.poll().messages.flatMap { it.embeds }.first { it.id == "embed-video" }
-            val details =
-                embed
-                    .copy(
-                        title = "An author (@author)",
-                        description = "❤️ 5,530  💬 234\n\nA caption\nwith another line.",
-                    )
-                    .presentation()
-            assertEquals("An author", details.author)
-            assertEquals("@author", details.handle)
-            assertEquals("", details.title)
-            assertEquals("A caption\nwith another line.", details.caption)
-            assertEquals("❤️ 5,530  💬 234", details.statistics)
-            val generic =
-                embed
-                    .copy(
-                        title = "Video (with context)",
-                        author = "An author",
-                        description = "A normal description",
-                    )
-                    .presentation()
-            assertEquals("An author", generic.author)
-            assertEquals("Video (with context)", generic.title)
-            assertEquals("", generic.handle)
-            assertEquals("", generic.statistics)
-            assertEquals("A normal description", generic.caption)
+            assertEquals(640, bitmap.width)
+            assertEquals(360, bitmap.height)
+            assertTrue(reads > 0)
+            assertEquals(1, released)
         } finally {
-            client.shutdown()
-            client.close()
+            bitmap.recycle()
         }
     }
 
     @Test
-    fun posterDecodesTheVideoCachesItsFrameAndHonorsAccountRevocation() = runBlocking {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        AppLanguage.update(context)
-        val directory = context.cacheDir.resolve("poster-test-${System.nanoTime()}")
-        val cache = MediaCache.isolated(context, directory)
-        val client = NativeClient.demo()
-        val server = "https://poster-test.example"
-        cache.allowServer(server)
-        try {
-            val source =
-                cache.scoped(client.mediaRequest(MediaResource.EmbedVideo("embed-video")), server)
-            val first = VideoPosters.load(cache, source, "revision")
-            val bitmap = requireNotNull(BitmapFactory.decodeByteArray(first, 0, first.size))
-            try {
-                assertEquals(640, bitmap.width)
-                assertEquals(360, bitmap.height)
-            } finally {
-                bitmap.recycle()
+    fun changingPosterSourceLoadsAndDisplaysTheNewOriginal() {
+        val source = mutableStateOf("first")
+        val loaded = mutableListOf<String>()
+        val red =
+            Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.RED)
             }
-            val size = cache.size
-            assertTrue(size > first.size)
-            assertArrayEquals(first, VideoPosters.load(cache, source, "revision"))
-            assertEquals(size, cache.size)
-            cache.forgetServer(server)
-            assertEquals(0, cache.size)
-            assertTrue(runCatching { VideoPosters.load(cache, source, "revision") }.isFailure)
-        } finally {
-            client.shutdown()
-            client.close()
-            cache.close()
-            directory.deleteRecursively()
+        val blue =
+            Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.BLUE)
+            }
+        compose.setContent {
+            MaterialTheme {
+                val current = source.value
+                Box(Modifier.size(120.dp)) {
+                    NativeVideoPoster(
+                        current,
+                        "source",
+                        "Poster",
+                        {
+                            loaded.add(current)
+                            if (current == "first") red else blue
+                        },
+                        {},
+                    )
+                }
+            }
         }
+        compose.waitUntil(5000) { loaded.contains("first") }
+        compose.onNodeWithTag("video-poster-source").assertIsDisplayed()
+        compose.runOnIdle { source.value = "second" }
+        compose.waitUntil(5000) { loaded.contains("second") }
+        compose.waitUntil(5000) {
+            compose
+                .onAllNodes(
+                    hasTestTag("video-poster-source") and
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            ui(R.string.loaded),
+                        )
+                )
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        val pixels = compose.onNodeWithTag("video-poster-source").captureToImage().toPixelMap()
+        assertEquals(
+            android.graphics.Color.BLUE,
+            pixels[pixels.width / 2, pixels.height / 2].toArgb(),
+        )
     }
 }

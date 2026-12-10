@@ -64,7 +64,7 @@ internal data class UpdateStatus(
 /** Per-process Android handoff. The network and disk work never runs on the Compose thread. */
 internal class AppUpdates(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val preferences = app.getSharedPreferences("papo-updates", Context.MODE_PRIVATE)
+    private val preferences = app.getSharedPreferences(SDK_NATIVE_PREFERENCES, Context.MODE_PRIVATE)
     private val mutableStatus = MutableStateFlow(UpdateStatus())
     val status = mutableStatus.asStateFlow()
     var sheetOpen by mutableStateOf(false)

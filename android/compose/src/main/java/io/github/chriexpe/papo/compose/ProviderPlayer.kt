@@ -31,20 +31,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
-@Composable
-internal fun ProviderPlayer(url: String, onPlayer: (String?) -> Unit) {
-    val activity = rememberMediaActivity()
-    Box(Modifier.fillMaxSize().then(activity.modifier)) {
-        if (activity.retained)
-            ProviderPlayerContent(url, onPlayer, activity.visible) { address ->
-                // Temporary legacy caller, retired with the E10 entry point.
-                val target = android.net.Uri.parse(address)
-                target.scheme == "https" &&
-                    target.host in listOf("www.youtube.com", "www.youtube-nocookie.com")
-            }
-    }
-}
-
 /** The SDK player capability decides every navigation after explicit native play consent. */
 @Composable
 internal fun ProviderPlayer(player: com.papo.sdk.generated.FfiProviderPlayer, onClose: () -> Unit) {
@@ -169,7 +155,7 @@ internal class ProviderFullscreen(private val activity: Activity) : WebChromeCli
 
 @Suppress("SetJavaScriptEnabled")
 @Composable
-private fun ProviderPlayerContent(
+internal fun ProviderPlayerContent(
     url: String,
     onPlayer: (String?) -> Unit,
     visible: Boolean,

@@ -47,6 +47,12 @@ internal object AudioWaveformDecoder {
         null
     }
 
+    /** Bundled local samples keep their descriptor open until this native decode finishes. */
+    suspend fun decode(asset: android.content.res.AssetFileDescriptor): AudioWaveform = decode {
+        it.setDataSource(asset.fileDescriptor, asset.startOffset, asset.length)
+        null
+    }
+
     suspend fun decode(source: android.media.MediaDataSource): AudioWaveform = decode {
         it.setDataSource(source)
         null

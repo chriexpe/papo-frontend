@@ -20,6 +20,7 @@ internal fun SdkProfileImageEditor(
     error: String? = null,
     profileName: String = "",
     profilePreview: @Composable (Modifier) -> Unit = {},
+    applyEnabled: Boolean = true,
 ) {
     if (selection.info.animated) {
         AlertDialog(
@@ -49,5 +50,6 @@ internal fun SdkProfileImageEditor(
         sourceFormat = selection.info.format.name,
         sourceBytes = remember(selection) { selection.source.sizeBytes() },
         profilePreview = profilePreview,
+        applyEnabled = applyEnabled,
     )
 }

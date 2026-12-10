@@ -39,8 +39,6 @@ import kotlinx.coroutines.CancellationException
 
 internal data class ComposerSticker(val range: IntRange, val id: String, val name: String)
 
-private val composerEveryone = Regex("(?i)(?<![\\p{L}\\p{N}_<])@everyone\\b")
-
 /** Native replacement offsets only; catalog identities and Markdown spans are shared inputs. */
 internal fun composerStickers(
     text: String,
@@ -70,7 +68,7 @@ internal class ComposerProjection(
     loaded: Set<String>,
     color: Color,
     highlightEveryone: Boolean = false,
-    markdown: List<ComposerMarkdownSpan> = composerMarkdownSpans(draft),
+    markdown: List<ComposerMarkdownSpan>,
     typography: Typography = Typography(),
     codeBackground: Color = Color.Transparent,
     quoteColor: Color = color,
@@ -105,7 +103,7 @@ internal class ComposerProjection(
         annotated = buildAnnotatedString {
             append(plain.toString())
             addComposerMarkdown(
-                markdown,
+                markdown.filter { it.kind != "mention" || highlightEveryone },
                 { forward[it.coerceIn(forward.indices)] },
                 typography,
                 color,
@@ -113,14 +111,6 @@ internal class ComposerProjection(
                 quoteColor,
             )
             positions.forEach { addStyle(SpanStyle(fontSize = 28.sp), it.offset, it.offset + 1) }
-            if (highlightEveryone)
-                composerEveryone.findAll(draft.text).forEach {
-                    addStyle(
-                        SpanStyle(color = color, fontWeight = FontWeight.Bold),
-                        forward[it.range.first],
-                        forward[it.range.last + 1],
-                    )
-                }
             draft.mentions
                 .filter { it.valid(draft.text) }
                 .forEach {
@@ -151,7 +141,7 @@ private data class LoadedComposerStickers(
     val images: Map<String, Drawable>,
 )
 
-/** Native renderer shared by the active SDK composer and the retiring legacy call sites. */
+/** Native renderer over exact SDK inputs. */
 @Composable
 internal fun NativeComposerInput(
     draft: ComposerDraft,

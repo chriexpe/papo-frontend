@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the production Android SDK and Compose UI, including remaining legacy cutover callers.
+# Builds the production Android SDK native image and the SDK-backed Compose application.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"

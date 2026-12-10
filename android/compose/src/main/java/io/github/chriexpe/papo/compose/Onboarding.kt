@@ -27,7 +27,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.Action
 
 private val Blue = Color(0xFF0A84FF)
 
@@ -197,56 +196,6 @@ internal fun AddServerForm(
             }
         }
     }
-}
-
-/** Legacy callers keep the original renderer only until their production SDK cutover. */
-@Composable
-internal fun Authentication(
-    server: ServerState,
-    appError: String,
-    onBack: () -> Unit,
-    onSwitch: () -> Unit,
-    onRecovery: () -> Unit,
-    command: (Action) -> Unit,
-) {
-    var registration by rememberSaveable(server.url) { mutableStateOf(false) }
-    AuthenticationForm(
-        identity = server.url,
-        name = server.name,
-        address = server.url,
-        fields =
-            when {
-                server.screen == "starting" -> SignInFields.CONNECTING
-                server.locked -> SignInFields.SERVER_PASSWORD
-                server.screen == "needs_server" -> SignInFields.SERVER_NAME
-                else -> SignInFields.ACCOUNT
-            },
-        busy = server.busy,
-        error = appError.ifBlank { server.error },
-        title =
-            when {
-                server.locked -> ui(R.string.a_little_privacy)
-                server.screen == "needs_server" -> ui(R.string.make_it_yours)
-                else -> ui(R.string.welcome_to_1_s, server.name)
-            },
-        registration = registration,
-        onRegistration = { registration = it },
-        showRegistration = server.screen == "auth" && !server.locked,
-        showRecovery = server.screen == "auth" && !server.locked,
-        onBack = onBack,
-        onSwitch = onSwitch,
-        onRecovery = onRecovery,
-        onSubmit = { username, password ->
-            command(
-                when {
-                    server.locked -> Action.Unlock(password)
-                    server.screen == "needs_server" -> Action.CreateServer(username)
-                    registration -> Action.Register(username, password)
-                    else -> Action.Login(username, password)
-                }
-            )
-        },
-    )
 }
 
 @Composable

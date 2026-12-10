@@ -19,10 +19,10 @@ use crate::settings::{PageId, RowId};
 use crate::strings;
 
 /// The longest role name the backend takes.
-pub(crate) const ROLE_NAME_MOST: usize = 32;
+pub(crate) use papo_sdk_ui::ROLE_NAME_MAX_CHARS as ROLE_NAME_MOST;
 
 /// The longest colour code: `#RRGGBB`.
-pub(crate) const COLOUR_CODE_MOST: usize = "#RRGGBB".len();
+pub(crate) use papo_sdk_ui::ROLE_COLOUR_MAX_CHARS as COLOUR_CODE_MOST;
 
 /// Where a role with no colour starts on the disc.
 const DISC_START: BackgroundColour = BackgroundColour {

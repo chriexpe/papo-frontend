@@ -1,109 +1,90 @@
 package io.github.chriexpe.papo.compose
 
-import io.github.chriexpe.papo.core.ExternalAuthorView
-import io.github.chriexpe.papo.core.NativeClient
-import java.time.Instant
-import java.time.ZoneOffset
+import com.papo.sdk.generated.*
+import java.util.TimeZone
 import org.junit.Assert.*
 import org.junit.Test
 
 class MessageGroupsTest {
+    private fun message(
+        created: String,
+        author: FfiAuthorIdentity = FfiAuthorIdentity.Person("person"),
+    ) =
+        FfiMessageView(
+            id = "message",
+            channelId = "channel",
+            authorId = null,
+            content = "content",
+            createdAt = created,
+            editedAt = null,
+            replyTo = null,
+            webhookId = null,
+            author = author,
+            avatar = null,
+            attachments = null,
+            embeds = null,
+            reactions = null,
+            ownReactions = null,
+            hidesText = false,
+        )
+
     @Test
-    fun dateRowsUseLocalDaysAndKeepMessagePositionsSeparateFromHeaders() {
-        val client = NativeClient.demo()
+    fun groupingUsesTheLocalDayAndForwardFiveMinuteBoundary() {
+        val previous = TimeZone.getDefault()
         try {
-            val first =
-                client
-                    .poll()
-                    .messages
-                    .first()
-                    .copy(id = "first", at = Instant.parse("2026-10-24T12:00:00Z").toEpochMilli())
-            val messages =
-                listOf(
-                    first,
-                    first.copy(id = "second", at = first.at + 1000),
-                    first.copy(id = "third", at = first.at + 60000),
-                    first.copy(id = "next-day", at = first.at + 86400000),
-                )
-            val index = MessageTimelineIndex(messages, ZoneOffset.UTC)
-            assertEquals(setOf("first", "third", "next-day"), index.timestampIds)
-            assertEquals(setOf("first", "next-day"), index.dateStarts.keys)
-            assertEquals(0, index.position("next-day"))
-            assertEquals(2, index.position("third"))
-            assertEquals(4, index.position("first"))
-            assertNull(index.position("date/first"))
-            assertEquals(
-                listOf("next-day", "date/next-day", "third", "second", "first", "date/first"),
-                index.rows.map { it.key },
-            )
-            val midnight = Instant.parse("2026-10-25T00:00:00Z").toEpochMilli()
-            val aroundMidnight =
-                listOf(
-                    first.copy(at = midnight - 1000),
-                    first.copy(id = "after", at = midnight + 1000),
-                )
-            assertEquals(2, MessageTimelineIndex(aroundMidnight, ZoneOffset.UTC).dateStarts.size)
-            assertEquals(
-                1,
-                MessageTimelineIndex(aroundMidnight, java.time.ZoneId.of("America/Sao_Paulo"))
-                    .dateStarts
-                    .size,
-            )
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val first = message("2026-10-24T12:00:00Z")
+            assertTrue(sdkMessagesGroup(first, message("2026-10-24T12:04:59Z")))
+            assertFalse(sdkMessagesGroup(first, message("2026-10-24T12:05:00Z")))
+            assertFalse(sdkMessagesGroup(first, message("2026-10-24T11:59:59Z")))
+            val before = message("2026-10-24T23:59:59Z")
+            val after = message("2026-10-25T00:00:01Z")
+            assertFalse(sdkMessagesGroup(before, after))
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Sao_Paulo"))
+            assertTrue(sdkMessagesGroup(before, after))
         } finally {
-            client.close()
+            TimeZone.setDefault(previous)
         }
     }
 
     @Test
-    fun groupingDependsOnMessageContentRatherThanReadingState() {
-        val native = NativeClient.demo()
-        try {
-            val source = native.poll().messages.first()
-            val first =
-                source.copy(id = "first", at = Instant.parse("2026-10-21T12:00:00Z").toEpochMilli())
-            val second = first.copy(id = "second", at = first.at + 1000)
-            val rows = listOf(first, second)
-            assertEquals(
-                setOf("second"),
-                messageContinuations(rows, ZoneOffset.UTC),
+    fun groupingUsesExactAuthorIdentityAndDoesNotReadProgressState() {
+        val first = message("2026-10-24T12:00:00Z")
+        val second = message("2026-10-24T12:00:01Z")
+        assertTrue(sdkMessagesGroup(first, second))
+        assertFalse(
+            sdkMessagesGroup(first, second.copy(author = FfiAuthorIdentity.Person("other")))
+        )
+        val external = FfiExternalAuthor("wormhole", "one", "External", null, null)
+        val appFirst = first.copy(author = FfiAuthorIdentity.External(external))
+        val appSecond = second.copy(author = FfiAuthorIdentity.External(external))
+        assertTrue(sdkMessagesGroup(appFirst, appSecond))
+        assertFalse(
+            sdkMessagesGroup(
+                appFirst,
+                appSecond.copy(author = FfiAuthorIdentity.External(external.copy(id = "two"))),
             )
-            assertTrue(
-                messageContinuations(listOf(first, second.copy(authorId = "someone-else")))
-                    .isEmpty()
-            )
-            assertTrue(
-                messageContinuations(listOf(first, second.copy(at = first.at + 300000))).isEmpty()
-            )
-            val midnight = Instant.parse("2026-10-22T00:00:00Z").toEpochMilli()
-            assertTrue(
-                messageContinuations(
-                        listOf(first.copy(at = midnight - 1000), second.copy(at = midnight)),
-                        ZoneOffset.UTC,
-                    )
-                    .isEmpty()
-            )
-            val external = ExternalAuthorView("wormhole", "one", "External", "", "")
-            assertTrue(
-                messageContinuations(
-                        listOf(
-                            first.copy(externalAuthor = external),
-                            second.copy(externalAuthor = external.copy(id = "two")),
-                        )
-                    )
-                    .isEmpty()
-            )
-            assertEquals(
-                setOf("second"),
-                messageContinuations(
-                    listOf(
-                        first.copy(externalAuthor = external),
-                        second.copy(externalAuthor = external),
-                    )
+        )
+        assertFalse(
+            sdkMessagesGroup(
+                appFirst,
+                appSecond.copy(
+                    author = FfiAuthorIdentity.External(external.copy(source = "another"))
                 ),
             )
-        } finally {
-            native.shutdown()
-            native.close()
-        }
+        )
+        assertFalse(
+            sdkMessagesGroup(
+                first.copy(author = FfiAuthorIdentity.Unavailable),
+                second.copy(author = FfiAuthorIdentity.Unavailable),
+            )
+        )
+        assertFalse(
+            sdkMessagesGroup(
+                first.copy(author = FfiAuthorIdentity.App, webhookId = "one"),
+                second.copy(author = FfiAuthorIdentity.App, webhookId = "two"),
+            )
+        )
+        assertFalse(sdkMessagesGroup(first, second.copy(createdAt = null)))
     }
 }

@@ -176,20 +176,20 @@ impl<'a> People<'a> {
     /// @username or the name of the member with it, or whom it was done to, as the people
     /// search finds them (name, @username, the start of the id).
     fn involved(&self, event: &AuditEvent, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
-        }
-        let handle = query.strip_prefix('@').unwrap_or(query);
-        let actor = event.actor.as_deref().is_some_and(|username| {
-            (!handle.is_empty() && fold(username).contains(handle))
-                || self
-                    .by_username(username)
-                    .is_some_and(|person| person.folded_name.contains(query))
-        });
+        let actor_name = event
+            .actor
+            .as_deref()
+            .and_then(|username| self.by_username(username))
+            .map(|person| person.folded_name.as_str());
         let target = event
             .target
             .and_then(|id| self.by_id(id))
             .is_some_and(|person| person.matches(query));
-        actor || target
+        papo_sdk_ui::administration_audit_involves(
+            event.actor.as_deref(),
+            actor_name,
+            target,
+            query,
+        )
     }
 }

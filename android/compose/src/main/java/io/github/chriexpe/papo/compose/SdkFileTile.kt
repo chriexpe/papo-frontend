@@ -40,6 +40,41 @@ internal fun SdkFileTile(
     val scope = rememberSdkSurfaceScope(owner)
     var loading by remember(input) { mutableStateOf(false) }
     var error by remember(input) { mutableStateOf("") }
+    NativeFileTile(title, sizeBytes, loading, input != null, error) {
+        loading = true
+        error = ""
+        scope.launch {
+            try {
+                val uri = openSdkMediaFile(context, checkNotNull(input), title)
+                val intent =
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(
+                            uri,
+                            mime.ifBlank { "application/octet-stream" },
+                        )
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.startActivity(Intent.createChooser(intent, ui(R.string.open_named, title)))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = ui(R.string.couldn_t_open_this_file_try_again)
+            } finally {
+                loading = false
+            }
+        }
+    }
+}
+
+/** Original file attachment geometry over native loading/result state. */
+@Composable
+internal fun NativeFileTile(
+    title: String,
+    sizeBytes: Long?,
+    loading: Boolean,
+    enabled: Boolean,
+    error: String,
+    onOpen: () -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -62,32 +97,8 @@ internal fun SdkFileTile(
             if (loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             else
                 IconButton(
-                    enabled = input != null,
-                    onClick = {
-                        loading = true
-                        error = ""
-                        scope.launch {
-                            try {
-                                val uri = openSdkMediaFile(context, checkNotNull(input), title)
-                                val intent =
-                                    Intent(Intent.ACTION_VIEW)
-                                        .setDataAndType(
-                                            uri,
-                                            mime.ifBlank { "application/octet-stream" },
-                                        )
-                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                context.startActivity(
-                                    Intent.createChooser(intent, ui(R.string.open_named, title))
-                                )
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                error = ui(R.string.couldn_t_open_this_file_try_again)
-                            } finally {
-                                loading = false
-                            }
-                        }
-                    },
+                    enabled = enabled,
+                    onClick = onOpen,
                 ) {
                     Icon(Icons.Outlined.OpenInNew, ui(R.string.open_named, title))
                 }

@@ -27,13 +27,6 @@ internal class CachedImage(val identity: String, val open: suspend () -> InputSt
     override fun equals(other: Any?) = other is CachedImage && identity == other.identity
 
     override fun hashCode() = identity.hashCode()
-
-    companion object {
-        // Temporary for UserProfiles, ExpressionPickers and ServerCommunity. Delete when those
-        // remaining legacy callers select their SDK image sources at the final entry switch.
-        fun legacyBytes(identity: String, load: suspend () -> ByteArray) =
-            CachedImage(identity) { load().inputStream() }
-    }
 }
 
 /** The key describes decoded presentation only; the captured input remains the retrieval grant. */

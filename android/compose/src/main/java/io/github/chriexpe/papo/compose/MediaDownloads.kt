@@ -52,7 +52,7 @@ internal suspend fun saveMediaDownload(
             }
         val tree =
             context
-                .getSharedPreferences("compose-appearance", 0)
+                .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
                 .getString("download-tree", "")
                 .orEmpty()
         if (tree.isNotBlank()) {
@@ -125,12 +125,12 @@ internal suspend fun saveMediaDownload(
 internal fun downloadLocation(context: Context): String {
     val tree =
         context
-            .getSharedPreferences("compose-appearance", 0)
+            .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
             .getString("download-tree", "")
             .orEmpty()
     if (tree.isBlank()) return "Downloads/Papo"
     return context
-        .getSharedPreferences("compose-appearance", 0)
+        .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
         .getString("download-label", "Selected folder")
         .orEmpty()
         .ifBlank { ui(R.string.selected_folder) }

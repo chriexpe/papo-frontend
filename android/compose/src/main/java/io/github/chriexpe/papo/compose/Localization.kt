@@ -32,7 +32,7 @@ internal object AppLanguage {
                 .let { if (it.startsWith("pt")) "pt-BR" else if (it.startsWith("en")) "en" else "" }
         } else
             context
-                .getSharedPreferences("compose-appearance", 0)
+                .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
                 .getString("language", "")
                 .orEmpty()
 
@@ -59,7 +59,7 @@ internal object AppLanguage {
     fun choose(context: Context, tag: String) {
         require(tag in setOf("", "pt-BR", "en"))
         context
-            .getSharedPreferences("compose-appearance", 0)
+            .getSharedPreferences(SDK_NATIVE_PREFERENCES, 0)
             .edit()
             .putString("language", tag)
             .apply()

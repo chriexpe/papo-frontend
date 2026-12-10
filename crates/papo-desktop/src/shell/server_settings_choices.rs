@@ -201,11 +201,12 @@ impl Shell {
             ServerChoice::AddRole { channel, role } => {
                 // An open channel gives everyone read, send and voice: a role listed first keeps
                 // them, so limiting starts from what it had.
+                let initial = papo_sdk_ui::new_channel_role_access();
                 let access = crate::settings::scope::Access {
-                    read: true,
-                    send: true,
-                    delete: false,
-                    voice: true,
+                    read: initial.read,
+                    send: initial.send,
+                    delete: initial.delete,
+                    voice: initial.voice,
                 };
                 self.server_send(
                     RowId::ChannelAddRole(channel),

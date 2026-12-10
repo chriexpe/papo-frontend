@@ -5,6 +5,23 @@
 /// Reexporting the owner avoids a competing facade or direct transport dependency in bindings.
 pub use papo_sdk as sdk;
 
+mod administration_webhooks;
+pub use administration_webhooks::webhook_post_url;
+mod administration_channels;
+pub use administration_channels::{
+    ChannelMoveGroup, NewChannelRoleAccess, channel_move_group, new_channel_role_access,
+};
+mod administration_audit;
+pub use administration_audit::{
+    AuditPeriod, administration_audit_involves, administration_audit_request,
+    administration_person_matches, administration_search_fold,
+};
+mod administration_text;
+pub use administration_text::{
+    AdministrationText, CHANNEL_NAME_MAX_CHARS, CHANNEL_TOPIC_MAX_CHARS, ROLE_COLOUR_MAX_CHARS,
+    ROLE_NAME_MAX_CHARS, SERVER_NAME_MAX_CHARS, WEBHOOK_DISPLAY_NAME_MAX_CHARS,
+    WEBHOOK_NAME_MAX_CHARS, typed_role_colour,
+};
 mod avatar;
 pub use avatar::AvatarOwner;
 mod attachment_kind;
@@ -153,12 +170,14 @@ pub use server_badges::{
     ServerBadgesSubscription, ServerBadgesUpdate,
 };
 pub use server_metadata::{ServerMetadataService, ServerMetadataSubscription, ServerMetadataView};
+mod local_sample;
 mod timeline;
 mod timeline_arrivals;
 mod timeline_item;
 mod timeline_reading;
 mod timeline_seek;
 mod timeline_window;
+pub use local_sample::{LocalSampleLine, LocalSampleReply, local_sample_items};
 
 pub use papo_sdk::VisibilityContinuity;
 pub use timeline::{

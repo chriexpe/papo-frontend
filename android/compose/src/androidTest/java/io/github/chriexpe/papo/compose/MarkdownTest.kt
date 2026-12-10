@@ -2,88 +2,77 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import io.github.chriexpe.papo.core.NativeClient
-import io.github.chriexpe.papo.core.parseMessageMarkdown
+import com.papo.sdk.generated.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class MarkdownTest {
     @Test
     fun sharedParserPublishesStructuredBlocksAndSafeLinks() {
-        val doc =
-            parseMessageMarkdown(
-                "# Heading\n\n**bold** *italic* ~~gone~~ `:literal:`\n\n> quote\n\n3. first\n4. second\n\n- [x] done\n- [ ] todo\n\n```kotlin\nval url = \"https://cdn.test/code.mp4\"\n```\n\n| A | B |\n| :-- | --: |\n| one | two |\n\n![alt](https://cdn.test/pic.png) [unsafe](javascript:alert(1))\n\n---"
+        parseMessageContent(
+                "# Heading\n\n**bold** *italic* ~~gone~~ `:literal:`\n\n> quote\n\n3. first\n4. second\n\n- [x] done\n- [ ] todo\n\n```kotlin\nval x = 1\n```\n\n| A | B |\n| :-- | --: |\n| one | two |\n\n[safe](https://chat.test/path) [unsafe](javascript:alert(1))\n\n---"
             )
-        assertTrue(
-            doc.nodes
-                .map { it.kind }
-                .containsAll(
-                    listOf("heading", "paragraph", "quote", "list", "code", "table", "rule")
+            .use { content ->
+                val blocks = content.blocks()
+                assertTrue(blocks.any { it is FfiBlock.Heading })
+                assertTrue(blocks.any { it is FfiBlock.Quote })
+                assertTrue(blocks.any { it is FfiBlock.ListBlock })
+                assertTrue(blocks.any { it == FfiBlock.Rule })
+                assertEquals("kotlin", blocks.filterIsInstance<FfiBlock.Code>().single().info)
+                val runs = blocks.filterIsInstance<FfiBlock.Paragraph>().flatMap { it.inlines }
+                val text = runs.filterIsInstance<FfiInline.Text>()
+                assertTrue(text.any { it.text == "bold" && it.style.bold })
+                assertTrue(text.any { it.text == "italic" && it.style.italic })
+                assertTrue(text.any { it.text == "gone" && it.style.strikethrough })
+                assertTrue(runs.any { it is FfiInline.Code && it.text == ":literal:" })
+                assertTrue(text.any { it.link == "https://chat.test/path" })
+                assertFalse(text.any { it.link?.startsWith("javascript:") == true })
+                assertEquals(
+                    listOf(FfiTableAlignment.LEFT, FfiTableAlignment.RIGHT),
+                    blocks.filterIsInstance<FfiBlock.Table>().single().alignments,
                 )
-        )
-        assertEquals("kotlin", doc.nodes.single { it.kind == "code" }.language)
-        val spans = doc.nodes.flatMap { it.spans }
-        assertTrue(spans.any { it.text == "bold" && it.bold })
-        assertTrue(spans.any { it.text == "italic" && it.italic })
-        assertTrue(spans.any { it.text == "gone" && it.strike })
-        assertTrue(spans.any { it.kind == "code" && it.text == ":literal:" })
-        assertTrue(spans.any { it.kind == "image" && it.link == "https://cdn.test/pic.png" })
-        assertFalse(spans.any { it.link.startsWith("javascript:") })
-        assertEquals(listOf("left", "right"), doc.nodes.single { it.kind == "table" }.alignments)
-        assertEquals(listOf(true, false), doc.nodes.filter { it.task != null }.map { it.task })
-        assertEquals("https://chat.test/path", markdownHref("https://chat.test", "/path"))
-        assertEquals(
-            "mailto:a@example.test",
-            markdownHref("https://chat.test", "mailto:a@example.test"),
-        )
-        listOf("javascript:alert(1)", "data:image/png,x", "file:///etc/passwd").forEach {
-            assertNull(markdownHref("https://chat.test", it))
-        }
+                assertEquals(
+                    listOf(true, false),
+                    blocks
+                        .filterIsInstance<FfiBlock.ListBlock>()
+                        .flatMap { it.items }
+                        .mapNotNull { it.task },
+                )
+            }
     }
 
     @Test
-    fun codeAndNamedLinksDoNotTurnIntoHiddenNativeMedia() {
-        val client = NativeClient.demo()
-        try {
-            val content =
-                "Caption https://cdn.test/native.gif?sig=a%2Bb&x=2\n\n`https://cdn.test/literal.mp4` [label](https://cdn.test/named.png)\n\n```\nhttps://cdn.test/fenced.mp4\n```"
-            val message =
-                client
-                    .poll()
-                    .messages
-                    .first()
-                    .copy(
-                        content = content,
-                        markdown = parseMessageMarkdown(content),
-                        embeds = emptyList(),
-                    )
-            assertEquals(
-                listOf("https://cdn.test/native.gif?sig=a%2Bb&x=2"),
-                message.nativeLinks().map { it.url },
+    fun codeAndNamedLinksRemainLiteralParsedContent() {
+        parseMessageContent(
+                "`https://cdn.test/literal.mp4` [label](https://cdn.test/named.png)\n\n```\nhttps://cdn.test/fenced.mp4\n```"
             )
-            assertTrue(message.visibleContent().contains("literal.mp4"))
-            assertTrue(message.visibleContent().contains("[label]"))
-            assertEquals(
-                setOf(
-                    "https://cdn.test/native.gif?sig=a%2Bb&x=2",
-                    "https://cdn.test/literal.mp4",
-                    "https://cdn.test/named.png",
-                    "https://cdn.test/fenced.mp4",
-                ),
-                message.contextLinks().toSet(),
-            )
-        } finally {
-            client.close()
-        }
+            .use { content ->
+                val blocks = content.blocks()
+                val runs = blocks.filterIsInstance<FfiBlock.Paragraph>().flatMap { it.inlines }
+                assertTrue(
+                    runs.any { it is FfiInline.Code && it.text == "https://cdn.test/literal.mp4" }
+                )
+                assertTrue(
+                    runs.any {
+                        it is FfiInline.Text &&
+                            it.text == "label" &&
+                            it.link == "https://cdn.test/named.png"
+                    }
+                )
+                assertEquals(
+                    "https://cdn.test/fenced.mp4\n",
+                    blocks.filterIsInstance<FfiBlock.Code>().single().text,
+                )
+            }
     }
 
     @Test
     fun formattingPairsMarkersAndPreservesUnicodeAndMentionIdentity() {
-        val client = NativeClient.demo()
         val formatter = ComposerFormatting()
         try {
-            val person = client.poll().members.first { it.id == "ana" }
-            var draft = ComposerDraft().mention(person)
+            val id = "11111111-1111-4111-8111-111111111111"
+            val person = FfiMentionSuggestion(FfiMentionTarget.User(id), "Ana", "ana")
+            var draft = ComposerDraft().insertSdk(null, "@Ana", person)
             fun type(text: String) {
                 text.codePoints().toArray().forEach { c ->
                     val token = String(Character.toChars(c))
@@ -99,19 +88,18 @@ class MarkdownTest {
             }
             type("🙂 **hello")
             assertEquals("@Ana 🙂 **hello**", draft.text)
-            assertEquals("ana", draft.mentions.single().userId)
+            assertEquals(id, draft.mentions.single().userId)
             draft = requireNotNull(formatter.skip(draft))
             assertEquals("@Ana 🙂 **hello** ", draft.text)
             assertEquals(draft.text.length, draft.value.selection.end)
             type("~~gone~~")
             assertEquals("@Ana 🙂 **hello** ~~gone~~ ", draft.text)
             assertEquals(
-                "@mention(<@ana>) 🙂 **hello** ~~gone~~ ",
-                client.encodeMessage(draft.text, draft.mentions.map { it.native(draft.text) }),
+                "@mention(<@$id>) 🙂 **hello** ~~gone~~ ",
+                encodeComposerMentions(draft.text, draft.sdkMentions()),
             )
         } finally {
             formatter.close()
-            client.close()
         }
     }
 

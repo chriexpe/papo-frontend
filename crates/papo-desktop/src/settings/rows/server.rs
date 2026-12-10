@@ -17,11 +17,8 @@ use crate::settings::scope::Access;
 use crate::settings::{PageId, RowId};
 use crate::strings;
 
-/// The shortest query matched against the start of an id: shorter ones match people by chance.
-const ID_QUERY_LEAST: usize = 8;
-
 /// The longest server name the backend takes.
-pub(crate) const SERVER_NAME_MOST: usize = 32;
+pub(crate) use papo_sdk_ui::SERVER_NAME_MAX_CHARS as SERVER_NAME_MOST;
 
 /// What server settings show, as the account's resources last said.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -90,10 +87,12 @@ impl PersonFacts {
     /// Whether `query` (folded) finds them: their name, their @username, or the start of
     /// their id.
     pub(crate) fn matches(&self, query: &str) -> bool {
-        let handle = query.strip_prefix('@').unwrap_or(query);
-        self.folded_name.contains(query)
-            || (!handle.is_empty() && self.folded_username.contains(handle))
-            || (query.len() >= ID_QUERY_LEAST && self.id.to_string().starts_with(query))
+        papo_sdk_ui::administration_person_matches(
+            self.id,
+            &self.folded_name,
+            &self.folded_username,
+            query,
+        )
     }
 }
 
