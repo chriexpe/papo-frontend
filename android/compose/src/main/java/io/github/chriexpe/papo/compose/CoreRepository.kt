@@ -1570,49 +1570,9 @@ class PapoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    internal suspend fun editableMessage(server: ServerState, source: String): ComposerDraft =
-        withContext(dispatcher) {
-            val client = accountClient(server)
-            ComposerDraft.fromEditable(client.editableMessage(source))
-        }
-
     internal suspend fun editableEmbeds(server: ServerState, id: String) =
         withContext(dispatcher) {
             accountClient(server).editableEmbeds(server.me, id)
-        }
-
-    internal suspend fun editMessage(
-        server: ServerState,
-        id: String,
-        draft: ComposerDraft,
-        embeds: List<EmbedDraft>? = null,
-    ) = accountMutex.withLock {
-        val client = accountClient(server)
-        val wire =
-            withContext(dispatcher) {
-                val mentions =
-                    draft.mentions.filter { it.valid(draft.text) }.map { it.native(draft.text) }
-                client.encodeMessage(draft.text, mentions)
-            }
-        try {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                client.editMessage(server.me, id, wire, embeds)
-            }
-        } finally {
-            // Preserve the acknowledged mutation even if the editing surface was dismissed.
-            withContext(kotlinx.coroutines.NonCancellable + dispatcher) { poll() }
-        }
-    }
-
-    internal suspend fun encodeMessage(
-        server: ServerState,
-        text: String,
-        mentions: List<ComposerMention>,
-    ): String =
-        withContext(dispatcher) {
-            check(snapshots[server.url]?.me == server.me) { ui(R.string.account_changed) }
-            val valid = mentions.filter { it.valid(text) }.map { it.native(text) }
-            (handles[server.url] ?: error(ui(R.string.server_is_closed))).encodeMessage(text, valid)
         }
 
     override fun onCleared() {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,8 @@ import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiChannelBadges
 import com.papo.sdk.generated.FfiConnectionState
 import com.papo.sdk.generated.FfiConversationBadges
+import com.papo.sdk.generated.FfiCustomEmoji
+import com.papo.sdk.generated.FfiEmojiCatalogUpdate
 import com.papo.sdk.generated.FfiMediaChange
 import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.generated.FfiServerCapabilities
@@ -46,6 +49,15 @@ import kotlinx.coroutines.launch
 internal class AccountScope(val session: FfiSession, private val owner: LifecycleOwner) :
     AutoCloseable {
     val account: FfiAccountId = session.account()
+
+    /**
+     * Work that must outlive the screen that started it, such as settling a send whose screen was
+     * left; it ends with the account's scope.
+     */
+    val work =
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
+        )
     private val collections = mutableListOf<Job>()
     private var closed = false
 
@@ -135,8 +147,87 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             return (capabilityImage?.server as? FfiServerCapabilitiesState.Available)?.value
         }
 
+    private var emojiCatalog by mutableStateOf<Map<String, FfiCustomEmoji>>(emptyMap())
+    private var emojiSearcher by mutableStateOf<com.papo.sdk.generated.FfiEmojiCatalog?>(null)
+    private val emojiObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.observeEmojiCatalog() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) { update ->
+            if (update is FfiEmojiCatalogUpdate.Ready) {
+                emojiSearcher = update.catalog
+                emojiCatalog = update.catalog.snapshot().emojis.associateBy { it.id }
+            }
+        }
+    }
+
+    /** This server's custom emoji catalog by id; empty until the SDK has published it. */
+    val emojis: Map<String, FfiCustomEmoji>
+        get() {
+            emojiObservation
+            return emojiCatalog
+        }
+
+    /**
+     * The SDK's emoji search over this server's stickers and the Unicode set, stickers first.
+     * Before the catalog arrives, only Unicode emoji are searched.
+     */
+    fun emojiSearch(query: String, limit: UInt): List<com.papo.sdk.generated.FfiEmojiSuggestion> {
+        emojiObservation
+        return emojiSearcher?.let { runCatching { it.search(query, limit) }.getOrNull() }
+            ?: com.papo.sdk.generated.searchUnicodeEmoji(query, limit)
+    }
+
+    /** One of this server's custom emoji, from the SDK catalog; null while unknown. */
+    fun customEmoji(id: String): FfiCustomEmoji? {
+        emojiObservation
+        return emojiCatalog[id]
+    }
+
+    /** A custom emoji's picture through its SDK media source. */
+    fun emojiImage(emoji: FfiCustomEmoji): CachedImage =
+        CachedImage("${account.serverId}/${account.userId}/emoji/${emoji.id}/${emoji.createdAt}") {
+            session.imageBytes(emoji.source)
+        }
+
+    private var activityImage by mutableStateOf<com.papo.sdk.generated.FfiActivitySnapshot?>(null)
+    private val activityObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.observeActivity() },
+                initial = { it.snapshot() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) {
+            activityImage = it
+        }
+    }
+
+    /** Who is typing in a channel now, by shown name, as the SDK's live activity reports it. */
+    fun typingNames(channelId: String): List<String> {
+        activityObservation
+        // Typing rows are complete in every view; no people are asked for here.
+        val view = activityImage?.let { runCatching { it.view(emptyList()) }.getOrNull() }
+        val channel = view?.typing?.firstOrNull { it.channelId == channelId } ?: return emptyList()
+        return channel.people
+            .filter { it.userId != account.userId }
+            .map { memberName(it.userId) ?: ui(R.string.someone) }
+    }
+
+    private val memberIndex by derivedStateOf { members.everyone.associateBy { it.member.id } }
+
+    /** A member's shown name (nickname, else username); null when the member is not listed. */
+    fun memberName(userId: String): String? = memberIndex[userId]?.member?.name
+
+    /** A member's listing, for name colour and roles; null when not listed. */
+    fun member(userId: String) = memberIndex[userId]?.member
+
     // Avatars: a picture that failed to load is not asked for again until the SDK says the
-    // person's picture changed; a change also gives the new picture a new cache identity.
+    // picture changed; a change also gives the new picture a new cache identity.
     private val avatarRevisions = mutableStateMapOf<String, Int>()
     private val missingAvatars = mutableStateMapOf<String, Boolean>()
     private val mediaObservation by lazy {
@@ -147,31 +238,41 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
                 cancel = { it.cancel() },
             )
         ) { change ->
-            val source = (change as? FfiMediaChange.Source)?.source
-            if (source is FfiMediaSource.UserAvatar) {
-                missingAvatars.remove(source.user)
-                avatarRevisions[source.user] = (avatarRevisions[source.user] ?: 0) + 1
-            }
-            if (change is FfiMediaChange.Reset) {
-                missingAvatars.clear()
-                avatarRevisions.keys.toList().forEach {
-                    avatarRevisions[it] = (avatarRevisions[it] ?: 0) + 1
+            when (change) {
+                is FfiMediaChange.Source ->
+                    change.source.avatarKey()?.let { key ->
+                        missingAvatars.remove(key)
+                        avatarRevisions[key] = (avatarRevisions[key] ?: 0) + 1
+                    }
+                is FfiMediaChange.Reset -> {
+                    missingAvatars.clear()
+                    avatarRevisions.keys.toList().forEach {
+                        avatarRevisions[it] = (avatarRevisions[it] ?: 0) + 1
+                    }
                 }
+                else -> {}
             }
         }
     }
 
     /** A person's avatar picture, or null when they have none (the letter tile shows). */
-    fun avatar(userId: String): CachedImage? {
+    fun avatar(userId: String): CachedImage? = picture(FfiMediaSource.UserAvatar(userId))
+
+    /** A webhook's (or relayed author's) avatar picture, or null when it has none. */
+    fun webhookAvatar(webhookId: String): CachedImage? =
+        picture(FfiMediaSource.WebhookAvatar(webhookId))
+
+    private fun picture(source: FfiMediaSource): CachedImage? {
         mediaObservation
-        if (missingAvatars[userId] == true) return null
-        val revision = avatarRevisions[userId] ?: 0
-        return CachedImage("${account.serverId}/${account.userId}/avatar/$userId/$revision") {
+        val key = source.avatarKey() ?: return null
+        if (missingAvatars[key] == true) return null
+        val revision = avatarRevisions[key] ?: 0
+        return CachedImage("${account.serverId}/${account.userId}/$key/$revision") {
             try {
-                session.imageBytes(FfiMediaSource.UserAvatar(userId))
+                session.imageBytes(source)
             } catch (failure: Exception) {
                 if (failure !is kotlin.coroutines.cancellation.CancellationException)
-                    missingAvatars[userId] = true
+                    missingAvatars[key] = true
                 throw failure
             }
         }
@@ -188,6 +289,7 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     override fun close() {
         if (closed) return
         closed = true
+        work.coroutineContext[Job]?.cancel()
         collections.forEach { it.cancel() }
         collections.clear()
         // Only states that were started exist; reading an unstarted one would start it.
@@ -258,3 +360,10 @@ internal fun rememberAccountScopes(
     }
     return current
 }
+
+private fun FfiMediaSource.avatarKey(): String? =
+    when (this) {
+        is FfiMediaSource.UserAvatar -> "avatar/$user"
+        is FfiMediaSource.WebhookAvatar -> "webhook-avatar/$webhook"
+        else -> null
+    }

@@ -3,26 +3,25 @@ package io.github.chriexpe.papo.compose
 import java.time.Instant
 import java.time.ZoneId
 
+/** Messages closer than this share their author heading. */
+private const val CONTINUATION_WINDOW_MS = 5 * 60 * 1000L
+
 /**
- * Presentation only: keep each message independently keyed for reading, media retention, replies
- * and gestures, while sharing an author heading.
+ * Presentation only: a message continues the previous one (sharing its author heading) when the
+ * same author wrote both within five minutes on the same local day. Each message stays separately
+ * keyed for reading, media, replies and gestures.
  */
-internal fun messageContinuations(
-    messages: List<ChatMessage>,
+internal fun continues(
+    previous: MessageItem,
+    current: MessageItem,
     zone: ZoneId = ZoneId.systemDefault(),
-): Set<String> {
-    fun identity(message: ChatMessage): Pair<String, String> =
-        message.externalAuthor?.let { "external:${it.source}" to it.id }
+): Boolean {
+    fun identity(message: MessageItem): Pair<String, String> =
+        message.external?.let { "external:${it.source}" to it.id.orEmpty() }
             ?: ("papo" to message.authorId)
-    return messages
-        .zipWithNext()
-        .filter { (previous, current) ->
-            identity(previous) == identity(current) &&
-                current.at >= previous.at &&
-                current.at - previous.at < 5 * 60 * 1000 &&
-                Instant.ofEpochMilli(previous.at).atZone(zone).toLocalDate() ==
-                    Instant.ofEpochMilli(current.at).atZone(zone).toLocalDate()
-        }
-        .map { (_, current) -> current.id }
-        .toSet()
+    return identity(previous) == identity(current) &&
+        current.atMillis >= previous.atMillis &&
+        current.atMillis - previous.atMillis < CONTINUATION_WINDOW_MS &&
+        Instant.ofEpochMilli(previous.atMillis).atZone(zone).toLocalDate() ==
+            Instant.ofEpochMilli(current.atMillis).atZone(zone).toLocalDate()
 }

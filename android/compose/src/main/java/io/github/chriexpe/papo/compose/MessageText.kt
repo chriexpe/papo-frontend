@@ -1,7 +1,6 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,9 +27,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.chriexpe.papo.core.EmbedView
-import io.github.chriexpe.papo.core.MarkdownDocument
-import io.github.chriexpe.papo.core.MarkdownSpan
+import com.papo.sdk.generated.FfiBlock
+import com.papo.sdk.generated.FfiInline
+import com.papo.sdk.generated.FfiMentionTarget
+import com.papo.sdk.generated.FfiTableAlignment
+import com.papo.sdk.generated.FfiTextStyle
 import kotlinx.coroutines.launch
 
 internal data class MessageTextPrefix(
@@ -39,42 +40,19 @@ internal data class MessageTextPrefix(
 )
 
 /**
- * The snapshot already contains the shared core parser's tree. No async parse or WebView: reading
- * boundaries see the final rich-text layout immediately.
+ * A message's text from the SDK's parsed content tree: no parsing, link detection or emoji lookup
+ * happens here. Rich text is laid out from the tree the timeline already carries, so reading
+ * boundaries see the final layout immediately.
  */
 @Composable
 internal fun MessageText(
-    message: ChatMessage,
-    server: ServerState,
-    model: PapoViewModel,
+    blocks: List<FfiBlock>,
     onActions: () -> Unit = {},
     prefix: MessageTextPrefix? = null,
 ) {
-    val document = remember(message.markdown, message.content) { message.document() }
-    val hidden =
-        remember(message.content, message.embeds, document) {
-            message.nativeLinks().map { it.url }.toSet()
-        }
-    if (
-        prefix != null &&
-            document.nodes.getOrNull(document.roots.firstOrNull()?.toInt() ?: -1)?.kind !=
-                "paragraph"
-    )
-        MarkdownPrefix(prefix)
-    MarkdownBlocks(
-        document,
-        document.roots,
-        server,
-        model,
-        hidden,
-        onActions,
-        message.embeds,
-        prefix =
-            prefix.takeIf {
-                document.nodes.getOrNull(document.roots.firstOrNull()?.toInt() ?: -1)?.kind ==
-                    "paragraph"
-            },
-    )
+    val leadsWithText = blocks.firstOrNull() is FfiBlock.Paragraph
+    if (prefix != null && !leadsWithText) MarkdownPrefix(prefix)
+    MarkdownBlocks(blocks, onActions, prefix = prefix.takeIf { leadsWithText })
 }
 
 @Composable
@@ -89,48 +67,33 @@ internal fun MarkdownPrefix(prefix: MessageTextPrefix) {
 
 @Composable
 private fun MarkdownBlocks(
-    document: MarkdownDocument,
-    indices: List<UInt>,
-    server: ServerState,
-    model: PapoViewModel,
-    hidden: Set<String>,
+    blocks: List<FfiBlock>,
     onActions: () -> Unit,
-    embeds: List<EmbedView>,
     depth: Int = 0,
     prefix: MessageTextPrefix? = null,
 ) {
     if (depth > 64) return
+    val bodyStyle =
+        MaterialTheme.typography.bodyLarge.copy(
+            lineHeight = LocalMessageAppearance.current.lineHeight
+        )
     Column(verticalArrangement = Arrangement.spacedBy(LocalMessageAppearance.current.contentGap)) {
-        indices.forEach { index ->
-            val node = document.nodes.getOrNull(index.toInt()) ?: return@forEach
-            when (node.kind) {
-                "paragraph",
-                "heading",
-                "cell" -> {
-                    val style =
-                        if (node.kind == "heading")
-                            when (node.level.toInt()) {
-                                1 -> MaterialTheme.typography.headlineSmall
-                                2 -> MaterialTheme.typography.titleLarge
-                                3 -> MaterialTheme.typography.titleMedium
-                                else -> MaterialTheme.typography.titleSmall
-                            }.copy(fontWeight = FontWeight.Bold)
-                        else
-                            MaterialTheme.typography.bodyLarge.copy(
-                                lineHeight = LocalMessageAppearance.current.lineHeight
-                            )
-                    MarkdownParagraph(
-                        node.spans,
-                        server,
-                        model,
-                        hidden,
-                        embeds,
-                        style = style,
-                        onActions = onActions,
-                        prefix = prefix.takeIf { index == indices.firstOrNull() },
+        blocks.forEachIndexed { index, block ->
+            val first = prefix.takeIf { index == 0 }
+            when (block) {
+                is FfiBlock.Paragraph -> MarkdownInline(block.inlines, bodyStyle, prefix = first)
+                is FfiBlock.Heading ->
+                    MarkdownInline(
+                        block.inlines,
+                        when (block.level.toInt()) {
+                            1 -> MaterialTheme.typography.headlineSmall
+                            2 -> MaterialTheme.typography.titleLarge
+                            3 -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
+                        }.copy(fontWeight = FontWeight.Bold),
+                        prefix = first,
                     )
-                }
-                "quote" -> {
+                is FfiBlock.Quote -> {
                     val border = MaterialTheme.colorScheme.outlineVariant
                     Box(
                         Modifier.fillMaxWidth()
@@ -139,57 +102,34 @@ private fun MarkdownBlocks(
                             }
                             .padding(start = 12.dp)
                     ) {
-                        MarkdownBlocks(
-                            document,
-                            node.children,
-                            server,
-                            model,
-                            hidden,
-                            onActions,
-                            embeds,
-                            depth + 1,
-                        )
+                        MarkdownBlocks(block.blocks, onActions, depth + 1)
                     }
                 }
-                "list" ->
+                is FfiBlock.ListBlock ->
                     Column(
                         verticalArrangement =
                             Arrangement.spacedBy(LocalMessageAppearance.current.contentGap)
                     ) {
-                        node.children.forEachIndexed { offset, itemId ->
-                            val item =
-                                document.nodes.getOrNull(itemId.toInt()) ?: return@forEachIndexed
+                        block.items.forEachIndexed { offset, item ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     if (item.task != null) {
                                         if (item.task == true) "☑" else "☐"
-                                    } else node.start?.let { "${it+offset.toULong()}." } ?: "•",
+                                    } else block.start?.let { "${it + offset.toULong()}." } ?: "•",
                                     modifier = Modifier.widthIn(min = 18.dp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style =
-                                        MaterialTheme.typography.bodyLarge.copy(
-                                            lineHeight = LocalMessageAppearance.current.lineHeight
-                                        ),
+                                    style = bodyStyle,
                                 )
                                 Box(Modifier.weight(1f)) {
-                                    MarkdownBlocks(
-                                        document,
-                                        item.children,
-                                        server,
-                                        model,
-                                        hidden,
-                                        onActions,
-                                        embeds,
-                                        depth + 1,
-                                    )
+                                    MarkdownBlocks(item.blocks, onActions, depth + 1)
                                 }
                             }
                         }
                     }
-                "code" -> MarkdownCode(node.text, node.language)
-                "rule" -> HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                "spacer" -> Spacer(Modifier.height(8.dp))
-                "table" ->
+                is FfiBlock.Code -> MarkdownCode(block.text, block.info.orEmpty())
+                FfiBlock.Rule -> HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                FfiBlock.BlankLine -> Spacer(Modifier.height(8.dp))
+                is FfiBlock.Table ->
                     Column(
                         Modifier.fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
@@ -199,34 +139,23 @@ private fun MarkdownBlocks(
                             )
                             .padding(6.dp)
                     ) {
-                        node.children.forEachIndexed { rowIndex, rowId ->
-                            val row =
-                                document.nodes.getOrNull(rowId.toInt()) ?: return@forEachIndexed
+                        (listOf(block.header) + block.rows).forEachIndexed { rowIndex, row ->
                             Row {
-                                row.children.forEachIndexed { column, cellId ->
-                                    val cell =
-                                        document.nodes.getOrNull(cellId.toInt())
-                                            ?: return@forEachIndexed
+                                row.cells.forEachIndexed { column, cell ->
                                     Box(Modifier.width(160.dp).padding(8.dp)) {
-                                        MarkdownParagraph(
-                                            cell.spans,
-                                            server,
-                                            model,
-                                            hidden,
-                                            embeds,
-                                            style =
-                                                MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight =
-                                                        if (rowIndex == 0) FontWeight.Bold
-                                                        else FontWeight.Normal
-                                                ),
+                                        MarkdownInline(
+                                            cell.inlines,
+                                            MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight =
+                                                    if (rowIndex == 0) FontWeight.Bold
+                                                    else FontWeight.Normal
+                                            ),
                                             textAlign =
-                                                when (node.alignments.getOrNull(column)) {
-                                                    "center" -> TextAlign.Center
-                                                    "right" -> TextAlign.End
+                                                when (block.alignments.getOrNull(column)) {
+                                                    FfiTableAlignment.CENTER -> TextAlign.Center
+                                                    FfiTableAlignment.RIGHT -> TextAlign.End
                                                     else -> TextAlign.Start
                                                 },
-                                            onActions = onActions,
                                         )
                                     }
                                 }
@@ -284,220 +213,69 @@ private fun MarkdownCode(text: String, language: String) {
 }
 
 /**
- * Split image spans from text without losing their order or moving Markdown images to the end of
- * the message. Use the same cache, viewer and animation retention as ordinary attachments,
- * including server-provided dimensions.
+ * One run of inline content. Mentions take the shown account's member names, custom emoji its
+ * catalog pictures, and links stay exactly as the SDK admitted them. A spoiler is concealed until
+ * tapped, then stays revealed for this composition.
  */
 @Composable
-private fun MarkdownParagraph(
-    spans: List<MarkdownSpan>,
-    server: ServerState,
-    model: PapoViewModel,
-    hidden: Set<String>,
-    embeds: List<EmbedView>,
-    style: TextStyle = MaterialTheme.typography.bodyLarge,
-    textAlign: TextAlign = TextAlign.Start,
-    onActions: () -> Unit,
-    prefix: MessageTextPrefix? = null,
-) {
-    var start = 0
-    spans.forEachIndexed { index, span ->
-        if (span.kind == "image") {
-            if (index > start || (start == 0 && prefix != null))
-                MarkdownInline(
-                    spans.subList(start, index),
-                    server,
-                    model,
-                    hidden,
-                    style,
-                    textAlign,
-                    prefix.takeIf { start == 0 },
-                )
-            val url = markdownHref(server.url, span.link)?.takeIf(::isPublicLink)
-            if (url != null) {
-                val embed = embeds.firstOrNull { it.url == url && it.hasImage }
-                ReservedMedia(embed?.width ?: 0, embed?.height ?: 0, tag = "markdown-image") {
-                    MediaImage(
-                        server,
-                        model,
-                        span.text.ifBlank { uiLabel("Image") },
-                        embed = embed,
-                        publicUrl = if (embed == null) url else "",
-                        gif =
-                            if (directMediaKind(url) == "gif")
-                                GifChoice(
-                                    "url:$url",
-                                    span.text.ifBlank { "GIF" },
-                                    url = url,
-                                    embed = embed?.id.orEmpty(),
-                                    revision = embed?.revision.orEmpty(),
-                                )
-                            else null,
-                        onActions = onActions,
-                    )
-                }
-            }
-            start = index + 1
-        }
-    }
-    if (start < spans.size || (spans.isEmpty() && prefix != null))
-        MarkdownInline(
-            spans.subList(start, spans.size),
-            server,
-            model,
-            hidden,
-            style,
-            textAlign,
-            prefix.takeIf { start == 0 },
-        )
-}
-
-private data class MarkdownPart(
-    val span: MarkdownSpan,
-    val text: String,
-    val sticker: String = "",
-    val href: String = "",
-)
-
-private fun markdownParts(
-    spans: List<MarkdownSpan>,
-    customs: Set<String>,
-    hidden: Set<String>,
-): List<MarkdownPart> = buildList {
-    var hidMedia = false
-    val pattern =
-        Regex("https?://[^\\s<>]+|:(?<sticker>[A-Za-z0-9_+\\-]+):", RegexOption.IGNORE_CASE)
-    spans.forEach { span ->
-        if (span.kind != "text") {
-            add(MarkdownPart(span, span.text))
-            return@forEach
-        }
-        var end = 0
-        pattern.findAll(span.text).forEach { match ->
-            val sticker = match.groups["sticker"]?.value?.takeIf { it in customs }
-            val link =
-                if (sticker == null && span.link.isBlank())
-                    messageLinks(match.value).firstOrNull()?.url
-                else null
-            if (sticker != null || link != null) {
-                if (match.range.first > end)
-                    add(MarkdownPart(span, span.text.substring(end, match.range.first)))
-                if (sticker != null) add(MarkdownPart(span, match.value, sticker = sticker))
-                else if (link !in hidden) add(MarkdownPart(span, requireNotNull(link), href = link))
-                else hidMedia = true
-                end = match.range.first + (link?.length ?: match.value.length)
-            }
-        }
-        if (end < span.text.length) add(MarkdownPart(span, span.text.substring(end)))
-    }
-    if (hidMedia) {
-        // Hiding an inline-media URL also removes the otherwise empty edge
-        // line around it, matching ordinary attachment captions. Code spans
-        // retain their literal whitespace.
-        fun MarkdownPart.emptyEdge() = sticker.isBlank() && span.kind != "code" && text.isBlank()
-        while (isNotEmpty() && first().emptyEdge()) removeAt(0)
-        while (isNotEmpty() && last().emptyEdge()) removeAt(lastIndex)
-        if (isNotEmpty() && first().span.kind == "text")
-            this[0] = first().copy(text = first().text.trimStart())
-        if (isNotEmpty() && last().span.kind == "text")
-            this[lastIndex] = last().copy(text = last().text.trimEnd())
-    }
-}
-
-@Composable
 private fun MarkdownInline(
-    spans: List<MarkdownSpan>,
-    server: ServerState,
-    model: PapoViewModel,
-    hidden: Set<String>,
+    inlines: List<FfiInline>,
     style: TextStyle,
-    textAlign: TextAlign,
+    textAlign: TextAlign = TextAlign.Start,
     prefix: MessageTextPrefix? = null,
 ) {
-    var detail by remember(server.url, server.me) { mutableStateOf<String?>(null) }
+    val scope = LocalAccountScope.current
     val openProfile by rememberUpdatedState(LocalOpenProfile.current)
     val color = MaterialTheme.colorScheme.primary
-    val customs = remember(server.emojis) { server.emojis.associateBy { it.name } }
-    val parts = remember(spans, customs, hidden) { markdownParts(spans, customs.keys, hidden) }
-    if (prefix == null && parts.all { it.text.isBlank() }) return
+    val codeColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val concealed = MaterialTheme.colorScheme.onSurfaceVariant
+    var revealed by remember(inlines) { mutableStateOf(emptySet<Int>()) }
+    if (prefix == null && inlines.all { it is FfiInline.Text && it.text.isBlank() }) return
+    val emojis = inlines.flatMap { it.customEmoji() }
     val jumbo =
         !LocalMessageAppearance.current.extraCompact &&
             prefix == null &&
-            parts.count { it.sticker.isNotBlank() } in 1..3 &&
-            parts.all { it.sticker.isNotBlank() || it.text.isBlank() }
+            emojis.size in 1..3 &&
+            inlines.all {
+                it is FfiInline.CustomEmoji || (it is FfiInline.Text && it.text.isBlank())
+            }
     val size = if (jumbo) 72.sp else 24.sp
     val inline =
         prefix?.inline.orEmpty() +
-            parts
-                .filter { it.sticker.isNotBlank() }
-                .associate { part ->
-                    val emoji = customs.getValue(part.sticker)
-                    emoji.id to
-                        InlineTextContent(
-                            Placeholder(size, size, PlaceholderVerticalAlign.TextCenter)
+            emojis.associate { emoji ->
+                emoji.id to
+                    InlineTextContent(
+                        Placeholder(size, size, PlaceholderVerticalAlign.TextCenter)
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize().testTag("message-sticker-${emoji.id}"),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                Modifier.fillMaxSize()
-                                    .testTag("message-sticker-${emoji.id}")
-                                    .clickable(
-                                        onClickLabel = ui(R.string.view_sticker_1_s, emoji.name)
-                                    ) {
-                                        detail = emoji.id
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                EmojiGlyph(
-                                    server,
-                                    EmojiChoice(emoji.id, true, emoji.name),
-                                    if (jumbo) 72 else 24,
-                                    model,
-                                )
-                            }
+                            CustomEmojiGlyph(emoji.id, emoji.raw, if (jumbo) 72 else 24)
                         }
-                }
-    val codeColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val annotated =
-        remember(parts, color, codeColor, server.url, prefix) {
-            buildAnnotatedString {
-                prefix?.let { append(it.text) }
-                parts.forEach { part ->
-                    val span = part.span
-                    val spanStyle =
-                        SpanStyle(
-                            fontWeight =
-                                if (span.bold || span.kind in setOf("mention", "everyone"))
-                                    FontWeight.Bold
-                                else null,
-                            color = if (span.kind == "everyone") color else Color.Unspecified,
-                            fontStyle = if (span.italic) FontStyle.Italic else null,
-                            textDecoration = if (span.strike) TextDecoration.LineThrough else null,
-                            fontFamily = if (span.kind == "code") FontFamily.Monospace else null,
-                            background =
-                                when (span.kind) {
-                                    "code" -> codeColor
-                                    "everyone" -> color.copy(alpha = .12f)
-                                    else -> Color.Unspecified
-                                },
-                        )
-                    withStyle(spanStyle) {
-                        if (part.sticker.isNotBlank())
-                            appendInlineContent(customs.getValue(part.sticker).id, part.text)
-                        else if (span.kind == "mention")
-                            withLink(
-                                LinkAnnotation.Clickable(
-                                    "profile:${span.userId}",
-                                    TextLinkStyles(
-                                        SpanStyle(color = color, fontWeight = FontWeight.Bold)
-                                    ),
-                                ) {
-                                    openProfile(span.userId)
-                                }
-                            ) {
-                                append(part.text)
-                            }
-                        else {
-                            val href = markdownHref(server.url, part.href.ifBlank { span.link })
-                            if (href != null)
+                    }
+            }
+    val annotated = buildAnnotatedString {
+        prefix?.let { append(it.text) }
+        var spoiler = 0
+        fun SpanStyle.of(style: FfiTextStyle) =
+            merge(
+                SpanStyle(
+                    fontWeight = if (style.bold) FontWeight.Bold else null,
+                    fontStyle = if (style.italic) FontStyle.Italic else null,
+                    textDecoration = if (style.strikethrough) TextDecoration.LineThrough else null,
+                )
+            )
+        fun appendAll(parts: List<FfiInline>, hidden: Boolean) {
+            val hiding =
+                if (hidden) SpanStyle(color = Color.Transparent, background = concealed)
+                else SpanStyle()
+            parts.forEach { part ->
+                when (part) {
+                    is FfiInline.Text ->
+                        withStyle(hiding.of(part.style)) {
+                            val href = part.link?.let { markdownHref("", it) }
+                            if (href != null && !hidden)
                                 withLink(
                                     LinkAnnotation.Url(
                                         href,
@@ -508,10 +286,72 @@ private fun MarkdownInline(
                                 }
                             else append(part.text)
                         }
+                    is FfiInline.Code ->
+                        withStyle(
+                            hiding.merge(
+                                SpanStyle(fontFamily = FontFamily.Monospace, background = codeColor)
+                            )
+                        ) {
+                            append(part.text)
+                        }
+                    FfiInline.LineBreak -> append("\n")
+                    is FfiInline.Mention ->
+                        when (val target = part.target) {
+                            is FfiMentionTarget.User -> {
+                                val name = scope?.memberName(target.userId)
+                                val text = name?.let { "@$it" } ?: part.raw
+                                if (hidden) withStyle(hiding) { append(text) }
+                                else
+                                    withLink(
+                                        LinkAnnotation.Clickable(
+                                            "profile:${target.userId}",
+                                            TextLinkStyles(
+                                                SpanStyle(
+                                                    color = color,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            ),
+                                        ) {
+                                            openProfile(target.userId)
+                                        }
+                                    ) {
+                                        append(text)
+                                    }
+                            }
+                            FfiMentionTarget.Everyone ->
+                                withStyle(
+                                    if (hidden) hiding
+                                    else
+                                        SpanStyle(
+                                            fontWeight = FontWeight.Bold,
+                                            color = color,
+                                            background = color.copy(alpha = .12f),
+                                        )
+                                ) {
+                                    append(part.raw)
+                                }
+                        }
+                    is FfiInline.CustomEmoji ->
+                        if (hidden) withStyle(hiding) { append(part.raw) }
+                        else appendInlineContent(part.id, part.raw)
+                    is FfiInline.Spoiler -> {
+                        val index = spoiler++
+                        val shut = index !in revealed
+                        if (shut)
+                            withLink(
+                                LinkAnnotation.Clickable("spoiler:$index") {
+                                    revealed = revealed + index
+                                }
+                            ) {
+                                appendAll(part.children, hidden = true)
+                            }
+                        else appendAll(part.children, hidden)
                     }
                 }
             }
         }
+        appendAll(inlines, hidden = false)
+    }
     Text(
         annotated,
         inlineContent = inline,
@@ -521,8 +361,15 @@ private fun MarkdownInline(
         modifier =
             Modifier.then(if (textAlign != TextAlign.Start) Modifier.fillMaxWidth() else Modifier),
     )
-    detail?.let { StickerDetails(server, model, it, onDismiss = { detail = null }) }
 }
+
+/** Custom emoji anywhere in this run, spoilers included. */
+private fun FfiInline.customEmoji(): List<FfiInline.CustomEmoji> =
+    when (this) {
+        is FfiInline.CustomEmoji -> listOf(this)
+        is FfiInline.Spoiler -> children.flatMap { it.customEmoji() }
+        else -> emptyList()
+    }
 
 /** Recheck the final resolved scheme before handing anything to Android. */
 internal fun markdownHref(server: String, href: String): String? = runCatching {
@@ -538,3 +385,35 @@ internal fun markdownHref(server: String, href: String): String? = runCatching {
     }
 }
     .getOrNull()
+
+/**
+ * A server's custom emoji from the shown account's catalog. Until its picture loads, or when the
+ * catalog does not have it, the emoji's own text stands.
+ */
+@Composable
+internal fun CustomEmojiGlyph(id: String, raw: String, size: Int) {
+    val scope = LocalAccountScope.current
+    val emoji = scope?.customEmoji(id)
+    val image = emoji?.let { scope.emojiImage(it) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var loaded by remember(image) { mutableStateOf(false) }
+    Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
+        if (!loaded)
+            Text(
+                emoji?.let { ":${it.name}:" } ?: raw,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
+        if (image != null)
+            ManagedAsyncImage(
+                model = image,
+                description = ":${emoji.name}:",
+                imageLoader = MediaImages.loader(context),
+                modifier = Modifier.matchParentSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                retentionKey = "emoji/${image.identity}/$size",
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
+            )
+    }
+}

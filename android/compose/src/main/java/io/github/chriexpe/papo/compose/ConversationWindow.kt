@@ -1,0 +1,245 @@
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.papo.sdk.TimelineReadingDelivery
+import com.papo.sdk.TimelineState
+import com.papo.sdk.collectWhileActive
+import com.papo.sdk.deliveries
+import com.papo.sdk.generated.FfiHistoryClosedReason
+import com.papo.sdk.generated.FfiHistoryFailure
+import com.papo.sdk.generated.FfiHistoryGap
+import com.papo.sdk.generated.FfiTimeZone
+import com.papo.sdk.generated.FfiTimeline
+import com.papo.sdk.generated.FfiTimelineConfig
+import com.papo.sdk.generated.FfiTimelineDirection
+import com.papo.sdk.generated.FfiTimelineException
+import com.papo.sdk.generated.FfiTimelineOpen
+import com.papo.sdk.generated.FfiTimelineReadingEvent
+import com.papo.sdk.generated.FfiTimelineReadingState
+import com.papo.sdk.generated.FfiVisibilityContinuity
+import com.papo.sdk.readingDeliveries
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
+
+/** Messages per history page, as desktop pages. */
+private const val PAGE_SIZE: UByte = 50u
+
+/** Bounded SDK publications held for a slow collector before its Reset. */
+private const val SUBSCRIBER_CAPACITY: UInt = 64u
+
+internal fun timelineConfig() =
+    FfiTimelineConfig(
+        PAGE_SIZE,
+        SUBSCRIBER_CAPACITY,
+        FfiTimeZone.Iana(java.time.ZoneId.systemDefault().id),
+    )
+
+/**
+ * One open SDK timeline window of one channel and its Compose image: the rows with their applied
+ * reading stamp, the separate reading overlay, and which history edges are known exhausted. A jump,
+ * a return to latest or a catch-up is a new window; this one is released when it closes.
+ */
+@Stable
+internal class ConversationWindow(
+    val scope: AccountScope,
+    val channelId: String,
+    private val timeline: FfiTimeline,
+    owner: LifecycleOwner,
+) : AutoCloseable {
+    val rows = TimelineState()
+    var reading by mutableStateOf<FfiTimelineReadingState?>(null)
+        private set
+
+    /** Why the SDK closed this window (channel deleted, access lost…); null while open. */
+    var closed by mutableStateOf<FfiHistoryClosedReason?>(null)
+        private set
+
+    var olderExhausted by mutableStateOf(false)
+        private set
+
+    var newerExhausted by mutableStateOf(false)
+        private set
+
+    var loadingOlder by mutableStateOf(false)
+        private set
+
+    var loadingNewer by mutableStateOf(false)
+        private set
+
+    private var released = false
+    private val collections: List<Job> =
+        listOf(
+            timeline.deliveries().collectWhileActive(owner, onFailure = {}) {
+                if (!released) rows.apply(it)
+                rows.closedReason?.let { reason -> closed = reason }
+            },
+            timeline.readingDeliveries().collectWhileActive(owner, onFailure = {}) { delivery ->
+                if (released) return@collectWhileActive
+                when (delivery) {
+                    is TimelineReadingDelivery.Initial -> reading = delivery.state
+                    is TimelineReadingDelivery.Change ->
+                        when (val event = delivery.event) {
+                            is FfiTimelineReadingEvent.Update -> reading = event.state
+                            is FfiTimelineReadingEvent.Closed -> closed = event.reason
+                        }
+                }
+            },
+        )
+
+    /**
+     * Loads one more page toward [direction] unless one is already loading or that edge is
+     * exhausted. Failures leave the edge open for a later attempt; nothing is retried here.
+     */
+    suspend fun paginate(direction: FfiTimelineDirection) {
+        val older = direction == FfiTimelineDirection.OLDER
+        if (
+            released ||
+                (if (older) loadingOlder || olderExhausted else loadingNewer || newerExhausted)
+        )
+            return
+        if (older) loadingOlder = true else loadingNewer = true
+        try {
+            val page = timeline.paginate(direction)
+            if (!page.hasMore) {
+                if (older) olderExhausted = true else newerExhausted = true
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {} finally {
+            if (older) loadingOlder = false else loadingNewer = false
+        }
+    }
+
+    /** Fills exactly the gap the SDK supplied. Returns whether it was filled. */
+    suspend fun fillGap(gap: FfiHistoryGap): Boolean =
+        try {
+            timeline.fillGap(gap)
+            true
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            false
+        }
+
+    /**
+     * Reports the messages the person actually saw, with the stamp of the rows they were shown in.
+     * A stale or foreign stamp is refused by the SDK; a refusal changes nothing here.
+     */
+    suspend fun reportVisible(ids: List<String>, continuous: Boolean) {
+        val stamp = rows.stamp ?: return
+        if (released || ids.isEmpty()) return
+        try {
+            timeline.reportVisible(
+                stamp,
+                ids,
+                if (continuous) FfiVisibilityContinuity.CONTINUOUS
+                else FfiVisibilityContinuity.DISCONTINUOUS,
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Starts this window's catch-up seek; the SDK builds the window positioned at the oldest unread
+     * message of the catch-up block.
+     */
+    suspend fun seekCatchUp(): FfiTimeline = timeline.seekCatchUp(timelineConfig()).finish()
+
+    /** Clears this window's catch-up block (the second press of Latest). */
+    suspend fun clearCatchUp() {
+        if (released) return
+        runCatching { timeline.clearCatchUp() }
+    }
+
+    override fun close() {
+        if (released) return
+        released = true
+        collections.forEach { it.cancel() }
+        rows.close()
+        timeline.release()
+    }
+}
+
+/** What opening a window gave: still opening, open, or refused for a known reason. */
+internal sealed interface WindowOpening {
+    data object Opening : WindowOpening
+
+    data class Open(val window: ConversationWindow) : WindowOpening
+
+    data class Refused(val reason: FfiHistoryClosedReason?) : WindowOpening
+}
+
+/**
+ * Opens a timeline window for [opening] once the channel's capabilities allow it. When the SDK
+ * cannot yet verify access, it waits for the next capability publication before trying again, as
+ * the SDK asks; any other refusal is final for this window. A new [request] opens a new window and
+ * releases the previous one.
+ */
+@Composable
+internal fun rememberConversationWindow(
+    scope: AccountScope,
+    channelId: String,
+    opening: FfiTimelineOpen,
+    request: Int,
+    seek: (suspend () -> FfiTimeline)? = null,
+): WindowOpening {
+    val owner = LocalLifecycleOwner.current
+    val result by
+        produceState<WindowOpening>(WindowOpening.Opening, scope, channelId, request) {
+            value = WindowOpening.Opening
+            // Subscribed before the first attempt so no publication between them is missed.
+            val capabilities = scope.session.observeCapabilities(channelId)
+            try {
+                while (true) {
+                    try {
+                        val timeline =
+                            seek?.invoke()
+                                ?: scope.session.openTimeline(channelId, opening, timelineConfig())
+                        value =
+                            WindowOpening.Open(
+                                ConversationWindow(scope, channelId, timeline, owner)
+                            )
+                        return@produceState
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (failure: FfiTimelineException.History) {
+                        when (val reason = failure.reason) {
+                            // Access not verified yet: try again after the next publication.
+                            is FfiHistoryFailure.Unverified,
+                            is FfiHistoryFailure.AccessUnknown ->
+                                if (capabilities.next() == null) {
+                                    value = WindowOpening.Refused(null)
+                                    return@produceState
+                                }
+                            is FfiHistoryFailure.Closed -> {
+                                value = WindowOpening.Refused(reason.reason)
+                                return@produceState
+                            }
+                            else -> {
+                                value = WindowOpening.Refused(null)
+                                return@produceState
+                            }
+                        }
+                    } catch (_: Exception) {
+                        value = WindowOpening.Refused(null)
+                        return@produceState
+                    }
+                }
+            } finally {
+                capabilities.cancel()
+                capabilities.close()
+            }
+        }
+    val window = (result as? WindowOpening.Open)?.window
+    DisposableEffect(window) { onDispose { window?.close() } }
+    return result
+}

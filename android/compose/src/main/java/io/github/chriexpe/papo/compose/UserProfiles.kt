@@ -440,7 +440,7 @@ private fun ProfileSection(label: String, content: @Composable ColumnScope.() ->
 }
 
 internal val LocalOpenExternalProfile =
-    compositionLocalOf<(io.github.chriexpe.papo.core.ExternalAuthorView) -> Unit> { {} }
+    compositionLocalOf<(com.papo.sdk.generated.FfiExternalAuthor) -> Unit> { {} }
 
 /**
  * External identities have no Papo user id. Only the documented webhook avatar route may be

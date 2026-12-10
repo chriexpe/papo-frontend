@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -34,14 +35,14 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.papo.sdk.generated.FfiAvatarOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 
 @Composable
 internal fun MessageRow(
-    message: ChatMessage,
-    server: ServerState,
-    model: PapoViewModel,
+    message: MessageItem,
     grouped: Boolean,
     afterMedia: Boolean = false,
     canReply: Boolean,
@@ -49,13 +50,12 @@ internal fun MessageRow(
     highlight: Boolean,
     joinPrevious: Boolean = false,
     joinNext: Boolean = false,
-    onMention: (Person) -> Unit,
+    onMention: (String) -> Unit,
     onJump: (String) -> Unit,
     onActions: () -> Unit,
-    onReaction: (Reaction) -> Unit,
-    onReactionPeople: (Reaction) -> Unit,
+    onReaction: (MessageReaction) -> Unit,
+    onReactionPeople: (MessageReaction) -> Unit,
     media: @Composable () -> Unit,
-    replyMessage: ChatMessage? = server.messages.firstOrNull { it.id == message.replyTo },
     showCompactTime: Boolean = true,
 ) {
     val appearance = LocalClientPreferences.current
@@ -72,9 +72,8 @@ internal fun MessageRow(
         )
     val openProfile = LocalOpenProfile.current
     val openExternal = LocalOpenExternalProfile.current
-    val external = message.externalAuthor
-    val person =
-        if (external == null) server.members.firstOrNull { it.id == message.authorId } else null
+    val external = message.external
+    val person = if (external == null) LocalAccountScope.current?.member(message.authorId) else null
     val authorAction =
         Modifier.combinedClickable(
             onClickLabel = ui(R.string.open_1_s_profile, message.author),
@@ -83,26 +82,19 @@ internal fun MessageRow(
                 if (external != null) openExternal(external) else openProfile(message.authorId)
             },
             onLongClick = {
-                if (external != null) openExternal(external) else person?.let(onMention)
+                if (external != null) openExternal(external) else person?.let { onMention(it.id) }
             },
         )
     val time =
-        remember(message.at, AppLanguage.locale) {
-            SimpleDateFormat("HH:mm", AppLanguage.locale).format(Date(message.at))
+        remember(message.atMillis, AppLanguage.locale) {
+            SimpleDateFormat("HH:mm", AppLanguage.locale).format(Date(message.atMillis))
         }
     val highlightColor =
         when (message.highlightKind) {
             "direct" -> appearance.highlightColor("highlight-direct", "#E7A147")
-            "role" ->
-                if (
-                    appearance.boolean("highlight-use-role-color", true) &&
-                        message.highlightRoleColor.isNotBlank()
-                )
-                    runCatching {
-                        Color(android.graphics.Color.parseColor(message.highlightRoleColor))
-                    }
-                        .getOrElse { appearance.highlightColor("highlight-role", "#A78BFA") }
-                else appearance.highlightColor("highlight-role", "#A78BFA")
+            // The SDK reports a mention of everyone, not which role was mentioned, so the
+            // role's own colour is not known here.
+            "role" -> appearance.highlightColor("highlight-role", "#A78BFA")
             "reply" -> appearance.highlightColor("highlight-reply", "#65A8ED")
             else -> Color.Transparent
         }
@@ -175,13 +167,12 @@ internal fun MessageRow(
             horizontalArrangement = Arrangement.spacedBy(if (extraCompact) 6.dp else 12.dp),
         ) {
             if (extraCompact && appearance.timestamps)
-                CompactMessageTime(time, showCompactTime, message.replyTo.isNotBlank(), message.id)
+                CompactMessageTime(time, showCompactTime, message.replyTo != null, message.id)
             if (appearance.avatars && !extraCompact) {
                 if (grouped) Spacer(Modifier.width(48.dp))
-                else if (external != null)
-                    ExternalAvatar(
-                        server,
-                        external,
+                else if (external != null || message.avatar is FfiAvatarOwner.Webhook)
+                    WebhookAvatar(
+                        message,
                         Modifier.size(48.dp)
                             .then(authorAction)
                             .padding(LocalUiDimensions.current.avatarInset),
@@ -209,9 +200,10 @@ internal fun MessageRow(
                         appearance.timestamps,
                         onActions,
                     )
-                if (message.replyTo.isNotBlank() && extraCompact)
-                    CompactReplyPreview(message, replyMessage) { onJump(message.replyTo) }
-                if (message.replyTo.isNotBlank() && !extraCompact)
+                val replyTo = message.replyTo
+                if (replyTo != null && extraCompact)
+                    CompactReplyPreview(message) { onJump(replyTo) }
+                if (replyTo != null && !extraCompact)
                     Row(
                         Modifier.testTag("reply-preview-${message.id}")
                             .clip(RoundedCornerShape(8.dp))
@@ -219,7 +211,7 @@ internal fun MessageRow(
                                 role = Role.Button,
                                 onClickLabel = ui(R.string.open_original_message),
                             ) {
-                                onJump(message.replyTo)
+                                onJump(replyTo)
                             }
                             .background(MaterialTheme.colorScheme.surfaceContainer)
                             .padding(8.dp),
@@ -232,10 +224,7 @@ internal fun MessageRow(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            remember(replyMessage, message.replyContent) {
-                                    replyMessage?.previewText() ?: message.replyContent
-                                }
-                                .ifBlank { ui(R.string.reply_to_an_earlier_message) },
+                            message.replyText.ifBlank { ui(R.string.reply_to_an_earlier_message) },
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
@@ -263,8 +252,6 @@ internal fun MessageRow(
                     MarkdownPrefix(compactAuthorPrefix(message))
                 MessageContent(
                     message,
-                    server,
-                    model,
                     onActions,
                     prefix =
                         if (messageAppearance.inlineAuthor && !grouped) compactAuthorPrefix(message)
@@ -279,18 +266,21 @@ internal fun MessageRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 if (message.reactions.isNotEmpty())
-                    MessageReactions(server, model, message.reactions, onReaction, onReactionPeople)
+                    MessageReactions(message.reactions, onReaction, onReactionPeople)
                 if (message.pending)
                     Text(
                         when (message.delivery) {
-                            "unknown" -> ui(R.string.delivery_unconfirmed_tap_to_retry)
-                            "failed" -> ui(R.string.not_sent_tap_to_retry)
-                            "sending" -> ui(R.string.sending)
+                            Delivery.Unknown -> ui(R.string.delivery_unconfirmed_tap_to_retry)
+                            Delivery.Failed -> ui(R.string.not_sent_tap_to_retry)
+                            Delivery.Sending -> ui(R.string.sending)
                             else -> ui(R.string.queued_saved_on_this_device)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color =
-                            if (message.delivery in listOf("failed", "unknown"))
+                            if (
+                                message.delivery == Delivery.Failed ||
+                                    message.delivery == Delivery.Unknown
+                            )
                                 MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -301,7 +291,7 @@ internal fun MessageRow(
 
 @Composable
 private fun MessageAuthorHeading(
-    message: ChatMessage,
+    message: MessageItem,
     time: String,
     external: Boolean,
     authorAction: Modifier,
@@ -362,19 +352,17 @@ private fun MessageAuthorHeading(
 
 @Composable
 private fun MessageReactions(
-    server: ServerState,
-    model: PapoViewModel,
-    reactions: List<Reaction>,
-    onReaction: (Reaction) -> Unit,
-    onReactionPeople: (Reaction) -> Unit,
+    reactions: List<MessageReaction>,
+    onReaction: (MessageReaction) -> Unit,
+    onReactionPeople: (MessageReaction) -> Unit,
 ) {
+    val scope = LocalAccountScope.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         reactions.forEach { reaction ->
+            val custom = reaction.emojiId
             val name =
-                if (reaction.custom)
-                    server.emojis.firstOrNull { it.id == reaction.emoji }?.name
-                        ?: ui(R.string.server_sticker)
-                else reaction.emoji
+                if (custom != null) scope?.customEmoji(custom)?.name ?: ui(R.string.server_sticker)
+                else reaction.unicode.orEmpty()
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color =
@@ -401,26 +389,64 @@ private fun MessageReactions(
                                             reaction.count.toInt(),
                                         ),
                                     )
-                                else
-                                    uiQuantity(
-                                        R.plurals.reaction_count,
-                                        reaction.count.toInt(),
-                                    )
+                                else uiQuantity(R.plurals.reaction_count, reaction.count.toInt())
                         },
             ) {
                 Row(
                     Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    EmojiGlyph(
-                        server,
-                        EmojiChoice(reaction.emoji, reaction.custom),
-                        22,
-                        model,
-                    )
+                    if (custom != null) CustomEmojiGlyph(custom, ":$name:", 22)
+                    else Text(reaction.unicode.orEmpty(), fontSize = 22.sp, maxLines = 1)
                     Text(" ${reaction.count}")
                 }
             }
         }
+    }
+}
+
+/** A webhook's or relayed author's picture, from the shown account's SDK media. */
+@Composable
+private fun WebhookAvatar(message: MessageItem, modifier: Modifier) {
+    val webhook = (message.avatar as? FfiAvatarOwner.Webhook)?.webhookId
+    val image = webhook?.let { LocalAccountScope.current?.webhookAvatar(it) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var loaded by remember(image) { mutableStateOf(false) }
+    Box(
+        modifier.size(40.dp).clip(CircleShape).semantics {
+            contentDescription = ui(R.string.member_avatar, message.author)
+            stateDescription = if (loaded) ui(R.string.avatar_loaded) else uiLabel("Initials")
+        }
+    ) {
+        if (!loaded) Avatar(message.author, Modifier.fillMaxSize())
+        if (image != null)
+            ManagedAsyncImage(
+                image,
+                null,
+                MediaImages.loader(context),
+                Modifier.fillMaxSize(),
+                androidx.compose.ui.layout.ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
+                retentionKey = "webhook/${image.identity}",
+                eager = true,
+            )
+    }
+}
+
+/** Chat, search and pins share the complete message body and media renderer. */
+@Composable
+internal fun MessageContent(
+    message: MessageItem,
+    onActions: () -> Unit,
+    prefix: MessageTextPrefix? = null,
+    media: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(LocalMessageAppearance.current.contentGap)) {
+        // The SDK hides text that only repeats the message's own media link (for example a GIF).
+        if (!message.hidesText && message.blocks.isNotEmpty())
+            MessageText(message.blocks, onActions, prefix)
+        else if (prefix != null) MarkdownPrefix(prefix)
+        media()
     }
 }

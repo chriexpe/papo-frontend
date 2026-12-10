@@ -4,7 +4,9 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import io.github.chriexpe.papo.core.MentionSelection
+import com.papo.sdk.generated.FfiComposerMention
+import com.papo.sdk.generated.FfiDecodedMentions
+import com.papo.sdk.generated.FfiTextRange
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,10 +27,13 @@ internal data class ComposerMention(
                 (start == 0 || mentionBoundary(text[start - 1])) &&
                     (end == text.length || mentionBoundary(text[end])))
 
-    // Compose selections and saved bindings use UTF-16 offsets; core expects Unicode code points.
-    // Convert only at the bridge boundary so emoji before a mention cannot shift its wire offset.
-    fun native(text: String) =
-        MentionSelection(text.codePointCount(0, start).toUInt(), label, userId)
+    /** The SDK's binding of this mention: Compose and the SDK both count UTF-16 units. */
+    fun binding(text: String) =
+        FfiComposerMention(
+            userId,
+            FfiTextRange(start.toULong(), end.toULong()),
+            text.substring(start, end),
+        )
 }
 
 internal fun mentionBoundary(c: Char) = !c.isLetterOrDigit() && c != '_' && c != '<'
@@ -141,19 +146,20 @@ internal data class ComposerDraft(
     fun insert(
         token: String,
         trigger: ComposerTrigger? = null,
-        person: Person? = null,
+        userId: String? = null,
+        name: String? = null,
     ): ComposerDraft {
         val start = trigger?.start ?: value.selection.min
         var end = trigger?.end ?: value.selection.max
         while (end < text.length && (text[end] == ' ' || text[end] == '\t')) end++
         val next = text.replaceRange(start, end, "$token ")
         val edited = edited(TextFieldValue(next, TextRange(start + token.length + 1)))
-        return if (person == null) edited
-        else
-            edited.copy(mentions = edited.mentions + ComposerMention(start, person.name, person.id))
+        return if (userId == null || name == null) edited
+        else edited.copy(mentions = edited.mentions + ComposerMention(start, name, userId))
     }
 
-    fun mention(person: Person): ComposerDraft {
+    /** Inserts a bound mention of a person at the caret, spaced from the word before it. */
+    fun mention(userId: String, name: String): ComposerDraft {
         val start = value.selection.min
         val spaced =
             if (start > 0 && !text[start - 1].isWhitespace()) {
@@ -164,7 +170,7 @@ internal data class ComposerDraft(
                     )
                 )
             } else this
-        return spaced.insert("@${person.name}", person = person)
+        return spaced.insert("@$name", userId = userId, name = name)
     }
 
     fun deleteSticker(next: TextFieldValue, stickers: List<IntRange>): ComposerDraft {
@@ -186,21 +192,19 @@ internal data class ComposerDraft(
     }
 
     companion object {
-        fun fromEditable(message: io.github.chriexpe.papo.core.EditableMessage): ComposerDraft {
-            val bindings =
-                message.mentions.map { mention ->
+        /** An editor value for wire text whose mentions the SDK decoded (UTF-16 ranges). */
+        fun fromDecoded(decoded: FfiDecodedMentions): ComposerDraft =
+            ComposerDraft(
+                TextFieldValue(decoded.text, TextRange(decoded.text.length)),
+                decoded.bindings.map { mention ->
                     ComposerMention(
-                        message.text.offsetByCodePoints(0, mention.start.toInt()),
-                        mention.label,
+                        mention.range.start.toInt(),
+                        mention.text.removePrefix("@"),
                         mention.userId,
                         allowAdjacent = true,
                     )
-                }
-            return ComposerDraft(
-                TextFieldValue(message.text, TextRange(message.text.length)),
-                bindings,
+                },
             )
-        }
 
         fun restore(text: String, json: String, selection: Int = text.length): ComposerDraft {
             val bindings = runCatching {

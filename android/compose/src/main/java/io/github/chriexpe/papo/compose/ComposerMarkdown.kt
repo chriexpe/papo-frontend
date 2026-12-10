@@ -10,33 +10,49 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
-import io.github.chriexpe.papo.core.previewComposerMarkdown
+import com.papo.sdk.generated.FfiPreviewKind
+import com.papo.sdk.generated.analyzeComposer
+
+/** One preview style over a UTF-16 range of the draft, as the SDK's composer analysis gave it. */
+internal data class ComposerMarkdownSpan(
+    val kind: String,
+    val start: Int,
+    val end: Int,
+    val level: Int = 0,
+)
 
 @Composable
 internal fun rememberComposerMarkdown(draft: ComposerDraft): List<ComposerMarkdownSpan> =
     remember(draft.text, draft.mentions) { composerMarkdownSpans(draft) }
 
+/**
+ * The SDK's shared composer analysis: bound mentions are passed as bindings, so a display name's
+ * Markdown punctuation cannot format the rest of the draft.
+ */
 internal fun composerMarkdownSpans(draft: ComposerDraft): List<ComposerMarkdownSpan> {
     if (!draft.text.validUnicode()) return emptyList()
-    // Bound display names can contain Markdown punctuation. Mask them without changing UTF-16
-    // positions, so a name's asterisks cannot accidentally format the rest of the draft.
-    val mentions = draft.mentions.filter { it.valid(draft.text) }
-    val source =
-        if (mentions.isEmpty()) draft.text
-        else
-            draft.text
-                .toCharArray()
-                .also { chars ->
-                    mentions.forEach { mention ->
-                        for (index in mention.start until mention.end) if (
-                            chars[index] != '\n' && chars[index] != '\r'
-                        )
-                            chars[index] = 'x'
-                    }
-                }
-                .concatToString()
-    return previewComposerMarkdown(source)
+    val bindings = draft.mentions.filter { it.valid(draft.text) }.map { it.binding(draft.text) }
+    val analysis =
+        runCatching {
+            analyzeComposer(draft.text, draft.value.selection.end.toULong(), bindings)
+        }
+            .getOrNull() ?: return emptyList()
+    return analysis.preview.mapNotNull { span ->
+        val start = span.range.start.toInt()
+        val end = span.range.end.toInt()
+        when (val kind = span.kind) {
+            is FfiPreviewKind.Heading ->
+                ComposerMarkdownSpan("heading", start, end, kind.level.toInt())
+            FfiPreviewKind.Bold -> ComposerMarkdownSpan("bold", start, end)
+            FfiPreviewKind.Italic -> ComposerMarkdownSpan("italic", start, end)
+            FfiPreviewKind.Strikethrough -> ComposerMarkdownSpan("strike", start, end)
+            FfiPreviewKind.Code -> ComposerMarkdownSpan("code", start, end)
+            FfiPreviewKind.CodeBlock -> ComposerMarkdownSpan("code-block", start, end)
+            FfiPreviewKind.Link -> ComposerMarkdownSpan("link", start, end)
+            FfiPreviewKind.BlockQuote -> ComposerMarkdownSpan("quote", start, end)
+            else -> null
+        }
+    }
 }
 
 /**
@@ -51,14 +67,14 @@ internal fun AnnotatedString.Builder.addComposerMarkdown(
     quoteColor: Color,
 ) {
     spans.forEach { span ->
-        val start = offset(span.start.toInt())
-        val end = offset(span.end.toInt())
+        val start = offset(span.start)
+        val end = offset(span.end)
         if (start >= end) return@forEach
         val style =
             when (span.kind) {
                 "heading" -> {
                     val heading =
-                        when (span.level.toInt()) {
+                        when (span.level) {
                             1 -> typography.headlineSmall
                             2 -> typography.titleLarge
                             3 -> typography.titleMedium

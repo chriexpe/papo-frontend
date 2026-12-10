@@ -25,10 +25,10 @@ import androidx.compose.ui.unit.dp
 
 /** This prefix uses the existing rich text renderer, including its links, mentions and stickers. */
 @Composable
-internal fun compactAuthorPrefix(message: ChatMessage): MessageTextPrefix {
+internal fun compactAuthorPrefix(message: MessageItem): MessageTextPrefix {
     val openProfile by rememberUpdatedState(LocalOpenProfile.current)
     val openExternal by rememberUpdatedState(LocalOpenExternalProfile.current)
-    val external = message.externalAuthor
+    val external = message.external
     val color =
         if (external == null) userNameColor(message.authorId)
         else MaterialTheme.colorScheme.onSurface
@@ -101,7 +101,7 @@ internal fun CompactMessageTime(time: String, show: Boolean, reply: Boolean, id:
 }
 
 @Composable
-internal fun CompactReplyPreview(message: ChatMessage, original: ChatMessage?, onJump: () -> Unit) {
+internal fun CompactReplyPreview(message: MessageItem, onJump: () -> Unit) {
     val color = MaterialTheme.colorScheme.outlineVariant
     Row(
         Modifier.testTag("reply-preview-${message.id}")
@@ -135,15 +135,11 @@ internal fun CompactReplyPreview(message: ChatMessage, original: ChatMessage?, o
         )
         Text(
             buildAnnotatedString {
-                original?.let {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(it.author) }
+                message.replyAuthor?.let {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(it) }
                     append("  ")
                 }
-                append(
-                    (original?.previewText() ?: message.replyContent).ifBlank {
-                        ui(R.string.reply_to_an_earlier_message)
-                    }
-                )
+                append(message.replyText.ifBlank { ui(R.string.reply_to_an_earlier_message) })
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

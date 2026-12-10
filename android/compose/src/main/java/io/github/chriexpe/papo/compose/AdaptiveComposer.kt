@@ -11,7 +11,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
 
 /**
  * Measure against the compact editor's width even after expansion, avoiding a wrap/unwrap loop. The
