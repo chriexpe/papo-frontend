@@ -164,6 +164,7 @@ internal fun ConversationScreen(
     var editing by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
     var deleting by remember(draftKey) { mutableStateOf<MessageSheetResult.Delete?>(null) }
     var retrying by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
+    var showingPins by remember(draftKey) { mutableStateOf(false) }
     var reactionPeople by
         remember(draftKey) { mutableStateOf<Pair<String, FfiReactionEmoji?>?>(null) }
     val pins = rememberConversationPins(scope, channelId)
@@ -174,7 +175,8 @@ internal fun ConversationScreen(
             editing != null ||
             deleting != null ||
             retrying != null ||
-            reactionPeople != null
+            reactionPeople != null ||
+            showingPins
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
     fun rowAt(index: Int): FfiTimelineItem = rows.newestFirst(index)
@@ -441,6 +443,11 @@ internal fun ConversationScreen(
                     descriptionExpanded = !descriptionExpanded
                 },
                 onBack = onBack,
+                onPins = {
+                    keyboard?.hide()
+                    focus.clearFocus()
+                    showingPins = true
+                },
                 onHeight = { headerHeight = it },
             )
             val clearsCatchUp =
@@ -506,6 +513,15 @@ internal fun ConversationScreen(
     editing?.let { EditMessageSheet(scope, channelId, it) { editing = null } }
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
+    if (showingPins)
+        PinnedMessages(
+            scope,
+            channelId,
+            channelName,
+            pins,
+            onDismiss = { showingPins = false },
+            onOpen = ::openOriginal,
+        )
     reactionPeople?.let { (id, emoji) ->
         val message = rows.firstNotNullOfOrNull { row ->
             row.takeIf { it.messageId() == id }?.let { window?.item(it) }

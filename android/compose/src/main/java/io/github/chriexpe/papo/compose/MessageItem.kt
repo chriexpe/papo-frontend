@@ -4,10 +4,12 @@ import androidx.compose.runtime.Immutable
 import com.papo.sdk.generated.FfiAuthorIdentity
 import com.papo.sdk.generated.FfiAvatarOwner
 import com.papo.sdk.generated.FfiBlock
+import com.papo.sdk.generated.FfiContent
 import com.papo.sdk.generated.FfiExternalAuthor
 import com.papo.sdk.generated.FfiMentionTarget
 import com.papo.sdk.generated.FfiMessage
 import com.papo.sdk.generated.FfiMessageTarget
+import com.papo.sdk.generated.FfiOperation
 import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOperationState
 import com.papo.sdk.generated.FfiReplyOriginal
@@ -71,15 +73,37 @@ internal data class MessageItem(
  * The row for a chronological message. Author names come from the shown account's member list; the
  * highlight follows the SDK's attention facts: a mention of you, of everyone, or a reply to you.
  */
-internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem {
-    val view = row.message.snapshot()
-    val attention = session.messageAttention(row.message, row.reply)
-    val pendingEdit = (row.pending?.kind as? FfiOperationKind.Edit)
-    val blocks =
-        pendingEdit?.let { parseMessageContent(it.content).blocks() } ?: row.content.blocks()
+internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem =
+    messageItem(row.id, row.message, row.content, row.reply, row.pending)
+
+/**
+ * A message outside a timeline (a pin, a search hit) as a row presents it; its content is parsed
+ * here when the caller has none.
+ */
+internal fun AccountScope.standaloneItem(
+    message: FfiMessage,
+    content: FfiContent? = null,
+): MessageItem? {
+    val view = message.snapshot()
+    val id = view.id ?: return null
+    val parsed = content ?: parseMessageContent(view.content.orEmpty())
+    return messageItem(id, message, parsed, null, null)
+}
+
+private fun AccountScope.messageItem(
+    id: String,
+    message: FfiMessage,
+    content: FfiContent,
+    reply: FfiReplyOriginal?,
+    pending: FfiOperation?,
+): MessageItem {
+    val view = message.snapshot()
+    val attention = session.messageAttention(message, reply)
+    val pendingEdit = (pending?.kind as? FfiOperationKind.Edit)
+    val blocks = pendingEdit?.let { parseMessageContent(it.content).blocks() } ?: content.blocks()
     val own = view.ownReactions.orEmpty()
     return MessageItem(
-        id = row.id,
+        id = id,
         authorId = (view.author as? FfiAuthorIdentity.Person)?.userId ?: view.authorId.orEmpty(),
         author = authorName(view.author),
         personAuthor = view.author is FfiAuthorIdentity.Person,
@@ -91,9 +115,9 @@ internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem
         source = pendingEdit?.content ?: view.content.orEmpty(),
         hidesText = view.hidesText,
         replyTo = view.replyTo,
-        replyAuthor = replyAuthor(row.reply),
-        replyAuthorId = replyAuthorId(row.reply),
-        replyText = replyText(row.reply),
+        replyAuthor = replyAuthor(reply),
+        replyAuthorId = replyAuthorId(reply),
+        replyText = replyText(reply),
         pinned = false,
         mine = view.authorId == account.userId,
         highlightKind =
@@ -112,9 +136,9 @@ internal fun AccountScope.messageItem(row: FfiTimelineItem.Message): MessageItem
                     own.any { it.emojiId == total.emojiId && it.unicode == total.unicode },
                 )
             },
-        delivery = row.pending?.let { delivery(it.state) },
+        delivery = pending?.let { delivery(it.state) },
         hasMedia = !view.attachments.isNullOrEmpty() || !view.embeds.isNullOrEmpty(),
-        message = row.message,
+        message = message,
     )
 }
 

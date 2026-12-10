@@ -29,6 +29,18 @@ internal class ConversationPins {
     var ids by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /** The SDK could not open or keep the pin list; [retry] asks again. */
+    var failed by mutableStateOf(false)
+        internal set
+
+    internal var attempt by mutableStateOf(0)
+        private set
+
+    fun retry() {
+        failed = false
+        attempt++
+    }
+
     /** Whether [messageId] is pinned; null while the list is unknown. */
     fun pinned(messageId: String): Boolean? = if (known) messageId in ids else null
 
@@ -48,7 +60,7 @@ internal class ConversationPins {
 @Composable
 internal fun rememberConversationPins(scope: AccountScope, channelId: String): ConversationPins {
     val pins = remember(scope, channelId) { ConversationPins() }
-    LaunchedEffect(pins) {
+    LaunchedEffect(pins, pins.attempt) {
         var capability: FfiPins? = null
         try {
             val opened = scope.session.openPins(channelId)
@@ -68,7 +80,8 @@ internal fun rememberConversationPins(scope: AccountScope, channelId: String): C
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
-            // Pins stay unknown: the sheet then offers no pin change.
+            // Pins stay unknown (no pin change is offered) until Retry.
+            pins.failed = true
         } finally {
             capability?.release()
         }

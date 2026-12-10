@@ -408,7 +408,7 @@ private fun MessageReactions(
 
 /** A webhook's or relayed author's picture, from the shown account's SDK media. */
 @Composable
-private fun WebhookAvatar(message: MessageItem, modifier: Modifier) {
+internal fun WebhookAvatar(message: MessageItem, modifier: Modifier) {
     val webhook = (message.avatar as? FfiAvatarOwner.Webhook)?.webhookId
     val author = message.authorName()
     val image = webhook?.let { LocalAccountScope.current?.webhookAvatar(it) }

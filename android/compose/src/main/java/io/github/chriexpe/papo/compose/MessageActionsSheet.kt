@@ -264,7 +264,7 @@ internal fun ReactionEmojiGlyph(emoji: FfiReactionEmoji, size: Int) {
 
 /** Pin or unpin, as the SDK allows; it shows its own progress and failure. */
 @Composable
-private fun PinAction(
+internal fun PinAction(
     scope: AccountScope,
     channelId: String,
     messageId: String,
@@ -313,7 +313,7 @@ private fun PinAction(
 
 /** The message's links, each with Copy, as before. */
 @Composable
-private fun MessageLinks(message: MessageItem) {
+internal fun MessageLinks(message: MessageItem) {
     val clipboard = LocalClipboardManager.current
     val links =
         remember(message.blocks) { message.blocks.links().filter(::isPublicLink).distinct() }
