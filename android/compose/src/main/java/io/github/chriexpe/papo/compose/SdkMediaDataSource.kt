@@ -26,6 +26,18 @@ internal fun sdkMediaFactory(input: SdkMediaInput): DataSource.Factory = DataSou
     }
 }
 
+/** A player's staged source retains one admitted pin across seeks and fullscreen handoff. */
+internal fun sdkPinnedMediaFactory(reader: EncodedMediaReader): DataSource.Factory =
+    DataSource.Factory {
+        EncodedMediaDataSource(false) {
+            EncodedMediaReader(
+                reader.lengthBytes,
+                { offset, count -> reader.read(offset.toLong(), count.toInt()) },
+                {},
+            )
+        }
+    }
+
 internal fun SdkMediaInput.uri(): Uri =
     when (this) {
         is SdkMediaInput.Source ->
@@ -41,7 +53,7 @@ internal fun SdkMediaInput.uri(): Uri =
 private fun SdkMediaInput.forUri(requestUri: Uri): SdkMediaInput {
     if (requestUri == uri()) return this
     if (this is SdkMediaInput.Source && source is FfiMediaSource.External)
-        return SdkMediaInput.Source(owner, FfiMediaSource.External(requestUri.toString()))
+        return copy(source = FfiMediaSource.External(requestUri.toString()))
     throw IOException("Media source cannot be retargeted")
 }
 

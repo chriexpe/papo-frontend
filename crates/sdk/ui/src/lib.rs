@@ -9,6 +9,8 @@ mod avatar;
 pub use avatar::AvatarOwner;
 mod attachment_kind;
 pub use attachment_kind::{AttachmentKind, MAX_PICTURE_BYTES};
+mod attachment_preview;
+pub use attachment_preview::{ATTACHMENT_PREVIEW_HEAD_BYTES, classify_attachment_preview};
 mod hidden_attachment;
 mod moderation;
 pub use hidden_attachment::hidden_until_revealed;

@@ -10,6 +10,7 @@ import com.papo.sdk.generated.FfiSaveSubscription
 import com.papo.sdk.generated.FfiSaveTarget
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -35,16 +36,7 @@ internal suspend fun saveSdkMediaDownload(
         val source = (input as? SdkMediaInput.Source)?.source
         if (source !is FfiMediaSource.Attachment && source !is FfiMediaSource.EmbedImage)
             return@withSdkMediaAction saveMediaDownload(context, name, mime) { output ->
-                input.openReader().use { reader ->
-                    var positionBytes = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val bytes = reader.read(positionBytes, 64 * 1024)
-                        if (bytes.isEmpty()) break
-                        output.write(bytes)
-                        positionBytes += bytes.size
-                    }
-                }
+                copySdkMedia(input, output)
             }
 
         withSdkSavedFile(context, input) { file -> saveMediaDownload(context, file, name, mime) }
@@ -70,27 +62,43 @@ private suspend fun <T> withSdkSavedFile(
     publish: suspend (File) -> T,
 ): T {
     val source = (input as? SdkMediaInput.Source)?.source
-    val file = File.createTempFile("papo-save-", ".pending", context.cacheDir)
+    val directory =
+        if (keep)
+            File(context.cacheDir, "media-exports").apply {
+                mkdirs()
+                // Preserve the original native Open export lifetime; these are explicit user
+                // exports.
+                listFiles()
+                    .orEmpty()
+                    .filter {
+                        System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L
+                    }
+                    .forEach { it.delete() }
+            }
+        else context.cacheDir
+    val file = File.createTempFile("papo-save-", ".pending", directory)
     var published = false
     var job: FfiMediaSave? = null
     var observer: FfiSaveSubscription? = null
     var terminal: FfiSaveState? = null
     var failure: Throwable? = null
     return try {
-        val target = FfiSaveTarget.File(file.absolutePath)
-        val save =
-            when (source) {
-                is FfiMediaSource.Attachment -> input.session.saveAttachment(source.id, target)
-                is FfiMediaSource.EmbedImage ->
-                    input.session.saveEmbedImage(source.embed, source.revision, target)
-                else -> error("Unreachable save source")
-            }
-        job = save
-        val subscription = save.subscribe()
-        observer = subscription
-        val completed = subscription.terminal()
-        terminal = completed
-        if (completed is FfiSaveState.Failed) throw SdkSaveFailed(completed.reason)
+        if (source is FfiMediaSource.Attachment || source is FfiMediaSource.EmbedImage) {
+            val target = FfiSaveTarget.File(file.absolutePath)
+            val save =
+                when (source) {
+                    is FfiMediaSource.Attachment -> input.session.saveAttachment(source.id, target)
+                    is FfiMediaSource.EmbedImage ->
+                        input.session.saveEmbedImage(source.embed, source.revision, target)
+                    else -> error("Unreachable save source")
+                }
+            job = save
+            val subscription = save.subscribe()
+            observer = subscription
+            val completed = subscription.terminal()
+            terminal = completed
+            if (completed is FfiSaveState.Failed) throw SdkSaveFailed(completed.reason)
+        } else file.outputStream().use { copySdkMedia(input, it) }
         currentCoroutineContext().ensureActive()
         val result = publish(file)
         published = keep
@@ -134,6 +142,19 @@ private suspend fun <T> withSdkSavedFile(
             }
         } catch (cleanup: Exception) {
             if (failure != null) failure.addSuppressed(cleanup) else throw cleanup
+        }
+    }
+}
+
+private suspend fun copySdkMedia(input: SdkMediaInput, output: OutputStream) {
+    input.openReader().use { reader ->
+        var positionBytes = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val bytes = reader.read(positionBytes, 64 * 1024)
+            if (bytes.isEmpty()) break
+            output.write(bytes)
+            positionBytes += bytes.size
         }
     }
 }

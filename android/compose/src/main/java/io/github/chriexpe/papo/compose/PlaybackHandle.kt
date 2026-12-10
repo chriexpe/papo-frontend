@@ -9,7 +9,25 @@ import androidx.media3.ui.PlayerView
 
 /** Native player inputs; the factory retains the exact source's own SDK admission capability. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal data class NativePlaybackSource(val uri: Uri, val factory: DataSource.Factory)
+internal class NativePlaybackSource(
+    val uri: Uri,
+    val factory: DataSource.Factory,
+    private val onRelease: () -> Unit = {},
+) {
+    private val owners = mutableSetOf<Any>()
+    private var closed = false
+
+    fun acquire(owner: Any) {
+        check(!closed) { "Native playback source is closed" }
+        owners.add(owner)
+    }
+
+    fun release(owner: Any) {
+        if (!owners.remove(owner) || owners.isNotEmpty()) return
+        closed = true
+        onRelease()
+    }
+}
 
 /** One native player shared by inline/fullscreen presentation; it owns no account or transport. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -32,6 +50,7 @@ internal class PlaybackHandle(
         }
 
     init {
+        source.acquire(this)
         player.addListener(intentListener)
     }
 
@@ -103,7 +122,11 @@ internal class PlaybackHandle(
             inlineHost = null
             fullscreenHost = null
             player.removeListener(intentListener)
-            player.release()
+            try {
+                player.release()
+            } finally {
+                source.release(this)
+            }
         } else applyVisibility()
     }
 

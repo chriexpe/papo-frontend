@@ -215,6 +215,7 @@ internal fun CroppedEditorImage(
     crop: FfiCropRect,
     modifier: Modifier = Modifier,
     frame: Rect? = null,
+    cover: Boolean = false,
 ) {
     val context = LocalContext.current
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -223,7 +224,13 @@ internal fun CroppedEditorImage(
         if (size.width > 0 && size.height > 0) {
             val width = if (quarterTurns % 2 == 0) sourceWidth else sourceHeight
             val height = if (quarterTurns % 2 == 0) sourceHeight else sourceWidth
-            val scale = target.width / crop.width.toFloat()
+            val scale =
+                if (cover)
+                    maxOf(
+                        target.width / crop.width.toFloat(),
+                        target.height / crop.height.toFloat(),
+                    )
+                else target.width / crop.width.toFloat()
             ManagedAsyncImage(
                 source,
                 null,

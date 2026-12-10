@@ -118,6 +118,47 @@ class MediaLifecycleTest {
     }
 
     @Test
+    fun stagedPlaybackPinSurvivesRowDisposalAndSeekUntilTheFinalPlayerOwnerReleases() {
+        val bytes = ByteArray(32) { it.toByte() }
+        var released = 0
+        val reader =
+            EncodedMediaReader(
+                bytes.size.toLong(),
+                { offset, count ->
+                    bytes.copyOfRange(offset.toInt(), offset.toInt() + count.toInt())
+                },
+            ) {
+                released++
+            }
+        val source =
+            NativePlaybackSource(Uri.parse("papo-sdk://staged"), sdkPinnedMediaFactory(reader)) {
+                reader.close()
+            }
+        val row = Any()
+        val viewer = Any()
+        source.acquire(row)
+        source.acquire(viewer)
+        val first = source.factory.createDataSource()
+        first.open(DataSpec.Builder().setUri(source.uri).setPosition(3).setLength(2).build())
+        val before = ByteArray(2)
+        assertEquals(2, first.read(before, 0, 2))
+        assertArrayEquals(byteArrayOf(3, 4), before)
+        first.close()
+        source.release(row)
+        assertEquals(0, released)
+        val seek = source.factory.createDataSource()
+        seek.open(DataSpec.Builder().setUri(source.uri).setPosition(19).setLength(3).build())
+        val after = ByteArray(3)
+        assertEquals(3, seek.read(after, 0, 3))
+        assertArrayEquals(byteArrayOf(19, 20, 21), after)
+        seek.close()
+        assertEquals(0, released)
+        source.release(viewer)
+        source.release(viewer)
+        assertEquals(1, released)
+    }
+
+    @Test
     fun bookmarksKeepPositionsBoundedAndSeparateEveryMediaId() {
         val bookmarks = PlaybackBookmarks()
         for (i in 0 until 140) bookmarks.save("media-$i", PlaybackBookmark(i.toLong(), i % 2 == 0))

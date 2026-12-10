@@ -26,6 +26,25 @@ impl From<ui::AttachmentKind> for FfiAttachmentKind {
         }
     }
 }
+/// The bounded header length accepted by the shared local attachment preview rule.
+#[uniffi::export]
+#[must_use]
+pub fn attachment_preview_head_bytes() -> u32 {
+    u32::try_from(ui::ATTACHMENT_PREVIEW_HEAD_BYTES).unwrap_or(u32::MAX)
+}
+
+/// Translates the existing shared local-file preview classification; this does not inspect or admit
+/// media for editing. `name` is the displayed prospective filename and `size_bytes` the file size.
+#[uniffi::export]
+#[must_use]
+pub fn classify_attachment_preview(
+    head: Vec<u8>,
+    size_bytes: u64,
+    name: &str,
+) -> FfiAttachmentKind {
+    ui::classify_attachment_preview(&head, size_bytes, name).into()
+}
+
 /// Shared interpretation of backend moderation evidence.
 #[derive(Clone, uniffi::Enum)]
 pub enum FfiModeration {

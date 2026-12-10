@@ -305,7 +305,7 @@ internal fun AttachmentOptions(
 }
 
 @Composable
-private fun AttachmentOptionToggle(
+internal fun AttachmentOptionToggle(
     title: String,
     description: String,
     checked: Boolean,

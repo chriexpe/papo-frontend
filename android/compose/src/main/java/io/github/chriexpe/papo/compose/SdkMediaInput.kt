@@ -1,5 +1,6 @@
 package io.github.chriexpe.papo.compose
 
+import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.FfiStagedAttachment
@@ -7,6 +8,7 @@ import java.io.Closeable
 import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -21,15 +23,46 @@ internal sealed interface SdkMediaInput {
     val session: FfiSession
         get() = owner.session
 
+    val identity: SdkMediaIdentity
+
     data class Source(
         override val owner: SdkSessionOwner,
         val source: FfiMediaSource,
-    ) : SdkMediaInput
+        override val identity: SdkMediaIdentity = captureMediaIdentity(owner),
+    ) : SdkMediaInput {
+        init {
+            check(identity.owner === owner)
+        }
+    }
 
     data class Staged(
         override val owner: SdkSessionOwner,
         val staged: FfiStagedAttachment,
-    ) : SdkMediaInput
+        override val identity: SdkMediaIdentity = captureMediaIdentity(owner),
+        val digest: String? = if (owner.isRetiring) null else staged.digestHex(),
+    ) : SdkMediaInput {
+        init {
+            check(identity.owner === owner)
+        }
+    }
+}
+
+/** Immutable decoded-image identity captured before asynchronous decoder work is scheduled. */
+internal data class SdkMediaIdentity(
+    val owner: SdkSessionOwner,
+    val account: FfiAccountId,
+    val generation: ULong?,
+)
+
+/**
+ * Called from the native owner or one of its jobs; later manifest callbacks preserve this stamp.
+ */
+private fun captureMediaIdentity(owner: SdkSessionOwner): SdkMediaIdentity {
+    return SdkMediaIdentity(
+        owner,
+        owner.account,
+        if (owner.isRetiring) null else owner.session.generation(),
+    )
 }
 
 /**
@@ -81,6 +114,7 @@ internal suspend fun SdkMediaInput.openReader(streaming: Boolean = true): Encode
     val admission =
         owner.coroutineScope.async(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
+            if (owner.isRetiring) throw CancellationException("The media owner is retiring")
             opened =
                 when (this@openReader) {
                     is SdkMediaInput.Source -> openSourceReader(streaming)

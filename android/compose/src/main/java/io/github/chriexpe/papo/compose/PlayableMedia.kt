@@ -26,6 +26,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 
 /** Existing native controls and player leases, independent of the source's domain owner. */
 @Composable
@@ -176,16 +177,25 @@ private fun BoxScope.PlayableMediaContent(
             if (retry == 0) registry?.player(id)?.takeIf { it.sourceKey == sourceKey } else null
         }
     val existing = handoff?.takeIf { it.sourceKey == sourceKey } ?: retainedPlayback
-    val source by
-        produceState<NativePlaybackSource?>(null, id, sourceKey, retry) {
-            try {
-                value = existing?.source ?: openSource()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                error = ui(R.string.media_unavailable_tap_to_retry)
-            }
+    val sourceState = remember(id, sourceKey, retry) { mutableStateOf<NativePlaybackSource?>(null) }
+    LaunchedEffect(id, sourceKey, retry) {
+        val lease = Any()
+        var acquired: NativePlaybackSource? = null
+        try {
+            val next = existing?.source ?: openSource()
+            next.acquire(lease)
+            acquired = next
+            sourceState.value = next
+            awaitCancellation()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = ui(R.string.media_unavailable_tap_to_retry)
+        } finally {
+            acquired?.release(lease)
         }
+    }
+    val source = sourceState.value
     val bookmarks = LocalPlaybackBookmarks.current
     val playback =
         remember(source, existing) {
