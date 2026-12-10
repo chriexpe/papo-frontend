@@ -186,10 +186,8 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
                 throw cancellation
             } catch (failure: FfiDiscoveryException.Failed) {
                 logAccountFailure("add server", failure)
-                val unconfigured = failure.classification == FfiDiscoveryFailure.NOT_SET_UP
-                if (unconfigured) {
-                    beginSetup(address)
-                    onAdded()
+                if (failure.classification == FfiDiscoveryFailure.NOT_SET_UP) {
+                    if (beginSetup(address)) onAdded()
                 } else error = discoveryFailureText(failure)
             } catch (failure: Exception) {
                 logAccountFailure("add server", failure)
@@ -200,14 +198,27 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
         }
     }
 
-    private suspend fun beginSetup(address: String) {
+    /**
+     * Starts first-time setup with a fresh SDK setup capability, or adds the server normally when
+     * it has been configured since. Returns whether the server is now being set up or added.
+     */
+    private suspend fun beginSetup(address: String, owner: Pair<String, String>? = null): Boolean =
         try {
-            setup = PendingSetup(address, client.prepareServerSetup(address))
+            setup =
+                PendingSetup(address, client.prepareServerSetup(address)).also { it.owner = owner }
+            true
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (_: FfiServerSetupException.AlreadyConfigured) {
-            // Configured since discovery: it is an ordinary server again.
+            setup = null
             select(client.addServer(address, nowMicros()).id)
+            true
+        } catch (failure: Exception) {
+            logAccountFailure("prepare setup", failure)
+            setup = null
+            error = setupFailureText(failure)
+            false
         }
-    }
 
     fun abandonSetup() {
         setup?.setup?.let {
@@ -262,6 +273,7 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
                         // As before: a public server with no icon or shared password yet.
                         FfiCreateServerRequest(name, null, null, null, public = true),
                     )
+                // The capability is spent after any outcome; a retry needs fresh discovery.
                 when (val result = outcome.result) {
                     is FfiServerSetupResult.Created,
                     FfiServerSetupResult.AlreadyConfigured -> {
@@ -270,9 +282,20 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
                         select(added.id)
                         client.auth(added.id).use { signIn(it, username, password, false) }
                     }
-                    is FfiServerSetupResult.AuthenticationFailed ->
-                        error = authFailureText(result.reason)
-                    is FfiServerSetupResult.Rejected -> error = ui(R.string.sign_in_error_failed)
+                    // Wrong owner credentials: back to that step.
+                    is FfiServerSetupResult.AuthenticationFailed -> {
+                        abandonSetup()
+                        if (beginSetup(pending.address)) error = authFailureText(result.reason)
+                    }
+                    // Refused or never sent: nothing was created, so the name can be tried again.
+                    is FfiServerSetupResult.Rejected,
+                    is FfiServerSetupResult.NotDispatched -> {
+                        abandonSetup()
+                        if (beginSetup(pending.address, pending.owner))
+                            error = ui(R.string.sign_in_error_failed)
+                    }
+                    // Creation may have happened: never repeat it. Adding the server again shows
+                    // what it now reports.
                     else -> {
                         abandonSetup()
                         error = ui(R.string.sign_in_error_failed)
@@ -317,59 +340,60 @@ internal fun nowMicros(): Long = System.currentTimeMillis() * 1_000
 
 private fun secret(text: String) = SecretBytes(text.toByteArray())
 
-internal fun discoveryFailureText(failure: Exception): String =
-    when (failure) {
-        is FfiDiscoveryException.Failed ->
-            when (failure.classification) {
-                FfiDiscoveryFailure.NOT_PAPO -> ui(R.string.sign_in_error_not_papo)
-                FfiDiscoveryFailure.UNREACHABLE -> ui(R.string.sign_in_error_unreachable)
-                else ->
-                    if (failure.reason is FfiException.InvalidInput)
-                        ui(R.string.invalid_server_address)
-                    else ui(R.string.could_not_open_server)
-            }
-        else -> ui(R.string.could_not_open_server)
-    }
+internal fun discoveryFailureText(failure: Exception): String = ui(discoveryFailure(failure))
+
+internal fun authFailureText(failure: Exception): String = ui(authFailure(failure))
+
+/** The server's own password was refused; anything else keeps its sign-in wording. */
+internal fun serverPasswordFailureText(failure: Exception): String =
+    ui(serverPasswordFailure(failure))
+
+private fun setupFailureText(failure: Exception): String = ui(setupFailure(failure))
 
 /** The server refused sign-in until its shared password is given. */
 internal val Exception.accessRequired: Boolean
     get() =
         this is FfiAuthException.Failed && classification == FfiAuthFailure.SERVER_ACCESS_REQUIRED
 
-internal fun authFailureText(failure: Exception): String =
-    when (failure) {
-        is FfiAuthException.Failed ->
-            when (failure.classification) {
-                FfiAuthFailure.SERVER_ACCESS_REQUIRED ->
-                    ui(R.string.sign_in_error_wrong_server_password)
-                FfiAuthFailure.INVALID_CREDENTIALS -> ui(R.string.sign_in_error_wrong_credentials)
-                FfiAuthFailure.BANNED -> ui(R.string.sign_in_error_banned)
-                FfiAuthFailure.USERNAME_TAKEN -> ui(R.string.sign_in_error_name_taken)
-                FfiAuthFailure.RATE_LIMITED -> ui(R.string.sign_in_error_rate_limited)
-                FfiAuthFailure.NO_RESPONSE -> ui(R.string.sign_in_error_no_response)
-                else ->
-                    if (failure.reason is FfiException.Credential)
-                        ui(R.string.sign_in_error_keyring)
-                    else ui(R.string.sign_in_error_failed)
-            }
-        else -> ui(R.string.sign_in_error_failed)
+internal fun discoveryFailure(failure: Exception): Int =
+    when {
+        failure !is FfiDiscoveryException.Failed -> R.string.could_not_open_server
+        failure.classification == FfiDiscoveryFailure.NOT_PAPO -> R.string.sign_in_error_not_papo
+        failure.classification == FfiDiscoveryFailure.UNREACHABLE ->
+            R.string.sign_in_error_unreachable
+        failure.reason is FfiException.InvalidInput -> R.string.invalid_server_address
+        else -> R.string.could_not_open_server
     }
 
-/** The server's own password was refused; anything else keeps its sign-in wording. */
-internal fun serverPasswordFailureText(failure: Exception): String =
+internal fun authFailure(failure: Exception): Int =
+    if (failure !is FfiAuthException.Failed) R.string.sign_in_error_failed
+    else
+        when (failure.classification) {
+            FfiAuthFailure.SERVER_ACCESS_REQUIRED -> R.string.sign_in_error_wrong_server_password
+            FfiAuthFailure.INVALID_CREDENTIALS -> R.string.sign_in_error_wrong_credentials
+            FfiAuthFailure.BANNED -> R.string.sign_in_error_banned
+            FfiAuthFailure.USERNAME_TAKEN -> R.string.sign_in_error_name_taken
+            FfiAuthFailure.RATE_LIMITED -> R.string.sign_in_error_rate_limited
+            FfiAuthFailure.NO_RESPONSE -> R.string.sign_in_error_no_response
+            else ->
+                if (failure.reason is FfiException.Credential) R.string.sign_in_error_keyring
+                else R.string.sign_in_error_failed
+        }
+
+internal fun serverPasswordFailure(failure: Exception): Int =
     if (
         failure is FfiAuthException.Failed &&
             failure.classification in
                 setOf(FfiAuthFailure.INVALID_CREDENTIALS, FfiAuthFailure.SERVER_ACCESS_REQUIRED)
     )
-        ui(R.string.sign_in_error_wrong_server_password)
-    else authFailureText(failure)
+        R.string.sign_in_error_wrong_server_password
+    else authFailure(failure)
 
-private fun setupFailureText(failure: Exception): String =
+internal fun setupFailure(failure: Exception): Int =
     when (failure) {
-        is FfiServerSetupException.Discovery -> discoveryFailureText(failure.reason)
-        is FfiServerSetupException.RegistrationRejected -> authFailureText(failure.reason)
-        else -> ui(R.string.sign_in_error_failed)
+        is FfiServerSetupException.Discovery -> discoveryFailure(failure.reason)
+        is FfiServerSetupException.RegistrationRejected -> authFailure(failure.reason)
+        else -> R.string.sign_in_error_failed
     }
 
 /** Restores the last shown server once the registry has delivered its first image. */

@@ -149,10 +149,6 @@ fun PapoApp() {
             LocalContentColor provides colors.onSurface,
         ) {
             ExternalLinkHost(application::offerRecovery) {
-                val recoveryLink by application.recoveryLink.collectAsStateWithLifecycle()
-                recoveryLink?.let { link ->
-                    AccountRecovery(link, "", application::consumeRecovery)
-                }
                 val opening by application.sdk.opening.collectAsStateWithLifecycle()
                 Box(Modifier.fillMaxSize().background(colors.background)) {
                     when (val profile = opening) {
@@ -203,6 +199,11 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
         )
     fun addServer(address: String, onAdded: () -> Unit = {}) =
         localNetwork(address) { entry.addServer(address, registry.list.servers.items, onAdded) }
+    // A link offered before the profile opened waits in the application until now.
+    val recoveryLink by application.recoveryLink.collectAsStateWithLifecycle()
+    recoveryLink?.let { link ->
+        AccountRecovery(link, shown?.server?.address.orEmpty(), application::consumeRecovery)
+    }
     var adding by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf("Chats") }
     var settingsOrigin by rememberSaveable { mutableStateOf("Chats") }
@@ -307,6 +308,13 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
             FeedbackPill(
                 feedback,
                 { feedback = "" },
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp),
+            )
+        // A first-time setup that ended (or could not start) has no form left to show its error.
+        else if (entry.error.isNotBlank() && setup == null && servers.isNotEmpty() && !adding)
+            FeedbackPill(
+                entry.error,
+                { entry.error = "" },
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(12.dp),
             )
     }
