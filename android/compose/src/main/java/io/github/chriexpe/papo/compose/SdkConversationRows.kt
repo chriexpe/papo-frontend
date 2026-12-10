@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,35 +108,56 @@ internal fun SdkDirectMessageItem(
     item: FfiDirectMessageItem,
     badges: FfiChannelBadges?,
     slots: SdkChannelListSlots,
+    nameColor: Color,
     onOpen: () -> Unit,
     onProfile: () -> Unit,
     onOptions: () -> Unit,
 ) {
-    val name = item.nickname ?: item.username.orEmpty()
+    val name = displayName(item.nickname, item.username).orEmpty()
+    SdkDirectRow(
+        item,
+        badges,
+        nameColor,
+        avatar = { slots.avatar(owner, item.userId, name, it, CircleShape) },
+        onOpen = onOpen,
+        onProfile = onProfile,
+        onOptions = onOptions,
+    )
+}
+
+/** Original local/global direct row differs only by its optional server caption. */
+@Composable
+internal fun SdkDirectRow(
+    item: FfiDirectMessageItem,
+    badges: FfiChannelBadges?,
+    nameColor: Color,
+    avatar: @Composable (Modifier) -> Unit,
+    onOpen: () -> Unit,
+    onProfile: () -> Unit,
+    onOptions: () -> Unit,
+    server: String? = null,
+) {
+    val name = displayName(item.nickname, item.username).orEmpty()
     val mentions = sdkMentionLabel(badges?.mentionCount)
     val unread = badges?.hasUnread == true
     DensityListItem(
         headlineContent = {
             Text(
                 name,
-                color = slots.nameColor(owner, item.userId),
+                color = nameColor,
                 fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
+        supportingContent =
+            server?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         leadingContent = {
             Box(
                 Modifier.size(48.dp).clickable(onClick = onProfile),
                 contentAlignment = Alignment.Center,
             ) {
-                slots.avatar(
-                    owner,
-                    item.userId,
-                    name,
-                    Modifier.size(LocalUiDimensions.current.listIcon),
-                    CircleShape,
-                )
+                avatar(Modifier.size(LocalUiDimensions.current.listIcon))
             }
         },
         trailingContent = {

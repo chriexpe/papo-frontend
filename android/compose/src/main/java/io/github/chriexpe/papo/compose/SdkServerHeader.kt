@@ -82,6 +82,6 @@ internal fun SdkServerHeader(
             { panel = "" },
         )
     if (panel == "settings" && canAdmin)
-        slots.serverSettings(owner) { panel = if (settingsFromInfo) "info" else "" }
+        slots.serverSettings(owner, server) { panel = if (settingsFromInfo) "info" else "" }
     LaunchedEffect(canAdmin) { if (!canAdmin && panel == "settings") panel = "" }
 }

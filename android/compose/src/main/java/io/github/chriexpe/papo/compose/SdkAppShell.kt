@@ -42,6 +42,7 @@ internal class SdkAppShellSlots(
             FfiClient,
             () -> Unit,
             (FfiSession, SdkConversationTarget, FfiTimelineOpen?) -> Unit,
+            () -> Boolean,
         ) -> Unit,
     val inbox:
         @Composable
@@ -75,7 +76,7 @@ internal fun SdkAppShell(
     val registry = navigation.registry
     val entry = navigation.entry
     val lifecycle = LocalLifecycleOwner.current
-    var recovery by rememberSaveable { mutableStateOf<String?>(null) }
+    var recovery by remember { mutableStateOf<String?>(null) }
     var demo by rememberSaveable { mutableStateOf(false) }
     var revealingChannels by remember { mutableStateOf(false) }
     val listStates = rememberSaveableStateHolder()
@@ -220,7 +221,9 @@ internal fun SdkAppShell(
                 )
             navigation.tab == "GlobalDirect" ->
                 listStates.SaveableStateProvider("global/direct") {
-                    slots.direct(client, showServers, navigation::openTransferred)
+                    slots.direct(client, showServers, navigation::openTransferred) {
+                        entryIntent == navigation.entryEpoch && navigation.tab == "GlobalDirect"
+                    }
                 }
             navigation.tab == "GlobalNotifications" ->
                 listStates.SaveableStateProvider("global/notifications") {
@@ -273,6 +276,7 @@ internal fun SdkAppShell(
                                     slots.options(original, it, navigation.route(original))
                                 },
                                 onFailure = { navigation.error = accountFailureMessage(it) },
+                                route = navigation.route(original),
                             )
                         }
                     }

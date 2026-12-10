@@ -3,6 +3,7 @@ package io.github.chriexpe.papo.compose
 import com.papo.sdk.generated.FfiChannelBadges
 import com.papo.sdk.generated.FfiChannelItem
 import com.papo.sdk.generated.FfiDirectMessageItem
+import com.papo.sdk.generated.displayName
 
 /** Native route presentation retains the original SDK row; it creates no channel or DM facts. */
 internal sealed interface SdkConversationTarget {
@@ -37,7 +38,7 @@ internal sealed interface SdkConversationTarget {
             get() = item.channelId
 
         override val title: String
-            get() = item.nickname ?: item.username.orEmpty()
+            get() = displayName(item.nickname, item.username).orEmpty()
 
         override val topic: String
             get() = ""

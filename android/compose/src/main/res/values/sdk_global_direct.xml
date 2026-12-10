@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_global_direct_unavailable">Couldn’t load your direct conversations.</string>
+    <string name="sdk_global_direct_account_unavailable">Sign in to this account to load its conversations.</string>
+    <string name="sdk_global_direct_search_gap">Searching all direct conversations by nickname, username, or server name is not available in the shared client yet. Clear the search to browse your conversations.</string>
+</resources>

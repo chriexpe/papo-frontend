@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_global_direct_unavailable">Não foi possível carregar suas conversas diretas.</string>
+    <string name="sdk_global_direct_account_unavailable">Entre nesta conta para carregar suas conversas.</string>
+    <string name="sdk_global_direct_search_gap">A busca em todas as conversas diretas por apelido, nome de usuário ou nome do servidor ainda não está disponível no cliente compartilhado. Limpe a busca para ver suas conversas.</string>
+</resources>

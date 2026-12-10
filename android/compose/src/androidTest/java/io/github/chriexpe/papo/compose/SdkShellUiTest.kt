@@ -3,6 +3,7 @@ package io.github.chriexpe.papo.compose
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
@@ -101,5 +102,40 @@ class SdkShellUiTest {
         compose.onNodeWithText(ui(R.string.forget_server)).assertExists().performClick()
         compose.runOnIdle { assertEquals(1, forgotten) }
         compose.onNodeWithText(ui(R.string.forget_server)).assertDoesNotExist()
+    }
+
+    @Test
+    fun globalDirectRowKeepsItsServerCaptionAvatarAndSeparateTapDestinations() {
+        val actions = mutableListOf<String>()
+        val direct =
+            FfiDirectMessageItem(
+                FfiAccountId("server", "account"),
+                "conversation",
+                1uL,
+                "peer",
+                "member",
+                "Member",
+                "1970-01-01T00:00:00Z",
+            )
+        compose.setContent {
+            MaterialTheme {
+                SdkDirectRow(
+                    direct,
+                    FfiChannelBadges(null, FfiUnreadCount.AtLeast(4uL), true),
+                    MaterialTheme.colorScheme.onSurface,
+                    avatar = { Text("Member picture", it) },
+                    onOpen = { actions += "conversation" },
+                    onProfile = { actions += "profile" },
+                    onOptions = { actions += "options" },
+                    server = "Community",
+                )
+            }
+        }
+        compose.onNodeWithText("Community").assertExists()
+        compose.onNodeWithText("4+").assertExists()
+        compose.onNodeWithText("Member picture").performClick()
+        compose.onNodeWithText("Member", substring = false).performClick()
+        compose.onNodeWithText("Member", substring = false).performTouchInput { longClick() }
+        compose.runOnIdle { assertEquals(listOf("profile", "conversation", "options"), actions) }
     }
 }

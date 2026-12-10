@@ -13,4 +13,5 @@
     <string name="sdk_notification_inbox_unknown">A solicitação de leitura pode ter sido concluída. Atualize a caixa de entrada antes de tentar novamente.</string>
     <string name="sdk_notification_mark_loaded_gap">Marcar notificações carregadas de várias contas, ou mais de 1.000 de uma vez, ainda não está disponível no cliente compartilhado. Você pode marcar cada notificação como lida.</string>
     <string name="sdk_notification_read_unknown">Estado de leitura indisponível</string>
+    <string name="sdk_notification_server_read_failed">Não foi possível marcar este servidor como lido. Confira o estado atual das mensagens não lidas.</string>
 </resources>

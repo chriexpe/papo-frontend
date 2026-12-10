@@ -38,6 +38,7 @@ internal fun SdkConversationList(
     onProfile: (String) -> Unit,
     onOptions: (SdkConversationTarget) -> Unit,
     onFailure: (Exception) -> Unit,
+    route: SdkConversationRoute,
 ) {
     var metadata by remember(owner) { mutableStateOf<FfiServerMetadata?>(null) }
     var connection by remember(owner) { mutableStateOf<FfiConnectionStatus?>(null) }
@@ -139,7 +140,8 @@ internal fun SdkConversationList(
                     }
                 }
         }
-        slots.search(owner, lists, direct, onOpen, Modifier.weight(1f)) {
+        slots.search(owner, lists, direct, onOpen, Modifier.weight(1f), route) {
+            val members = if (direct) rememberSdkMembers(owner) else null
             val results =
                 rememberLazyListState(
                     cacheWindow =
@@ -169,6 +171,11 @@ internal fun SdkConversationList(
                             item,
                             evidence,
                             slots,
+                            nameColor =
+                                sdkNameColor(
+                                    members?.items?.firstOrNull { it.id == item.userId },
+                                    MaterialTheme.colorScheme.onSurface,
+                                ),
                             onOpen = { onOpen(target, null) },
                             onProfile = { onProfile(item.userId) },
                             onOptions = { onOptions(target) },

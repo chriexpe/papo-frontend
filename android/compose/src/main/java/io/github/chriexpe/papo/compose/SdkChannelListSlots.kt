@@ -2,7 +2,6 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import com.papo.sdk.generated.*
 
@@ -16,6 +15,7 @@ internal class SdkChannelListSlots(
             Boolean,
             (SdkConversationTarget, FfiTimelineOpen?) -> Unit,
             Modifier,
+            SdkConversationRoute,
             @Composable () -> Unit,
         ) -> Unit,
     val serverInfo:
@@ -28,8 +28,7 @@ internal class SdkChannelListSlots(
             () -> Unit,
             () -> Unit,
         ) -> Unit,
-    val serverSettings: @Composable (SdkSessionOwner, () -> Unit) -> Unit,
+    val serverSettings: @Composable (SdkSessionOwner, FfiSavedServer, () -> Unit) -> Unit,
     val serverImage: @Composable (FfiSession?, FfiAdmittedServer?, String, Modifier) -> Unit,
     val avatar: @Composable (SdkSessionOwner, String, String, Modifier, Shape) -> Unit,
-    val nameColor: @Composable (SdkSessionOwner, String) -> Color,
 )

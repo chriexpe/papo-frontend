@@ -13,4 +13,5 @@
     <string name="sdk_notification_inbox_unknown">The read request may have completed. Refresh the inbox before trying it again.</string>
     <string name="sdk_notification_mark_loaded_gap">Marking loaded notifications across accounts, or more than 1,000 at once, is not available in the shared client yet. You can mark individual notifications as read.</string>
     <string name="sdk_notification_read_unknown">Read status unavailable</string>
+    <string name="sdk_notification_server_read_failed">Couldn’t mark this server as read. Check its current unread state.</string>
 </resources>
