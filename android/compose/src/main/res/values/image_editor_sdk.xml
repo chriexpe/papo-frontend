@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_image_selected_pixels">Selected area: %1$s × %2$s pixels</string>
+    <string name="sdk_image_animation_original">This animation will use the original image. Cropping is unavailable.</string>
+    <string name="sdk_image_animation_unsupported">Choose a still image for this picture. This editor cannot crop an animation.</string>
+    <string name="sdk_attachment_private_name">Metadata removal also uses a random filename.</string>
+    <string name="sdk_attachment_metadata_unavailable">Metadata removal is required for this attachment, but this file cannot be cleaned here. Choose whether to keep its metadata.</string>
+    <string name="sdk_attachment_keep_metadata">Keep metadata</string>
+    <string name="sdk_attachment_inspection_failed">Couldn’t inspect this attachment. Image editing is unavailable.</string>
+</resources>
