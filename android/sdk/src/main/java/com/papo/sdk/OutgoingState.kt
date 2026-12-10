@@ -45,6 +45,12 @@ class OutgoingState : AutoCloseable {
     var version: ULong by mutableStateOf(0uL)
         private set
 
+    /**
+     * Last SDK publication that changed an operation; progress alone does not rebuild row menus.
+     */
+    var contentVersion: ULong by mutableStateOf(0uL)
+        private set
+
     var uploadProgress: FfiUploadProgress? by mutableStateOf(null)
         private set
 
@@ -62,6 +68,7 @@ class OutgoingState : AutoCloseable {
                     operations.resetInSnapshot(delivery.snapshot.operations)
                     account = delivery.snapshot.account
                     version = delivery.snapshot.version
+                    contentVersion = delivery.snapshot.version
                     uploadProgress = delivery.snapshot.uploadProgress
                     fault = delivery.snapshot.fault
                 }
@@ -69,6 +76,7 @@ class OutgoingState : AutoCloseable {
                     operations.applyInSnapshot(delivery.update.diffs, FfiOutgoingDiff::asListEdit)
                     account = delivery.update.account
                     version = delivery.update.version
+                    if (delivery.update.diffs.isNotEmpty()) contentVersion = delivery.update.version
                     uploadProgress = delivery.update.uploadProgress
                     fault = delivery.update.fault
                 }

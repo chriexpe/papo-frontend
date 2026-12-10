@@ -235,7 +235,7 @@ internal fun AttachmentActions(
 }
 
 @Composable
-private fun AttachmentAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+internal fun AttachmentAction(label: String, icon: ImageVector, onClick: () -> Unit) {
     GlassPill(Modifier.fillMaxWidth(), radius = 20) {
         TextButton(
             onClick = onClick,
