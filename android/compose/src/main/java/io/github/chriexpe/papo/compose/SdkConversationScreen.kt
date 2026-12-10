@@ -37,14 +37,9 @@ internal fun SdkConversationScreen(
     onOpenHandled: () -> Unit,
     onBack: () -> Unit,
     onRevealingChannels: (Boolean) -> Unit,
-    composerSheets: SdkComposerSheets,
     onMembers: () -> Unit,
-    onPins: ((FfiTimelineOpen) -> Unit) -> Unit,
-    onMessageActions: (FfiMessage, onReply: () -> Unit, onEdit: () -> Unit) -> Unit,
-    onReact: (FfiMessage, FfiReactionChip) -> Unit,
-    onReactionPeople: (FfiMessage, FfiReactionChip) -> Unit,
     onProfile: (String) -> Unit,
-    onExternal: (FfiExternalAuthor) -> Unit,
+    onExternal: (FfiExternalAuthor, FfiAvatarOwner?) -> Unit,
     covered: Boolean,
 ) =
     key(owner, target.id) {
@@ -60,6 +55,8 @@ internal fun SdkConversationScreen(
                 }
             }
         val composer: SdkComposerViewModel = viewModel(owner, "composer/${target.id}", factory)
+        val composerSheets = rememberSdkComposerSheets(owner, target.id)
+        val interactions = rememberSdkMessageInteractions(owner)
         require(composer.session === session) { "composer belongs to a different session" }
         DisposableEffect(composer) { onDispose { composer.saveDraft(immediate = true) } }
         val members = rememberSdkMembers(owner)
@@ -84,9 +81,14 @@ internal fun SdkConversationScreen(
         var failure by remember { mutableStateOf<Int?>(null) }
         val outgoing =
             rememberConversationOutgoing(owner) { failure = R.string.sdk_outgoing_action_failed }
+        LaunchedEffect(outgoing.contentVersion) {
+            interactions.reactions.observeUnresolved(target.id)
+        }
         var pendingOpen by remember { mutableStateOf<FfiTimelineOpen?>(null) }
         var pendingLocal by remember { mutableStateOf<String?>(null) }
         var editing by remember { mutableStateOf<FfiMessage?>(null) }
+        var sticker by remember { mutableStateOf<String?>(null) }
+        var pinsOpen by remember { mutableStateOf(false) }
         var replyLabel by remember { mutableStateOf<String?>(null) }
         var focusRequest by remember { mutableIntStateOf(0) }
         val blocked =
@@ -95,6 +97,9 @@ internal fun SdkConversationScreen(
                 mediaCovered ||
                 overlayBlocking ||
                 editing != null ||
+                sticker != null ||
+                pinsOpen ||
+                interactions.covered ||
                 outgoingCovered != null
         fun hideKeyboard() {
             keyboard?.hide()
@@ -104,9 +109,10 @@ internal fun SdkConversationScreen(
             hideKeyboard()
             pendingOpen = open
         }
-        fun reply(item: FfiTimelineItem.Message, focusEditor: Boolean) {
-            composer.edit(composer.editor.value.copy(reply = FfiMessageTarget.Remote(item.id)))
-            val snapshot = item.message.snapshot()
+        fun reply(message: FfiMessage, focusEditor: Boolean) {
+            val snapshot = message.snapshot()
+            val id = snapshot.id ?: return
+            composer.edit(composer.editor.value.copy(reply = FfiMessageTarget.Remote(id)))
             val author =
                 when (val identity = snapshot.author) {
                     is FfiAuthorIdentity.Person ->
@@ -120,7 +126,9 @@ internal fun SdkConversationScreen(
                 ui(
                     R.string.reply_to_1_s_2_s,
                     it,
-                    sdkSnippetText(item.message.snippet(item.content), people),
+                    parseMessageContent(snapshot.content.orEmpty()).use { content ->
+                        sdkSnippetText(message.snippet(content), people)
+                    },
                 )
             }
             if (focusEditor) focusRequest++
@@ -194,32 +202,63 @@ internal fun SdkConversationScreen(
                                 previous,
                                 next,
                                 highlighted,
-                                onReply = { reply(item, true) },
+                                onReply = { reply(it, true) },
                                 onMention = ::mention,
                                 onJump = jump,
                                 onActions = {
-                                    onMessageActions(
+                                    interactions.menu(
                                         it,
-                                        { reply(item, false) },
-                                        {
+                                        { timeline.observeSourceMessage(it) },
+                                        { fresh -> reply(fresh, false) },
+                                        { fresh ->
                                             hideKeyboard()
-                                            editing = it
+                                            editing = fresh
                                         },
                                     )
                                 },
-                                onReaction = onReact,
-                                onReactionPeople = onReactionPeople,
+                                onReaction = { message, chip ->
+                                    interactions.reactions.toggle(message, chip.emoji)
+                                },
+                                onReactionPeople = { message, chip ->
+                                    interactions.people(message, chip) {
+                                        timeline.observeSourceMessage(message)
+                                    }
+                                },
                                 members = people,
                                 outgoingRevision = outgoing.contentVersion,
                                 capabilities = channelCapabilities,
                                 observeSource = { timeline.observeSourceMessage(item.message) },
                                 onProfile = onProfile,
+                                onSticker = { sticker = it },
                                 onExternal = onExternal,
+                                onEmbedActions = { message, embedId ->
+                                    interactions.menu(
+                                        message,
+                                        { timeline.observeSourceMessage(message) },
+                                        { fresh -> reply(fresh, false) },
+                                        { fresh ->
+                                            hideKeyboard()
+                                            editing = fresh
+                                        },
+                                        embedId = embedId,
+                                    )
+                                },
                             )
                         },
-                        outgoing = { item ->
-                            SdkOutgoingMessage(owner, item, people, outgoing.uploadProgress) {
-                                active ->
+                        outgoing = { timeline, item ->
+                            SdkOutgoingMessage(
+                                owner,
+                                item,
+                                people,
+                                outgoing.uploadProgress,
+                                onProfile = onProfile,
+                                onExternal = onExternal,
+                                onSticker = { sticker = it },
+                                onJump = ::navigate,
+                                observeSource = { message ->
+                                    timeline.observeSourceMessage(message)
+                                },
+                            ) { active ->
                                 outgoingCovered =
                                     if (active) item.id
                                     else outgoingCovered.takeUnless { it == item.id }
@@ -232,7 +271,7 @@ internal fun SdkConversationScreen(
                         onBack,
                         onPins = {
                             hideKeyboard()
-                            onPins(::navigate)
+                            pinsOpen = true
                         },
                         onMembers = onMembers,
                         onReconnect = {
@@ -311,6 +350,32 @@ internal fun SdkConversationScreen(
                         )
                     }
                 }
+                sticker?.let { id -> SdkStickerDetails(owner, id) { sticker = null } }
+                if (pinsOpen)
+                    SdkPinnedMessages(
+                        owner,
+                        target,
+                        people,
+                        interactions,
+                        onDismiss = { pinsOpen = false },
+                        onOpen = ::navigate,
+                        onProfile = onProfile,
+                        onExternal = onExternal,
+                        onSticker = { sticker = it },
+                        covered =
+                            covered ||
+                                mediaCovered ||
+                                overlayBlocking ||
+                                interactions.selected != null ||
+                                sticker != null,
+                    )
+                SdkMessageInteractionOverlays(
+                    owner,
+                    interactions,
+                    people,
+                    outgoing.contentVersion,
+                    onProfile = onProfile,
+                )
             }
         }
         editing?.let { original ->

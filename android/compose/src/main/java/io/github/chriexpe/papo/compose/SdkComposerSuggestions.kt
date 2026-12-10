@@ -10,34 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.*
-import com.papo.sdk.sdkObservation
-
-@Composable
-internal fun rememberComposerCatalog(owner: SdkSessionOwner): State<FfiEmojiCatalog?> {
-    val catalog = remember(owner) { mutableStateOf<FfiEmojiCatalog?>(null) }
-    val source =
-        remember(owner) {
-            sdkObservation(
-                open = { owner.session.observeEmojiCatalog() },
-                next = { it.next() },
-                cancel = { it.cancel() },
-            )
-        }
-    SdkSessionObservation(owner, source, onFailure = { catalog.value = null }) { update ->
-        when (update) {
-            is FfiEmojiCatalogUpdate.Ready -> {
-                catalog.value = update.catalog
-            }
-            FfiEmojiCatalogUpdate.Closed -> {
-                catalog.value = null
-            }
-            FfiEmojiCatalogUpdate.Fault -> Unit
-        }
-    }
-    val held = catalog.value
-    DisposableEffect(owner, held) { onDispose { held?.close() } }
-    return catalog
-}
 
 /** Query boundaries, candidate membership and emoji ranking all come from the original session. */
 @Composable

@@ -66,7 +66,7 @@ internal fun ConversationWindow(
             Boolean,
             (FfiTimelineOpen) -> Unit,
         ) -> Unit,
-    outgoing: @Composable (FfiTimelineItem.LocalEcho) -> Unit,
+    outgoing: @Composable (FfiTimeline, FfiTimelineItem.LocalEcho) -> Unit,
 ) {
     val session = sessionOwner.session
     val surfaceScope = rememberSdkSurfaceScope(sessionOwner)
@@ -321,7 +321,19 @@ internal fun ConversationWindow(
                     message = { item, previous, next ->
                         message(current, item, previous, next, highlighted == item.id, ::navigate)
                     },
-                    outgoing = outgoing,
+                    outgoing = { outgoing(current, it) },
+                )
+                SdkNotificationVisibility(
+                    sessionOwner,
+                    channelId,
+                    visible =
+                        restored &&
+                            !busy &&
+                            !failed &&
+                            requestedLocalId == null &&
+                            !covered &&
+                            !rows.isClosed &&
+                            rows.closedReason == null,
                 )
                 ConversationViewport(
                     sessionOwner,

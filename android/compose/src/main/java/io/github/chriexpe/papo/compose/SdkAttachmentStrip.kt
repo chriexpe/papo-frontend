@@ -62,9 +62,11 @@ internal fun SdkPendingAttachments(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (source != null && !file.input.spoiler)
-                            MediaImage(
-                                SdkMediaInput.Staged(owner, source),
-                                file.input.filename,
+                            SdkAttachmentThumbnail(
+                                owner,
+                                source,
+                                file.input,
+                                Modifier.fillMaxSize(),
                             )
                         else if (file.problem != null)
                             Icon(Icons.Outlined.ErrorOutline, ui(file.problem))

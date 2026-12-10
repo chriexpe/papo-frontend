@@ -4,6 +4,7 @@ use crate::{
     history_records::{FfiHistoryClosedReason, FfiTimelineError},
     identity::parse_uuid,
     message::FfiMessage,
+    message_source::FfiSourceMessageSubscription,
     observation::Observations,
     session::FfiSession,
     subscription::PullStream,
@@ -101,6 +102,22 @@ impl FfiPins {
 }
 #[uniffi::export]
 impl FfiPins {
+    /// Retains the displayed message's original history source independently of panel release.
+    /// Pin removal alone does not revoke the message; deletion and account/channel closure do.
+    ///
+    /// # Errors
+    /// Returns `Released` after panel release, or the shared original-source validation error.
+    pub async fn observe_source_message(
+        &self,
+        message: Arc<FfiMessage>,
+    ) -> Result<Arc<FfiSourceMessageSubscription>, FfiTimelineError> {
+        let observer = self
+            .inner()?
+            .observe_message(Arc::clone(&message.inner))
+            .await?;
+        Ok(FfiSourceMessageSubscription::new(observer))
+    }
+
     /// Captures the current shared image together with its subsequent observation.
     ///
     /// # Errors

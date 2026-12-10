@@ -66,7 +66,7 @@ internal fun SdkConversationComposer(
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val requester = remember(model) { FocusRequester() }
-    val catalog by rememberComposerCatalog(model.owner)
+    val catalog by rememberSdkEmojiCatalog(model.owner)
     val catalogView = remember(catalog) { catalog?.snapshot() }
     val entries = catalogView?.emojis.orEmpty()
     val value = model.editor.value

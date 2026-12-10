@@ -7,7 +7,8 @@ use std::sync::Arc;
 use futures_util::{Stream, StreamExt, stream};
 use imbl::Vector;
 use papo_sdk::{
-    HistoryClosedReason, HistoryError, HistoryHandle, HistoryUpdate, Message, Session, Uuid,
+    HistoryClosedReason, HistoryError, HistoryHandle, HistoryMessageObserver, HistoryUpdate,
+    Message, MessageKey, Session, Uuid,
 };
 use tokio::sync::watch;
 
@@ -58,6 +59,20 @@ impl ChannelPins {
     /// Returns the pin fetch errors (`HistoryHandle::pins`).
     pub async fn refresh(&self) -> Result<(), HistoryError> {
         self.history.pins().await.map(|_| ())
+    }
+
+    /// Retains one displayed pin's original channel source independently of this panel.
+    /// Unpinning does not delete its message; history still owns updates and terminal revocation.
+    /// This observation does not fetch history or produce reading evidence.
+    ///
+    /// # Errors
+    /// Returns the original history owner's seed, channel-access or subscription error.
+    pub async fn observe_message(
+        &self,
+        message: Arc<Message>,
+    ) -> Result<HistoryMessageObserver, HistoryError> {
+        let key = MessageKey::from_message(&message).map_err(|_| HistoryError::InvalidPage)?;
+        self.history.observe_message(key, Some(message)).await
     }
 
     /// The pins now and every change after.

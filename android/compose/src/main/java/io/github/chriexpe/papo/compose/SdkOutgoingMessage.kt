@@ -26,6 +26,11 @@ internal fun SdkOutgoingMessage(
     item: FfiTimelineItem.LocalEcho,
     members: List<FfiMemberItem>,
     progress: FfiUploadProgress?,
+    onProfile: (String) -> Unit,
+    onExternal: (FfiExternalAuthor, FfiAvatarOwner?) -> Unit,
+    onSticker: (String) -> Unit,
+    onJump: (FfiTimelineOpen) -> Unit,
+    observeSource: suspend (FfiMessage) -> FfiSourceMessageSubscription,
     onCovered: (Boolean) -> Unit,
 ) {
     val session = owner.session
@@ -56,7 +61,17 @@ internal fun SdkOutgoingMessage(
             }
         }
     }
-    SdkOutgoingRow(session, item, members, onActions = { menu = true }) {
+    SdkOutgoingRow(
+        session,
+        item,
+        members,
+        onProfile,
+        onExternal,
+        onSticker,
+        onJump,
+        observeSource,
+        onActions = { menu = true },
+    ) {
         Text(
             ui(outgoingStatusLabel(operation.state)),
             style = MaterialTheme.typography.labelSmall,

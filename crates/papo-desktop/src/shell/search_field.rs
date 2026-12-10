@@ -71,23 +71,7 @@ impl FieldList {
 /// The filters a scope offers, in the list's order, the dates last: a DM
 /// has no channels and offers no mentions.
 pub(crate) fn offered_filters(scope: SearchScope) -> Vec<SearchKeyword> {
-    let dates = [
-        SearchKeyword::Before,
-        SearchKeyword::After,
-        SearchKeyword::During,
-    ];
-    let mut keywords = if matches!(scope, SearchScope::Direct { .. }) {
-        vec![SearchKeyword::From, SearchKeyword::Has]
-    } else {
-        vec![
-            SearchKeyword::From,
-            SearchKeyword::In,
-            SearchKeyword::Has,
-            SearchKeyword::Mentions,
-        ]
-    };
-    keywords.extend(dates);
-    keywords
+    papo_sdk_ui::search_offered_filters(scope)
 }
 
 /// A keyword as this locale writes it, colon included.

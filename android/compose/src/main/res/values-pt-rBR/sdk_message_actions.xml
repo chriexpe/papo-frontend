@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_message_outcome_unknown">"Não foi possível confirmar o resultado. Confira a mensagem original antes de tentar essa ação novamente."</string>
+    <string name="sdk_message_check_status">"Verificar status"</string>
+    <string name="sdk_pin_saved_refresh_failed">"A alteração foi salva, mas não foi possível atualizar a lista de mensagens fixadas."</string>
+    <string name="sdk_reaction_failed">"Não foi possível atualizar sua reação. A contagem confirmada continua igual aqui."</string>
+    <string name="sdk_embed_edit_unavailable">"Esses embeds não podem ser editados sem perder conteúdo protegido ou incompatível. Você ainda pode editar o texto da mensagem."</string>
+    <string name="sdk_embed_edit_failed">"Não foi possível salvar esses embeds. Suas alterações continuam aqui."</string>
+</resources>

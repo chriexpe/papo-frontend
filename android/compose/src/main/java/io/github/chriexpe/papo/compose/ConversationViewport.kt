@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -66,10 +67,11 @@ internal fun ConversationViewport(
     val scope = rememberSdkSurfaceScope(sessionOwner)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val exposurePx = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val window = LocalWindowInfo.current
     val isReady by rememberUpdatedState(ready)
     val isCovered by rememberUpdatedState(covered)
     val failure by rememberUpdatedState(onFailure)
-    DisposableEffect(session, channelId, timeline, state, list, lifecycle, exposurePx) {
+    DisposableEffect(session, channelId, timeline, state, list, lifecycle, exposurePx, window) {
         val observation = scope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var previousIds = emptySet<String>()
@@ -103,6 +105,7 @@ internal fun ConversationViewport(
                         position = anchor?.let { FfiReadingPosition(it.id, -it.offsetPx.toLong()) },
                         allowed =
                             isReady &&
+                                window.isWindowFocused &&
                                 !isCovered &&
                                 !state.isClosed &&
                                 state.closedReason == null &&

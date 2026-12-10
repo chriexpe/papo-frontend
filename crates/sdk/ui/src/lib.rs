@@ -84,7 +84,7 @@ pub use search::{
     DateSuggestion, MAX_SEARCH_SUGGESTIONS, SearchCount, SearchPageRefused, SearchResultItem,
     SearchResults, SearchService, SearchSubscription, SearchSuggestion, SearchUpdate, SearchWindow,
     SuggestedValue, localize_search, search_candidates, search_date_suggestions,
-    search_suggestions,
+    search_offered_filters, search_suggestions,
 };
 mod notifications;
 pub use notifications::{AccountInbox, NotificationClient, NotificationItem};

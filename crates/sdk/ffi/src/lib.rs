@@ -164,6 +164,7 @@ pub mod registry;
 pub mod removal;
 pub mod search;
 pub mod search_draft;
+pub mod search_names;
 pub mod search_hydration;
 pub mod search_results;
 pub mod secret;
