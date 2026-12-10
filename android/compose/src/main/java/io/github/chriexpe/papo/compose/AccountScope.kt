@@ -28,6 +28,7 @@ import com.papo.sdk.generated.FfiCustomEmoji
 import com.papo.sdk.generated.FfiEmojiCatalogUpdate
 import com.papo.sdk.generated.FfiMediaChange
 import com.papo.sdk.generated.FfiMediaSource
+import com.papo.sdk.generated.FfiReactionEmoji
 import com.papo.sdk.generated.FfiServerCapabilities
 import com.papo.sdk.generated.FfiServerCapabilitiesState
 import com.papo.sdk.generated.FfiServerMetadata
@@ -179,6 +180,35 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         emojiObservation
         return emojiSearcher?.let { runCatching { it.search(query, limit) }.getOrNull() }
             ?: com.papo.sdk.generated.searchUnicodeEmoji(query, limit)
+    }
+
+    private var expressionLibrary by
+        mutableStateOf<com.papo.sdk.generated.FfiExpressionLibrary?>(null)
+    private val expressionObservation by lazy {
+        start(
+            sdkObservation(
+                open = { session.observeExpressions() },
+                initial = { it.snapshot() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) { update ->
+            if (update is com.papo.sdk.generated.FfiExpressionUpdate.Reset)
+                expressionLibrary = update.value
+        }
+    }
+
+    /**
+     * The reactions a message's sheet offers first: the SDK's pick from this account's emoji use
+     * and favourites; empty until the catalog arrives.
+     */
+    fun quickReactions(count: Int): List<FfiReactionEmoji> {
+        emojiObservation
+        expressionObservation
+        val usage = expressionLibrary?.emojiUsage.orEmpty()
+        return emojiSearcher
+            ?.let { runCatching { it.quickReactions(usage, count.toUInt()) }.getOrNull() }
+            .orEmpty()
     }
 
     /** One of this server's custom emoji, from the SDK catalog; null while unknown. */

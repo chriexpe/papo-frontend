@@ -45,4 +45,5 @@ JSON
 "$adb" reverse "tcp:$port" "tcp:$port"
 "$adb" shell setprop debug.papo.dev_loopback 1
 echo "Restart the app (it reads the loopback switch when it starts), then add http://127.0.0.1:$port."
+echo "While the switch is on, the app reaches only loopback servers."
 target/debug/papo-test-server --port "$port" --config "$config"

@@ -158,7 +158,19 @@ internal fun ConversationScreen(
     }
     var latestPhase by remember(draftKey) { mutableStateOf(LatestPhase.FirstNew) }
     // Sheets and pickers that cover the list join this gate as their groups move.
-    val readingBlocked = overlayBlocking || viewedMedia != null
+    // The message sheet and what it opens.
+    var selected by remember(draftKey) { mutableStateOf<String?>(null) }
+    var editing by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
+    var deleting by remember(draftKey) { mutableStateOf<MessageSheetResult.Delete?>(null) }
+    var retrying by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
+    val pins = rememberConversationPins(scope, channelId)
+    val readingBlocked =
+        overlayBlocking ||
+            viewedMedia != null ||
+            selected != null ||
+            editing != null ||
+            deleting != null ||
+            retrying != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
     fun rowAt(index: Int): FfiTimelineItem = rows.newestFirst(index)
@@ -344,8 +356,21 @@ internal fun ConversationScreen(
                 }
                 is TimelineInteraction.Jump -> openOriginal(action.id)
                 is TimelineInteraction.Player -> activeMedia = action.id
-                // Reactions, reactor lists and media players move with their groups.
-                else -> {}
+                is TimelineInteraction.Select -> {
+                    keyboard?.hide()
+                    selected = action.id
+                }
+                is TimelineInteraction.React ->
+                    scope.work.launch {
+                        scope.setReaction(
+                            channelId,
+                            action.id,
+                            action.reaction.emoji(),
+                            !action.reaction.mine,
+                        )
+                    }
+                // The reactor list returns with its own step.
+                is TimelineInteraction.People -> {}
             }
         }
     val routed = remember(draftKey) { TimelineInteractions(currentInteraction) }
@@ -456,6 +481,27 @@ internal fun ConversationScreen(
             )
         }
     }
+    selected?.let { id ->
+        val message = rows.firstNotNullOfOrNull { row ->
+            row.takeIf { it.messageId() == id }?.let { window?.item(it) }
+        }
+        if (message == null) selected = null
+        else
+            MessageActionsSheet(scope, channelId, message, pins, onDismiss = { selected = null }) {
+                result ->
+                when (result) {
+                    is MessageSheetResult.Reply ->
+                        currentInteraction.value(TimelineInteraction.Reply(result.id))
+                    is MessageSheetResult.Edit -> editing = result.message
+                    is MessageSheetResult.Delete -> deleting = result
+                    is MessageSheetResult.Retry -> retrying = result.message
+                    is MessageSheetResult.Reactions -> {}
+                }
+            }
+    }
+    editing?.let { EditMessageSheet(scope, channelId, it) { editing = null } }
+    deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
+    retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
     viewedMedia?.let { media ->
         CompositionLocalProvider(LocalPlaybackBookmarks provides playbackBookmarks) {
             MediaViewer(media) { viewedMedia = null }
