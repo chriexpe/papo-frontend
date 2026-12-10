@@ -6,8 +6,8 @@
 //! nothing again. Owns the filter and the request it makes; reading is
 //! `shell/server_settings_audit.rs`', the chips' look `settings/audit_view.rs`'.
 
+use papo_sdk::Uuid;
 use papo_sdk::operations::audit::AuditRequest;
-use papo_sdk::{HistoryOrder, Uuid};
 use papo_sdk_ui::{AuditEvent, AuditFamily};
 
 use crate::strings;
@@ -55,9 +55,6 @@ pub(crate) struct AuditFilter {
     pub(crate) oldest_first: bool,
 }
 
-/// Microseconds in a day, for Last 7 days and Last 30 days.
-const DAY_US: i64 = 86_400 * 1_000_000;
-
 impl AuditFilter {
     /// Whether any chip is set (Clear filters shows then).
     pub(crate) fn any(&self) -> bool {
@@ -88,21 +85,19 @@ impl AuditFilter {
     /// The request the backend and the SDK read for this filter, with `now_us` the current
     /// time and `today_start_us` the start of the local day (both Unix microseconds).
     pub(crate) fn request(&self, now_us: i64, today_start_us: i64) -> AuditRequest {
-        let since_us = match self.period {
-            AuditPeriod::Any => None,
-            AuditPeriod::Today => Some(today_start_us),
-            AuditPeriod::Week => Some(now_us - 7 * DAY_US),
-            AuditPeriod::Month => Some(now_us - 30 * DAY_US),
-        };
-        AuditRequest {
-            // The SDK's `deletions` takes every `.delete` (channels, roles, emoji): the chip is
-            // about messages, so it names the action.
-            action: self.deleted.then(|| "message.delete".to_owned()),
-            since: since_us.and_then(rfc3339),
-            order: self.oldest_first.then_some(HistoryOrder::Asc),
-            channel: self.channel,
-            ..AuditRequest::default()
-        }
+        papo_sdk_ui::administration_audit_request(
+            self.deleted,
+            self.channel,
+            match self.period {
+                AuditPeriod::Any => papo_sdk_ui::AuditPeriod::Any,
+                AuditPeriod::Today => papo_sdk_ui::AuditPeriod::Today,
+                AuditPeriod::Week => papo_sdk_ui::AuditPeriod::Week,
+                AuditPeriod::Month => papo_sdk_ui::AuditPeriod::Month,
+            },
+            self.oldest_first,
+            now_us,
+            today_start_us,
+        )
     }
 
     /// Whether `event` passes the Type chip.
@@ -131,11 +126,6 @@ pub(crate) fn period_name(period: AuditPeriod) -> &'static str {
         AuditPeriod::Week => strings::server_audit_date_week(),
         AuditPeriod::Month => strings::server_audit_date_month(),
     }
-}
-
-/// A Unix time in microseconds as RFC 3339, in UTC.
-fn rfc3339(at_us: i64) -> Option<String> {
-    chrono::DateTime::from_timestamp_micros(at_us).map(|at| at.to_rfc3339())
 }
 
 #[cfg(test)]

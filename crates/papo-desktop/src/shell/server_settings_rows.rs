@@ -6,14 +6,11 @@
 use rune::{TextEdit, Tx};
 
 use super::Shell;
-use crate::settings::role_colour::typed_colour;
-use crate::settings::rows::server::SERVER_NAME_MOST;
-use crate::settings::rows::server_channels::{CHANNEL_NAME_MOST, CHANNEL_TOPIC_MOST, siblings};
-use crate::settings::rows::server_roles::{COLOUR_CODE_MOST, ROLE_NAME_MOST};
-use crate::settings::rows::server_webhooks::{DISPLAY_NAME_MOST, WEBHOOK_NAME_MOST};
+use crate::settings::rows::server_channels::siblings;
 use crate::settings::scope::{CategoryMove, NewChannelKind};
 use crate::settings::text_row::field_key;
 use crate::settings::{RowId, ServerTarget};
+use papo_sdk_ui::AdministrationText;
 
 impl Shell {
     /// A channel's access switch flipped: at once (§8), the role's other switches as they are.
@@ -159,41 +156,28 @@ impl Shell {
         let Some(facts) = self.server_facts() else {
             return false;
         };
-        let most = match row {
-            RowId::ServerName => SERVER_NAME_MOST,
-            RowId::ChannelTopic(_) => CHANNEL_TOPIC_MOST,
+        let field = match row {
+            RowId::ServerName => AdministrationText::ServerName,
+            RowId::ChannelTopic(_) => AdministrationText::ChannelTopic,
             RowId::CreateCategory | RowId::NewChannelName | RowId::ChannelName(_) => {
-                CHANNEL_NAME_MOST
+                AdministrationText::ChannelName
             }
-            RowId::CreateRole | RowId::RoleName(_) => ROLE_NAME_MOST,
-            RowId::NewWebhookName => WEBHOOK_NAME_MOST,
-            RowId::WebhookDisplayName(_) => DISPLAY_NAME_MOST,
-            RowId::RoleColourHex(_) => COLOUR_CODE_MOST,
+            RowId::CreateRole | RowId::RoleName(_) => AdministrationText::RoleName,
+            RowId::NewWebhookName => AdministrationText::WebhookName,
+            RowId::WebhookDisplayName(_) => AdministrationText::WebhookDisplayName,
+            RowId::RoleColourHex(_) => AdministrationText::RoleColour,
             _ => return false,
         };
-        // A colour code is saved as the backend stores it, so `#0090ff` against a saved
-        // `#0090FF` is no change; one that isn't a colour keeps its field open, marked.
-        let text = match row {
-            RowId::RoleColourHex(_) if !text.is_empty() => match typed_colour(&text) {
-                Some(colour) => colour,
-                None => return true,
-            },
-            _ => text,
-        };
-        if text.chars().count() > most {
+        let Some(text) = field.normalize(&text) else {
             return true;
-        }
+        };
         let saved = self.server_text_value(row).unwrap_or_default();
         if let Some(panel) = self.settings.as_mut() {
             panel.editing = None;
         }
         tx.focus(row.key(), true);
         // A name can't be empty; an unchanged value sends nothing.
-        let empty_name = text.is_empty()
-            && !matches!(
-                row,
-                RowId::ChannelTopic(_) | RowId::RoleColourHex(_) | RowId::WebhookDisplayName(_)
-            );
+        let empty_name = text.is_empty() && !field.allows_empty();
         let creates = matches!(row, RowId::CreateCategory | RowId::CreateRole);
         if empty_name || (saved == text && !creates) {
             return true;

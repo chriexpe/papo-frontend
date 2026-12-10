@@ -55,6 +55,7 @@ internal fun NativeImageEditor(
     sourceFormat: String = "",
     sourceBytes: ULong? = null,
     profilePreview: @Composable (Modifier) -> Unit = {},
+    applyEnabled: Boolean = true,
 ) {
     val width = if (quarterTurns % 2 == 0) sourceWidth else sourceHeight
     val height = if (quarterTurns % 2 == 0) sourceHeight else sourceWidth
@@ -295,7 +296,9 @@ internal fun NativeImageEditor(
                         }
                         Button(
                             enabled =
-                                !busy && (purpose != ImageEditPurpose.Sticker || name.isNotBlank()),
+                                !busy &&
+                                    applyEnabled &&
+                                    (purpose != ImageEditPurpose.Sticker || name.isNotBlank()),
                             modifier =
                                 Modifier.weight(1f)
                                     .heightIn(min = 48.dp)

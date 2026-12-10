@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_admin_password_rules">Use pelo menos oito caracteres, uma letra maiúscula e um símbolo.</string>
+    <string name="sdk_admin_webhook_combined_gap">Ainda não é possível salvar uma nova foto e um nome de exibição alterado juntos. Suas alterações não foram enviadas.</string>
+    <string name="sdk_admin_webhook_created">Webhook criado</string>
+    <string name="sdk_admin_permission_unavailable">Estes controles de administração do servidor não estão disponíveis para esta conta.</string>
+    <string name="sdk_admin_webhook_unknown">Confira a lista de webhooks para ver o que mudou. Não é possível confirmar esta tentativa aqui.</string>
+</resources>

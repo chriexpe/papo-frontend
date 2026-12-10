@@ -7,6 +7,10 @@
 uniffi::setup_scaffolding!();
 
 pub mod activity;
+pub mod administration_audit;
+pub mod administration_channels;
+pub mod administration_text;
+pub mod administration_webhooks;
 pub mod admission;
 pub mod attachment_edit;
 pub mod attachment_input;

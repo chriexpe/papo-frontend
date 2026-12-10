@@ -94,6 +94,7 @@ internal fun SdkAccountSettings(
                 state.saveImage(source, crop, state.imageBanner, state::imageAcknowledged)
             },
             busy = state.busy,
+            applyEnabled = !state.uncertain,
             error = state.error.takeIf { it.isNotBlank() },
             profilePreview = { SdkUserAvatar(owner, id, name, it) },
         )
