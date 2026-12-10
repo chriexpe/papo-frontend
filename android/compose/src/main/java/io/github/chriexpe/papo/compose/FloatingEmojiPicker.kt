@@ -51,6 +51,32 @@ internal fun FloatingEmojiPicker(
     onDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    FloatingExpressionFrame(searchFocusRequested, onSearchFocus, modifier) { body, expand ->
+        EmojiPickerBody(
+            server,
+            model,
+            query,
+            onQueryChange,
+            onPick,
+            onDetail,
+            showFavorites = true,
+            compact = true,
+            searchFocusRequested = searchFocusRequested,
+            onExpand = expand,
+            onClose = onClose,
+            modifier = body,
+        )
+    }
+}
+
+/** Native height/drag behavior is shared by the SDK and the temporary legacy caller. */
+@Composable
+internal fun FloatingExpressionFrame(
+    searchFocusRequested: Boolean,
+    onSearchFocus: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Modifier, () -> Unit) -> Unit,
+) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.BottomCenter) {
         val density = LocalDensity.current
         val availablePx = with(density) { maxHeight.toPx() }
@@ -150,24 +176,10 @@ internal fun FloatingEmojiPicker(
                             )
                     )
                 }
-                EmojiPickerBody(
-                    server = server,
-                    model = model,
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    onPick = onPick,
-                    onDetail = onDetail,
-                    showFavorites = true,
-                    // Expansion only changes panel height. It never changes the header/grid UI.
-                    compact = true,
-                    searchFocusRequested = searchFocusRequested,
-                    onExpand = {
-                        expanded = true
-                        onSearchFocus()
-                    },
-                    onClose = onClose,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                content(Modifier.fillMaxWidth().weight(1f)) {
+                    expanded = true
+                    onSearchFocus()
+                }
             }
         }
     }

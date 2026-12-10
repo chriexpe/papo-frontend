@@ -15,8 +15,12 @@ import com.papo.sdk.generated.*
 import com.papo.sdk.sdkObservation
 
 @Composable
-internal fun rememberComposerCatalog(session: FfiSession): State<FfiEmojiCatalog?> {
+internal fun rememberComposerCatalog(
+    session: FfiSession,
+    onFailure: () -> Unit = {},
+): State<FfiEmojiCatalog?> {
     val catalog = remember(session) { mutableStateOf<FfiEmojiCatalog?>(null) }
+    val failed by rememberUpdatedState(onFailure)
     val lifecycle = LocalLifecycleOwner.current
     DisposableEffect(session, lifecycle) {
         val job =
@@ -27,7 +31,7 @@ internal fun rememberComposerCatalog(session: FfiSession): State<FfiEmojiCatalog
                 )
                 .collectWhileActive(
                     lifecycle,
-                    onFailure = { /* Retain the last known catalog. */ },
+                    onFailure = { failed() },
                 ) { update ->
                     when (update) {
                         is FfiEmojiCatalogUpdate.Ready -> {
@@ -38,8 +42,9 @@ internal fun rememberComposerCatalog(session: FfiSession): State<FfiEmojiCatalog
                         FfiEmojiCatalogUpdate.Closed -> {
                             catalog.value?.close()
                             catalog.value = null
+                            failed()
                         }
-                        FfiEmojiCatalogUpdate.Fault -> Unit
+                        FfiEmojiCatalogUpdate.Fault -> failed()
                     }
                 }
         onDispose {

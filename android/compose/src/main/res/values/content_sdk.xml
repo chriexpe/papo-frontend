@@ -1,0 +1,10 @@
+<resources>
+    <string name="sdk_expression_failed">Could not update your expressions. Try again.</string>
+    <string name="sdk_expression_unavailable">This expression is unavailable.</string>
+    <string name="sdk_owned_gif_favorites_full">Your saved GIF library is full. Remove a saved GIF and try again.</string>
+    <string name="sdk_owned_gif_storage_full">There is not enough profile storage to save this GIF. Free space in storage settings and try again.</string>
+    <string name="sdk_owned_gif_too_large">This GIF exceeds the supported source size.</string>
+    <string name="sdk_owned_gif_invalid">This source is not a supported GIF.</string>
+    <string name="sdk_owned_gif_save">Save GIF: %1$s</string>
+    <string name="sdk_expression_rate_limited">The GIF provider is busy. Try again later.</string>
+</resources>
