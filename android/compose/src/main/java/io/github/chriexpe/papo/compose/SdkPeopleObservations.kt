@@ -154,6 +154,45 @@ internal fun rememberSdkRoles(owner: SdkSessionOwner): SdkPeopleRows<FfiRoleLabe
     return rows
 }
 
+/** A mounted list holds one immutable SDK activity image and projects only its visible IDs. */
+@Composable
+internal fun rememberSdkPeopleActivity(
+    owner: SdkSessionOwner,
+    ids: List<String>,
+    onFailure: (Exception) -> Unit = {},
+): List<FfiPersonActivity> {
+    var current by remember(owner) { mutableStateOf<FfiActivitySnapshot?>(null) }
+    val source =
+        remember(owner) {
+            sdkObservation(
+                open = { owner.session.observeActivity() },
+                initial = { it.snapshot() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        }
+    SdkSessionObservation(
+        owner,
+        source,
+        onFailure = {
+            current?.close()
+            current = null
+            onFailure(it)
+        },
+    ) { next ->
+        val previous = current
+        current = next
+        if (previous !== next) previous?.close()
+    }
+    DisposableEffect(owner) {
+        onDispose {
+            current?.close()
+            current = null
+        }
+    }
+    return remember(current, ids) { current?.view(ids)?.people.orEmpty() }
+}
+
 /** Presence is projected only for this displayed person, with unknown retained as absence. */
 @Composable
 internal fun rememberSdkPersonActivity(

@@ -38,7 +38,7 @@ internal fun SdkProfileSheet(
     val display =
         NativeProfileDisplay(
             account = owner,
-            me = owner.session.account().userId,
+            me = owner.account.userId,
             person =
                 member?.let {
                     NativeProfilePerson(

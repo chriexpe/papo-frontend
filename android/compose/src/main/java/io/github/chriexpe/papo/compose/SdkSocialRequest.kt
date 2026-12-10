@@ -141,7 +141,7 @@ internal fun SdkDirectMessageOptions(
         onHide = {
             state.submit(acknowledged = onDismiss) {
                 if (
-                    channel.account != owner.session.account() ||
+                    channel.account != owner.account ||
                         channel.generation != owner.session.generation()
                 )
                     throw FfiException.Superseded()

@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** The original settings hierarchy, with each real page bound to the same admitted SDK owner. */
 @Composable
@@ -17,7 +18,8 @@ internal fun SdkClientSettings(
     onLogout: () -> Unit,
     feedback: (String) -> Unit,
 ) {
-    val account = remember(owner) { owner.session.account() }
+    val account = owner.account
+    val scope = rememberSdkSurfaceScope(owner)
     val showFeedback by rememberUpdatedState(feedback)
     val metadata = rememberSdkServerMetadata(owner) { showFeedback(accountFailureMessage(it)) }
     val profiles = rememberSdkProfiles(owner)
@@ -25,14 +27,18 @@ internal fun SdkClientSettings(
     val serverName = metadata?.server?.name ?: server.address
     val name =
         displayName(profile?.member?.nickname, profile?.member?.username) ?: ui(R.string.unknown)
-    LaunchedEffect(owner) {
-        try {
-            owner.session.loadProfiles(listOf(account.userId))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            showFeedback(accountFailureMessage(failure))
+    DisposableEffect(owner, scope) {
+        val load = scope.launch {
+            if (owner.isRetiring) return@launch
+            try {
+                owner.session.loadProfiles(listOf(account.userId))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                showFeedback(accountFailureMessage(failure))
+            }
         }
+        onDispose { load.cancel() }
     }
     LaunchedEffect(profiles.failure) {
         profiles.failure?.let { showFeedback(accountFailureMessage(it)) }

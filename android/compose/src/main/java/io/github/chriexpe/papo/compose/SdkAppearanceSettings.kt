@@ -26,7 +26,7 @@ internal fun ClientPreferences.messageAppearance(account: FfiAccountId): Message
 @Composable
 internal fun SdkAppearanceSettings(owner: SdkSessionOwner, serverName: String) {
     val preferences = LocalClientPreferences.current
-    val account = remember(owner) { owner.session.account() }
+    val account = remember(owner) { owner.account }
     val appearance = preferences.messageAppearance(account)
     var error by
         remember(owner) { mutableStateOf<Int?>(R.string.sdk_account_appearance_unavailable) }

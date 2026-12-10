@@ -42,7 +42,7 @@ private class RecoveryLinkRequest(private val owner: SdkSessionOwner) :
                     saved = true
                     it.validate()
                     val received = link ?: throw FfiOperationException.InvalidData()
-                    if (received.account() != owner.session.account() || received.target() != id)
+                    if (received.account() != owner.account || received.target() != id)
                         throw FfiOperationException.InvalidData()
                     val bytes = received.exposeUrl().copyBytes()
                     try {
