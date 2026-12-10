@@ -59,7 +59,7 @@ internal fun UserAvatar(
         remember(profileContext?.server?.url, profileContext?.server?.me, id, revision) {
             if (profileContext == null || revision.isBlank()) null
             else
-                CachedImage(
+                CachedImage.legacyBytes(
                     "${profileContext.server.url}/${profileContext.server.me}/avatar/$id/$revision"
                 ) {
                     profileContext.model.avatarImage(profileContext.server, id, revision)

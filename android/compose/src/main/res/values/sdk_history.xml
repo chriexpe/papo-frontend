@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_history_gap">Some messages in this part of the conversation have not been loaded.</string>
+    <string name="sdk_history_gap_failed">Could not load this part of the conversation. The gap is still present.</string>
+    <string name="sdk_history_anchor_missing">The saved message is no longer available. Choose Latest messages to leave this position.</string>
+    <string name="sdk_mention_navigation_unavailable">Mention navigation is not available yet.</string>
+</resources>

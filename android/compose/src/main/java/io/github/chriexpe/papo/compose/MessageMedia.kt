@@ -19,26 +19,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
-import androidx.core.view.doOnLayout
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
-import coil3.request.ImageRequest
 import io.github.chriexpe.papo.core.AttachmentView
 import io.github.chriexpe.papo.core.EmbedDetailsView
 import io.github.chriexpe.papo.core.EmbedView
@@ -48,7 +33,6 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -719,7 +703,6 @@ internal fun BoxScope.MediaImage(
     onActions: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var retry by remember { mutableStateOf(0) }
     val openViewer = if (viewer) LocalMediaViewer.current else null
     val media =
         ViewerMedia(
@@ -734,269 +717,28 @@ internal fun BoxScope.MediaImage(
             gif,
             publicUrl,
         )
-    var decodeError by remember(retry, embed?.revision) { mutableStateOf(false) }
-    var decoded by remember(retry, embed?.revision) { mutableStateOf(false) }
-    var imageRatio by
-        remember(server.url, server.me, resource, embed?.id, embed?.revision, author, publicUrl) {
-            mutableStateOf<Float?>(null)
-        }
-    val data by
-        produceState<ByteArray?>(
-            null,
-            server.url,
-            server.me,
-            resource,
-            embed?.id,
-            embed?.revision,
-            author,
-            retry,
-            publicUrl,
-        ) {
-            value = null
-            try {
-                if (embed != null)
-                    value = model.embedImage(server, embed.id, embed.revision, author)
+    // Temporary presentation adapter for the remaining legacy message/viewer routes.
+    // Its final callers are replaced by the SdkMediaInput overload before entry activation.
+    val sourceKey =
+        listOf(server.url, server.me, resource, embed?.id, embed?.revision, author, publicUrl)
+    NativeMediaImage(
+        sourceKey = sourceKey,
+        description = description,
+        load = {
+            kotlinx.coroutines.flow.flow {
+                if (embed != null) emit(model.embedImage(server, embed.id, embed.revision, author))
                 else {
                     val source =
                         if (publicUrl.isNotBlank()) model.publicMediaRequest(server, publicUrl)
                         else model.mediaRequest(server.url, requireNotNull(resource))
-                    MediaCache.get(context).images(source).collect { value = it }
+                    MediaCache.get(context).images(source).collect { emit(it) }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                decodeError = true
             }
-        }
-    val loader = remember(context) { MediaImages.loader(context) }
-    val request = remember(data) { ImageRequest.Builder(context).data(data).build() }
-    if (data != null && !decodeError) {
-        FittedMediaContent(imageRatio) {
-            ManagedAsyncImage(
-                request,
-                description,
-                imageLoader = loader,
-                modifier =
-                    Modifier.fillMaxSize()
-                        .semantics {
-                            stateDescription =
-                                if (decoded) ui(R.string.loaded) else ui(R.string.loading)
-                        }
-                        .then(
-                            if (viewer)
-                                Modifier.combinedClickable(
-                                    onClick = { openViewer?.invoke(media) },
-                                    onLongClick = onActions,
-                                    onLongClickLabel = ui(R.string.message_actions),
-                                )
-                            else Modifier
-                        ),
-                contentScale = ContentScale.Fit,
-                onSuccess = {
-                    decoded = true
-                    val image = it.result.image
-                    if (image.width > 0 && image.height > 0)
-                        imageRatio = image.width.toFloat() / image.height
-                },
-                onError = { decodeError = true },
-                retentionKey = "image/${embed?.id}/${embed?.revision}/$resource/$publicUrl/$author",
-            )
-        }
-    } else if (!decodeError)
-        CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
-    if (decodeError)
-        Column(
-            Modifier.align(Alignment.Center).padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.Outlined.BrokenImage, null)
-            Text(ui(R.string.image_unavailable), style = MaterialTheme.typography.bodySmall)
-            TextButton(
-                onClick = {
-                    decodeError = false
-                    retry++
-                }
-            ) {
-                Text(ui(R.string.retry))
-            }
-        }
-    if (gif != null) GifStar(server, model, gif, Modifier.align(Alignment.TopEnd))
-}
-
-@Composable
-private fun BoxScope.PlayButton(title: String, play: () -> Unit) {
-    FilledIconButton(onClick = play, modifier = Modifier.align(Alignment.Center).size(56.dp)) {
-        Icon(Icons.Outlined.PlayArrow, ui(R.string.play_named, title), Modifier.size(30.dp))
-    }
-}
-
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class PlaybackHandle(
-    val player: ExoPlayer,
-    val source: MediaRequest,
-    initialPlayIntent: Boolean = true,
-    private val save: (PlaybackBookmark) -> Unit = {},
-) {
-    private val owners = mutableMapOf<Any, Boolean>()
-    private var visibilityPaused = true
-    private var changingVisibility = false
-    private var playIntent = initialPlayIntent
-    private val intentListener =
-        object : Player.Listener {
-            override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) {
-                if (!changingVisibility && !visibilityPaused) playIntent = ready
-            }
-        }
-
-    init {
-        player.addListener(intentListener)
-    }
-
-    private var view: PlayerView? = null
-    private var controllerVisible = true
-
-    private data class Host(
-        val container: android.widget.FrameLayout,
-        val fullscreen: Boolean,
-        val toggle: (() -> Unit)?,
-        val scale: Float,
-        val pan: androidx.compose.ui.geometry.Offset,
-        val controlsVisible: (Boolean) -> Unit,
+        },
+        onClick = if (viewer) ({ openViewer?.invoke(media) }) else null,
+        onActions = onActions,
     )
-
-    private var inlineHost: Host? = null
-    private var fullscreenHost: Host? = null
-
-    fun acquire(owner: Any) {
-        owners[owner] = false
-        applyVisibility()
-    }
-
-    fun setVisible(owner: Any, visible: Boolean) {
-        if (owner in owners) {
-            owners[owner] = visible
-            applyVisibility()
-        }
-    }
-
-    private fun applyVisibility() {
-        val visible = owners.values.any { it }
-        if (visible && visibilityPaused) {
-            visibilityPaused = false
-            changingVisibility = true
-            try {
-                player.playWhenReady = playIntent
-            } finally {
-                changingVisibility = false
-            }
-        } else if (!visible && !visibilityPaused) {
-            playIntent = player.playWhenReady
-            visibilityPaused = true
-            changingVisibility = true
-            try {
-                player.pause()
-            } finally {
-                changingVisibility = false
-            }
-        }
-    }
-
-    // Inline, fullscreen and near-viewport retention each hold a lease. Detaching one host must
-    // not destroy a player that the shared viewer is still using.
-    fun release(owner: Any) {
-        if (owners.remove(owner) == null) return
-        if (owners.isEmpty()) {
-            save(
-                PlaybackBookmark(
-                    player.currentPosition.coerceAtLeast(0),
-                    if (visibilityPaused) playIntent else player.playWhenReady,
-                )
-            )
-            view?.let { native ->
-                (native.parent as? android.view.ViewGroup)?.removeView(native)
-                native.player = null
-            }
-            view = null
-            inlineHost = null
-            fullscreenHost = null
-            player.removeListener(intentListener)
-            player.release()
-        } else applyVisibility()
-    }
-
-    fun bind(
-        container: android.widget.FrameLayout,
-        fullscreen: Boolean,
-        toggle: (() -> Unit)?,
-        scale: Float,
-        pan: androidx.compose.ui.geometry.Offset,
-        controlsVisible: (Boolean) -> Unit = {},
-    ) {
-        val host = Host(container, fullscreen, toggle, scale, pan, controlsVisible)
-        if (fullscreen) fullscreenHost = host else inlineHost = host
-        if (view == null)
-            view =
-                (android.view.LayoutInflater.from(container.context)
-                        .inflate(R.layout.compose_player, null) as PlayerView)
-                    .apply {
-                        this.player = this@PlaybackHandle.player
-                        setControllerVisibilityListener(
-                            PlayerView.ControllerVisibilityListener { visibility ->
-                                controllerVisible = visibility == android.view.View.VISIBLE
-                                (fullscreenHost ?: inlineHost)
-                                    ?.controlsVisible
-                                    ?.invoke(controllerVisible)
-                            }
-                        )
-                    }
-        attach()
-    }
-
-    fun unbind(container: android.widget.FrameLayout) {
-        if (inlineHost?.container === container) inlineHost = null
-        if (fullscreenHost?.container === container) fullscreenHost = null
-        attach()
-    }
-
-    private fun attach() {
-        val native = view ?: return
-        val host = fullscreenHost ?: inlineHost
-        if (host == null) {
-            (native.parent as? android.view.ViewGroup)?.removeView(native)
-            return
-        }
-        val moved = native.parent !== host.container
-        if (moved) {
-            (native.parent as? android.view.ViewGroup)?.removeView(native)
-            host.container.addView(
-                native,
-                android.widget.FrameLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-        }
-        // Media3 invokes the listener during icon synchronization too. Only
-        // changing modes is a user action; initialization must not exit again.
-        native.setFullscreenButtonClickListener(
-            if (host.toggle != null)
-                PlayerView.FullscreenButtonClickListener { requested ->
-                    if (requested != host.fullscreen) host.toggle()
-                }
-            else null
-        )
-        native.setFullscreenButtonState(host.fullscreen)
-        host.controlsVisible(controllerVisible)
-        native.videoSurfaceView?.doOnLayout { surface ->
-            (surface as? android.view.TextureView)?.setTransform(
-                android.graphics.Matrix().apply {
-                    postScale(host.scale, host.scale, surface.width / 2f, surface.height / 2f)
-                    postTranslate(host.pan.x, host.pan.y)
-                }
-            )
-        }
-        if (moved) native.showController()
-    }
+    if (gif != null) GifStar(server, model, gif, Modifier.align(Alignment.TopEnd))
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -1023,108 +765,24 @@ internal fun BoxScope.PlayableMedia(
     onFullscreen: ((PlaybackHandle) -> Unit)? = null,
     onControlsVisible: (Boolean) -> Unit = {},
 ) {
-    val activity = rememberMediaActivity()
-    Box(Modifier.fillMaxSize().then(activity.modifier)) {
-        PlayableMediaContent(
-            server,
-            model,
-            id,
-            title,
-            active && (activity.retained || handoff != null),
-            activate,
-            resource,
-            audio,
-            poster,
-            embedPoster,
-            waveform,
-            publicUrl,
-            onVideoRatio,
-            onExpand,
-            videoScale,
-            videoPan,
-            handoff,
-            fullscreen,
-            onFullscreen,
-            activity.visible,
-            onControlsVisible,
-        )
-    }
-}
-
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable
-private fun BoxScope.PlayableMediaContent(
-    server: ServerState,
-    model: PapoViewModel,
-    id: String,
-    title: String,
-    active: Boolean,
-    activate: () -> Unit,
-    resource: MediaResource?,
-    audio: Boolean,
-    poster: MediaResource?,
-    embedPoster: EmbedView?,
-    waveform: WaveformState,
-    publicUrl: String,
-    onVideoRatio: (Float) -> Unit,
-    onExpand: (() -> Unit)?,
-    videoScale: Float,
-    videoPan: androidx.compose.ui.geometry.Offset,
-    handoff: PlaybackHandle?,
-    fullscreen: Boolean,
-    onFullscreen: ((PlaybackHandle) -> Unit)?,
-    mediaVisible: Boolean,
-    onControlsVisible: (Boolean) -> Unit,
-) {
-    var initialSeek by remember(id) { mutableStateOf<Float?>(null) }
-    if (!active) {
-        if (audio)
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FilledIconButton(onClick = activate, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.PlayArrow, ui(R.string.play_named, title))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        title,
-                        modifier =
-                            Modifier.then(
-                                if (onExpand != null)
-                                    Modifier.clickable(
-                                        onClickLabel = "Open $title",
-                                        onClick = onExpand,
-                                    )
-                                else Modifier
-                            ),
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    AudioWaveformSeek(
-                        waveform,
-                        0f,
-                        waveform.data != null,
-                        id,
-                        {
-                            initialSeek = it
-                            activate()
-                        },
-                        Modifier.fillMaxWidth(),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("0:00", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            waveform.data?.durationMs?.let(::audioTime) ?: "—:—",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        else {
+    val context = LocalContext.current
+    // This wrapper is only for the old MessageMedia/MediaViewer callers. Delete it with their
+    // final SDK caller migration; the shared native player never dispatches to a legacy runtime.
+    val sourceKey = listOf(server.url, server.me, resource, publicUrl)
+    NativePlayableMedia(
+        sourceKey = sourceKey,
+        openSource = {
+            val source =
+                if (publicUrl.isNotBlank()) model.publicMediaRequest(server, publicUrl)
+                else model.mediaRequest(server.url, requireNotNull(resource))
+            NativePlaybackSource(Uri.parse(source.url), MediaCache.get(context).factory(source))
+        },
+        id = id,
+        title = title,
+        active = active,
+        activate = activate,
+        audio = audio,
+        poster = {
             if (embedPoster != null && embedPoster.sourceType != "custom")
                 VideoPoster(server, model, resource, publicUrl, embedPoster)
             else if (poster != null || embedPoster != null)
@@ -1136,277 +794,18 @@ private fun BoxScope.PlayableMediaContent(
                     embed = embedPoster,
                     viewer = false,
                 )
-            PlayButton(title, activate)
-        }
-        return
-    }
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var error by remember(id) { mutableStateOf("") }
-    var ready by
-        remember(id) {
-            mutableStateOf(
-                handoff?.player?.playbackState in listOf(Player.STATE_READY, Player.STATE_ENDED)
-            )
-        }
-    var retry by remember(id) { mutableStateOf(0) }
-    val registry = LocalMediaVisibilityRegistry.current
-    val row = LocalMediaRowId.current
-    val retainedPlayback = remember(id, retry) { if (retry == 0) registry?.player(id) else null }
-    val existing = handoff ?: retainedPlayback
-    val source by
-        produceState<MediaRequest?>(null, id, retry) {
-            try {
-                value =
-                    existing?.source
-                        ?: if (publicUrl.isNotBlank()) model.publicMediaRequest(server, publicUrl)
-                        else model.mediaRequest(server.url, requireNotNull(resource))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = ui(R.string.media_unavailable_tap_to_retry)
-            }
-        }
-    val bookmarks = LocalPlaybackBookmarks.current
-    val playback =
-        remember(source, existing) {
-            existing
-                ?: source?.let { request ->
-                    val bookmark = bookmarks?.get(id)
-                    val factory = MediaCache.get(context).factory(request)
-                    val player =
-                        ExoPlayer.Builder(context)
-                            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
-                            .build()
-                            .apply {
-                                setMediaItem(MediaItem.fromUri(request.url))
-                                bookmark?.let { seekTo(it.position) }
-                                playWhenReady = false
-                                prepare()
-                            }
-                    PlaybackHandle(player, request, bookmark?.playWhenVisible ?: true) {
-                        bookmarks?.save(id, it)
-                    }
-                }
-        }
-    val player = playback?.player
-    val owner = remember { Any() }
-    DisposableEffect(player, lifecycle) {
-        playback?.let { registry?.retainPlayer(id, row, it) }
-        playback?.acquire(owner)
-        val listener =
-            object : Player.Listener {
-                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                    if (videoSize.width > 0 && videoSize.height > 0)
-                        onVideoRatio(
-                            videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio /
-                                videoSize.height
-                        )
-                }
-
-                override fun onPlayerError(e: PlaybackException) {
-                    error = ui(R.string.playback_failed_tap_to_retry)
-                }
-
-                override fun onPlaybackStateChanged(state: Int) {
-                    ready = state == Player.STATE_READY || state == Player.STATE_ENDED
-                    if (
-                        state == Player.STATE_READY &&
-                            initialSeek != null &&
-                            player != null &&
-                            player.duration > 0
-                    ) {
-                        val fraction = initialSeek!!
-                        initialSeek = null
-                        player.seekTo((fraction * player.duration).toLong())
-                    }
-                }
-            }
-        player?.addListener(listener)
-        // A retained player can already be ready before this row attaches its
-        // listener; that state will not necessarily emit another transition.
-        ready =
-            player?.playbackState == Player.STATE_READY ||
-                player?.playbackState == Player.STATE_ENDED
-        player?.videoSize?.let { size ->
-            if (size.width > 0 && size.height > 0)
-                onVideoRatio(size.width.toFloat() * size.pixelWidthHeightRatio / size.height)
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) player?.pause()
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            player?.removeListener(listener)
-            playback?.release(owner)
-        }
-    }
-    DisposableEffect(playback, registry, row) {
-        registry?.register(owner, row) { playback?.setVisible(owner, false) }
-        onDispose { registry?.unregister(owner) }
-    }
-    SideEffect { playback?.setVisible(owner, mediaVisible && registry?.isVisible(row) != false) }
-    if (player == null)
-        CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), strokeWidth = 2.dp)
-    else
-        Box(
-            Modifier.fillMaxSize()
-                .testTag(
-                    if (!fullscreen && !audio && LocalViewedMedia.current?.id == id)
-                        "inline-player-$id"
-                    else "player-$id"
-                )
-                .semantics {
-                    stateDescription = if (ready) ui(R.string.ready) else ui(R.string.loading_state)
-                }
-        ) {
-            if (audio)
-                AudioControls(
-                    player,
-                    title,
-                    waveform,
-                    id,
-                    if (onExpand != null) {
-                        {
-                            if (onFullscreen != null) onFullscreen(requireNotNull(playback))
-                            else onExpand()
-                        }
-                    } else null,
-                )
-            else
-                AndroidView(
-                    factory = { android.widget.FrameLayout(it) },
-                    onRelease = { playback?.unbind(it) },
-                    update = { host ->
-                        playback?.bind(
-                            host,
-                            fullscreen,
-                            if (onFullscreen != null) {
-                                { onFullscreen(playback) }
-                            } else null,
-                            videoScale,
-                            videoPan,
-                            onControlsVisible,
-                        )
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-        }
-    if (error.isNotBlank())
-        Column(
-            Modifier.align(Alignment.Center)
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(error, style = MaterialTheme.typography.bodySmall)
-            TextButton(
-                onClick = {
-                    error = ""
-                    if (player == null) retry++
-                    else {
-                        player.prepare()
-                        player.play()
-                    }
-                }
-            ) {
-                Text(ui(R.string.retry))
-            }
-        }
-}
-
-/** Audio has its own controls and never creates a video surface. */
-@Composable
-private fun AudioControls(
-    player: Player,
-    title: String,
-    waveform: WaveformState,
-    id: String,
-    onExpand: (() -> Unit)? = null,
-) {
-    var playing by remember(player) { mutableStateOf(player.isPlaying) }
-    var position by remember(player) { mutableLongStateOf(0) }
-    var duration by remember(player) { mutableLongStateOf(waveform.data?.durationMs ?: 0) }
-    DisposableEffect(player) {
-        val listener =
-            object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playing = isPlaying
-                }
-            }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
-    }
-    LaunchedEffect(player) {
-        while (true) {
-            position = player.currentPosition.coerceAtLeast(0)
-            duration = player.duration.takeIf { it > 0 } ?: waveform.data?.durationMs ?: 0
-            delay(250)
-        }
-    }
-    Row(
-        Modifier.fillMaxSize()
-            .testTag("audio-controls")
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        FilledIconButton(
-            onClick = {
-                if (player.isPlaying) player.pause()
-                else {
-                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-                    player.play()
-                }
-            },
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                if (playing) "Pause $title" else ui(R.string.play_named, title),
-            )
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                modifier =
-                    Modifier.then(
-                        if (onExpand != null)
-                            Modifier.clickable(onClickLabel = "Open $title", onClick = onExpand)
-                        else Modifier
-                    ),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            AudioWaveformSeek(
-                waveform,
-                if (duration > 0) position.toFloat() / duration else 0f,
-                duration > 0,
-                id,
-                onSeek = { fraction ->
-                    val target = (fraction * duration).toLong()
-                    player.seekTo(target)
-                    position = target
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(audioTime(position), style = MaterialTheme.typography.labelSmall)
-                Text(
-                    audioTime(duration),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-private fun audioTime(milliseconds: Long): String {
-    val seconds = milliseconds.coerceAtLeast(0) / 1000
-    return "%d:%02d".format(seconds / 60, seconds % 60)
+        },
+        waveform = waveform,
+        onVideoRatio = onVideoRatio,
+        onExpand = onExpand,
+        videoScale = videoScale,
+        videoPan = videoPan,
+        handoff = handoff,
+        fullscreen = fullscreen,
+        onFullscreen = onFullscreen,
+        onControlsVisible = onControlsVisible,
+        viewed = LocalViewedMedia.current?.id == id,
+    )
 }
 
 internal fun isPublicLink(raw: String): Boolean = runCatching {

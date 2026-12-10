@@ -45,7 +45,8 @@ pub(crate) const PASSWORD_MAX_CHARS: usize = 64;
 pub(crate) const NEW_USERNAME_MIN_CHARS: usize = 3;
 /// The shortest password Create account takes, in characters. The rules are
 /// the test backend's (`docs/design.md` §7, Open).
-pub(crate) const NEW_PASSWORD_MIN_CHARS: usize = 8;
+pub(crate) const NEW_PASSWORD_MIN_CHARS: usize =
+    papo_sdk::operations::password::NEW_PASSWORD_MIN_CHARS;
 
 /// Which host shows the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

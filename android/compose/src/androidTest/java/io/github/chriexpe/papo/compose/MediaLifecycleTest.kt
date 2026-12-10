@@ -1,10 +1,14 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package io.github.chriexpe.papo.compose
 
+import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.chriexpe.papo.core.MediaRequest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -71,7 +75,10 @@ class MediaLifecycleTest {
                 val handle =
                     PlaybackHandle(
                         player,
-                        MediaRequest("asset:///demo/$file", emptyMap(), file, "demo"),
+                        NativePlaybackSource(
+                            Uri.parse("asset:///demo/$file"),
+                            DefaultDataSource.Factory(context),
+                        ),
                         true,
                     ) {
                         saved = it
@@ -128,12 +135,29 @@ class MediaLifecycleTest {
             val loader = MediaImages.loader(context)
             val owner = "decode-${System.nanoTime()}"
             var staticLoads = 0
+            var releases = 0
             fun request(identity: String, asset: String, onLoad: () -> Unit) =
                 coil3.request.ImageRequest.Builder(context)
                     .data(
                         CachedImage(identity) {
                             onLoad()
-                            context.assets.open(asset).use { it.readBytes() }
+                            val bytes = context.assets.open(asset).use { it.readBytes() }
+                            encodedMediaStream(
+                                EncodedMediaReader(
+                                    bytes.size.toLong(),
+                                    { offset, count ->
+                                        assertTrue(
+                                            count <= EncodedMediaReader.MAX_READ_BYTES.toUInt()
+                                        )
+                                        bytes.copyOfRange(
+                                            offset.toInt(),
+                                            offset.toInt() + count.toInt(),
+                                        )
+                                    },
+                                ) {
+                                    releases++
+                                }
+                            )
                         }
                     )
                     .size(256)
@@ -165,7 +189,90 @@ class MediaLifecycleTest {
             assertEquals(2, animationLoads)
             assertFalse(animated.image.shareable)
             assertNotSame(animated.image, another.image)
+            assertEquals("Decoded images release the encoded source pins", 4, releases)
+            val invalid =
+                loader.execute(
+                    coil3.request.ImageRequest.Builder(context)
+                        .data(
+                            CachedImage("$owner/invalid") {
+                                encodedMediaStream(
+                                    EncodedMediaReader(
+                                        12,
+                                        { _, count ->
+                                            ByteArray(count.toInt())
+                                        },
+                                    ) {
+                                        releases++
+                                    }
+                                )
+                            }
+                        )
+                        .size(256)
+                        .build()
+                )
+            assertTrue(invalid is coil3.request.ErrorResult)
+            assertEquals("Decode failure must also close its source", 5, releases)
             loader.memoryCache?.clear()
             Unit
         }
+
+    @Test
+    fun media3SeeksReadTheSelectedRangeAndRejectTruncatedSources() {
+        val bytes = ByteArray(EncodedMediaReader.MAX_READ_BYTES + 19) { it.toByte() }
+        var released = 0
+        val source =
+            EncodedMediaDataSource(false) {
+                EncodedMediaReader(
+                    bytes.size.toLong(),
+                    { offset, count ->
+                        bytes.copyOfRange(offset.toInt(), offset.toInt() + count.toInt())
+                    },
+                ) {
+                    released++
+                }
+            }
+        val target = ByteArray(100)
+        try {
+            assertEquals(
+                6L,
+                source.open(
+                    DataSpec.Builder()
+                        .setUri("papo-sdk://fixture")
+                        .setPosition(37)
+                        .setLength(6)
+                        .build()
+                ),
+            )
+            assertEquals(6, source.read(target, 2, 80))
+            assertArrayEquals(bytes.copyOfRange(37, 43), target.copyOfRange(2, 8))
+            assertEquals(-1, source.read(target, 0, 1))
+            source.close()
+            assertEquals(1, released)
+            assertEquals(
+                9L,
+                source.open(
+                    DataSpec.Builder()
+                        .setUri("papo-sdk://fixture")
+                        .setPosition(bytes.size - 9L)
+                        .build()
+                ),
+            )
+            assertEquals(9, source.read(target, 0, target.size))
+            assertArrayEquals(bytes.takeLast(9).toByteArray(), target.copyOfRange(0, 9))
+        } finally {
+            source.close()
+        }
+        assertEquals(2, released)
+
+        val truncated =
+            EncodedMediaDataSource(false) {
+                EncodedMediaReader(20, { _, _ -> byteArrayOf() }, {})
+            }
+        try {
+            truncated.open(DataSpec.Builder().setUri("papo-sdk://truncated").build())
+            assertThrows(java.io.EOFException::class.java) { truncated.read(target, 0, 10) }
+        } finally {
+            truncated.close()
+        }
+    }
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_registry_observation_ended">The saved server list is unavailable. Open the app again to reconnect.</string>
+    <string name="sdk_removal_cleanup">Removal cleanup</string>
+    <string name="sdk_sign_out_cleanup">Sign out cleanup</string>
+    <string name="sdk_remote_cleanup_pending">Remote notification cleanup has not completed.</string>
+    <string name="sdk_remote_cleanup_unknown">The server may have completed notification cleanup, but its result is unknown. It has not been retried automatically.</string>
+    <string name="sdk_remote_cleanup_forgotten">Remote recovery was forgotten locally. Remote removal is unconfirmed.</string>
+    <string name="sdk_remote_cleanup_removed">Remote notification cleanup was confirmed. Remaining local cleanup is still in progress.</string>
+    <string name="sdk_remote_cleanup_untracked">No active notification registration is tracked locally. This does not confirm that no historical registration remains on the server.</string>
+    <string name="sdk_retry_remote_cleanup">Retry remote cleanup</string>
+    <string name="sdk_retry_local_cleanup">Retry local cleanup</string>
+    <string name="sdk_forget_locally">Forget locally</string>
+    <string name="sdk_forget_locally_description">Stop recovering this notification registration and finish local cleanup. This does not remove or confirm removal of the remote registration.</string>
+</resources>

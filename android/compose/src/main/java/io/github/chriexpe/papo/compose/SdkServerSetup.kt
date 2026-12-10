@@ -6,7 +6,8 @@ import com.papo.sdk.generated.FfiServerSetup
 /**
  * Preserves the original setup entry without pretending that its owner sign-in was verified. The
  * SDK has atomic provision, but neither it nor Desktop has the separate verification step required
- * before this form may advance to the existing server-name screen.
+ * before this form may advance to the existing server-name screen. The retained native entry owns
+ * and releases setup; rotating this presentation must not release its original capability.
  */
 @Composable
 internal fun SdkServerSetup(
@@ -19,12 +20,6 @@ internal fun SdkServerSetup(
     key(setup) {
         var registration by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf("") }
-        DisposableEffect(setup) {
-            onDispose {
-                setup.release()
-                setup.close()
-            }
-        }
         AuthenticationForm(
             identity = setup,
             name = address,

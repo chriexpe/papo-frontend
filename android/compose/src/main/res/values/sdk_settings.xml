@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_session_end_unconfirmed">Couldn’t confirm whether this session ended. Refresh the list before another attempt.</string>
+    <string name="sdk_session_ended_refresh_failed">Session ended, but the session list couldn’t be refreshed.</string>
+    <string name="sdk_settings_outcome_unknown">Couldn’t confirm whether the change was saved. It will not be sent again automatically.</string>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_registry_observation_ended">A lista de servidores salvos está indisponível. Abra o app novamente para reconectar.</string>
+    <string name="sdk_removal_cleanup">Limpeza da remoção</string>
+    <string name="sdk_sign_out_cleanup">Limpeza ao sair</string>
+    <string name="sdk_remote_cleanup_pending">A limpeza remota de notificações ainda não foi concluída.</string>
+    <string name="sdk_remote_cleanup_unknown">O servidor pode ter concluído a limpeza de notificações, mas o resultado é desconhecido. Não houve uma nova tentativa automática.</string>
+    <string name="sdk_remote_cleanup_forgotten">A recuperação remota foi esquecida localmente. A remoção remota não foi confirmada.</string>
+    <string name="sdk_remote_cleanup_removed">A limpeza remota de notificações foi confirmada. A limpeza local restante ainda está em andamento.</string>
+    <string name="sdk_remote_cleanup_untracked">Nenhum registro ativo de notificações é conhecido localmente. Isso não confirma a ausência de registros antigos no servidor.</string>
+    <string name="sdk_retry_remote_cleanup">Tentar limpeza remota novamente</string>
+    <string name="sdk_retry_local_cleanup">Tentar limpeza local novamente</string>
+    <string name="sdk_forget_locally">Esquecer localmente</string>
+    <string name="sdk_forget_locally_description">Parar de recuperar este registro de notificações e concluir a limpeza local. Isso não remove nem confirma a remoção do registro remoto.</string>
+</resources>

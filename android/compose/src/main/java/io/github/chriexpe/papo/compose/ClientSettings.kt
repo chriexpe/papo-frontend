@@ -74,19 +74,6 @@ private val settingsDestinations
             ),
         )
 
-internal data class SettingEntry(
-    val id: String,
-    val page: String,
-    val title: String,
-    val summary: String,
-    val keywords: String = "",
-)
-
-internal fun searchFold(value: String) =
-    java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "")
-        .lowercase(java.util.Locale.ROOT)
-
 private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List<SettingEntry> =
     buildList {
         add(

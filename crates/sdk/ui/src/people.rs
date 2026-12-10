@@ -6,7 +6,7 @@ use crate::{
     hex_colour::hex_colour,
     resource_list::{self, List},
 };
-use papo_sdk::{ClientError, Generated, ResourceSnapshot, Session, UserProfile, Uuid};
+use papo_sdk::{ClientError, Generated, MediaSource, ResourceSnapshot, Session, UserProfile, Uuid};
 
 /// Label from the current role definition.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +60,9 @@ impl MemberItem {
 pub struct ProfileItem {
     /// Person and role presentation.
     pub member: MemberItem,
+    /// The admitted banner's SDK selector, without bytes or a locally constructed URL.
+    /// An absent or empty backend identifier means no banner.
+    pub banner_source: Option<MediaSource>,
     /// Backend biography, if supplied.
     pub description: Option<String>,
     /// Backend custom typing phrase, distinct from active channel typing.
@@ -163,6 +166,12 @@ pub fn requested_profile(snapshot: &ResourceSnapshot, id: Uuid) -> Option<Profil
 fn profile(snapshot: &ResourceSnapshot, id: Uuid) -> ProfileItem {
     ProfileItem {
         member: member(snapshot, id),
+        banner_source: snapshot
+            .profiles
+            .get(id)
+            .and_then(|profile| profile.banner_media.clone())
+            .filter(|media| !media.is_empty())
+            .map(MediaSource::Blob),
         description: snapshot
             .profiles
             .get(id)
@@ -181,8 +190,36 @@ fn profile(snapshot: &ResourceSnapshot, id: Uuid) -> ProfileItem {
 
 #[cfg(test)]
 mod tests {
-    use super::{MemberItem, RoleLabel};
-    use papo_sdk::Uuid;
+    use super::{MemberItem, RoleLabel, requested_profile};
+    use papo_sdk::{MediaSource, ResourceSnapshot, SnapshotRows, UserProfile, Uuid};
+
+    #[test]
+    fn a_requested_banner_keeps_its_admitted_blob_selector_and_empty_means_absent() {
+        let user = Uuid::from_u128(100);
+        for banner in [None, Some(""), Some("opaque-banner-id")] {
+            let snapshot = ResourceSnapshot::fictional(
+                SnapshotRows {
+                    profiles: vec![UserProfile {
+                        id: Some(user.to_string()),
+                        username: Some("profile-person".into()),
+                        banner_media: banner.map(str::to_owned),
+                        ..UserProfile::default()
+                    }],
+                    ..SnapshotRows::default()
+                },
+                user,
+            )
+            .expect("valid profile fixture");
+            let profile = requested_profile(&snapshot, user).expect("requested profile");
+            assert_eq!(
+                profile.banner_source,
+                banner
+                    .filter(|media| !media.is_empty())
+                    .map(|media| MediaSource::Blob(media.to_owned())),
+            );
+            assert!(requested_profile(&snapshot, Uuid::from_u128(101)).is_none());
+        }
+    }
 
     fn role(n: u128, color: Option<&str>) -> RoleLabel {
         RoleLabel {

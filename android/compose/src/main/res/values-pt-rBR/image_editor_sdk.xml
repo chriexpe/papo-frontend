@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_image_fixed_output">%1$s × %2$s · até %3$s</string>
+    <string name="sdk_image_edited_output">%1$s × %2$s → %3$s × %4$s · %5$s</string>
+    <string name="sdk_image_animation_original">Esta animação usará a imagem original. O recorte está indisponível.</string>
+    <string name="sdk_image_animation_unsupported">Escolha uma imagem estática para esta foto. Este editor não pode recortar uma animação.</string>
+    <string name="sdk_attachment_private_name">A remoção de metadados também usa um nome de arquivo aleatório.</string>
+    <string name="sdk_attachment_metadata_unavailable">Este anexo exige a remoção de metadados, mas esse arquivo não pode ser limpo aqui. Escolha se deseja manter os metadados.</string>
+    <string name="sdk_attachment_keep_metadata">Manter metadados</string>
+    <string name="sdk_attachment_inspection_failed">Não foi possível examinar este anexo. A edição de imagem está indisponível.</string>
+</resources>

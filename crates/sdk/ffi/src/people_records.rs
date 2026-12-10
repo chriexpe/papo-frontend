@@ -87,6 +87,8 @@ impl From<&ui::MemberItem> for FfiMemberItem {
 pub struct FfiProfileItem {
     /// The same lightweight identity and role presentation as other member surfaces.
     pub member: FfiMemberItem,
+    /// The existing SDK banner representation, resolved only through the original session.
+    pub banner_source: Option<crate::media_source::FfiMediaSource>,
     /// Profile description, when supplied.
     pub description: Option<String>,
     /// User's custom typing text, when supplied.
@@ -100,6 +102,7 @@ impl From<&ui::ProfileItem> for FfiProfileItem {
     fn from(value: &ui::ProfileItem) -> Self {
         Self {
             member: (&value.member).into(),
+            banner_source: value.banner_source.as_ref().map(Into::into),
             description: value.description.clone(),
             typing_phrase: value.typing_phrase.clone(),
             status_message: value.status_message.clone(),

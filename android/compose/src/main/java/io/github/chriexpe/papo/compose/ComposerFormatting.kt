@@ -2,16 +2,17 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import io.github.chriexpe.papo.core.FormatAssistant
-import io.github.chriexpe.papo.core.FormatEdit
+import com.papo.sdk.generated.FfiPairClosing
+import com.papo.sdk.generated.FfiPairEdit
+import com.papo.sdk.generated.FfiTextChangeSource
 
 /**
- * Only actual collapsed keyboard edits reach core. IME composition, selected replacements, paste
- * and programmatic mention/sticker inserts keep native text semantics. Apply the user's edit first
- * to retain bound mention identities.
+ * Only actual collapsed keyboard edits reach the shared formatter. IME composition, selected
+ * replacements, paste and programmatic mention/sticker inserts keep native text semantics. Apply
+ * the user's edit first to retain bound mention identities.
  */
 internal class ComposerFormatting : AutoCloseable {
-    private val assistant = FormatAssistant()
+    private val assistant = FfiPairClosing()
     private var expected: String? = null
 
     fun sync(draft: ComposerDraft) {
@@ -29,7 +30,8 @@ internal class ComposerFormatting : AutoCloseable {
                 next.selection.collapsed &&
                 written.value == next &&
                 draft.text.validUnicode() &&
-                next.text.validUnicode()
+                next.text.validUnicode() &&
+                next.text.validUtf16Boundary(next.selection.end)
         val edit =
             when {
                 !nativeEdit -> {
@@ -37,14 +39,21 @@ internal class ComposerFormatting : AutoCloseable {
                     null
                 }
                 draft.value.composition != null || next.composition != null -> {
-                    assistant.track(draft.text, next.text)
+                    assistant.change(
+                        draft.text,
+                        next.text,
+                        next.selection.end.toULong(),
+                        FfiTextChangeSource.IME_COMMIT,
+                    )
                     null
                 }
                 else ->
                     assistant.change(
                         draft.text,
                         next.text,
-                        next.text.codePointCount(0, next.selection.end).toUInt(),
+                        next.selection.end.toULong(),
+                        if (next.text.length - draft.text.length > 2) FfiTextChangeSource.PASTE
+                        else FfiTextChangeSource.TYPING,
                     )
             }
         val result = edit?.let { written.applyFormatting(it) } ?: written
@@ -57,14 +66,12 @@ internal class ComposerFormatting : AutoCloseable {
         if (
             draft.value.composition != null ||
                 !draft.value.selection.collapsed ||
-                !draft.text.validUnicode()
+                !draft.text.validUnicode() ||
+                !draft.text.validUtf16Boundary(draft.value.selection.end)
         )
             return null
         val edit =
-            assistant.skip(
-                draft.text,
-                draft.text.codePointCount(0, draft.value.selection.end).toUInt(),
-            ) ?: return null
+            assistant.skipCloser(draft.text, draft.value.selection.end.toULong()) ?: return null
         return draft.applyFormatting(edit).also { expected = it.text }
     }
 
@@ -73,14 +80,10 @@ internal class ComposerFormatting : AutoCloseable {
     }
 }
 
-private fun ComposerDraft.applyFormatting(edit: FormatEdit): ComposerDraft {
-    val caret =
-        edit.text.offsetByCodePoints(
-            0,
-            edit.caret.toInt().coerceIn(0, edit.text.codePointCount(0, edit.text.length)),
-        )
-    return edited(TextFieldValue(edit.text, TextRange(caret)))
-}
+private fun ComposerDraft.applyFormatting(edit: FfiPairEdit): ComposerDraft =
+    edited(
+        TextFieldValue(edit.text, TextRange(edit.caretUtf16.toInt().coerceIn(0, edit.text.length)))
+    )
 
 /**
  * A transient half-surrogate must stay with the editor, never cross UniFFI's strict UTF-8 boundary.
@@ -96,3 +99,13 @@ internal fun String.validUnicode(): Boolean {
     }
     return true
 }
+
+/**
+ * IME may temporarily expose a code-unit position inside a surrogate pair. Keep that edit native.
+ */
+internal fun String.validUtf16Boundary(offset: Int): Boolean =
+    offset in 0..length &&
+        (offset == 0 ||
+            offset == length ||
+            !this[offset - 1].isHighSurrogate() ||
+            !this[offset].isLowSurrogate())

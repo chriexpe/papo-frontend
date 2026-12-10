@@ -1,0 +1,171 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.papo.sdk.generated.*
+
+/** Formats SDK evidence only; lower bounds retain the Desktop's existing `n+` presentation. */
+internal fun sdkMentionLabel(count: FfiUnreadCount?): String? =
+    when (count) {
+        is FfiUnreadCount.Exact -> count.count.takeIf { it > 0uL }?.toString()
+        is FfiUnreadCount.AtLeast -> count.count.takeIf { it > 0uL }?.let { "$it+" }
+        null -> null
+    }
+
+@Composable
+internal fun SdkChannelItem(
+    channel: FfiChannelItem,
+    muted: Boolean?,
+    onOpen: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val badges = channel.badges
+    val mentions = sdkMentionLabel(badges?.mentionCount)
+    val unread = badges?.hasUnread == true
+    DensityListItem(
+        headlineContent = {
+            Text(
+                channel.name.orEmpty(),
+                fontWeight = if (muted != true && unread) FontWeight.Bold else FontWeight.Medium,
+                color =
+                    MaterialTheme.colorScheme.onSurface.copy(
+                        alpha = if (muted == true) .55f else 1f
+                    ),
+            )
+        },
+        supportingContent =
+            channel.topic
+                ?.takeIf { it.isNotBlank() }
+                ?.let { topic ->
+                    { Text(topic, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
+        leadingContent = {
+            Box(
+                Modifier.size(LocalUiDimensions.current.listIcon)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (channel.kind == FfiChannelKind.VOICE)
+                    Icon(
+                        Icons.Outlined.VolumeUp,
+                        ui(R.string.voice_channel),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                else Text("#", fontSize = 23.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        trailingContent = {
+            when {
+                muted == true ->
+                    Icon(Icons.Outlined.NotificationsOff, ui(R.string.channel_muted_state))
+                mentions != null -> Badge { Text(mentions) }
+                unread ->
+                    Box(
+                        Modifier.size(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                else ->
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+            }
+        },
+        modifier =
+            Modifier.clip(RoundedCornerShape(18.dp))
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = onSettings,
+                    onLongClickLabel = ui(R.string.channel_settings),
+                ),
+    )
+}
+
+@Composable
+internal fun SdkDirectMessageItem(
+    owner: SdkSessionOwner,
+    item: FfiDirectMessageItem,
+    badges: FfiChannelBadges?,
+    slots: SdkChannelListSlots,
+    onOpen: () -> Unit,
+    onProfile: () -> Unit,
+    onOptions: () -> Unit,
+) {
+    val name = item.nickname ?: item.username.orEmpty()
+    val mentions = sdkMentionLabel(badges?.mentionCount)
+    val unread = badges?.hasUnread == true
+    DensityListItem(
+        headlineContent = {
+            Text(
+                name,
+                color = slots.nameColor(owner, item.userId),
+                fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingContent = {
+            Box(
+                Modifier.size(48.dp).clickable(onClick = onProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                slots.avatar(
+                    owner,
+                    item.userId,
+                    name,
+                    Modifier.size(LocalUiDimensions.current.listIcon),
+                    CircleShape,
+                )
+            }
+        },
+        trailingContent = {
+            when {
+                mentions != null -> Badge { Text(mentions) }
+                unread ->
+                    Box(
+                        Modifier.size(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                else -> Icon(Icons.Outlined.ChevronRight, null)
+            }
+        },
+        modifier =
+            Modifier.testTag("dm-${item.account.serverId}-${item.channelId}")
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = onOptions,
+                    onLongClickLabel = ui(R.string.conversation_options),
+                ),
+    )
+}
+
+@Composable
+internal fun SdkSearchHeading(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 20.dp, top = 20.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}

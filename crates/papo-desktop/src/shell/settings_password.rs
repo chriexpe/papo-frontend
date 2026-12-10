@@ -143,10 +143,6 @@ async fn change_password(
     let session = client.session(account)?;
     session
         .operations()
-        .prepare_password_reset(account.user())
-        .await?;
-    session
-        .auth()
         .change_password(ChangePasswordRequest {
             password: password.clone(),
         })

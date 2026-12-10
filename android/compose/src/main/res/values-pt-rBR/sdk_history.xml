@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sdk_history_gap">Algumas mensagens desta parte da conversa ainda não foram carregadas.</string>
+    <string name="sdk_history_gap_failed">Não foi possível carregar esta parte da conversa. Ainda há uma lacuna.</string>
+    <string name="sdk_history_anchor_missing">A mensagem salva não está mais disponível. Escolha Mensagens mais recentes para sair desta posição.</string>
+    <string name="sdk_mention_navigation_unavailable">A navegação pelas menções ainda não está disponível.</string>
+</resources>
