@@ -273,6 +273,21 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
         tab = if (tab == "Direct" || tab == "GlobalDirect") "Direct" else "Chats"
     }
     val leaveConversation: () -> Unit = { conversationId = "" }
+    // Each signed-in account's server name, for rows that mix accounts: the server's own name
+    // once its account is open here, else its address.
+    val serverNames =
+        servers
+            .mapNotNull { shown ->
+                val account = shown.account?.id ?: return@mapNotNull null
+                account to
+                    (scopes[account]?.metadata?.server?.name ?: addressLabel(shown.server.address))
+            }
+            .toMap()
+    // The notification inbox of every account; the Servers tab shows its unread count.
+    val inboxes = remember(client) { AccountInboxes(client) }
+    LaunchedEffect(inboxes, tab == "Servers", scopes.keys) {
+        if (tab == "Servers") inboxes.reload()
+    }
     // A tapped notification opens its message once the saved accounts are known; an account no
     // longer signed in here opens nothing.
     val notified by application.notified.collectAsStateWithLifecycle()
@@ -396,7 +411,7 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                                     .unread
                                             }
                                         },
-                                    notificationCount = 0,
+                                    notificationCount = inboxes.unread,
                                     demoShown = false,
                                     onAdd = { adding = true },
                                     onSelect = {
@@ -408,19 +423,19 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                     onNotifications = { tab = "GlobalNotifications" },
                                     onDemo = {},
                                 )
+                            "GlobalNotifications" ->
+                                GlobalNotifications(
+                                    inboxes,
+                                    scopes,
+                                    serverNames,
+                                    onBack = { tab = "Servers" },
+                                    onOpen = ::enterConversation,
+                                )
                             "GlobalDirect" ->
                                 conversationStates.SaveableStateProvider("global/direct") {
                                     GlobalDirectMessages(
                                         scopes,
-                                        scopes.mapValues { (_, account) ->
-                                            account.metadata?.server?.name
-                                                ?: servers
-                                                    .firstOrNull {
-                                                        it.server.id == account.account.serverId
-                                                    }
-                                                    ?.let { addressLabel(it.server.address) }
-                                                    .orEmpty()
-                                        },
+                                        serverNames,
                                         onBack = { tab = "Servers" },
                                         onProfile = { account, user ->
                                             profileOf = account to user
@@ -447,7 +462,6 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                         onLogout = { signOut(scope.account) },
                                     )
                                 else LaunchedEffect(Unit) { tab = settingsOrigin }
-                            // The global notification list moves with its group.
                             else -> Box(Modifier.fillMaxSize().hazeSource(LocalHaze.current))
                         }
                     if (tab != "Settings" && !showingConversation)
