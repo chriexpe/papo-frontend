@@ -70,6 +70,8 @@ pub struct ProfileItem {
     /// When the person's account was created (backend RFC 3339 `created_at`), for "Member
     /// since"; clients format it.
     pub member_since: Option<String>,
+    /// The banner's media id, fetched as `MediaSource::Blob`; none without a banner.
+    pub banner_media: Option<String>,
 }
 
 /// Observable people resources bound to exactly one account.
@@ -176,6 +178,11 @@ fn profile(snapshot: &ResourceSnapshot, id: Uuid) -> ProfileItem {
             .users
             .get(id)
             .and_then(|user| user.created_at.clone()),
+        banner_media: snapshot
+            .profiles
+            .get(id)
+            .and_then(|profile| profile.banner_media.clone())
+            .filter(|media| !media.is_empty()),
     }
 }
 
