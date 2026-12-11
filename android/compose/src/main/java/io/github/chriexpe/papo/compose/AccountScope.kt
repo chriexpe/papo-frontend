@@ -531,8 +531,11 @@ internal val MemberGroupState.everyone
     get() = unsorted.items + online.items + offline.items
 
 /**
- * One scope per signed-in account, as each session becomes available. A scope whose account is no
- * longer listed, or whose session the SDK replaced, is closed; the others keep their observations.
+ * One scope per signed-in account, following the SDK's session map as desktop's session tasks do:
+ * after each change a closed session is dropped and the account's current session, when it has one,
+ * is opened. So an account signed in again after its session ended gets a new scope. A scope whose
+ * account is no longer listed, or whose session ended, is closed; the others keep their
+ * observations.
  */
 @Composable
 internal fun rememberAccountScopes(
@@ -546,23 +549,26 @@ internal fun rememberAccountScopes(
             client,
             accounts,
         ) {
-            value = value.filterKeys { it in accounts }
-            kotlinx.coroutines.coroutineScope {
-                accounts.forEach { account ->
-                    launch {
-                        val session =
-                            try {
-                                client.waitForSession(account)
-                            } catch (
-                                cancellation:
-                                    kotlin.coroutines.cancellation.CancellationException) {
-                                throw cancellation
-                            } catch (_: Exception) {
-                                return@launch
-                            }
-                        value = value + (account to session)
+            val changes = client.observeSessionChanges()
+            try {
+                do {
+                    val open = value.filter { (account, session) ->
+                        account in accounts && !session.isClosed()
                     }
-                }
+                    val opened =
+                        accounts
+                            .filter { it !in open }
+                            .mapNotNull { account ->
+                                // No current session yet (restoring, signed out): the next change
+                                // says when to look again.
+                                runCatching { client.session(account) }
+                                    .getOrNull()
+                                    ?.let { account to it }
+                            }
+                    value = open + opened
+                } while (changes.nextOrEnd())
+            } finally {
+                changes.cancel()
             }
         }
     val scopes = remember(owner) { mutableMapOf<FfiSession, AccountScope>() }
@@ -590,4 +596,14 @@ private fun FfiMediaSource.avatarKey(): String? =
         is FfiMediaSource.UserAvatar -> "avatar/$user"
         is FfiMediaSource.WebhookAvatar -> "webhook-avatar/$webhook"
         else -> null
+    }
+
+/** The next session-map wakeup; a failed pull ends the watch like a closed client does. */
+internal suspend fun com.papo.sdk.generated.FfiSessionChanges.nextOrEnd(): Boolean =
+    try {
+        next()
+    } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        false
     }

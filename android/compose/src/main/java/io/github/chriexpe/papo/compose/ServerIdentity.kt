@@ -29,23 +29,29 @@ internal data class ServerIdentity(
 )
 
 /**
- * The retained session of one account, once the SDK has restored it. Its generated wrapper is not
- * closed from here: observations opened on it may still be starting on another thread, and the
- * wrapper's own cleaner releases it after its last use. Subscriptions are retired by their flows.
+ * The current session of one account, following the SDK's session map: none while it restores or is
+ * signed out, the new one after it signs in again. Its generated wrapper is not closed from here:
+ * observations opened on it may still be starting on another thread, and the wrapper's own cleaner
+ * releases it after its last use. Subscriptions are retired by their flows.
  */
 @Composable
 internal fun rememberSession(client: FfiClient, shown: ShownServer?): FfiSession? {
     val account = shown?.account?.id
     val session by
         produceState<FfiSession?>(null, client, account) {
-            value = account?.let {
-                try {
-                    client.waitForSession(it)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Exception) {
-                    null
-                }
+            if (account == null) {
+                value = null
+                return@produceState
+            }
+            val changes = client.observeSessionChanges()
+            try {
+                do {
+                    val held = value
+                    if (held == null || held.isClosed())
+                        value = runCatching { client.session(account) }.getOrNull()
+                } while (changes.nextOrEnd())
+            } finally {
+                changes.cancel()
             }
         }
     return session

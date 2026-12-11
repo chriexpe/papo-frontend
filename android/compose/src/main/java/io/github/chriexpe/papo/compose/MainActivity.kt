@@ -250,7 +250,8 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
     var tab by rememberSaveable { mutableStateOf("Chats") }
     var settingsOrigin by rememberSaveable { mutableStateOf("Chats") }
     val setup = entry.setup
-    val auth = shown?.let { rememberAuth(client, it) }
+    var authRenewal by remember { mutableIntStateOf(0) }
+    val auth = shown?.let { rememberAuth(client, it, authRenewal) }
     val authState = auth?.stateWithLifecycle()?.value
     val signedIn = authState?.showsChat == true
     val scopes = rememberAccountScopes(client, servers.mapNotNull { it.account?.id })
@@ -379,6 +380,7 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                 onBack = { tab = "Servers" },
                 onSwitch = { adding = true },
                 onRecovery = { application.offerRecovery("") },
+                onSignedIn = { authRenewal++ },
             )
         } else {
             Box(Modifier.fillMaxSize()) {
@@ -558,6 +560,7 @@ private fun SignIn(
     onBack: () -> Unit,
     onSwitch: () -> Unit,
     onRecovery: () -> Unit,
+    onSignedIn: () -> Unit,
 ) {
     val identity = rememberServerIdentity(client, shown)
     val scope = rememberCoroutineScope()
@@ -605,7 +608,20 @@ private fun SignIn(
         },
         onCreateServer = {},
         onSignIn = { username, password, register ->
-            run("sign in") { signIn(auth, username, password, register) }
+            run("sign in") {
+                val account = shown.account?.id
+                if (state == FfiAuthState.SIGNED_OUT && account != null) {
+                    // Desktop's rule: a signed-out account's own handle has no credentials left,
+                    // so it signs in through the server's and checks it is the same person.
+                    val server = client.auth(shown.server.id)
+                    try {
+                        signIn(server, username, password, register, expected = account)
+                    } finally {
+                        server.close()
+                    }
+                } else signIn(auth, username, password, register)
+                onSignedIn()
+            }
         },
     )
 }

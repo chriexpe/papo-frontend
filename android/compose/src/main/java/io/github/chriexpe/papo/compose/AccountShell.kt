@@ -16,6 +16,7 @@ import com.papo.sdk.SecretBytes
 import com.papo.sdk.ServerListDelivery
 import com.papo.sdk.ServerListState
 import com.papo.sdk.collectWhileActive
+import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiAuth
 import com.papo.sdk.generated.FfiAuthException
 import com.papo.sdk.generated.FfiAuthFailure
@@ -85,12 +86,13 @@ internal fun ServerListState.shownServers(): List<ShownServer> =
 
 /**
  * The authentication capability for what a server shows: its shown account when there is one,
- * otherwise the server's sign-in entry. Like a session wrapper, it is left to its cleaner: its
- * state observation may still be opening on another thread when the composition leaves.
+ * otherwise the server's sign-in entry; a new [renewal] opens it again (after a sign-in, whose new
+ * session the earlier handle does not follow). Like a session wrapper, it is left to its cleaner:
+ * its state observation may still be opening on another thread when the composition leaves.
  */
 @Composable
-internal fun rememberAuth(client: FfiClient, shown: ShownServer): FfiAuth? =
-    remember(client, shown.server.id, shown.account?.id) {
+internal fun rememberAuth(client: FfiClient, shown: ShownServer, renewal: Int = 0): FfiAuth? =
+    remember(client, shown.server.id, shown.account?.id, renewal) {
         runCatching {
             shown.account?.let { client.accountAuth(it.id) } ?: client.auth(shown.server.id)
         }
@@ -366,10 +368,25 @@ internal class AccountEntry(private val client: FfiClient, private val scope: Co
  * Signs in through one original authentication owner and shows the signed-in account on its server.
  * Registration is a separate backend step and never signs in by itself.
  */
-internal suspend fun signIn(auth: FfiAuth, username: String, password: String, register: Boolean) {
+/** A sign-in again that came back as another account: wrong credentials for this one. */
+internal class OtherAccountException : Exception()
+
+/**
+ * Signs in (registering first when asked) and makes the account active. When [expected] names the
+ * account signing in again, a sign-in as anyone else is refused as wrong credentials (desktop's
+ * rule).
+ */
+internal suspend fun signIn(
+    auth: FfiAuth,
+    username: String,
+    password: String,
+    register: Boolean,
+    expected: FfiAccountId? = null,
+) {
     if (register) auth.register(username, password)
     val session = auth.login(username, password, nowMicros())
     try {
+        if (expected != null && session.account() != expected) throw OtherAccountException()
         session.makeActive()
     } finally {
         session.close()
@@ -414,7 +431,8 @@ internal fun discoveryFailure(failure: Exception): Int =
     }
 
 internal fun authFailure(failure: Exception): Int =
-    if (failure !is FfiAuthException.Failed) R.string.sign_in_error_failed
+    if (failure is OtherAccountException) R.string.sign_in_error_wrong_credentials
+    else if (failure !is FfiAuthException.Failed) R.string.sign_in_error_failed
     else
         when (failure.classification) {
             FfiAuthFailure.SERVER_ACCESS_REQUIRED -> R.string.sign_in_error_wrong_server_password
