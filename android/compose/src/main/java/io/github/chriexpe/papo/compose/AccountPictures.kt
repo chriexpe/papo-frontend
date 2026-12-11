@@ -56,8 +56,6 @@ internal fun AccountPictures(
                     picture = scope.stagePicture(context, uri)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
-                } catch (_: AnimatedPictureException) {
-                    onError(ui(R.string.picture_animated_unsupported))
                 } catch (_: Exception) {
                     onError(ui(R.string.couldn_t_open_this_image))
                 } finally {

@@ -35,7 +35,7 @@ fn library_format(format: ImageFormat) -> image::ImageFormat {
     }
 }
 
-fn convert(error: image::ImageError) -> ImageError {
+pub(super) fn convert(error: image::ImageError) -> ImageError {
     match error {
         image::ImageError::IoError(error) => super::container::source_error(&error),
         image::ImageError::Limits(_) => ImageError::TooLarge,

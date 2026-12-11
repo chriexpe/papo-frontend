@@ -734,7 +734,7 @@
     <string name="webhook_edit_identity">"Identidade do webhook"</string>
     <string name="webhook_nickname_hint">"Até 100 caracteres. Deixe vazio para usar o nome original do webhook."</string>
     <string name="webhook_keep_avatar">"Manter foto atual"</string>
-    <string name="webhook_avatar_hint">"Usa o editor de recorte compartilhado: até 512 × 512 e 2 MB."</string>
+    <string name="webhook_avatar_hint">"Usa o editor de recorte compartilhado: até 512 × 512 e 2 MB, incluindo GIFs animados."</string>
     <string name="webhook_token_title">"Token de acesso de %1$s"</string>
     <string name="webhook_token_warning">"Este token aparece uma única vez. Copie agora e mantenha em segredo. Fechar esta tela ou sair do aplicativo o descarta; não será possível recuperá-lo depois."</string>
     <string name="webhook_token">"Token do webhook"</string>
@@ -826,7 +826,6 @@
     <string name="media_cache_used">"%1$s em uso"</string>
     <string name="appearance_device_scope">"Tamanho do texto e espaçamento ficam neste aparelho, iguais para todas as contas."</string>
     <string name="image_editor_kept_size">"%1$s × %2$s"</string>
-    <string name="picture_animated_unsupported">"Imagens animadas ainda não podem ser usadas aqui. Escolha uma imagem estática."</string>
     <string name="record_no_microphone">"Não deu para gravar: nenhum microfone encontrado."</string>
     <string name="record_microphone_busy">"Não deu para gravar: o microfone está em uso."</string>
     <string name="record_device_failed">"O microfone parou. A gravação foi descartada."</string>

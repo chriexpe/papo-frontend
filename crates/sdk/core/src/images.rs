@@ -9,13 +9,14 @@
 //!   animation frames, byte for byte (no recompression, animations intact).
 //! - The pixel route decodes under hard limits, applies orientation, turns and crop, and encodes
 //!   again, keeping the colour profile. It runs only when pixels must change, and for fixed-size
-//!   uploads.
+//!   uploads; an animated fixed-size upload keeps every frame (`animation`).
 //!
 //! Anonymizing fails closed: with `Anonymize::Required`, anything that is not positively a JPEG,
 //! PNG, GIF or WebP the path can rewrite is a typed refusal. `Anonymize::WhereSupported` refuses
 //! every image the sniff recognises but cannot clean, and lets through only files it does not
 //! recognise as images at all.
 
+mod animation;
 mod container;
 mod edit;
 mod error;
@@ -143,6 +144,7 @@ pub(crate) fn apply<R: BufRead + Seek>(
 
 /// Re-encodes a source picture for a fixed-size upload: turned and cropped as asked, covering the
 /// target, within its byte cap. Re-encoding from pixels leaves no metadata but the colour profile.
+/// An animation stays animated: every frame is edited alike and it is written as a GIF.
 pub(crate) fn fixed<R: BufRead + Seek>(
     src: &mut R,
     target: FixedImage,
@@ -155,7 +157,8 @@ pub(crate) fn fixed<R: BufRead + Seek>(
         return emoji_gif(src, target);
     }
     if container::clean(container, src, &mut std::io::sink())?.animated {
-        return Err(ImageError::Animated);
+        rewind(src)?;
+        return animation::fixed(src, container, target, quarter_turns, crop);
     }
     rewind(src)?;
     let mut picture = pixels::open(&mut *src, container.format())?;
@@ -168,8 +171,8 @@ pub(crate) fn fixed<R: BufRead + Seek>(
 }
 
 /// An emoji's GIF as the backend takes it: cleaned (only the bytes that draw it, animation
-/// kept) and sent unchanged when it fits; a still one that doesn't is re-encoded like any
-/// picture, an animated one is [`ImageError::TooLarge`].
+/// kept) and sent unchanged when it fits; one that doesn't is re-encoded at the emoji's size,
+/// a still one like any picture and an animated one as an animation.
 fn emoji_gif<R: BufRead + Seek>(
     src: &mut R,
     target: FixedImage,
@@ -182,7 +185,8 @@ fn emoji_gif<R: BufRead + Seek>(
     rewind(src)?;
     if source_len > (target.max_bytes() * 2) as u64 {
         if container::clean(Container::Gif, src, &mut std::io::sink())?.animated {
-            return Err(ImageError::TooLarge);
+            rewind(src)?;
+            return animation::fixed(src, Container::Gif, target, 0, None);
         }
         rewind(src)?;
         return still_gif(src, target);
@@ -198,10 +202,10 @@ fn emoji_gif<R: BufRead + Seek>(
             format: ImageFormat::Gif,
         });
     }
-    if facts.animated {
-        return Err(ImageError::TooLarge);
-    }
     rewind(src)?;
+    if facts.animated {
+        return animation::fixed(src, Container::Gif, target, 0, None);
+    }
     still_gif(src, target)
 }
 

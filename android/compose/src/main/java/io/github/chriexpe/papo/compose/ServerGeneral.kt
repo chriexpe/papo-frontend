@@ -58,8 +58,6 @@ internal fun GeneralServerSettings(
                     picture = scope.stagePicture(context, uri)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
-                } catch (_: AnimatedPictureException) {
-                    calls.error = ui(R.string.picture_animated_unsupported)
                 } catch (_: Exception) {
                     calls.error = ui(R.string.couldn_t_open_this_picture)
                 }

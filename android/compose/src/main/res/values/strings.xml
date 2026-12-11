@@ -734,7 +734,7 @@
     <string name="webhook_edit_identity">"Webhook identity"</string>
     <string name="webhook_nickname_hint">"Up to 100 characters. Leave empty to use the original webhook name."</string>
     <string name="webhook_keep_avatar">"Keep current photo"</string>
-    <string name="webhook_avatar_hint">"Uses the shared crop editor: up to 512 × 512 and 2 MB."</string>
+    <string name="webhook_avatar_hint">"Uses the shared crop editor: up to 512 × 512 and 2 MB, including animated GIFs."</string>
     <string name="webhook_token_title">"Access token for %1$s"</string>
     <string name="webhook_token_warning">"This token appears only once. Copy it now and keep it private. Closing this screen or leaving the app discards it; it cannot be retrieved later."</string>
     <string name="webhook_token">"Webhook token"</string>
@@ -826,7 +826,6 @@
     <string name="media_cache_used">"%1$s used"</string>
     <string name="appearance_device_scope">"Text size and spacing are kept on this device, the same for every account."</string>
     <string name="image_editor_kept_size">"%1$s × %2$s"</string>
-    <string name="picture_animated_unsupported">"Animated pictures can’t be used here yet. Choose a still picture."</string>
     <string name="record_no_microphone">"Couldn’t record: no microphone found."</string>
     <string name="record_microphone_busy">"Couldn’t record: the microphone is in use."</string>
     <string name="record_device_failed">"The microphone stopped. The recording was discarded."</string>

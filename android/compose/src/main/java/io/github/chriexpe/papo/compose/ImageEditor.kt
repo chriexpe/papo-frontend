@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.papo.sdk.generated.FfiCropRect
-import com.papo.sdk.generated.FfiImageFormat
 import com.papo.sdk.generated.FfiStagedAttachment
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -61,23 +60,14 @@ internal data class EditorPicture(
     val name: String,
     val width: Int,
     val height: Int,
-    /** An animated GIF, which the SDK takes only as it is (a sticker). */
-    val animatedGif: Boolean = false,
 )
-
-/** A pick the SDK can't frame: more than one frame, which it can't turn or cut. */
-internal class AnimatedPictureException : Exception()
 
 /**
  * Copies the picture at [uri] into the SDK's staging and reads its size there. Throws when it can't
- * be read or staged, and [AnimatedPictureException] for an animation, unless [gifAsIs] lets an
- * animated GIF through untouched (a sticker); the staged copy is released then.
+ * be read or staged; the staged copy is released then. An animation is framed like a still: the SDK
+ * crops every frame alike and keeps it animated.
  */
-internal suspend fun AccountScope.stagePicture(
-    context: Context,
-    uri: Uri,
-    gifAsIs: Boolean = false,
-): EditorPicture {
+internal suspend fun AccountScope.stagePicture(context: Context, uri: Uri): EditorPicture {
     val input = session.beginAttachmentInput()
     try {
         input.copyFrom(context, uri)
@@ -89,15 +79,12 @@ internal suspend fun AccountScope.stagePicture(
     val staged = input.pending().wait()
     try {
         val info = session.inspectImage(staged)
-        val gif = info.animated && info.format == FfiImageFormat.GIF
-        if (info.animated && !(gifAsIs && gif)) throw AnimatedPictureException()
         return EditorPicture(
             staged,
             uri,
             context.describe(uri).name,
             info.width.toInt(),
             info.height.toInt(),
-            animatedGif = gif,
         )
     } catch (failure: Throwable) {
         staged.release()

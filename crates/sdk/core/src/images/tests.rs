@@ -474,11 +474,63 @@ fn a_server_image_is_square_at_the_backend_icon_limit() {
     assert_eq!((picture.width(), picture.height()), (512, 512));
 }
 
+/// The frames of an encoded GIF, each with its size.
+fn gif_frames(bytes: &[u8]) -> Vec<(u32, u32)> {
+    use image::AnimationDecoder;
+    image::codecs::gif::GifDecoder::new(Cursor::new(bytes.to_vec()))
+        .unwrap()
+        .into_frames()
+        .map(|frame| frame.unwrap().buffer().dimensions())
+        .collect()
+}
+
 #[test]
-fn an_animated_picture_cannot_become_a_fixed_upload() {
+fn an_animated_picture_becomes_an_animated_fixed_upload_turned_and_cropped_alike() {
+    let upload = fixed(&mut Cursor::new(gif(2)), FixedImage::Avatar, 0, None).unwrap();
+    assert_eq!(upload.format, ImageFormat::Gif);
+    assert!(!contains(&upload.bytes, SECRET), "nothing but the frames");
+    assert_eq!(gif_frames(&upload.bytes), vec![(512, 512); 2]);
+    let crop = CropRect {
+        x: 0,
+        y: 2,
+        width: 8,
+        height: 4,
+    };
+    let banner = fixed(&mut Cursor::new(gif(3)), FixedImage::Banner, 1, Some(crop)).unwrap();
+    assert_eq!(gif_frames(&banner.bytes), vec![(1500, 500); 3]);
+    assert!(banner.bytes.len() <= FixedImage::Banner.max_bytes());
+    // A crop outside the turned picture (8 wide, 8 + frame tall) is refused as for a still.
+    let outside = CropRect {
+        x: 0,
+        y: 0,
+        width: 9,
+        height: 4,
+    };
     assert_eq!(
-        fixed(&mut Cursor::new(gif(2)), FixedImage::Avatar, 0, None).map(|_| ()),
-        Err(ImageError::Animated)
+        fixed(
+            &mut Cursor::new(gif(2)),
+            FixedImage::Avatar,
+            1,
+            Some(outside)
+        )
+        .map(|_| ()),
+        Err(ImageError::InvalidEdit)
+    );
+}
+
+#[test]
+fn an_animation_past_the_frame_limit_is_refused() {
+    let mut file = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut file);
+        for _ in 0..1001 {
+            let frame = image::Frame::new(DynamicImage::ImageRgb8(gradient(1, 1)).to_rgba8());
+            encoder.encode_frame(frame).unwrap();
+        }
+    }
+    assert_eq!(
+        fixed(&mut Cursor::new(file), FixedImage::Avatar, 0, None).map(|_| ()),
+        Err(ImageError::TooLarge)
     );
 }
 
@@ -540,17 +592,22 @@ fn an_emoji_gif_that_fits_goes_unchanged_with_its_animation_and_without_its_comm
             .count()
     };
     assert_eq!(frames, 3, "every frame kept");
-    // Turned or cropped, a GIF can't stay as it is: it is a still picture's edit then.
-    assert_eq!(
-        fixed(&mut Cursor::new(source), FixedImage::Emoji, 1, None).map(|_| ()),
-        Err(ImageError::Animated)
-    );
+    // Turned or cropped, a GIF can't stay as it is: it is written again, still animated.
+    let turned = fixed(&mut Cursor::new(source), FixedImage::Emoji, 1, None).unwrap();
+    assert_eq!(turned.format, ImageFormat::Gif);
+    assert_eq!(gif_frames(&turned.bytes), vec![(320, 320); 3]);
 }
 
 #[test]
-fn an_animated_emoji_gif_past_the_backends_limits_is_refused() {
-    assert_eq!(
-        fixed(&mut Cursor::new(wide_gif(600)), FixedImage::Emoji, 0, None).map(|_| ()),
-        Err(ImageError::TooLarge)
+fn an_animated_emoji_gif_past_the_backends_limits_is_written_again_at_the_emoji_size() {
+    let upload = fixed(&mut Cursor::new(wide_gif(600)), FixedImage::Emoji, 0, None).unwrap();
+    assert_eq!(upload.format, ImageFormat::Gif);
+    assert!(upload.bytes.len() <= FixedImage::Emoji.max_bytes());
+    let frames = gif_frames(&upload.bytes);
+    assert_eq!(frames.len(), 2);
+    assert!(
+        frames
+            .iter()
+            .all(|&(width, height)| width == height && width <= 320)
     );
 }

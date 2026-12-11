@@ -55,11 +55,9 @@ internal fun ServerStickers(scope: AccountScope, calls: AdminCalls) {
             opening = true
             coroutines.launch {
                 try {
-                    picture = scope.stagePicture(context, uri, gifAsIs = true)
+                    picture = scope.stagePicture(context, uri)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
-                } catch (_: AnimatedPictureException) {
-                    calls.error = ui(R.string.picture_animated_unsupported)
                 } catch (_: Exception) {
                     calls.error = ui(R.string.couldn_t_open_this_image)
                 } finally {
@@ -145,25 +143,18 @@ internal fun ServerStickers(scope: AccountScope, calls: AdminCalls) {
             scope.session.operations().createEmojiFromImage(name, chosen.staged, 0u, crop)
             calls.note(ui(R.string.sticker_added))
         }
-        if (chosen.animatedGif)
-            AnimatedStickerName(name, { name = it }, valid, onDismiss = close) {
-                calls.run(ui(R.string.sticker_added), done = close) {
-                    scope.session.operations().createEmojiFromImage(name, chosen.staged, 0u, null)
-                }
-            }
-        else
-            ImageEditor(
-                chosen,
-                ImageUse.Emoji,
-                onDismiss = close,
-                details = { crop, aspect ->
-                    StickerDetails(scope, chosen, crop, aspect, name) { name = it }
-                },
-                canSave = valid,
-                saveLabel = ui(R.string.save_sticker),
-            ) { crop ->
-                create(crop)
-            }
+        ImageEditor(
+            chosen,
+            ImageUse.Emoji,
+            onDismiss = close,
+            details = { crop, aspect ->
+                StickerDetails(scope, chosen, crop, aspect, name) { name = it }
+            },
+            canSave = valid,
+            saveLabel = ui(R.string.save_sticker),
+        ) { crop ->
+            create(crop)
+        }
     }
     delete?.let { id ->
         val sticker = scope.emojis[id]
@@ -243,36 +234,4 @@ private fun ColumnScope.StickerDetails(
             }
         }
     }
-}
-
-/** An animated GIF sticker: it goes as it is, so only its name is asked for. */
-@Composable
-private fun AnimatedStickerName(
-    name: String,
-    onName: (String) -> Unit,
-    valid: Boolean,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(ui(R.string.new_sticker)) },
-        text = {
-            OutlinedTextField(
-                name,
-                onName,
-                Modifier.fillMaxWidth(),
-                label = { Text(ui(R.string.sticker_name)) },
-                prefix = { Text(":") },
-                suffix = { Text(":") },
-                singleLine = true,
-                isError = !valid,
-                supportingText = { Text(ui(R.string.up_to_32_letters_numbers_or)) },
-            )
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = onSave) { Text(ui(R.string.save_sticker)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(ui(R.string.cancel)) } },
-    )
 }
