@@ -40,9 +40,7 @@ import com.papo.sdk.roleDeliveries
 import com.papo.sdk.rosterDeliveries
 import com.papo.sdk.sdkObservation
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
 
 /**
  * One shown account's original session and the observations its screens share: channels, direct
@@ -91,25 +89,8 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
 
     private val profilesStart = lazy {
         com.papo.sdk.ProfileState().also { state ->
-            start(session.profileDeliveries()) { delivery ->
-                state.apply(delivery)
-                reloadDroppedProfiles(state)
-            }
+            start(session.profileDeliveries(), state::apply)
         }
-    }
-
-    // Profiles shown now (how many screens show each), and which of them the last delivery held.
-    // A reconnect's full refresh drops every profile read on request, so a shown one it dropped is
-    // asked for again; one the server never gave is not, which keeps a missing profile from being
-    // asked for in a loop.
-    private val shownProfiles = mutableMapOf<String, Int>()
-    private var heldProfiles = emptySet<String>()
-
-    private fun reloadDroppedProfiles(state: com.papo.sdk.ProfileState) {
-        val held = state.rows.items.mapTo(HashSet()) { it.member.id }
-        val dropped = shownProfiles.keys.filter { it in heldProfiles && it !in held }
-        heldProfiles = held
-        if (dropped.isNotEmpty()) work.launch { readProfiles(dropped) }
     }
 
     /** Member profiles (description, status, member since) as the SDK publishes them. */
@@ -117,30 +98,12 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
 
     /**
      * Asks the SDK to read [userId]'s profile from the server, as desktop does when a card or the
-     * Profile page opens; [profile] follows. A failure leaves what was known.
+     * Profile page opens; [profile] follows, and the SDK reads it again after a reconnect. A
+     * failure leaves what was known.
      */
     suspend fun loadProfile(userId: String) {
-        readProfiles(listOf(userId))
-    }
-
-    /**
-     * For a screen showing [userId]'s profile, while it shows: reads it now, and again whenever a
-     * reconnect drops it. Returns only by cancellation, when the screen leaves.
-     */
-    suspend fun showProfile(userId: String): Nothing {
-        shownProfiles[userId] = (shownProfiles[userId] ?: 0) + 1
         try {
-            loadProfile(userId)
-            awaitCancellation()
-        } finally {
-            val left = (shownProfiles[userId] ?: 1) - 1
-            if (left > 0) shownProfiles[userId] = left else shownProfiles.remove(userId)
-        }
-    }
-
-    private suspend fun readProfiles(userIds: List<String>) {
-        try {
-            session.loadProfiles(userIds)
+            session.loadProfiles(listOf(userId))
         } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
             throw cancellation
         } catch (_: Exception) {

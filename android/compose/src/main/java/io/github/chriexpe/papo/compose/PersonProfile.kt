@@ -121,7 +121,7 @@ internal fun UserProfileSheet(
     val clipboard = LocalClipboardManager.current
     val mine = id == scope.account.userId
     val blocked = scope.blocked(id)
-    LaunchedEffect(scope, id) { scope.showProfile(id) }
+    LaunchedEffect(scope, id) { scope.loadProfile(id) }
     var blockDialog by remember(id) { mutableStateOf(false) }
     var recoveryLink by remember(id) { mutableStateOf(false) }
     var copied by remember(id) { mutableStateOf(false) }

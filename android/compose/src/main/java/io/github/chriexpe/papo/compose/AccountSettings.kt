@@ -63,7 +63,7 @@ internal fun AccountSettings(
             )
         }
     val presence = scope.presence(me)
-    LaunchedEffect(scope) { scope.showProfile(me) }
+    LaunchedEffect(scope) { scope.loadProfile(me) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     // Null means untouched: refreshed server values must not overwrite an in-progress draft.

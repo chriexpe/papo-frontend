@@ -8,7 +8,10 @@ use crate::{
     resource_commit::{FetchResult, Observation, ScopedFailure, unresolved_overwrites},
     resources::{AdmittedMutation, UserObservation},
 };
-use papo_api::{Cursor, HistoryOrder, wire::UserSummaryBatchRequest};
+use papo_api::{
+    Cursor, HistoryOrder,
+    wire::{ProfileBatchRequest, UserSummaryBatchRequest},
+};
 
 pub(crate) async fn fetch(
     observation: &mut Observation<'_>,
@@ -36,7 +39,60 @@ pub(crate) async fn fetch(
         .before_rest(CacheResource::Members, &mutation)
         .await?;
     social(connection, admission, observation, &mut mutation).await?;
+    held_profiles(connection, admission, observation, &mut mutation).await?;
     Ok(mutation)
+}
+
+/// Reads again the profiles this process asked for recently and the account still holds,
+/// which a complete refresh otherwise drops while a card or page may still show them. One
+/// batch at most ([`crate::profiles::MAX_RECENT_PROFILES`]); older profiles are dropped as
+/// before and read again on request. A batch the server can't answer is left out the same way.
+/// Avatars stay with the media store: the snapshot keeps metadata only.
+async fn held_profiles(
+    connection: &ResourceConnection,
+    admission: Admission<'_>,
+    observation: &mut Observation<'_>,
+    mutation: &mut AdmittedMutation,
+) -> Result<(), ScopedFailure> {
+    let held = &observation.stamp.base.profiles;
+    let ids: Vec<Uuid> = observation
+        .session(&connection.client)
+        .inner
+        .profile_batches
+        .recent()
+        .into_iter()
+        .filter(|id| held.get(*id).is_some())
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    observation
+        .before_rest(CacheResource::Blocks, mutation)
+        .await?;
+    let request = ProfileBatchRequest {
+        ids: ids.iter().map(ToString::to_string).collect(),
+    };
+    let Ok(wire) = connection
+        .client
+        .inner
+        .request(connection.rest.profiles(&request))
+        .await
+    else {
+        return Ok(());
+    };
+    let metadata = wire.profiles.map(|profiles| {
+        profiles
+            .into_iter()
+            .map(|mut profile| {
+                profile.avatar_blob = None;
+                profile
+            })
+            .collect()
+    });
+    if let Ok(batch) = admission.profiles(&ids, metadata) {
+        mutation.profiles.push(batch);
+    }
+    Ok(())
 }
 
 /// Reads the server's metadata. An admitted answer also carries the icon, which the media store
