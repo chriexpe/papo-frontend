@@ -46,6 +46,8 @@ private enum class ServerPage(val allowed: (FfiServerCapabilities) -> Boolean) {
     RolePeople({ it.manageRoles }),
     People({ it.banNonowner }),
     Stickers({ it.manageServer }),
+    Webhooks({ it.manageWebhooks }),
+    Webhook({ it.manageWebhooks }),
 }
 
 /** A page's route: its name, then its subject's id after a slash when it has one. */
@@ -103,11 +105,17 @@ internal class AdminCalls(
  * unknown (a reconnect) the last known ones hold; a page the account may no longer use closes.
  */
 @Composable
-internal fun ServerSettings(scope: AccountScope, identity: ServerIdentity, onDismiss: () -> Unit) {
+internal fun ServerSettings(
+    scope: AccountScope,
+    identity: ServerIdentity,
+    address: String,
+    onDismiss: () -> Unit,
+) {
     val coroutines = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val calls = remember(scope) { AdminCalls(coroutines, snackbar) }
     val roleDefinitions = remember(scope) { RoleDefinitions(scope) }
+    val webhooks = remember(scope) { ServerWebhookList(scope) }
     var pages by
         rememberSaveable(scope.account) { mutableStateOf(listOf(ServerPage.Overview.name)) }
     var dirtyPages by rememberSaveable(scope.account) { mutableStateOf(emptyList<String>()) }
@@ -167,6 +175,10 @@ internal fun ServerSettings(scope: AccountScope, identity: ServerIdentity, onDis
                                     if (subject == NEW_ROLE) ui(R.string.create_role)
                                     else ui(R.string.edit_role)
                                 ServerPage.RolePeople -> ui(R.string.role_members)
+                                ServerPage.Webhooks -> ui(R.string.webhooks)
+                                ServerPage.Webhook ->
+                                    if (subject == NEW_WEBHOOK) ui(R.string.create_webhook)
+                                    else ui(R.string.webhook_edit_identity)
                                 else -> uiLabel(page.name)
                             },
                             ::back,
@@ -210,10 +222,29 @@ internal fun ServerSettings(scope: AccountScope, identity: ServerIdentity, onDis
                                 ServerPage.RolePeople -> ServerRolePeople(scope, calls, subject)
                                 ServerPage.People -> ServerPeople(scope, calls)
                                 ServerPage.Stickers -> ServerStickers(scope, calls)
+                                ServerPage.Webhooks ->
+                                    ServerWebhooks(scope, calls, webhooks) {
+                                        open(ServerPage.Webhook, it)
+                                    }
+                                ServerPage.Webhook ->
+                                    if (subject == NEW_WEBHOOK)
+                                        NewServerWebhook(scope, calls, webhooks, dirty, ::pop)
+                                    else
+                                        ServerWebhookIdentity(
+                                            scope,
+                                            calls,
+                                            webhooks,
+                                            subject,
+                                            dirty,
+                                            ::pop,
+                                        )
                             }
                         }
                     }
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+                }
+                webhooks.issued?.let { created ->
+                    WebhookTokenDialog(address, created) { webhooks.issued = null }
                 }
                 if (discard)
                     AlertDialog(
@@ -332,6 +363,17 @@ private fun ServerSettingsOverview(
                         uiQuantity(R.plurals.server_sticker_count, scope.emojis.size),
                         Icons.Outlined.EmojiEmotions,
                         { open(ServerPage.Stickers) },
+                    )
+                }
+            }
+        if (can != null && ServerPage.Webhooks.allowed(can))
+            item {
+                SettingsCard {
+                    SettingsLink(
+                        ui(R.string.webhooks),
+                        ui(R.string.webhooks_summary),
+                        Icons.Outlined.Webhook,
+                        { open(ServerPage.Webhooks) },
                     )
                 }
             }

@@ -44,6 +44,8 @@ internal enum class ImageUse(val aspect: Float?) {
     ServerImage(1f),
     /** A server sticker (custom emoji): square or the picture's own shape. */
     Emoji(null),
+    /** A webhook's picture: a circle, 1 : 1, as a profile photo. */
+    WebhookImage(1f),
     /** A picture in the composer's tray: original, square or 16 : 9. */
     Attachment(null),
 }
@@ -142,7 +144,8 @@ internal fun ImageEditor(
     val crop = cropFrame(picture.width, picture.height, aspect, zoom, centerX, centerY)
     val title =
         when (use) {
-            ImageUse.Avatar -> ui(R.string.adjust_profile_photo)
+            ImageUse.Avatar,
+            ImageUse.WebhookImage -> ui(R.string.adjust_profile_photo)
             ImageUse.Banner -> ui(R.string.adjust_banner)
             ImageUse.ServerImage -> ui(R.string.adjust_server_picture)
             ImageUse.Emoji -> ui(R.string.new_sticker)

@@ -141,7 +141,7 @@ internal fun ServerHeader(
                 panel = "settings"
             },
         )
-    if (panel == "settings") ServerSettings(scope, identity) { panel = "" }
+    if (panel == "settings") ServerSettings(scope, identity, address) { panel = "" }
 }
 
 /** Any server-wide administration the account may do, as the old capability rule counted it. */

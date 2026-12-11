@@ -66,7 +66,8 @@ internal fun CropStage(
         }
     val radius =
         when (use) {
-            ImageUse.Avatar -> min(frame.width, frame.height) / 2
+            ImageUse.Avatar,
+            ImageUse.WebhookImage -> min(frame.width, frame.height) / 2
             ImageUse.ServerImage -> frame.width * .28f
             else -> 16f
         }
