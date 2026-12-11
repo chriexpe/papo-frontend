@@ -424,13 +424,16 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             .map { memberName(it.userId) ?: ui(R.string.someone) }
     }
 
-    private val memberIndex by derivedStateOf { members.everyone.associateBy { it.member.id } }
+    // The roster keeps banned people, so their messages and audit lines still name them.
+    private val memberIndex by derivedStateOf { roster.associateBy { it.id } }
 
-    /** A member's shown name (nickname, else username); null when the member is not listed. */
-    fun memberName(userId: String): String? = memberIndex[userId]?.member?.name
+    /** A person's shown name (nickname, else username); null when the roster has no such person. */
+    fun memberName(userId: String): String? = memberIndex[userId]?.name
 
-    /** A member's listing, for name colour and roles; null when not listed. */
-    fun member(userId: String) = memberIndex[userId]?.member
+    /**
+     * A person's roster row, for name colour and roles; null when the roster has no such person.
+     */
+    fun member(userId: String) = memberIndex[userId]
 
     /** Whether this account may mention everyone; false while unknown. */
     val everyoneMessage: Boolean

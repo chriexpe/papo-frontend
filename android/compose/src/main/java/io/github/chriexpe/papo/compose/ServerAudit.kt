@@ -115,7 +115,7 @@ internal fun ServerAudit(scope: AccountScope) {
         AuditNames(
             person = scope::memberName,
             byUsername = { username ->
-                scope.members.everyone.firstOrNull { it.member.username == username }?.member?.name
+                scope.roster.firstOrNull { it.username == username }?.name
             },
             channel = { id -> scope.channels.rows.items.firstOrNull { it.id == id }?.name },
             role = { id -> scope.roles.firstOrNull { it.id == id }?.name },

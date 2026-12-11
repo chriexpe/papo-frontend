@@ -106,8 +106,9 @@ internal class RoleDefinitions(private val scope: AccountScope) {
 }
 
 /** How many listed people hold [roleId]. */
-private fun AccountScope.holders(roleId: String) =
-    members.everyone.count { listed -> listed.member.roles.any { it.id == roleId } }
+private fun AccountScope.holders(roleId: String) = roster.count { person ->
+    person.roles.any { it.id == roleId }
+}
 
 @Composable
 internal fun ServerRoleList(scope: AccountScope, calls: AdminCalls, open: (String) -> Unit) {
