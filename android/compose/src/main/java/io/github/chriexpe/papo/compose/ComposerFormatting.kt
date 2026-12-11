@@ -2,16 +2,19 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import io.github.chriexpe.papo.core.FormatAssistant
-import io.github.chriexpe.papo.core.FormatEdit
+import com.papo.sdk.generated.FfiException
+import com.papo.sdk.generated.FfiPairClosing
+import com.papo.sdk.generated.FfiPairEdit
+import com.papo.sdk.generated.FfiTextChangeSource
 
 /**
- * Only actual collapsed keyboard edits reach core. IME composition, selected replacements, paste
- * and programmatic mention/sticker inserts keep native text semantics. Apply the user's edit first
- * to retain bound mention identities.
+ * The SDK's pair closing (`FfiPairClosing`, desktop's rules) for one composer: only collapsed
+ * keyboard edits are typing; IME composition only rebases what is open, and selected replacements,
+ * paste and programmatic mention/sticker inserts keep native text semantics. Apply the user's edit
+ * first to retain bound mention identities.
  */
 internal class ComposerFormatting : AutoCloseable {
-    private val assistant = FormatAssistant()
+    private val assistant = FfiPairClosing()
     private var expected: String? = null
 
     fun sync(draft: ComposerDraft) {
@@ -37,15 +40,10 @@ internal class ComposerFormatting : AutoCloseable {
                     null
                 }
                 draft.value.composition != null || next.composition != null -> {
-                    assistant.track(draft.text, next.text)
+                    pair(draft.text, next.text, next.selection.end, FfiTextChangeSource.IME_COMMIT)
                     null
                 }
-                else ->
-                    assistant.change(
-                        draft.text,
-                        next.text,
-                        next.text.codePointCount(0, next.selection.end).toUInt(),
-                    )
+                else -> pair(draft.text, next.text, next.selection.end, FfiTextChangeSource.TYPING)
             }
         val result = edit?.let { written.applyFormatting(it) } ?: written
         expected = result.text
@@ -61,24 +59,29 @@ internal class ComposerFormatting : AutoCloseable {
         )
             return null
         val edit =
-            assistant.skip(
-                draft.text,
-                draft.text.codePointCount(0, draft.value.selection.end).toUInt(),
-            ) ?: return null
+            try {
+                assistant.skipCloser(draft.text, draft.value.selection.end.toULong())
+            } catch (_: FfiException) {
+                null
+            } ?: return null
         return draft.applyFormatting(edit).also { expected = it.text }
     }
+
+    /** One edit through the SDK; a caret it refuses leaves the text as typed. */
+    private fun pair(previous: String, text: String, caret: Int, source: FfiTextChangeSource) =
+        try {
+            assistant.change(previous, text, caret.toULong(), source)
+        } catch (_: FfiException) {
+            null
+        }
 
     override fun close() {
         assistant.close()
     }
 }
 
-private fun ComposerDraft.applyFormatting(edit: FormatEdit): ComposerDraft {
-    val caret =
-        edit.text.offsetByCodePoints(
-            0,
-            edit.caret.toInt().coerceIn(0, edit.text.codePointCount(0, edit.text.length)),
-        )
+private fun ComposerDraft.applyFormatting(edit: FfiPairEdit): ComposerDraft {
+    val caret = edit.caretUtf16.toInt().coerceIn(0, edit.text.length)
     return edited(TextFieldValue(edit.text, TextRange(caret)))
 }
 
