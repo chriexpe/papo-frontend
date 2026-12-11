@@ -15,7 +15,8 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-const MAX_CHUNK_BYTES: usize = 64 * 1024;
+const MAX_WRITE_BYTES: u32 = 64 * 1024;
+const MAX_CHUNK_BYTES: usize = MAX_WRITE_BYTES as usize;
 const QUEUED_CHUNKS: usize = 2;
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 
@@ -169,9 +170,13 @@ impl FfiAttachmentInput {
     pub fn pending(&self) -> Arc<FfiPendingAttachment> {
         Arc::clone(&self.pending)
     }
+    /// The most bytes one `write` takes (64 KiB); a producer sizes its reads by it.
+    pub fn max_write_bytes(&self) -> u32 {
+        MAX_WRITE_BYTES
+    }
     /// Admits one bounded chunk in order. Concurrent producers are rejected.
     /// # Errors
-    /// Returns `InvalidInput` beyond 64 KiB, `Busy` for a second producer, or a terminal
+    /// Returns `InvalidInput` beyond `max_write_bytes`, `Busy` for a second producer, or a terminal
     /// cancellation/closure. After cancelling this await, cancel the input before reusing it.
     pub async fn write(&self, bytes: Vec<u8>) -> Result<(), FfiError> {
         if bytes.len() > MAX_CHUNK_BYTES {

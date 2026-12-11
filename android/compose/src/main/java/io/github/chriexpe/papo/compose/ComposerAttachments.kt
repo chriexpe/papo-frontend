@@ -127,15 +127,13 @@ internal suspend fun AccountScope.inspect(staged: FfiStagedAttachment): TileRead
         TileReading(TileInspection.Unknown)
     }
 
-/** Bytes copied into the SDK's staging per write: the most one `write` takes (64 KiB). */
-private const val COPY_CHUNK_BYTES = 64 * 1024
-
 /** Copies the file at [uri] into the SDK's staging input, chunk by chunk, off the main thread. */
 internal suspend fun FfiAttachmentInput.copyFrom(context: Context, uri: Uri) {
     withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri) ?: error("unreadable")
         stream.use {
-            val buffer = ByteArray(COPY_CHUNK_BYTES)
+            // Each read fills at most one write's worth, as the SDK states it.
+            val buffer = ByteArray(maxWriteBytes().toInt())
             while (true) {
                 val read = it.read(buffer)
                 if (read < 0) break
