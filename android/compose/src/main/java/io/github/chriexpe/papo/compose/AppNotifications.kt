@@ -103,6 +103,29 @@ internal class AppNotifications(private val application: Application, private va
         }
     }
 
+    /**
+     * Shows the deliveries a background run claimed (`backgroundSync` returns them rather than
+     * queueing them): the same check, words and look as a live one.
+     */
+    fun showClaimed(client: FfiClient, deliveries: List<FfiNotificationDelivery>) {
+        val several =
+            runCatching { client.observeServers() }
+                .getOrNull()
+                ?.let { registry ->
+                    try {
+                        registry.snapshot().servers.size >= 2
+                    } finally {
+                        registry.cancel()
+                        registry.close()
+                    }
+                } ?: false
+        deliveries.forEach { delivery ->
+            val account = delivery.snapshot().target.location().account
+            val session = runCatching { client.session(account) }.getOrNull() ?: return@forEach
+            show(session, delivery, several)
+        }
+    }
+
     private fun show(session: FfiSession, delivery: FfiNotificationDelivery, several: Boolean) {
         val notifications = session.notifications()
         try {

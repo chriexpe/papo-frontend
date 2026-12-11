@@ -29,14 +29,17 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiAuth
 import com.papo.sdk.generated.FfiAuthState
 import com.papo.sdk.generated.FfiClient
 import com.papo.sdk.generated.FfiOperationValue
+import com.papo.sdk.holdInteractiveWhileActive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -53,6 +56,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         consumeRecovery(intent)
         consumeNotified(intent)
+        holdInteractive()
         setContent { PapoApp() }
     }
 
@@ -67,6 +71,19 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         consumeRecovery(intent)
         consumeNotified(intent)
+    }
+
+    /**
+     * While the app is visible it owns the accounts' connections: the SDK's interactive guard keeps
+     * background runs out of the way, released whenever the app leaves the screen.
+     */
+    private fun holdInteractive() {
+        lifecycleScope.launch {
+            val ready = application.sdk.opening.first { it is SdkOpening.Ready } as SdkOpening.Ready
+            ready.client.holdInteractiveWhileActive(this@MainActivity) {
+                android.util.Log.i("Papo", "interactive guard ended: ${it::class.simpleName}")
+            }
+        }
     }
 
     private fun consumeNotified(intent: android.content.Intent?) {

@@ -6,8 +6,6 @@ import android.content.Intent
 import androidx.work.*
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
-import com.google.firebase.messaging.FirebaseMessagingService
-import com.google.firebase.messaging.RemoteMessage
 import io.github.chriexpe.papo.core.MessageAlert
 import io.github.chriexpe.papo.core.NotificationListener
 import io.github.chriexpe.papo.notifications.MessageNotifications
@@ -301,27 +299,6 @@ internal object MessageAlerts {
                     .build(),
             )
         }
-    }
-}
-
-class PapoMessagingService : FirebaseMessagingService() {
-    override fun onNewToken(token: String) {
-        MessageAlerts.start(this)
-        MessageAlerts.newToken(token)
-    }
-
-    override fun onMessageReceived(message: RemoteMessage) {
-        // Foreground delivery is handled by the core live connection. A push
-        // wake can request a refresh without creating a second delivery path.
-        MessageAlerts.start(this)
-        MessageAlerts.pushHints.tryEmit(message.data["message_id"].orEmpty())
-        MessageAlerts.refresh()
-    }
-
-    override fun onDeletedMessages() {
-        MessageAlerts.start(this)
-        MessageAlerts.pushHints.tryEmit("")
-        MessageAlerts.refresh()
     }
 }
 

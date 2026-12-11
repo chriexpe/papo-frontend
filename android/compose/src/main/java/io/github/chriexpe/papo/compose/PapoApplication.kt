@@ -41,5 +41,6 @@ class PapoApplication : Application() {
         AppLanguage.update(this)
         // Deliveries are shown whenever the process runs, not only while a screen is open.
         notifications.start()
+        BackgroundSyncWorker.schedule(this)
     }
 }
