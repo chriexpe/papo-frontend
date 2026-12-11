@@ -56,11 +56,14 @@ import com.papo.sdk.generated.FfiAttachment
 import com.papo.sdk.generated.FfiAttachmentKind
 import com.papo.sdk.generated.FfiCardPicture
 import com.papo.sdk.generated.FfiCardVideo
+import com.papo.sdk.generated.FfiGif
 import com.papo.sdk.generated.FfiLinkCardView
 import com.papo.sdk.generated.FfiLinkPreview
 import com.papo.sdk.generated.FfiMediaSize
 import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.generated.FfiModeration
+import com.papo.sdk.generated.FfiOwnedGifCandidate
+import com.papo.sdk.generated.FfiOwnedGifSource
 import com.papo.sdk.generated.FfiProviderPlayer
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
@@ -82,8 +85,14 @@ internal fun MessageMedia(
     val view = remember(source) { source.snapshot() }
     val previews =
         remember(source) { runCatching { source.linkPreviews() }.getOrDefault(emptyList()) }
+    // The GIFs this message holds that this account may keep a copy of.
+    val keepable =
+        remember(source) { runCatching { source.ownedGifCandidates() }.getOrDefault(emptyList()) }
     view.attachments.orEmpty().forEach { attachment ->
-        ReceivedAttachment(scope, attachment, activePlayer, onPlayer, onActions)
+        val candidate = keepable.firstOrNull {
+            (it.source as? FfiOwnedGifSource.Attachment)?.id == attachment.id
+        }
+        ReceivedAttachment(scope, attachment, candidate, activePlayer, onPlayer, onActions)
     }
     // At most three previews, in link order (design §15.1); a fourth link stays text.
     previews.take(MAX_PREVIEWS).forEach { preview ->
@@ -94,6 +103,14 @@ internal fun MessageMedia(
                     preview.embedId,
                     preview.title.orEmpty(),
                     preview.picture,
+                    provider =
+                        remember(source, preview.embedId) {
+                            runCatching { source.favoriteGifForEmbed(preview.embedId) }.getOrNull()
+                        },
+                    candidate =
+                        keepable.firstOrNull {
+                            (it.source as? FfiOwnedGifSource.EmbedImage)?.embed == preview.embedId
+                        },
                     onPlayer,
                     onActions,
                 )
@@ -120,6 +137,7 @@ private fun FfiAttachment.pixels(): Pair<Int, Int> =
 private fun ReceivedAttachment(
     scope: AccountScope,
     attachment: FfiAttachment,
+    keepable: FfiOwnedGifCandidate?,
     activePlayer: String?,
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
@@ -173,6 +191,7 @@ private fun ReceivedAttachment(
                     mediaHeight = height,
                     onActions = onActions,
                 )
+                if (attachment.kind == FfiAttachmentKind.GIF) GifStar(scope, null, keepable)
             }
         FfiAttachmentKind.VIDEO -> {
             val shown =
@@ -280,12 +299,15 @@ private fun PreviewPicture(
     embedId: String,
     title: String,
     picture: FfiCardPicture,
+    provider: FfiGif?,
+    candidate: FfiOwnedGifCandidate?,
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
 ) {
     val (width, height) = picture.size.pixels()
     ReservedMedia(width, height, fallback = 4f / 3f, tag = "embed-$embedId") {
         CardVisual(scope, title, picture, onPlayer, onActions)
+        if (picture.kind == FfiAttachmentKind.GIF) GifStar(scope, provider, candidate)
     }
 }
 

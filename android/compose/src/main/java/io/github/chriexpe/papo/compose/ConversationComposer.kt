@@ -15,7 +15,6 @@ import com.papo.sdk.ComposerSave
 import com.papo.sdk.ComposerSubmission
 import com.papo.sdk.generated.FfiAttachmentPayload
 import com.papo.sdk.generated.FfiDraftBody
-import com.papo.sdk.generated.FfiGif
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOutgoingMessage
@@ -182,27 +181,36 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     }
 
     /**
-     * Sends a picked GIF at once as its own message (its link, which the server makes a GIF embed),
-     * as a reply when one is open; the text being written stays. The SDK queues it.
+     * Sends a picked GIF at once as its own message, as a reply when one is open; the text being
+     * written stays. A provider's GIF goes as its link, which the server makes a GIF embed; one of
+     * this account's own GIFs goes as the attachment the SDK makes of its copy. The SDK queues it.
      */
-    fun sendGif(gif: FfiGif, onQueued: () -> Unit) {
-        val message =
-            runCatching { gifMessage(gif) }.getOrNull()
-                ?: run {
-                    problem = ui(R.string.couldn_t_attach_this_gif)
-                    return
-                }
+    fun sendGif(choice: PickedGif, onQueued: () -> Unit) {
         val replying = reply
         replyTo(null)
-        val outgoing = message.copy(replyTo = replying?.let { FfiMessageTarget.Remote(it) })
         scope.work.launch {
             try {
+                val message =
+                    when (choice) {
+                        is PickedGif.Provider -> gifMessage(choice.gif)
+                        is PickedGif.Owned ->
+                            FfiOutgoingMessage(
+                                "",
+                                null,
+                                emptyList(),
+                                listOf(scope.session.selectOwnedGif(choice.gif.id)),
+                                null,
+                                emptyList(),
+                            )
+                    }
                 scope.session
                     .outgoing()
                     .enqueue(
                         channelId,
                         UUID.randomUUID().toString(),
-                        FfiOperationKind.Message(outgoing),
+                        FfiOperationKind.Message(
+                            message.copy(replyTo = replying?.let { FfiMessageTarget.Remote(it) })
+                        ),
                         nowMicros(),
                     )
                 onQueued()
@@ -210,6 +218,8 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
                 throw cancellation
             } catch (_: Exception) {
                 problem = ui(R.string.couldn_t_attach_this_gif)
+                // The reply stays open for another try, unless another was chosen meanwhile.
+                if (reply == null) replyTo(replying)
             }
         }
     }

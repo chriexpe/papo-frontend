@@ -317,18 +317,21 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             }
         }
 
-    /** This account's favourite GIFs, newest first, from the SDK's expression library. */
-    val favoriteGifs: List<com.papo.sdk.generated.FfiGif>
+    /**
+     * This account's favourite GIFs, newest first, from the SDK's expression library: the
+     * provider's and the copies it owns of GIFs saved from messages.
+     */
+    val favoriteGifs: List<PickedGif>
         get() {
             expressionObservation
-            return expressionLibrary?.favorites.orEmpty().mapNotNull { it.gif }
+            return expressionLibrary?.favorites.orEmpty().mapNotNull(::pickedGif)
         }
 
     /** The GIFs this account sent lately, from the SDK's expression library. */
-    val recentGifs: List<com.papo.sdk.generated.FfiGif>
+    val recentGifs: List<PickedGif>
         get() {
             expressionObservation
-            return expressionLibrary?.recents.orEmpty().mapNotNull { it.gif }
+            return expressionLibrary?.recents.orEmpty().mapNotNull(::pickedGif)
         }
 
     /** One of this server's custom emoji, from the SDK catalog; null while unknown. */

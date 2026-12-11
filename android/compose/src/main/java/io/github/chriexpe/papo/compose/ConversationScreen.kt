@@ -584,9 +584,9 @@ internal fun ConversationScreen(
             onProfile = { openProfile(it) },
         )
     if (gifPicker)
-        GifPicker(scope, onDismiss = { gifPicker = false }) { gif ->
+        GifPicker(scope, onDismiss = { gifPicker = false }) { choice ->
             gifPicker = false
-            composer.sendGif(gif) { jumpToLatest() }
+            composer.sendGif(choice) { jumpToLatest() }
         }
     reactingTo?.let { id ->
         EmojiPicker(scope, onDismiss = { reactingTo = null }) { emoji ->

@@ -350,10 +350,11 @@ internal fun FfiGif.tileUrl(): String = previewUrl.ifEmpty { url }
 
 /**
  * The GIF sheet, in the established layout: search, then Favorites, Recent and Trending from the
- * SDK (the provider is asked only once the sheet is open). A star keeps a GIF in Favorites.
+ * SDK (the provider is asked only once the sheet is open). A star keeps a GIF in Favorites;
+ * Favorites and Recent also hold this account's own copies of GIFs saved from chat.
  */
 @Composable
-internal fun GifPicker(scope: AccountScope, onDismiss: () -> Unit, onPick: (FfiGif) -> Unit) {
+internal fun GifPicker(scope: AccountScope, onDismiss: () -> Unit, onPick: (PickedGif) -> Unit) {
     var tab by remember { mutableIntStateOf(2) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FfiGif>>(emptyList()) }
@@ -364,10 +365,11 @@ internal fun GifPicker(scope: AccountScope, onDismiss: () -> Unit, onPick: (FfiG
     // A later page that lands after the query or tab changed is ignored.
     var requestEpoch by remember { mutableIntStateOf(0) }
     val searching = query.isNotBlank()
-    val displayed =
-        if (searching || tab == 2) results
+    val displayed: List<PickedGif> =
+        if (searching || tab == 2) results.map(PickedGif::Provider)
         else if (tab == 0) scope.favoriteGifs else scope.recentGifs
-    val favorites = scope.favoriteGifs.map { it.id }.toSet()
+    val favorites =
+        scope.favoriteGifs.mapNotNullTo(HashSet()) { (it as? PickedGif.Provider)?.gif?.id }
     suspend fun page(offset: UInt) =
         if (searching) scope.session.searchGifs(query.trim(), offset)
         else scope.session.trendingGifs(offset)
@@ -463,8 +465,14 @@ internal fun GifPicker(scope: AccountScope, onDismiss: () -> Unit, onPick: (FfiG
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                items(displayed, key = { it.id }) { gif ->
-                    GifTile(scope, gif, favorite = gif.id in favorites) { onPick(gif) }
+                items(displayed, key = { it.key }) { choice ->
+                    when (choice) {
+                        is PickedGif.Provider ->
+                            GifTile(scope, choice.gif, favorite = choice.gif.id in favorites) {
+                                onPick(choice)
+                            }
+                        is PickedGif.Owned -> OwnedGifTile(scope, choice.gif) { onPick(choice) }
+                    }
                 }
                 val offset = next
                 if (offset != null && error.isBlank() && (tab == 2 || searching))
