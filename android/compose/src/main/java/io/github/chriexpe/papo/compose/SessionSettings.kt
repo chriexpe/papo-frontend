@@ -12,40 +12,40 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import com.papo.sdk.generated.FfiConnectedDevice
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.AccountChange
-import io.github.chriexpe.papo.core.SessionView
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** The account's signed-in sessions, from the SDK's connected devices; each can be ended. */
 @Composable
 internal fun SessionSettings(
-    server: ServerState,
-    model: PapoViewModel,
+    account: AccountScope,
+    serverName: String,
     feedback: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var sessions by remember { mutableStateOf<List<SessionView>?>(null) }
+    var sessions by remember { mutableStateOf<List<FfiConnectedDevice>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var ending by remember { mutableStateOf<SessionView?>(null) }
+    var ending by remember { mutableStateOf<FfiConnectedDevice?>(null) }
     suspend fun load() {
         busy = true
         error = ""
         try {
-            sessions = model.accountSessions(server)
+            sessions = account.session.auth().connectedDevices().devices.orEmpty()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.message ?: ui(R.string.couldn_t_load_sessions)
+        } catch (_: Exception) {
+            error = ui(R.string.couldn_t_load_sessions)
         } finally {
             busy = false
         }
     }
-    LaunchedEffect(server.url, server.me) { load() }
+    LaunchedEffect(account.account) { load() }
     LazyColumn(
         Modifier.fillMaxSize().hazeSource(LocalHaze.current),
         contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 32.dp),
@@ -53,7 +53,7 @@ internal fun SessionSettings(
     ) {
         item {
             Text(
-                ui(R.string.signed_in_to_1_s, server.name),
+                ui(R.string.signed_in_to_1_s, serverName),
                 Modifier.padding(8.dp),
                 style = MaterialTheme.typography.titleMedium,
             )
@@ -68,24 +68,32 @@ internal fun SessionSettings(
         }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (error.isNotBlank()) item { SettingsError(error) { scope.launch { load() } } }
-        items(sessions.orEmpty(), key = { it.id }) { session ->
+        // A session the server sent without an id cannot be named or ended.
+        items(sessions.orEmpty().filter { it.id != null }, key = { it.id!! }) { session ->
+            val id = session.id.orEmpty()
             SettingsCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        ui(R.string.session_short, session.id.takeLast(8)),
+                        ui(R.string.session_short, id.takeLast(8)),
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    if (session.createdAt.isNotBlank())
-                        Text(
-                            ui(R.string.created_at, settingsDate(session.createdAt)),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    if (session.expiresAt.isNotBlank())
-                        Text(
-                            ui(R.string.expires_at, settingsDate(session.expiresAt)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    session.createdAt
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { created ->
+                            Text(
+                                ui(R.string.created_at, settingsDate(created)),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    session.expiresAt
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { expires ->
+                            Text(
+                                ui(R.string.expires_at, settingsDate(expires)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     TextButton(enabled = !busy, onClick = { ending = session }) {
                         Text(ui(R.string.end_session))
                     }
@@ -112,7 +120,7 @@ internal fun SessionSettings(
                 Text(
                     ui(
                         R.string.end_session_confirmation,
-                        session.id.takeLast(8),
+                        session.id.orEmpty().takeLast(8),
                     )
                 )
             },
@@ -123,14 +131,14 @@ internal fun SessionSettings(
                         busy = true
                         scope.launch {
                             try {
-                                model.accountChange(server, AccountChange.RevokeSession(session.id))
+                                account.session.auth().dropConnection(session.id.orEmpty())
                                 sessions = sessions.orEmpty().filterNot { it.id == session.id }
                                 feedback(ui(R.string.session_ended))
                                 load()
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Exception) {
-                                error = e.message ?: ui(R.string.couldn_t_end_session)
+                            } catch (_: Exception) {
+                                error = ui(R.string.couldn_t_end_session)
                             } finally {
                                 busy = false
                             }

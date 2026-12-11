@@ -66,16 +66,13 @@ internal val appearanceSwitches
         )
 
 @Composable
-internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
+internal fun AppearanceSettings() {
     val prefs = LocalClientPreferences.current
     var highlightEditor by remember { mutableStateOf(false) }
     var densityEditor by remember { mutableStateOf(false) }
     var fontEditor by remember { mutableStateOf(false) }
     val target = LocalSettingTarget.current
     val list = rememberLazyListState()
-    val status =
-        model.accountAppearance.states[server.appearanceOwner()] ?: AccountAppearanceStatus()
-    LaunchedEffect(server.url, server.me) { model.accountAppearance.refresh(server, force = true) }
     val order =
         listOf(
             "preview",
@@ -87,7 +84,6 @@ internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
             "account-note",
             "text-size",
             "message-density",
-            "appearance-sync",
             "conversation-label",
             "highlight-colors",
         ) + appearanceSwitches.map { it.key }
@@ -110,7 +106,7 @@ internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
         item("preview") {
             SettingsCard {
                 AccountMessagePreview(
-                    prefs.messageAppearance(server),
+                    prefs.messageAppearance,
                     showAvatars = prefs.avatars,
                     showTimestamps = prefs.timestamps,
                 )
@@ -177,8 +173,7 @@ internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
         }
         item("account-note") {
             Text(
-                if (server.isDemo) ui(R.string.appearance_demo_scope)
-                else ui(R.string.appearance_account_scope, server.name),
+                ui(R.string.appearance_device_scope),
                 Modifier.padding(8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -206,7 +201,6 @@ internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
                 )
             }
         }
-        item("appearance-sync") { AppearanceSyncStatus(server, model, status) }
         item("conversation-label") { SettingsLabel(ui(R.string.conversations)) }
         item("highlight-colors") {
             SettingsCard {
@@ -234,17 +228,11 @@ internal fun AppearanceSettings(server: ServerState, model: PapoViewModel) {
     }
     if (fontEditor)
         AccountAppearanceEditor(
-            server,
-            model,
-            status.busy,
             density = false,
             onDismiss = { fontEditor = false },
         )
     if (densityEditor)
         AccountAppearanceEditor(
-            server,
-            model,
-            status.busy,
             density = true,
             onDismiss = { densityEditor = false },
         )

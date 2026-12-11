@@ -87,7 +87,7 @@ internal fun searchFold(value: String) =
         .replace(Regex("\\p{M}+"), "")
         .lowercase(java.util.Locale.ROOT)
 
-private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List<SettingEntry> =
+private fun settingsEntries(serverName: String, prefs: ClientPreferences): List<SettingEntry> =
     buildList {
         add(
             SettingEntry(
@@ -103,7 +103,7 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
                 "nickname",
                 "Account",
                 ui(R.string.display_name),
-                ui(R.string.your_nickname_on_1_s, server.name),
+                ui(R.string.your_nickname_on_1_s, serverName),
                 "profile name username",
             )
         )
@@ -127,34 +127,6 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
         )
         add(
             SettingEntry(
-                "avatar",
-                "Account",
-                ui(R.string.change_photo),
-                ui(R.string.your_profile_picture),
-                "avatar image",
-            )
-        )
-        if (!server.isDemo)
-            add(
-                SettingEntry(
-                    "banner",
-                    "Account",
-                    ui(R.string.change_banner),
-                    ui(R.string.your_profile_s_cover_image),
-                    "photo picture",
-                )
-            )
-        if (server.profiles.firstOrNull { it.id == server.me }?.banner?.isNotBlank() == true)
-            add(
-                SettingEntry(
-                    "remove-banner",
-                    "Account",
-                    ui(R.string.remove_banner),
-                    ui(R.string.clear_your_profile_s_cover_image),
-                )
-            )
-        add(
-            SettingEntry(
                 "presence",
                 "Account",
                 ui(R.string.presence),
@@ -171,35 +143,33 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
                 "is typing status",
             )
         )
-        if (!server.isDemo) {
-            add(
-                SettingEntry(
-                    "password",
-                    "Account",
-                    ui(R.string.change_password),
-                    ui(R.string.choose_a_new_password_for_this_server),
-                    "security login",
-                )
+        add(
+            SettingEntry(
+                "password",
+                "Account",
+                ui(R.string.change_password),
+                ui(R.string.choose_a_new_password_for_this_server),
+                "security login",
             )
-            add(
-                SettingEntry(
-                    "logout",
-                    "Account",
-                    ui(R.string.sign_out),
-                    ui(R.string.end_this_account_s_session_on_1_s, server.name),
-                    "logout security",
-                )
+        )
+        add(
+            SettingEntry(
+                "logout",
+                "Account",
+                ui(R.string.sign_out),
+                ui(R.string.end_this_account_s_session_on_1_s, serverName),
+                "logout security",
             )
-            add(
-                SettingEntry(
-                    "sessions",
-                    "Sessions",
-                    ui(R.string.active_sessions),
-                    ui(R.string.review_and_end_signed_in_sessions),
-                    "devices connections security",
-                )
+        )
+        add(
+            SettingEntry(
+                "sessions",
+                "Sessions",
+                ui(R.string.active_sessions),
+                ui(R.string.review_and_end_signed_in_sessions),
+                "devices connections security",
             )
-        }
+        )
         add(
             SettingEntry(
                 "language",
@@ -265,7 +235,7 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
                 )
             )
         }
-        val accountAppearance = prefs.messageAppearance(server)
+        val accountAppearance = prefs.messageAppearance
         add(
             SettingEntry(
                 "text-size",
@@ -339,16 +309,15 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
                     "save location reset",
                 )
             )
-        if (!server.isDemo)
-            add(
-                SettingEntry(
-                    "reconnect",
-                    "Diagnostics",
-                    ui(R.string.reconnect),
-                    ui(R.string.refresh_the_connection_and_server_state),
-                    "offline network",
-                )
+        add(
+            SettingEntry(
+                "reconnect",
+                "Diagnostics",
+                ui(R.string.reconnect),
+                ui(R.string.refresh_the_connection_and_server_state),
+                "offline network",
             )
+        )
         add(
             SettingEntry(
                 "cache",
@@ -384,12 +353,14 @@ private fun settingsEntries(server: ServerState, prefs: ClientPreferences): List
  */
 @Composable
 internal fun ClientSettings(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
+    serverName: String,
+    measure: suspend () -> com.papo.sdk.generated.FfiDiskReport,
+    clearMedia: suspend () -> Unit,
     onBack: () -> Unit,
     onLogout: () -> Unit,
 ) {
-    var page by rememberSaveable(server.url, server.me) { mutableStateOf("Settings") }
+    var page by rememberSaveable(scope.account) { mutableStateOf("Settings") }
     var query by rememberSaveable { mutableStateOf("") }
     var target by rememberSaveable { mutableStateOf("") }
     val prefs = LocalClientPreferences.current
@@ -402,34 +373,37 @@ internal fun ClientSettings(
         page = destination
     }
     val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val feedback: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
+    val coroutines = rememberCoroutineScope()
+    val feedback: (String) -> Unit = { message ->
+        coroutines.launch { snackbar.showSnackbar(message) }
+    }
     val back: () -> Unit = { if (page == "Settings") onBack() else page = "Settings" }
     BackHandler(page != "Settings" && page != "Account") { back() }
     CompositionLocalProvider(LocalSettingTarget provides target) {
         Box(Modifier.fillMaxSize().testTag("client-settings")) {
-            if (page == "Account") AccountSettings(server, model, back, onLogout, feedback)
+            if (page == "Account") AccountSettings(scope, serverName, back, onLogout, feedback)
             else
                 Column(Modifier.fillMaxSize()) {
                     SettingsHeader(uiLabel(page), back)
                     when (page) {
                         "Settings" ->
                             ClientSettingsHome(
-                                server,
+                                scope,
+                                serverName,
                                 prefs,
                                 query,
                                 { query = it },
                                 ::open,
                                 onLogout,
                             )
-                        "Appearance" -> AppearanceSettings(server, model)
-                        "Notifications" -> NotificationSettings(server)
+                        "Appearance" -> AppearanceSettings()
                         "Language" -> LanguageSettings()
                         "Links" -> LinkSettings()
                         "Files" -> FileSettings(feedback)
-                        "Blocked" -> BlockedPeopleSettings(server, model)
-                        "Sessions" -> SessionSettings(server, model, feedback)
-                        "Diagnostics" -> DiagnosticSettings(server, model, feedback)
+                        "Blocked" -> BlockedPeopleSettings(scope, serverName)
+                        "Sessions" -> SessionSettings(scope, serverName, feedback)
+                        "Diagnostics" ->
+                            DiagnosticSettings(scope, serverName, measure, clearMedia, feedback)
                     }
                 }
             SnackbarHost(
@@ -442,7 +416,8 @@ internal fun ClientSettings(
 
 @Composable
 private fun ClientSettingsHome(
-    server: ServerState,
+    scope: AccountScope,
+    serverName: String,
     prefs: ClientPreferences,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -478,18 +453,22 @@ private fun ClientSettingsHome(
             item {
                 SettingsCard {
                     SettingsLink(
-                        server.myName,
+                        scope.memberName(scope.account.userId).orEmpty(),
                         ui(R.string.profile_presence_and_security),
                         Icons.Outlined.Person,
                         { open("Account", "") },
-                        leading = { UserAvatar(server.me, server.myName) },
+                        leading = {
+                            UserAvatar(
+                                scope.account.userId,
+                                scope.memberName(scope.account.userId).orEmpty(),
+                            )
+                        },
                     )
                 }
             }
             items(
-                settingsDestinations.filter {
-                    !server.isDemo || it.title != "Sessions"
-                },
+                // Notifications return with the notifications step.
+                settingsDestinations.filter { it.title != "Notifications" },
                 key = { it.title },
             ) { entry ->
                 SettingsCard {
@@ -507,13 +486,15 @@ private fun ClientSettingsHome(
                     it.isNotBlank()
                 }
             val matches =
-                settingsEntries(server, prefs).filter { entry ->
-                    val haystack =
-                        searchFold(
-                            "${entry.title} ${entry.summary} ${uiLabel(entry.page)} ${entry.page} ${entry.keywords}"
-                        )
-                    words.all { haystack.contains(it) }
-                }
+                settingsEntries(serverName, prefs)
+                    .filter { it.page != "Notifications" }
+                    .filter { entry ->
+                        val haystack =
+                            searchFold(
+                                "${entry.title} ${entry.summary} ${uiLabel(entry.page)} ${entry.page} ${entry.keywords}"
+                            )
+                        words.all { haystack.contains(it) }
+                    }
             items(matches, key = { it.id }) { entry ->
                 SettingsCard {
                     val icon =
@@ -540,20 +521,12 @@ private fun ClientSettingsHome(
             Text(
                 ui(
                     R.string.settings_scope_description,
-                    server.name,
+                    serverName,
                 ),
                 Modifier.padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (server.isDemo)
-            item {
-                TextButton(onClick = onLogout) {
-                    Icon(Icons.Outlined.Logout, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(ui(R.string.leave_demo))
-                }
-            }
     }
 }

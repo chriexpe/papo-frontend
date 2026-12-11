@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +83,7 @@ import kotlinx.coroutines.launch
 
 /** A profile's banner from the SDK's media, cropped to its box; the plain surface without one. */
 @Composable
-private fun PersonBanner(scope: AccountScope, media: String?, modifier: Modifier) {
+internal fun PersonBanner(scope: AccountScope, media: String?, modifier: Modifier) {
     val context = LocalContext.current
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         if (media != null)
@@ -119,6 +120,7 @@ internal fun UserProfileSheet(
     val clipboard = LocalClipboardManager.current
     val mine = id == scope.account.userId
     val blocked = scope.blocked(id)
+    LaunchedEffect(scope.account, id) { scope.loadProfile(id) }
     var blockDialog by remember(id) { mutableStateOf(false) }
     var copied by remember(id) { mutableStateOf(false) }
     ModalBottomSheet(

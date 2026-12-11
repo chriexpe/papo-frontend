@@ -66,51 +66,26 @@ internal class ClientPreferences(private val storage: SharedPreferences? = null)
             UiDensity.entries.firstOrNull { it.value == string("ui-density", "normal") }
                 ?: UiDensity.Normal
 
-    fun messageAppearance(server: ServerState?): MessageAppearance {
-        val prefix = server?.appearanceOwner()?.cachePrefix().orEmpty()
-        val remote = server?.appearance
-        val font = remote?.fontSize ?: string(prefix + "font", "medium")
-        val density = remote?.messageDensity ?: string(prefix + "density")
-        // Keep the former layout while its conditional, once-per-account import is pending.
-        // Existing non-default server choices always win over the old global switch.
-        val importCompact =
-            !boolean(prefix + "migrated", false) &&
-                compact &&
-                (density.isBlank() || density == "normal")
-        // A one-time compatibility read preserves earlier Extra compact choices,
-        // while the new controls are independent of the selected density.
-        val wasExtraCompact = boolean(prefix + "extra-compact", false)
-        val stackedKey = prefix + "extra-compact-stack"
-        val legacyStackedKey = prefix + "extra-compact-stacked"
-        val stacked =
-            if (values.containsKey(stackedKey)) boolean(stackedKey)
-            else if (wasExtraCompact && values.containsKey(legacyStackedKey))
-                boolean(legacyStackedKey)
-            else true
-        val grouped = boolean(prefix + "message-grouped", true)
-        return MessageAppearance(
-            font = AccountFontSize.from(font),
-            density =
-                if (wasExtraCompact || density.startsWith("extra-compact"))
-                    MessageDensity.ExtraCompact
-                else if (importCompact) MessageDensity.Compact else MessageDensity.from(density),
-            stacked = stacked,
-            grouped = grouped,
-        )
-    }
+    /**
+     * Message text size, spacing, grouping and stacking: this device's, one value for every
+     * account, as desktop keeps them (the backend cannot save one display field alone).
+     */
+    val messageAppearance: MessageAppearance
+        get() =
+            MessageAppearance(
+                font = AccountFontSize.from(string("message-font", AccountFontSize.Normal.value)),
+                density = MessageDensity.from(string("message-density")),
+                stacked = boolean("message-stacked", true),
+                grouped = boolean("message-grouped", true),
+            )
 
-    fun setExtraCompact(server: ServerState, enabled: Boolean) {
-        val prefix = server.appearanceOwner().cachePrefix()
-        set(prefix + "extra-compact", enabled)
-    }
+    fun setMessageFont(font: AccountFontSize) = set("message-font", font.value)
 
-    fun setExtraCompactStacked(server: ServerState, enabled: Boolean) {
-        set(server.appearanceOwner().cachePrefix() + "extra-compact-stack", enabled)
-    }
+    fun setMessageDensity(density: MessageDensity) = set("message-density", density.value)
 
-    fun setMessageGrouping(server: ServerState, enabled: Boolean) {
-        set(server.appearanceOwner().cachePrefix() + "message-grouped", enabled)
-    }
+    fun setMessageStacked(enabled: Boolean) = set("message-stacked", enabled)
+
+    fun setMessageGrouping(enabled: Boolean) = set("message-grouped", enabled)
 
     val replyNotifications
         get() = boolean("reply-notifications")

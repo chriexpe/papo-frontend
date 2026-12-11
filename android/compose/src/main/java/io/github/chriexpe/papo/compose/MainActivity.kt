@@ -88,8 +88,8 @@ fun PapoApp() {
     DisposableEffect(appearance) { onDispose { appearance.close() } }
     val theme = appearance.theme
     val glass = appearance.glass
-    // Account appearance moves with the settings group; until then the device defaults apply.
-    val messageAppearance = appearance.messageAppearance(null)
+    // Text size and spacing are this device's, the same for every account (as on desktop).
+    val messageAppearance = appearance.messageAppearance
     val dark =
         when (theme) {
             "Dark" -> true
@@ -241,6 +241,20 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
             scope != null &&
             scope.account.serverId == conversationServer &&
             scope.account.userId == conversationUser
+    /**
+     * Sign out as desktop does: the server ends the session (`logout`), then the SDK forgets the
+     * account. Like desktop, a failure of either is not shown; the SDK's account list says what
+     * remains.
+     */
+    fun signOut(account: FfiAccountId) {
+        tab = "Servers"
+        conversationId = ""
+        coroutines.launch {
+            runCatching { client.accountAuth(account).logout() }
+            runCatching { client.removeAccount(account) }
+        }
+    }
+
     fun enterConversation(account: FfiAccountId, channelId: String, focus: String = "") {
         if (shown?.account?.id != account) entry.select(account.serverId)
         conversationFocus = focus
@@ -395,7 +409,26 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                         onOpen = ::enterConversation,
                                     )
                                 }
-                            // The global notification list and Settings move with their groups.
+                            "Settings" ->
+                                if (scope != null)
+                                    ClientSettings(
+                                        scope,
+                                        scope.metadata?.server?.name
+                                            ?: shown
+                                                ?.server
+                                                ?.address
+                                                ?.let(::addressLabel)
+                                                .orEmpty(),
+                                        measure = { client.diskUsage() },
+                                        clearMedia = {
+                                            // Every signed-in account's, as desktop clears them.
+                                            scopes.values.forEach { it.session.clearMediaCache() }
+                                        },
+                                        onBack = { tab = settingsOrigin },
+                                        onLogout = { signOut(scope.account) },
+                                    )
+                                else LaunchedEffect(Unit) { tab = settingsOrigin }
+                            // The global notification list moves with its group.
                             else -> Box(Modifier.fillMaxSize().hazeSource(LocalHaze.current))
                         }
                     if (tab != "Settings" && !showingConversation)

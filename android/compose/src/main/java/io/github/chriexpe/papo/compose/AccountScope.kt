@@ -95,6 +95,20 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     /** Member profiles (description, status, member since) as the SDK publishes them. */
     val profiles: com.papo.sdk.ProfileState by profilesStart
 
+    /**
+     * Asks the SDK to read [userId]'s profile from the server, as desktop does when a card or the
+     * Profile page opens; [profile] follows. A failure leaves what was known.
+     */
+    suspend fun loadProfile(userId: String) {
+        try {
+            session.loadProfiles(listOf(userId))
+        } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // The card shows what the SDK already knows.
+        }
+    }
+
     fun profile(userId: String): com.papo.sdk.generated.FfiProfileItem? =
         profiles.rows.items.firstOrNull { it.member.id == userId }
 
@@ -103,6 +117,10 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             start(session.blockDeliveries(), state::apply)
         }
     }
+
+    /** The people this account blocked, in the SDK's order. */
+    val blockedPeople: List<com.papo.sdk.generated.FfiMemberItem>
+        get() = blocksStart.value.rows.items
 
     /** Whether this account blocked [userId], as the SDK's block list says. */
     fun blocked(userId: String): Boolean = blocksStart.value.rows.items.any { it.id == userId }
