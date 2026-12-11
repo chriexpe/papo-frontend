@@ -7,7 +7,6 @@ package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -15,26 +14,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.papo.sdk.generated.FfiAuditChange
 import com.papo.sdk.generated.FfiAuditCursor
-import com.papo.sdk.generated.FfiAuditDeed
 import com.papo.sdk.generated.FfiAuditEntry
 import com.papo.sdk.generated.FfiAuditFamily
 import com.papo.sdk.generated.FfiAuditRequest
-import com.papo.sdk.generated.FfiAuditValueView
 import com.papo.sdk.generated.FfiChannelKind
 import com.papo.sdk.generated.FfiOperationValue
 import dev.chrisbanes.haze.hazeSource
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,7 +84,13 @@ internal fun ServerAudit(scope: AccountScope) {
                 scope.session.operations().auditLogs(request(), if (reset) null else cursor)
             val page = (result.value as? FfiOperationValue.Audit)?.value
             if (asked == generation && page != null) {
-                rows = if (reset) page.entries else (rows + page.entries).distinctBy { it.id }
+                rows =
+                    if (reset) page.entries
+                    else {
+                        // An entry without an id is never taken for another one.
+                        val seen = rows.mapNotNull { it.id }.toSet()
+                        rows + page.entries.filter { it.id == null || it.id !in seen }
+                    }
                 cursor = page.next
             }
         } catch (cancellation: CancellationException) {
@@ -256,152 +252,11 @@ internal fun ServerAudit(scope: AccountScope) {
                 OutlinedButton(
                     enabled = !loading,
                     onClick = { coroutines.launch { fetch(false) } },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier =
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("audit-load-more"),
                 ) {
                     Text(if (loading) ui(R.string.loading) else ui(R.string.load_older_activity))
                 }
             }
-    }
-}
-
-private fun auditInstant(entry: FfiAuditEntry): Instant? =
-    entry.event.atUs?.let { Instant.ofEpochMilli(it / 1000) }
-
-private fun auditDay(entry: FfiAuditEntry): String =
-    auditInstant(entry)
-        ?.atZone(ZoneId.systemDefault())
-        ?.format(
-            DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(AppLanguage.locale)
-        )
-        .orEmpty()
-
-/** The message text a deletion kept, when the server's entry carries it (as before). */
-private fun deletedText(entry: FfiAuditEntry): String {
-    val deed = entry.event.deed
-    if (deed !is FfiAuditDeed.Message || deed.change != FfiAuditChange.DELETED) return ""
-    val value = entry.metadata?.firstOrNull { it.name == "content" }?.value?.view()
-    return (value as? FfiAuditValueView.Text)?.value.orEmpty()
-}
-
-@Composable
-private fun AuditEntryRow(entry: FfiAuditEntry, sentence: List<AuditPiece>) {
-    val primary = MaterialTheme.colorScheme.primary
-    val deed = entry.event.deed
-    val icon =
-        when (entry.event.family) {
-            FfiAuditFamily.CHANNELS -> Icons.Outlined.Tag
-            FfiAuditFamily.ROLES -> Icons.Outlined.Shield
-            FfiAuditFamily.MEMBERS -> Icons.Outlined.PersonOutline
-            FfiAuditFamily.SERVER ->
-                when (deed) {
-                    is FfiAuditDeed.Emoji -> Icons.Outlined.EmojiEmotions
-                    is FfiAuditDeed.Webhook -> Icons.Outlined.Webhook
-                    else -> Icons.Outlined.Dns
-                }
-            else -> Icons.Outlined.ChatBubbleOutline
-        }
-    val danger = entry.event.removes
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Icon(
-                icon,
-                null,
-                Modifier.padding(10.dp).size(20.dp),
-                tint =
-                    if (danger) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val text = buildAnnotatedString {
-                sentence.forEach { piece ->
-                    when (piece) {
-                        is AuditPiece.Text -> append(piece.text)
-                        is AuditPiece.Person ->
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                append(piece.name)
-                            }
-                        is AuditPiece.Channel ->
-                            withStyle(SpanStyle(color = primary, fontWeight = FontWeight.Medium)) {
-                                append(piece.name)
-                            }
-                        is AuditPiece.Name ->
-                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                append(piece.name)
-                            }
-                    }
-                }
-            }
-            SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
-            val kept = deletedText(entry)
-            if (kept.isNotBlank())
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    SelectionContainer {
-                        Text(
-                            kept,
-                            Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-        }
-        Text(
-            auditInstant(entry)
-                ?.atZone(ZoneId.systemDefault())
-                ?.format(
-                    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-                        .withLocale(AppLanguage.locale)
-                )
-                .orEmpty(),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun AuditChoiceChip(
-    value: String,
-    label: String,
-    choices: List<Pair<String, String>>,
-    onChange: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
-            onClick = { expanded = true },
-            label = {
-                Text(
-                    ui(
-                        R.string.filter_label_value,
-                        label,
-                        choices.find { it.first == value }?.second ?: ui(R.string.unknown),
-                    ),
-                    maxLines = 1,
-                )
-            },
-            trailingIcon = { Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp)) },
-        )
-        DropdownMenu(expanded, { expanded = false }) {
-            choices.forEach { (id, text) ->
-                DropdownMenuItem(
-                    text = { Text(text) },
-                    leadingIcon = { if (value == id) Icon(Icons.Outlined.Check, null) },
-                    onClick = {
-                        expanded = false
-                        onChange(id)
-                    },
-                )
-            }
-        }
     }
 }
