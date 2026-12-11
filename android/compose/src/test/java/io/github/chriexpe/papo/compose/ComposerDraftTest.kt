@@ -7,6 +7,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.papo.sdk.generated.FfiCustomEmoji
 import com.papo.sdk.generated.FfiMediaSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -107,5 +108,30 @@ class ComposerDraftTest {
         assertEquals(" @Ana ", deleted.text)
         assertEquals(TextRange(0), deleted.value.selection)
         assertEquals(1, deleted.mentions.single().start)
+    }
+
+    @Test
+    fun pickedEveryoneAndStickersBecomeTheirTokens() {
+        val everyone = ComposerDraft(TextFieldValue("hi @ev", TextRange(6)))
+        val withEveryone =
+            everyone.pickSuggestion(ComposerSuggestion.Everyone, everyone.trigger()!!)
+        assertEquals("hi @everyone ", withEveryone.text)
+        assertTrue(withEveryone.mentions.isEmpty())
+
+        val sticker = ComposerDraft(TextFieldValue("look :wav", TextRange(9)))
+        val wave =
+            com.papo.sdk.generated.FfiCustomEmoji(
+                "w1",
+                "wave",
+                "png",
+                "",
+                com.papo.sdk.generated.FfiMediaSource.Blob("w1"),
+            )
+        val trigger = sticker.trigger()!!
+        assertFalse(trigger.people)
+        assertEquals(
+            "look :wave: ",
+            sticker.pickSuggestion(ComposerSuggestion.Sticker(wave), trigger).text,
+        )
     }
 }
