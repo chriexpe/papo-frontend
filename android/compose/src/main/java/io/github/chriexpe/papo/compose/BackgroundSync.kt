@@ -58,6 +58,12 @@ class BackgroundSyncWorker(context: Context, parameters: WorkerParameters) :
             } catch (_: Exception) {
                 return Result.retry()
             }
+        // Kinds and counts only: a run names no account, message or person.
+        android.util.Log.i(
+            "Papo",
+            "background sync: ${report.accounts.map { it.outcome }} " +
+                "deliveries=${report.deliveries.size}",
+        )
         application.notifications.showClaimed(client, report.deliveries)
         val failed =
             report.accounts.isNotEmpty() &&

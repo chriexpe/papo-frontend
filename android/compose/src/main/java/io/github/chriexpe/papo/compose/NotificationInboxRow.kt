@@ -42,8 +42,11 @@ internal fun NotificationInboxRow(
     val messageId = view.messageId
     val channel = scope?.channels?.rows?.items?.firstOrNull { it.id == channelId }
     val direct = scope?.directs?.rows?.items?.firstOrNull { it.channelId == channelId }
-    // A direct message is titled by its author alone, as in its banner (desktop's words).
-    val place = channel?.name?.let { "#$it" } ?: ""
+    // The server is the row's top line; a direct message says so where a channel names itself.
+    val place =
+        channel?.name?.let { "#$it" }
+            ?: direct?.let { ui(R.string.notification_direct_message) }
+            ?: ""
     val author =
         view.externalAuthor?.name
             ?: view.authorId?.let { scope?.memberName(it) }
