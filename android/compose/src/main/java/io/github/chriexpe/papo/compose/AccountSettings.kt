@@ -3,8 +3,6 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -15,14 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.papo.sdk.generated.FfiPresenceMark
 import com.papo.sdk.generated.FfiProfileChange
 import com.papo.sdk.generated.FfiUpdateBannerRequest
 import com.papo.sdk.generated.FfiUpdateStatusRequest
@@ -68,7 +63,7 @@ internal fun AccountSettings(
             )
         }
     val presence = scope.presence(me)
-    LaunchedEffect(scope.account) { scope.loadProfile(me) }
+    LaunchedEffect(scope) { scope.showProfile(me) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     // Null means untouched: refreshed server values must not overwrite an in-progress draft.
@@ -154,52 +149,6 @@ internal fun AccountSettings(
             scope.session.operations().changeProfile(change)
         }
     }
-    val context = LocalContext.current
-    var pictureUse by remember { mutableStateOf(ImageUse.Avatar) }
-    var picture by remember { mutableStateOf<EditorPicture?>(null) }
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null || busy) return@rememberLauncherForActivityResult
-            busy = true
-            error = ""
-            coroutines.launch {
-                try {
-                    picture = scope.stagePicture(context, uri)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: AnimatedPictureException) {
-                    error = ui(R.string.picture_animated_unsupported)
-                } catch (_: Exception) {
-                    error = ui(R.string.couldn_t_open_this_image)
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    picture?.let { chosen ->
-        val use = pictureUse
-        ImageEditor(
-            chosen,
-            use,
-            onDismiss = {
-                picture = null
-                chosen.staged.release()
-            },
-        ) { crop ->
-            val operations = scope.session.operations()
-            if (use == ImageUse.Banner) operations.updateBannerFromImage(chosen.staged, 0u, crop)
-            else operations.updateAvatarFromImage(chosen.staged, 0u, crop)
-            scope.loadProfile(me)
-            feedback(
-                if (use == ImageUse.Banner) ui(R.string.profile_banner_updated)
-                else ui(R.string.profile_photo_updated)
-            )
-        }
-    }
-    fun pick(use: ImageUse) {
-        pictureUse = use
-        picker.launch(arrayOf("image/png", "image/jpeg", "image/gif", "image/webp"))
-    }
     Column(Modifier.fillMaxSize()) {
         SettingsHeader(uiLabel("Account"), back) {
             if (busy)
@@ -234,37 +183,20 @@ internal fun AccountSettings(
                 )
             }
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        modifier = Modifier.then(settingTarget("avatar")),
-                        enabled = !busy && loaded != null,
-                        onClick = { pick(ImageUse.Avatar) },
-                    ) {
-                        Text(ui(R.string.change_photo))
-                    }
-                    OutlinedButton(
-                        modifier = Modifier.then(settingTarget("banner")),
-                        enabled = !busy && loaded != null,
-                        onClick = { pick(ImageUse.Banner) },
-                    ) {
-                        Text(ui(R.string.change_banner))
-                    }
-                    if (scope.profile(me)?.bannerMedia != null)
-                        TextButton(
-                            modifier = Modifier.then(settingTarget("remove-banner")),
-                            enabled = !busy,
-                            onClick = {
-                                call(ui(R.string.banner_removed), R.string.couldn_t_save_changes) {
-                                    scope.session
-                                        .operations()
-                                        .updateBanner(FfiUpdateBannerRequest("", ""))
-                                    scope.loadProfile(me)
-                                }
-                            },
-                        ) {
-                            Text(ui(R.string.remove_banner))
+                AccountPictures(
+                    scope,
+                    enabled = loaded != null,
+                    busy = busy,
+                    onBusy = { busy = it },
+                    onError = { error = it },
+                    feedback = feedback,
+                    onRemoveBanner = {
+                        call(ui(R.string.banner_removed), R.string.couldn_t_save_changes) {
+                            scope.session.operations().updateBanner(FfiUpdateBannerRequest("", ""))
+                            scope.loadProfile(me)
                         }
-                }
+                    },
+                )
             }
             if (loaded == null)
                 item {
@@ -470,84 +402,5 @@ internal fun AccountSettings(
                 TextButton(enabled = !busy, onClick = closePassword) { Text(ui(R.string.cancel)) }
             },
         )
-    }
-}
-
-@Composable
-private fun AccountProfilePreview(
-    scope: AccountScope,
-    displayName: String,
-    username: String,
-    statusMessage: String,
-) {
-    val me = scope.account.userId
-    SettingsCard {
-        Box(Modifier.fillMaxWidth()) {
-            PersonBanner(
-                scope,
-                scope.profile(me)?.bannerMedia,
-                Modifier.fillMaxWidth().height(120.dp),
-            )
-            UserAvatar(
-                me,
-                displayName,
-                Modifier.padding(start = 20.dp, top = 84.dp).size(80.dp),
-            )
-        }
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                displayName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text("@$username", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (statusMessage.isNotBlank())
-                Text(
-                    statusMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-        }
-    }
-}
-
-/** The status the backend takes for a presence: none for available (its default). */
-private fun FfiPresenceMark.wire(): String? =
-    when (this) {
-        FfiPresenceMark.AWAY -> "away"
-        FfiPresenceMark.BUSY -> "busy"
-        else -> null
-    }
-
-@Composable
-private fun AccountPresence(
-    presence: FfiPresenceMark?,
-    busy: Boolean,
-    onChange: (FfiPresenceMark) -> Unit,
-) {
-    SettingsCard {
-        Column(Modifier.then(settingTarget("presence")).padding(16.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                        FfiPresenceMark.AVAILABLE to uiLabel("Online"),
-                        FfiPresenceMark.AWAY to uiLabel("Away"),
-                        FfiPresenceMark.BUSY to ui(R.string.do_not_disturb),
-                    )
-                    .forEach { (value, label) ->
-                        FilterChip(
-                            presence == value,
-                            { onChange(value) },
-                            label = { Text(label) },
-                            enabled = !busy,
-                        )
-                    }
-            }
-            Text(
-                ui(R.string.presence_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
