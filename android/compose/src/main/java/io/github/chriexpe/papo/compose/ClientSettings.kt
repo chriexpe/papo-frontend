@@ -295,15 +295,6 @@ private fun settingsEntries(
     )
     add(
         SettingEntry(
-            "reply-notifications",
-            "Notifications",
-            ui(R.string.reply_notifications_default),
-            ui(R.string.reply_notifications_default_description),
-            "reply mention responder mencionar",
-        )
-    )
-    add(
-        SettingEntry(
             "notification-permission",
             "Notifications",
             ui(R.string.android_notification_settings),
@@ -427,6 +418,7 @@ internal fun ClientSettings(
                                 onLogout,
                             )
                         "Appearance" -> AppearanceSettings()
+                        "Notifications" -> NotificationSettings(scope)
                         "Language" -> LanguageSettings()
                         "Links" -> LinkSettings()
                         "Files" -> FileSettings(feedback)
@@ -497,8 +489,7 @@ private fun ClientSettingsHome(
                 }
             }
             items(
-                // Notifications return with the notifications step.
-                settingsDestinations.filter { it.title != "Notifications" },
+                settingsDestinations,
                 key = { it.title },
             ) { entry ->
                 SettingsCard {
@@ -521,7 +512,6 @@ private fun ClientSettingsHome(
                         prefs,
                         bannerSet = scope.profile(scope.account.userId)?.bannerMedia != null,
                     )
-                    .filter { it.page != "Notifications" }
                     .filter { entry ->
                         val haystack =
                             searchFold(
