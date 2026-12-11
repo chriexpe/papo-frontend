@@ -25,26 +25,9 @@ internal fun insertAdministrationEmoji(value: TextFieldValue, choice: EmojiChoic
 }
 
 /**
- * Shared channel/server editor affordance. The editor root already applies IME insets, so the
- * floating picker sits directly above the keyboard, with no composer offset. Neither opening the
- * picker nor selecting a sticker clears the active field's focus.
- */
-@Composable
-internal fun AdministrationEmojiPicker(
-    server: ServerState,
-    model: PapoViewModel,
-    enabled: Boolean,
-    onPick: (EmojiChoice) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // Still-legacy editors read the shown account.
-    val accountScope = LocalAccountScope.current ?: return
-    AdministrationEmojiPicker(accountScope, enabled, onPick, modifier)
-}
-
-/**
  * The editor's emoji button and floating picker for [scope]'s server: a pick is inserted where the
- * active field's cursor is.
+ * active field's cursor is. The editor root already applies IME insets, so the picker sits directly
+ * above the keyboard; neither opening it nor picking clears the active field's focus.
  */
 @Composable
 internal fun AdministrationEmojiPicker(
@@ -53,7 +36,6 @@ internal fun AdministrationEmojiPicker(
     onPick: (EmojiChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accountScope: AccountScope? = scope
     var open by remember(scope) { mutableStateOf(false) }
     var query by remember(scope) { mutableStateOf("") }
     var searching by remember(scope) { mutableStateOf(false) }
@@ -67,7 +49,7 @@ internal fun AdministrationEmojiPicker(
     Box(modifier) {
         if (open && enabled) {
             FloatingEmojiPicker(
-                scope = accountScope ?: return@Box,
+                scope = scope,
                 query = query,
                 onQueryChange = { query = it },
                 searchFocusRequested = searching,
@@ -76,7 +58,7 @@ internal fun AdministrationEmojiPicker(
                 onPick = { picked ->
                     when (picked) {
                         is com.papo.sdk.generated.FfiReactionEmoji.Custom ->
-                            accountScope.emojis[picked.emojiId]?.let {
+                            scope.emojis[picked.emojiId]?.let {
                                 onPick(EmojiChoice(it.id, true, it.name))
                             }
                         is com.papo.sdk.generated.FfiReactionEmoji.Unicode ->
@@ -102,7 +84,5 @@ internal fun AdministrationEmojiPicker(
             }
         }
     }
-    detail?.let { id ->
-        accountScope?.let { StickerDetails(it, id, onDismiss = { detail = null }) }
-    }
+    detail?.let { id -> StickerDetails(scope, id, onDismiss = { detail = null }) }
 }

@@ -643,3 +643,15 @@ internal class AttachmentDrafts(
                 }
             }
 }
+
+internal val io.github.chriexpe.papo.core.PreparedMediaImage.mime
+    get() =
+        when (format) {
+            "GIF" -> "image/gif"
+            "JPEG" -> "image/jpeg"
+            "PNG" -> "image/png"
+            else -> "image/webp"
+        }
+
+internal val io.github.chriexpe.papo.core.PreparedMediaImage.extension
+    get() = if (format == "JPEG") "jpg" else format.lowercase()
