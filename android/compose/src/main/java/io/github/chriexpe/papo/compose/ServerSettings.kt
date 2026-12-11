@@ -48,6 +48,7 @@ private enum class ServerPage(val allowed: (FfiServerCapabilities) -> Boolean) {
     Stickers({ it.manageServer }),
     Webhooks({ it.manageWebhooks }),
     Webhook({ it.manageWebhooks }),
+    Audit({ it.manageServer }),
 }
 
 /** A page's route: its name, then its subject's id after a slash when it has one. */
@@ -222,6 +223,7 @@ internal fun ServerSettings(
                                 ServerPage.RolePeople -> ServerRolePeople(scope, calls, subject)
                                 ServerPage.People -> ServerPeople(scope, calls)
                                 ServerPage.Stickers -> ServerStickers(scope, calls)
+                                ServerPage.Audit -> ServerAudit(scope)
                                 ServerPage.Webhooks ->
                                     ServerWebhooks(scope, calls, webhooks) {
                                         open(ServerPage.Webhook, it)
@@ -374,6 +376,17 @@ private fun ServerSettingsOverview(
                         ui(R.string.webhooks_summary),
                         Icons.Outlined.Webhook,
                         { open(ServerPage.Webhooks) },
+                    )
+                }
+            }
+        if (can != null && ServerPage.Audit.allowed(can))
+            item {
+                SettingsCard {
+                    SettingsLink(
+                        uiLabel("Audit"),
+                        ui(R.string.who_changed_what),
+                        Icons.Outlined.History,
+                        { open(ServerPage.Audit) },
                     )
                 }
             }
