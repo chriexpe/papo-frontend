@@ -36,6 +36,7 @@ import com.papo.sdk.generated.FfiServerMetadata
 import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.memberGroupDeliveries
 import com.papo.sdk.profileDeliveries
+import com.papo.sdk.roleDeliveries
 import com.papo.sdk.sdkObservation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -241,6 +242,14 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     /** How [channelId] is muted on this phone, or null when it is not. */
     fun channelMute(channelId: String): com.papo.sdk.generated.FfiChannelMute? =
         phoneSettings?.mutes?.firstOrNull { it.channelId == channelId }?.mute
+
+    private val rolesStart = lazy {
+        com.papo.sdk.RoleListState().also { state -> start(session.roleDeliveries(), state::apply) }
+    }
+
+    /** The server's roles in the SDK's order; empty until read. */
+    val roles: List<com.papo.sdk.generated.FfiRoleLabel>
+        get() = rolesStart.value.rows.items
 
     private var capabilityImage by mutableStateOf<FfiAccountCapabilityView?>(null)
     private val capabilityObservation by lazy {
@@ -491,6 +500,7 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         if (membersStart.isInitialized()) membersStart.value.close()
         if (profilesStart.isInitialized()) profilesStart.value.close()
         if (blocksStart.isInitialized()) blocksStart.value.close()
+        if (rolesStart.isInitialized()) rolesStart.value.close()
         if (phoneNotifications.isInitialized()) phoneNotifications.value.release()
     }
 }

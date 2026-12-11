@@ -37,12 +37,27 @@ internal fun AdministrationEmojiPicker(
     onPick: (EmojiChoice) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Channel administration is still on the legacy model; the picker reads the shown account.
-    val accountScope = LocalAccountScope.current
-    var open by remember(server.url, server.me) { mutableStateOf(false) }
-    var query by remember(server.url, server.me) { mutableStateOf("") }
-    var searching by remember(server.url, server.me) { mutableStateOf(false) }
-    var detail by remember(server.url, server.me) { mutableStateOf<String?>(null) }
+    // Still-legacy editors read the shown account.
+    val accountScope = LocalAccountScope.current ?: return
+    AdministrationEmojiPicker(accountScope, enabled, onPick, modifier)
+}
+
+/**
+ * The editor's emoji button and floating picker for [scope]'s server: a pick is inserted where the
+ * active field's cursor is.
+ */
+@Composable
+internal fun AdministrationEmojiPicker(
+    scope: AccountScope,
+    enabled: Boolean,
+    onPick: (EmojiChoice) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accountScope: AccountScope? = scope
+    var open by remember(scope) { mutableStateOf(false) }
+    var query by remember(scope) { mutableStateOf("") }
+    var searching by remember(scope) { mutableStateOf(false) }
+    var detail by remember(scope) { mutableStateOf<String?>(null) }
     fun close() {
         open = false
         query = ""

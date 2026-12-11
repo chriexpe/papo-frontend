@@ -141,8 +141,7 @@ internal fun ServerHeader(
                 panel = "settings"
             },
         )
-    // Server settings move with the administration group; until then the gear opens nothing.
-    LaunchedEffect(canAdmin) { if (!canAdmin && panel == "settings") panel = "" }
+    if (panel == "settings") ServerSettings(scope, identity) { panel = "" }
 }
 
 /** Any server-wide administration the account may do, as the old capability rule counted it. */

@@ -1031,4 +1031,5 @@
     <string name="notification_title_server">"%1$s (%2$s)"</string>
     <string name="notification_new_message">"New message"</string>
     <string name="notification_direct_message">"Direct message"</string>
+    <string name="couldn_t_load_channel_access">"Couldn’t load channel access"</string>
 </resources>

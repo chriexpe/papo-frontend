@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.papo.sdk.generated.FfiCropRect
+import com.papo.sdk.generated.FfiImageFormat
 import com.papo.sdk.generated.FfiStagedAttachment
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -39,6 +40,10 @@ internal enum class ImageUse(val aspect: Float?) {
     Avatar(1f),
     /** The profile banner: 3 : 1. */
     Banner(3f),
+    /** The server's picture: the rail tile's rounded square, 1 : 1. */
+    ServerImage(1f),
+    /** A server sticker (custom emoji): square or the picture's own shape. */
+    Emoji(null),
     /** A picture in the composer's tray: original, square or 16 : 9. */
     Attachment(null),
 }
@@ -54,6 +59,8 @@ internal data class EditorPicture(
     val name: String,
     val width: Int,
     val height: Int,
+    /** An animated GIF, which the SDK takes only as it is (a sticker). */
+    val animatedGif: Boolean = false,
 )
 
 /** A pick the SDK can't frame: more than one frame, which it can't turn or cut. */
@@ -61,10 +68,14 @@ internal class AnimatedPictureException : Exception()
 
 /**
  * Copies the picture at [uri] into the SDK's staging and reads its size there. Throws when it can't
- * be read or staged, and [AnimatedPictureException] for an animation; the staged copy is released
- * then.
+ * be read or staged, and [AnimatedPictureException] for an animation, unless [gifAsIs] lets an
+ * animated GIF through untouched (a sticker); the staged copy is released then.
  */
-internal suspend fun AccountScope.stagePicture(context: Context, uri: Uri): EditorPicture {
+internal suspend fun AccountScope.stagePicture(
+    context: Context,
+    uri: Uri,
+    gifAsIs: Boolean = false,
+): EditorPicture {
     val input = session.beginAttachmentInput()
     try {
         input.copyFrom(context, uri)
@@ -76,13 +87,15 @@ internal suspend fun AccountScope.stagePicture(context: Context, uri: Uri): Edit
     val staged = input.pending().wait()
     try {
         val info = session.inspectImage(staged)
-        if (info.animated) throw AnimatedPictureException()
+        val gif = info.animated && info.format == FfiImageFormat.GIF
+        if (info.animated && !(gifAsIs && gif)) throw AnimatedPictureException()
         return EditorPicture(
             staged,
             uri,
             context.describe(uri).name,
             info.width.toInt(),
             info.height.toInt(),
+            animatedGif = gif,
         )
     } catch (failure: Throwable) {
         staged.release()
@@ -102,6 +115,13 @@ internal fun ImageEditor(
     use: ImageUse,
     initial: FfiCropRect? = null,
     onDismiss: () -> Unit,
+    /**
+     * More of what is being made, under the framing (a sticker's name and how it will look), given
+     * the part kept; [canSave] holds Save while it isn't complete.
+     */
+    details: (@Composable ColumnScope.(CropFrame, aspect: Float) -> Unit)? = null,
+    canSave: Boolean = true,
+    saveLabel: String? = null,
     onApply: suspend (FfiCropRect?) -> Unit,
 ) {
     val coroutines = rememberCoroutineScope()
@@ -111,13 +131,21 @@ internal fun ImageEditor(
     var zoom by rememberSaveable(picture.staged) { mutableFloatStateOf(opened.zoom) }
     var centerX by rememberSaveable(picture.staged) { mutableFloatStateOf(opened.centerX) }
     var centerY by rememberSaveable(picture.staged) { mutableFloatStateOf(opened.centerY) }
-    var shape by rememberSaveable(picture.staged) { mutableStateOf(opened.shape) }
+    var shape by
+        rememberSaveable(picture.staged) {
+            // A sticker starts square, as before.
+            mutableStateOf(
+                if (use == ImageUse.Emoji && initial == null) FrameShape.Square else opened.shape
+            )
+        }
     val aspect = use.aspect ?: shape.aspect ?: (picture.width.toFloat() / picture.height)
     val crop = cropFrame(picture.width, picture.height, aspect, zoom, centerX, centerY)
     val title =
         when (use) {
             ImageUse.Avatar -> ui(R.string.adjust_profile_photo)
             ImageUse.Banner -> ui(R.string.adjust_banner)
+            ImageUse.ServerImage -> ui(R.string.adjust_server_picture)
+            ImageUse.Emoji -> ui(R.string.new_sticker)
             ImageUse.Attachment -> ui(R.string.edit_image)
         }
     fun update(value: Float, x: Float = centerX, y: Float = centerY) {
@@ -218,6 +246,27 @@ internal fun ImageEditor(
                                 Icon(Icons.Outlined.RestartAlt, ui(R.string.reset_crop))
                             }
                         }
+                        if (use == ImageUse.Emoji)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                        FrameShape.Square to uiLabel("Square"),
+                                        FrameShape.Original to ui(R.string.original_shape),
+                                    )
+                                    .forEach { (value, label) ->
+                                        FilterChip(
+                                            shape == value,
+                                            {
+                                                shape = value
+                                                zoom = 1f
+                                                centerX = .5f
+                                                centerY = .5f
+                                            },
+                                            label = { Text(label) },
+                                            enabled = !busy,
+                                        )
+                                    }
+                            }
+                        details?.invoke(this, crop, aspect)
                         if (use == ImageUse.Attachment)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(
@@ -268,7 +317,7 @@ internal fun ImageEditor(
                             Text(ui(R.string.cancel))
                         }
                         Button(
-                            enabled = !busy,
+                            enabled = !busy && canSave,
                             modifier =
                                 Modifier.weight(1f)
                                     .heightIn(min = 48.dp)
@@ -290,7 +339,7 @@ internal fun ImageEditor(
                                 }
                             },
                         ) {
-                            Text(if (busy) ui(R.string.saving) else ui(R.string.save))
+                            Text(if (busy) ui(R.string.saving) else saveLabel ?: ui(R.string.save))
                         }
                     }
                 }

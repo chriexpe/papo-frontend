@@ -67,6 +67,7 @@ internal fun CropStage(
     val radius =
         when (use) {
             ImageUse.Avatar -> min(frame.width, frame.height) / 2
+            ImageUse.ServerImage -> frame.width * .28f
             else -> 16f
         }
     val centerX = crop.x + crop.width / 2
