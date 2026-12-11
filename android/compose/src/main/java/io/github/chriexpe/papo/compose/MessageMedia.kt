@@ -214,7 +214,6 @@ internal fun BoxScope.PlayButton(title: String, play: () -> Unit) {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class PlaybackHandle(
     val player: ExoPlayer,
-    val source: SdkMedia,
     initialPlayIntent: Boolean = true,
     private val save: (PlaybackBookmark) -> Unit = {},
 ) {
@@ -517,12 +516,12 @@ private fun BoxScope.PlayableMediaContent(
     val row = LocalMediaRowId.current
     val retainedPlayback = remember(id, retry) { if (retry == 0) registry?.player(id) else null }
     val existing = handoff ?: retainedPlayback
-    val source = existing?.source ?: media
     val bookmarks = LocalPlaybackBookmarks.current
     val playback =
-        remember(source, existing) {
+        remember(media, existing) {
+            // A handed-over or retained player keeps playing what it was given.
             existing
-                ?: source.let { request ->
+                ?: media.let { request ->
                     val bookmark = bookmarks?.get(id)
                     val factory = SdkMediaDataSource.Factory(request)
                     val player =
@@ -540,7 +539,7 @@ private fun BoxScope.PlayableMediaContent(
                                 playWhenReady = false
                                 prepare()
                             }
-                    PlaybackHandle(player, request, bookmark?.playWhenVisible ?: true) {
+                    PlaybackHandle(player, bookmark?.playWhenVisible ?: true) {
                         bookmarks?.save(id, it)
                     }
                 }

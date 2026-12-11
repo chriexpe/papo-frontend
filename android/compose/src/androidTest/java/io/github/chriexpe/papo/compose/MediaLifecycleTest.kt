@@ -4,7 +4,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.chriexpe.papo.core.MediaRequest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -69,11 +68,7 @@ class MediaLifecycleTest {
                     }
                 var saved: PlaybackBookmark? = null
                 val handle =
-                    PlaybackHandle(
-                        player,
-                        MediaRequest("asset:///demo/$file", emptyMap(), file, "demo"),
-                        true,
-                    ) {
+                    PlaybackHandle(player, true) {
                         saved = it
                     }
                 val inline = Any()
