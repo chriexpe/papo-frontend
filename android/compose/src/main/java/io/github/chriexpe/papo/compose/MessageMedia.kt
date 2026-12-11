@@ -15,10 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -35,96 +33,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.request.ImageRequest
-import io.github.chriexpe.papo.core.EmbedView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-
-/**
- * One card presentation for received embeds and authoring previews; media sources stay explicit.
- */
-@Composable
-internal fun EmbedCardLayout(
-    e: EmbedView,
-    authorImage: @Composable () -> Unit = {},
-    media: @Composable () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val uriHandler = LocalUriHandler.current
-    val publicUrl = remember(e.url) { e.url.takeIf(::isPublicLink) }
-    val accent =
-        remember(e.color) {
-            runCatching { Color(android.graphics.Color.parseColor(e.color)) }.getOrNull()
-        }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 3.dp)
-            .then(if (accent != null) Modifier.background(accent.copy(alpha = .08f)) else Modifier)
-    ) {
-        if (e.kind != "gif" || e.sourceType == "custom")
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (e.provider.isNotBlank())
-                    Text(
-                        e.provider,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                if (e.author.isNotBlank())
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        authorImage()
-                        Text(e.author, style = MaterialTheme.typography.labelMedium)
-                    }
-                if (e.title.isNotBlank() || (e.sourceType == "custom" && publicUrl != null))
-                    Text(
-                        e.title.ifBlank { e.url },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier =
-                            Modifier.then(
-                                if (publicUrl != null)
-                                    Modifier.clickable {
-                                        runCatching { uriHandler.openUri(publicUrl) }
-                                    }
-                                else Modifier
-                            ),
-                    )
-                if (e.description.isNotBlank())
-                    Text(e.description, style = MaterialTheme.typography.bodyMedium)
-                if (e.fields.isNotEmpty())
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        e.fields.forEach { field ->
-                            Column(
-                                if (field.inline) Modifier.widthIn(min = 100.dp, max = 200.dp)
-                                else Modifier.fillMaxWidth()
-                            ) {
-                                Text(field.name, style = MaterialTheme.typography.labelLarge)
-                                Text(field.value, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-            }
-        media()
-        if (e.footer.isNotBlank())
-            Text(
-                e.footer,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(14.dp),
-            )
-        if (e.kind == "gif" && publicUrl != null)
-            TextButton(onClick = { runCatching { uriHandler.openUri(publicUrl) } }) {
-                Text(e.provider.ifBlank { ui(R.string.open_original) })
-            }
-    }
-}
 
 @Composable
 internal fun BoxScope.VideoPreview(

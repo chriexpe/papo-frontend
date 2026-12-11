@@ -25,8 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,52 +39,6 @@ import com.papo.sdk.generated.unicodeEmojis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/**
- * Coil's shared decoded-image memory cache and MediaCache's on-disk encoded cache already have
- * independent LRU budgets. Use their existing identity-based path instead of copying emoji bytes
- * into an additional in-memory LRU or hashing those bytes on the UI thread. Lazy grid composition
- * requests only nearby cells, so no full-server prefetch is needed.
- */
-@Composable
-internal fun EmojiGlyph(
-    server: ServerState,
-    emoji: EmojiChoice,
-    size: Int = 28,
-    model: PapoViewModel,
-) {
-    if (!emoji.custom) Text(emoji.value, fontSize = size.sp, maxLines = 1)
-    else {
-        val entry = server.emojis.firstOrNull { it.id == emoji.value }
-        val context = LocalContext.current
-        val identity =
-            "emoji/${server.url}/${server.me}/${emoji.value}/${entry?.revision.orEmpty()}"
-        val image =
-            remember(model, identity) {
-                CachedImage(identity) { model.emojiImage(server, emoji.value) }
-            }
-        val loader = remember(context) { MediaImages.loader(context) }
-        var loaded by remember(image) { mutableStateOf(false) }
-        Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
-            if (!loaded)
-                Text(
-                    ":${entry?.name ?: emoji.name}:",
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                )
-            ManagedAsyncImage(
-                model = image,
-                description = ":${entry?.name ?: emoji.name}:",
-                imageLoader = loader,
-                modifier = Modifier.matchParentSize(),
-                contentScale = ContentScale.Fit,
-                retentionKey = "emoji/${emoji.value}/${entry?.revision}/$size",
-                onSuccess = { loaded = true },
-                onError = { loaded = false },
-            )
-        }
-    }
-}
 
 /** A picked emoji as composer text: a server sticker's :name:, or the glyph. */
 internal fun FfiReactionEmoji.composerToken(scope: AccountScope): String =

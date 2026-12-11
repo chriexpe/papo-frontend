@@ -28,32 +28,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiServerCapabilities
-import io.github.chriexpe.papo.core.Capabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal val Capabilities.canAdmin
-    get() = manageServer || manageChannels || manageRoles || manageWebhooks
-
 // The backend currently checks manage_server on both ban and unban. The raw
 // banMembers bit still belongs to role editing and must round-trip independently.
-internal val Capabilities.canBanMembers
-    get() = manageServer
-
-@Composable
-internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Modifier = Modifier) {
-    val revision = server.serverIconRevision
-    val image =
-        remember(server.url, server.me, revision) {
-            if (revision.isBlank()) null
-            else
-                CachedImage("${server.url}/${server.me}/server-icon/$revision") {
-                    model.serverIcon(server)
-                }
-        }
-    ServerIcon(server.name, image, modifier)
-}
-
 @Composable
 internal fun ServerIcon(name: String, image: CachedImage?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
