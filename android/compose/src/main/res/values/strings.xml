@@ -1032,12 +1032,6 @@
     <string name="notification_new_message">"New message"</string>
     <string name="notification_direct_message">"Direct message"</string>
     <string name="couldn_t_load_channel_access">"Couldn’t load channel access"</string>
-    <string name="audit_type_all">"All"</string>
-    <string name="audit_type_messages">"Messages"</string>
-    <string name="audit_type_channels">"Channels"</string>
-    <string name="audit_type_roles">"Roles"</string>
-    <string name="audit_type_members">"Members"</string>
-    <string name="audit_type_server">"Server"</string>
     <string name="audit_date_any">"Any date"</string>
     <string name="audit_date_today">"Today"</string>
     <string name="audit_date_week">"Last 7 days"</string>

@@ -41,8 +41,10 @@ private const val DAY_US = 86_400L * 1_000_000
 @Composable
 internal fun ServerAudit(scope: AccountScope) {
     var person by rememberSaveable { mutableStateOf("") }
-    var deleted by rememberSaveable { mutableStateOf(false) }
-    var family by rememberSaveable { mutableStateOf("all") }
+    // One Type choice, as before: "deleted" asks the server for deleted messages; a family is
+    // matched on what was read.
+    var kind by rememberSaveable { mutableStateOf("all") }
+    val deleted = kind == "deleted"
     var channel by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf("all") }
     var rows by remember { mutableStateOf<List<FfiAuditEntry>>(emptyList()) }
@@ -121,7 +123,8 @@ internal fun ServerAudit(scope: AccountScope) {
     val catalog = remember { AuditCatalog.of() }
     val wanted = searchFold(person.trim().removePrefix("@"))
     val shown = rows.filter { entry ->
-        val familyMatches = family == "all" || entry.event.family?.name?.lowercase() == family
+        val familyMatches =
+            kind == "all" || deleted || entry.event.family?.name?.lowercase() == kind
         val personMatches =
             wanted.isEmpty() ||
                 listOfNotNull(
@@ -165,32 +168,31 @@ internal fun ServerAudit(scope: AccountScope) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     deleted,
-                    { deleted = !deleted },
+                    { kind = if (deleted) "all" else "deleted" },
                     label = { Text(ui(R.string.deleted_messages)) },
                     leadingIcon = {
                         Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp))
                     },
                 )
                 AuditChoiceChip(
-                    family,
+                    kind,
                     ui(R.string.type),
                     listOf(
-                        "all" to ui(R.string.audit_type_all),
-                        FfiAuditFamily.MESSAGES.name.lowercase() to
-                            ui(R.string.audit_type_messages),
-                        FfiAuditFamily.CHANNELS.name.lowercase() to
-                            ui(R.string.audit_type_channels),
-                        FfiAuditFamily.ROLES.name.lowercase() to ui(R.string.audit_type_roles),
-                        FfiAuditFamily.MEMBERS.name.lowercase() to ui(R.string.audit_type_members),
-                        FfiAuditFamily.SERVER.name.lowercase() to ui(R.string.audit_type_server),
+                        "all" to uiLabel("All"),
+                        "deleted" to ui(R.string.deleted_messages),
+                        FfiAuditFamily.MESSAGES.name.lowercase() to ui(R.string.messages),
+                        FfiAuditFamily.CHANNELS.name.lowercase() to uiLabel("Channels"),
+                        FfiAuditFamily.ROLES.name.lowercase() to uiLabel("Roles"),
+                        FfiAuditFamily.MEMBERS.name.lowercase() to uiLabel("People"),
+                        FfiAuditFamily.SERVER.name.lowercase() to ui(R.string.server),
                     ),
                 ) {
-                    family = it
+                    kind = it
                 }
                 AuditChoiceChip(
                     channel,
                     ui(R.string.channel),
-                    listOf("" to ui(R.string.audit_type_all)) +
+                    listOf("" to uiLabel("All")) +
                         scope.channels.rows.items
                             .filter { it.kind != FfiChannelKind.CATEGORY }
                             .map { it.id to it.name.orEmpty() },
@@ -221,13 +223,7 @@ internal fun ServerAudit(scope: AccountScope) {
         if (!loading && !failed && shown.isEmpty())
             item {
                 AdministrationEmpty(
-                    if (
-                        person.isBlank() &&
-                            !deleted &&
-                            family == "all" &&
-                            channel.isEmpty() &&
-                            period == "all"
-                    )
+                    if (person.isBlank() && kind == "all" && channel.isEmpty() && period == "all")
                         ui(R.string.no_server_activity_yet)
                     else ui(R.string.no_matching_activity_in_these_entries)
                 )
