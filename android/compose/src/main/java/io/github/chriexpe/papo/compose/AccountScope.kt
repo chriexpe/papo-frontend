@@ -37,6 +37,7 @@ import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.memberGroupDeliveries
 import com.papo.sdk.profileDeliveries
 import com.papo.sdk.roleDeliveries
+import com.papo.sdk.rosterDeliveries
 import com.papo.sdk.sdkObservation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -149,6 +150,19 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
 
     fun profile(userId: String): com.papo.sdk.generated.FfiProfileItem? =
         profiles.rows.items.firstOrNull { it.member.id == userId }
+
+    private val rosterStart = lazy {
+        com.papo.sdk.MemberListState().also { state ->
+            start(session.rosterDeliveries(), state::apply)
+        }
+    }
+
+    /**
+     * Everyone on the server, banned people included, in the SDK's order (desktop's People source);
+     * the member list (`members`) leaves banned people out.
+     */
+    val roster: List<com.papo.sdk.generated.FfiMemberItem>
+        get() = rosterStart.value.rows.items
 
     private val blocksStart = lazy {
         com.papo.sdk.MemberListState().also { state ->
@@ -500,6 +514,7 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         if (membersStart.isInitialized()) membersStart.value.close()
         if (profilesStart.isInitialized()) profilesStart.value.close()
         if (blocksStart.isInitialized()) blocksStart.value.close()
+        if (rosterStart.isInitialized()) rosterStart.value.close()
         if (rolesStart.isInitialized()) rolesStart.value.close()
         if (phoneNotifications.isInitialized()) phoneNotifications.value.release()
     }

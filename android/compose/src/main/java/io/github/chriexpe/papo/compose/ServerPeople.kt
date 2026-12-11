@@ -31,8 +31,7 @@ internal fun ServerRolePeople(scope: AccountScope, calls: AdminCalls, id: String
         return
     }
     val people =
-        scope.members.everyone
-            .map { it.member }
+        scope.roster
             .filter { searchFold("${it.name} ${it.username}").contains(searchFold(query)) }
             .sortedWith(
                 compareByDescending<com.papo.sdk.generated.FfiMemberItem> { member ->
@@ -111,9 +110,9 @@ internal fun ServerPeople(scope: AccountScope, calls: AdminCalls) {
     val owner = scope.metadata?.server?.ownerId
     val me = scope.account.userId
     val people =
-        scope.members.everyone
-            .map { it.member }
-            .filter { searchFold("${it.name} ${it.username} ${it.id}").contains(searchFold(query)) }
+        scope.roster.filter {
+            searchFold("${it.name} ${it.username} ${it.id}").contains(searchFold(query))
+        }
     LazyColumn(
         Modifier.fillMaxSize().hazeSource(LocalHaze.current).testTag("admin-people"),
         contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 32.dp),

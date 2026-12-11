@@ -17,6 +17,15 @@ sealed interface MemberListDelivery {
     data class Change(val update: FfiMemberUpdate) : MemberListDelivery
 }
 
+/** The server's whole roster as the SDK keeps it, banned people included (with their flag). */
+fun FfiSession.rosterDeliveries(): Flow<MemberListDelivery> =
+    sdkObservation(
+        open = { observeMembers() },
+        initial = { MemberListDelivery.Initial(it.snapshot()) },
+        next = { it.next()?.let(MemberListDelivery::Change) },
+        cancel = { it.cancel() },
+    )
+
 fun FfiSession.blockDeliveries(): Flow<MemberListDelivery> =
     sdkObservation(
         open = { observeBlocks() },
@@ -26,8 +35,9 @@ fun FfiSession.blockDeliveries(): Flow<MemberListDelivery> =
     )
 
 /**
- * A plain member list the SDK publishes (the account's blocked people), in the SDK's order. This
- * main-owner State belongs to one exact session and is never rebound to its replacement.
+ * A plain member list the SDK publishes (the roster or the account's blocked people), in the SDK's
+ * order. This main-owner State belongs to one exact session and is never rebound to its
+ * replacement.
  */
 class MemberListState : AutoCloseable {
     val rows = SdkList<FfiMemberItem>()
