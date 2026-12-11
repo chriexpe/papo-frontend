@@ -38,7 +38,7 @@ internal fun compactAuthorPrefix(message: MessageItem): MessageTextPrefix {
                 "author:${message.id}",
                 TextLinkStyles(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)),
             ) {
-                if (external == null) openProfile(message.authorId) else openExternal(external)
+                if (external == null) openProfile(message.authorId) else openExternal(message)
             }
         ) {
             append(message.authorName())

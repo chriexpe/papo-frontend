@@ -40,6 +40,7 @@ internal fun BoxScope.ConversationHeader(
     onToggleDescription: () -> Unit,
     onBack: () -> Unit,
     onPins: () -> Unit,
+    onMembers: () -> Unit,
     onHeight: (Dp) -> Unit,
 ) {
     val dimensions = LocalUiDimensions.current
@@ -116,8 +117,7 @@ internal fun BoxScope.ConversationHeader(
                     IconButton(onClick = onPins) {
                         Icon(Icons.Outlined.PushPin, ui(R.string.pinned_messages))
                     }
-                    // The member list moves with the people group.
-                    IconButton(onClick = {}) {
+                    IconButton(onClick = onMembers) {
                         Icon(
                             Icons.Outlined.PeopleOutline,
                             ui(R.string.community_members),

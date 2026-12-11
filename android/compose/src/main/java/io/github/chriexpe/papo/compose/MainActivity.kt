@@ -33,6 +33,7 @@ import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiAuth
 import com.papo.sdk.generated.FfiAuthState
 import com.papo.sdk.generated.FfiClient
+import com.papo.sdk.generated.FfiOperationValue
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlin.coroutines.cancellation.CancellationException
@@ -249,6 +250,9 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
         tab = if (tab == "Direct" || tab == "GlobalDirect") "Direct" else "Chats"
     }
     val leaveConversation: () -> Unit = { conversationId = "" }
+    // A person's or an app author's card, over whatever is shown.
+    var profileOf by remember { mutableStateOf<Pair<FfiAccountId, String>?>(null) }
+    var externalAuthor by remember { mutableStateOf<MessageItem?>(null) }
     // The list stays below an open conversation, composed only while the swipe reveals it.
     var revealingChannels by remember { mutableStateOf(false) }
     LaunchedEffect(showingConversation) { if (!showingConversation) revealingChannels = false }
@@ -313,7 +317,11 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
             )
         } else {
             Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalAccountScope provides scope) {
+                CompositionLocalProvider(
+                    LocalAccountScope provides scope,
+                    LocalOpenProfile provides { id -> scope?.let { profileOf = it.account to id } },
+                    LocalOpenExternalProfile provides { externalAuthor = it },
+                ) {
                     if (!showingConversation || revealingChannels)
                         when (tab) {
                             "Chats",
@@ -336,8 +344,7 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                             onOpenMessage = { channel, message ->
                                                 enterConversation(scope.account, channel, message)
                                             },
-                                            // Profiles move with the people group.
-                                            onProfile = {},
+                                            onProfile = { profileOf = scope.account to it },
                                         )
                                     }
                                 else if (shown?.account != null)
@@ -382,7 +389,9 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                                     .orEmpty()
                                         },
                                         onBack = { tab = "Servers" },
-                                        onProfile = { _, _ -> },
+                                        onProfile = { account, user ->
+                                            profileOf = account to user
+                                        },
                                         onOpen = ::enterConversation,
                                     )
                                 }
@@ -409,6 +418,26 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                 }
             }
         }
+        profileOf?.let { (account, id) ->
+            val owner = scopes[account]
+            if (owner == null) profileOf = null
+            else
+                UserProfileSheet(
+                    owner,
+                    id,
+                    onDismiss = { profileOf = null },
+                    onMessage = { user ->
+                        profileOf = null
+                        coroutines.launch {
+                            runCatching { owner.session.operations().openDirectConversation(user) }
+                                .getOrNull()
+                                ?.let { it.value as? FfiOperationValue.Direct }
+                                ?.let { enterConversation(account, it.value.id) }
+                        }
+                    },
+                )
+        }
+        externalAuthor?.let { ExternalProfileSheet(it) { externalAuthor = null } }
         if (feedback.isNotBlank() && signedIn)
             FeedbackPill(
                 feedback,

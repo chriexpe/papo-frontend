@@ -63,12 +63,15 @@ internal fun ConversationScreen(
     scope.members
     val composerDraft = composer.draft
     val composerFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val openProfile = LocalOpenProfile.current
+    val serverName = scope.metadata?.server?.name.orEmpty()
     var emojiPicker by remember(draftKey) { mutableStateOf(false) }
     var pickerSearch by remember(draftKey) { mutableStateOf("") }
     var pickerSearchRequested by remember(draftKey) { mutableStateOf(false) }
     var pickerDetail by remember(draftKey) { mutableStateOf<String?>(null) }
     var reactingTo by remember(draftKey) { mutableStateOf<String?>(null) }
     var gifPicker by remember(draftKey) { mutableStateOf(false) }
+    var showingMembers by remember(draftKey) { mutableStateOf(false) }
     fun closeEmojiPicker() {
         emojiPicker = false
         pickerSearchRequested = false
@@ -200,6 +203,7 @@ internal fun ConversationScreen(
             showingPins ||
             emojiPicker ||
             gifPicker ||
+            showingMembers ||
             reactingTo != null
     val currentBlocked by rememberUpdatedState(readingBlocked)
 
@@ -472,6 +476,10 @@ internal fun ConversationScreen(
                     focus.clearFocus()
                     showingPins = true
                 },
+                onMembers = {
+                    keyboard?.hide()
+                    showingMembers = true
+                },
                 onHeight = { headerHeight = it },
             )
             val clearsCatchUp =
@@ -568,6 +576,13 @@ internal fun ConversationScreen(
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
     pickerDetail?.let { id -> StickerDetails(scope, id) { pickerDetail = null } }
+    if (showingMembers)
+        MembersSheet(
+            scope,
+            serverName,
+            onDismiss = { showingMembers = false },
+            onProfile = { openProfile(it) },
+        )
     if (gifPicker)
         GifPicker(scope, onDismiss = { gifPicker = false }) { gif ->
             gifPicker = false

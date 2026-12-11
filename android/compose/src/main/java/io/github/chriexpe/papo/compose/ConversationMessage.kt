@@ -80,10 +80,10 @@ internal fun MessageRow(
             onClickLabel = ui(R.string.open_1_s_profile, author),
             onLongClickLabel = ui(R.string.mention_named, author),
             onClick = {
-                if (external != null) openExternal(external) else openProfile(message.authorId)
+                if (external != null) openExternal(message) else openProfile(message.authorId)
             },
             onLongClick = {
-                if (external != null) openExternal(external) else person?.let { onMention(it.id) }
+                if (external != null) openExternal(message) else person?.let { onMention(it.id) }
             },
         )
     val time =

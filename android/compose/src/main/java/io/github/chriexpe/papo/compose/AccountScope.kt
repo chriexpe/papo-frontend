@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.papo.sdk.ChannelState
 import com.papo.sdk.DirectMessageState
 import com.papo.sdk.MemberGroupState
+import com.papo.sdk.blockDeliveries
 import com.papo.sdk.channelDeliveries
 import com.papo.sdk.collectWhileActive
 import com.papo.sdk.connectionStates
@@ -34,6 +35,7 @@ import com.papo.sdk.generated.FfiServerCapabilitiesState
 import com.papo.sdk.generated.FfiServerMetadata
 import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.memberGroupDeliveries
+import com.papo.sdk.profileDeliveries
 import com.papo.sdk.sdkObservation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +85,34 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         MemberGroupState().also { state -> start(session.memberGroupDeliveries(), state::apply) }
     }
     val members: MemberGroupState by membersStart
+
+    private val profilesStart = lazy {
+        com.papo.sdk.ProfileState().also { state ->
+            start(session.profileDeliveries(), state::apply)
+        }
+    }
+
+    /** Member profiles (description, status, member since) as the SDK publishes them. */
+    val profiles: com.papo.sdk.ProfileState by profilesStart
+
+    fun profile(userId: String): com.papo.sdk.generated.FfiProfileItem? =
+        profiles.rows.items.firstOrNull { it.member.id == userId }
+
+    private val blocksStart = lazy {
+        com.papo.sdk.MemberListState().also { state ->
+            start(session.blockDeliveries(), state::apply)
+        }
+    }
+
+    /** Whether this account blocked [userId], as the SDK's block list says. */
+    fun blocked(userId: String): Boolean = blocksStart.value.rows.items.any { it.id == userId }
+
+    /** A person's presence as the SDK's live activity reports it; null while unknown. */
+    fun presence(userId: String): com.papo.sdk.generated.FfiPresenceMark? {
+        activityObservation
+        val view = activityImage?.let { runCatching { it.view(listOf(userId)) }.getOrNull() }
+        return view?.people?.firstOrNull { it.userId == userId }?.presence
+    }
 
     private var badgeImage by mutableStateOf<FfiConversationBadges?>(null)
     private val badgeObservation by lazy {
@@ -371,6 +401,8 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         if (channelsStart.isInitialized()) channelsStart.value.close()
         if (directsStart.isInitialized()) directsStart.value.close()
         if (membersStart.isInitialized()) membersStart.value.close()
+        if (profilesStart.isInitialized()) profilesStart.value.close()
+        if (blocksStart.isInitialized()) blocksStart.value.close()
     }
 }
 

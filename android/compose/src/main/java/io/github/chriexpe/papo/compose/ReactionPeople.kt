@@ -2,6 +2,7 @@
 
 package io.github.chriexpe.papo.compose
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiHistoryOrder
@@ -57,6 +60,7 @@ internal fun ReactionPeople(
 ) {
     val source = message.message ?: return
     val coroutines = rememberCoroutineScope()
+    val openProfile = LocalOpenProfile.current
     val presentation by
         produceState<FfiMessagePresentation?>(null, source) {
             value = runCatching { scope.session.messagePresentation(source, null) }.getOrNull()
@@ -138,7 +142,13 @@ internal fun ReactionPeople(
                 items(view?.rows.orEmpty(), key = { it.userId }) { person ->
                     val name = scope.memberName(person.userId) ?: ui(R.string.someone)
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                onDismiss()
+                                openProfile(person.userId)
+                            }
+                            .padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
