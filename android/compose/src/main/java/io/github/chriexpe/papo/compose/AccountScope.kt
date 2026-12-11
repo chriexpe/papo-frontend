@@ -88,8 +88,24 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
 
     private val profilesStart = lazy {
         com.papo.sdk.ProfileState().also { state ->
-            start(session.profileDeliveries(), state::apply)
+            start(session.profileDeliveries()) { delivery ->
+                state.apply(delivery)
+                reloadDroppedProfiles(state)
+            }
         }
+    }
+
+    // Profiles a screen asked for, and which of them the last delivery held. A reconnect's full
+    // refresh drops every profile read on request, so a dropped one is asked for again; one the
+    // server never gave is not, which keeps a missing profile from being asked for in a loop.
+    private val requestedProfiles = mutableSetOf<String>()
+    private var heldProfiles = emptySet<String>()
+
+    private fun reloadDroppedProfiles(state: com.papo.sdk.ProfileState) {
+        val held = state.rows.items.mapTo(HashSet()) { it.member.id }
+        val dropped = requestedProfiles.filter { it in heldProfiles && it !in held }
+        heldProfiles = held
+        if (dropped.isNotEmpty()) work.launch { readProfiles(dropped) }
     }
 
     /** Member profiles (description, status, member since) as the SDK publishes them. */
@@ -97,11 +113,17 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
 
     /**
      * Asks the SDK to read [userId]'s profile from the server, as desktop does when a card or the
-     * Profile page opens; [profile] follows. A failure leaves what was known.
+     * Profile page opens; [profile] follows. A failure leaves what was known. A profile dropped by
+     * a reconnect is read again on its own.
      */
     suspend fun loadProfile(userId: String) {
+        requestedProfiles += userId
+        readProfiles(listOf(userId))
+    }
+
+    private suspend fun readProfiles(userIds: List<String>) {
         try {
-            session.loadProfiles(listOf(userId))
+            session.loadProfiles(userIds)
         } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
             throw cancellation
         } catch (_: Exception) {

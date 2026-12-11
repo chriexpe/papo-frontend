@@ -275,7 +275,7 @@ private fun PendingAttachmentTile(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(Modifier.fillMaxWidth().height(72.dp)) {
-            AttachmentThumbnail(tile.preview, tile.mime, tile.spoiler, Modifier.fillMaxSize())
+            AttachmentThumbnail(tile, tile.spoiler, Modifier.fillMaxSize())
             if (tile.copying)
                 CircularProgressIndicator(
                     Modifier.align(Alignment.Center).size(20.dp),

@@ -25,11 +25,14 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.papo.sdk.generated.FfiAnonymize
 import com.papo.sdk.generated.randomAttachmentName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * A file's options before sending: its name (or a random one the SDK draws), Spoiler, and Remove
- * metadata, which asks the SDK to send only what shows the picture or plays the sound. The bytes
- * stay staged as they are; the SDK applies the choices when the message is sent.
+ * metadata, which asks the SDK to send only what shows the picture or plays the sound, and for a
+ * still picture Edit image, its framing. The bytes stay staged as they are; the SDK applies the
+ * choices when the message is sent.
  */
 @Composable
 internal fun AttachmentOptions(
@@ -44,10 +47,21 @@ internal fun AttachmentOptions(
     // A name drawn here is the SDK's random shape, so cleaning keeps it rather than draw another.
     var drawn by rememberSaveable(tile.key) { mutableStateOf(tile.edit.randomNameChosen) }
     var error by remember { mutableStateOf("") }
+    // Framing is a choice like the others: it reaches the tile only with Apply.
+    var crop by remember(tile.key) { mutableStateOf(tile.edit.crop) }
+    var editing by remember { mutableStateOf<EditorPicture?>(null) }
+    val coroutines = rememberCoroutineScope()
     val filename = stem + if (extension.isEmpty()) "" else ".$extension"
     val valid = validAttachmentName(stem) && validAttachmentName(filename)
     // Only a file the SDK found it can clean offers cleaning; any other would be refused at Send.
     val canStrip = tile.inspection == TileInspection.Cleanable
+    val framed = tile.copy(edit = tile.edit.copy(crop = crop))
+    editing?.let { picture ->
+        ImageEditor(picture, ImageUse.Attachment, crop, onDismiss = { editing = null }) {
+            crop = it
+        }
+        return
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -66,7 +80,7 @@ internal fun AttachmentOptions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AttachmentThumbnail(tile.preview, tile.mime, spoiler, Modifier.size(76.dp))
+                AttachmentThumbnail(framed, spoiler, Modifier.size(76.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         filename,
@@ -135,6 +149,42 @@ internal fun AttachmentOptions(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            val facts = tile.picture
+            val preview = tile.preview
+            if (tile.editable && facts != null && preview != null) {
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth().testTag("attachment-edit-image"),
+                    onClick = {
+                        error = ""
+                        coroutines.launch {
+                            try {
+                                val staged = tile.staged() ?: error("not staged")
+                                editing =
+                                    EditorPicture(
+                                        staged,
+                                        preview,
+                                        tile.filename,
+                                        facts.width,
+                                        facts.height,
+                                    )
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Exception) {
+                                error = ui(R.string.couldn_t_edit_this_image)
+                            }
+                        }
+                    },
+                ) {
+                    Icon(Icons.Outlined.Crop, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(ui(R.string.edit_image))
+                }
+                Text(
+                    ui(R.string.attachment_reencode_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (error.isNotEmpty())
                 Text(
                     error,
@@ -159,6 +209,8 @@ internal fun AttachmentOptions(
                                             if (removeMetadata) FfiAnonymize.WHERE_SUPPORTED
                                             else FfiAnonymize.OFF,
                                         randomNameChosen = drawn,
+                                        quarterTurns = 0u,
+                                        crop = crop,
                                     ),
                             )
                         )
@@ -207,14 +259,20 @@ internal fun attachmentSize(bytes: Long): String =
     if (bytes >= 1024 * 1024) "${bytes / (1024 * 1024)} MB"
     else "${(bytes / 1024).coerceAtLeast(1)} KB"
 
-/** Shared thumbnail treatment for the pending strip and its options sheet. */
+/**
+ * Shared thumbnail treatment for the pending strip and its options sheet: a picture as it will go,
+ * its framing applied.
+ */
 @Composable
 internal fun AttachmentThumbnail(
-    preview: android.net.Uri?,
-    mime: String,
+    tile: ComposerTile,
     spoiler: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val preview = tile.preview
+    val mime = tile.mime
+    val crop = tile.shownCrop
+    val facts = tile.picture
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
@@ -222,6 +280,13 @@ internal fun AttachmentThumbnail(
         contentAlignment = Alignment.Center,
     ) {
         if (spoiler) Icon(Icons.Outlined.VisibilityOff, ui(R.string.attachment_spoiler))
+        else if (preview != null && crop != null && facts != null)
+            CroppedPicture(
+                preview,
+                crop,
+                Modifier.fillMaxSize(),
+                pictureAspect = facts.width.toFloat() / facts.height,
+            )
         else if (mime.startsWith("image/") && preview != null)
             AsyncImage(
                 preview,

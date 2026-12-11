@@ -3,6 +3,8 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -13,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -21,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiPresenceMark
 import com.papo.sdk.generated.FfiProfileChange
+import com.papo.sdk.generated.FfiUpdateBannerRequest
 import com.papo.sdk.generated.FfiUpdateStatusRequest
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
@@ -38,8 +42,9 @@ private data class OwnProfile(
 /**
  * The account's own page: its profile text (nickname, status, about, typing phrase) saved through
  * the SDK's `changeProfile` (only the fields changed, merged over what the server holds), presence
- * through `updateStatus`, Change password through the account's auth, and Sign out. Like desktop, a
- * row shows the confirmed value: nothing is optimistic, and a failure keeps the old value.
+ * through `updateStatus`, the photo and banner framed in the image editor and cut by the SDK,
+ * Change password through the account's auth, and Sign out. Like desktop, a row shows the confirmed
+ * value: nothing is optimistic, and a failure keeps the old value.
  */
 @Composable
 internal fun AccountSettings(
@@ -80,7 +85,8 @@ internal fun AccountSettings(
     val target = LocalSettingTarget.current
     val list = rememberLazyListState()
     LaunchedEffect(target, loaded != null, error) {
-        val base = 1 + (if (loaded == null) 1 else 0) + (if (error.isNotBlank()) 1 else 0)
+        // The preview and the picture buttons come first.
+        val base = 2 + (if (loaded == null) 1 else 0) + (if (error.isNotBlank()) 1 else 0)
         val index =
             when (target) {
                 "nickname" -> base + 1
@@ -148,6 +154,52 @@ internal fun AccountSettings(
             scope.session.operations().changeProfile(change)
         }
     }
+    val context = LocalContext.current
+    var pictureUse by remember { mutableStateOf(ImageUse.Avatar) }
+    var picture by remember { mutableStateOf<EditorPicture?>(null) }
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null || busy) return@rememberLauncherForActivityResult
+            busy = true
+            error = ""
+            coroutines.launch {
+                try {
+                    picture = scope.stagePicture(context, uri)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: AnimatedPictureException) {
+                    error = ui(R.string.picture_animated_unsupported)
+                } catch (_: Exception) {
+                    error = ui(R.string.couldn_t_open_this_image)
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    picture?.let { chosen ->
+        val use = pictureUse
+        ImageEditor(
+            chosen,
+            use,
+            onDismiss = {
+                picture = null
+                chosen.staged.release()
+            },
+        ) { crop ->
+            val operations = scope.session.operations()
+            if (use == ImageUse.Banner) operations.updateBannerFromImage(chosen.staged, 0u, crop)
+            else operations.updateAvatarFromImage(chosen.staged, 0u, crop)
+            scope.loadProfile(me)
+            feedback(
+                if (use == ImageUse.Banner) ui(R.string.profile_banner_updated)
+                else ui(R.string.profile_photo_updated)
+            )
+        }
+    }
+    fun pick(use: ImageUse) {
+        pictureUse = use
+        picker.launch(arrayOf("image/png", "image/jpeg", "image/gif", "image/webp"))
+    }
     Column(Modifier.fillMaxSize()) {
         SettingsHeader(uiLabel("Account"), back) {
             if (busy)
@@ -180,6 +232,39 @@ internal fun AccountSettings(
                     username = loaded?.username ?: scope.member(me)?.username.orEmpty(),
                     statusMessage = status ?: loaded?.statusMessage.orEmpty(),
                 )
+            }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        modifier = Modifier.then(settingTarget("avatar")),
+                        enabled = !busy && loaded != null,
+                        onClick = { pick(ImageUse.Avatar) },
+                    ) {
+                        Text(ui(R.string.change_photo))
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.then(settingTarget("banner")),
+                        enabled = !busy && loaded != null,
+                        onClick = { pick(ImageUse.Banner) },
+                    ) {
+                        Text(ui(R.string.change_banner))
+                    }
+                    if (scope.profile(me)?.bannerMedia != null)
+                        TextButton(
+                            modifier = Modifier.then(settingTarget("remove-banner")),
+                            enabled = !busy,
+                            onClick = {
+                                call(ui(R.string.banner_removed), R.string.couldn_t_save_changes) {
+                                    scope.session
+                                        .operations()
+                                        .updateBanner(FfiUpdateBannerRequest("", ""))
+                                    scope.loadProfile(me)
+                                }
+                            },
+                        ) {
+                            Text(ui(R.string.remove_banner))
+                        }
+                }
             }
             if (loaded == null)
                 item {

@@ -297,11 +297,17 @@ internal fun rememberConversationWindow(
                                 return@produceState
                             }
                             else -> {
+                                // The kind only: a reason names no message or person.
+                                android.util.Log.i(
+                                    "Papo",
+                                    "window refused: ${reason::class.simpleName}",
+                                )
                                 value = refusal(value, null, request)
                                 return@produceState
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (failure: Exception) {
+                        android.util.Log.i("Papo", "window refused: ${failure::class.simpleName}")
                         value = refusal(value, null, request)
                         return@produceState
                     }

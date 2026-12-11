@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import com.papo.sdk.generated.FfiAnonymize
 import com.papo.sdk.generated.FfiAttachmentEdit
+import com.papo.sdk.generated.FfiAttachmentInput
 import com.papo.sdk.generated.FfiAttachmentInspection
 import com.papo.sdk.generated.FfiAttachmentPayload
 import com.papo.sdk.generated.FfiAvException
@@ -14,6 +15,8 @@ import com.papo.sdk.generated.FfiOutgoingAttachment
 import com.papo.sdk.generated.FfiOutgoingException
 import com.papo.sdk.generated.FfiStagedAttachment
 import com.papo.sdk.generated.defaultAttachmentEdit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * One file in the composer's tray. [payload] is the SDK's handle on its bytes: still copying
@@ -31,6 +34,7 @@ internal data class ComposerTile(
     val spoiler: Boolean = false,
     val copying: Boolean = false,
     val inspection: TileInspection = TileInspection.Unknown,
+    val picture: PictureFacts? = null,
 ) {
     val image: Boolean
         get() = mime.startsWith("image/")
@@ -50,8 +54,34 @@ internal data class ComposerTile(
     val renamed: Boolean
         get() = anonymized || edit.randomName
 
+    /** Whether the image editor can frame it: a still picture the SDK read, shown from its file. */
+    val editable: Boolean
+        get() = preview != null && picture != null && !picture.animated
+
+    /** The part of the picture that goes, as the thumbnails show it; none for the whole. */
+    val shownCrop: CropFrame?
+        get() {
+            val facts = picture ?: return null
+            val rect = edit.crop ?: return null
+            return CropFrame.of(rect, facts.width, facts.height)
+        }
+
+    /** The staged bytes, once the copy is done; none for a restored draft's file. */
+    suspend fun staged(): FfiStagedAttachment? =
+        when (val bytes = payload) {
+            is FfiAttachmentPayload.Staged -> bytes.file
+            is FfiAttachmentPayload.Pending -> bytes.file.wait()
+            else -> null
+        }
+
     fun outgoing() = FfiOutgoingAttachment(filename, payload, edit, spoiler)
 }
+
+/** What the SDK read of a picture: its size as displayed, and whether it moves. */
+internal data class PictureFacts(val width: Int, val height: Int, val animated: Boolean)
+
+/** One inspection's outcome: what cleaning can do, and the picture's facts when it is one. */
+internal data class TileReading(val inspection: TileInspection, val picture: PictureFacts? = null)
 
 /** What the SDK found the staged file to be, as far as cleaning it goes. */
 internal enum class TileInspection {
@@ -66,24 +96,54 @@ internal enum class TileInspection {
 }
 
 /** Desktop's reading of an inspection's outcome. */
-internal suspend fun AccountScope.inspect(staged: FfiStagedAttachment): TileInspection =
+internal suspend fun AccountScope.inspect(staged: FfiStagedAttachment): TileReading =
     try {
-        when (session.inspectAttachment(staged)) {
-            is FfiAttachmentInspection.Image,
-            is FfiAttachmentInspection.Media -> TileInspection.Cleanable
-            else -> TileInspection.Other
+        when (val found = session.inspectAttachment(staged)) {
+            is FfiAttachmentInspection.Image ->
+                TileReading(
+                    TileInspection.Cleanable,
+                    PictureFacts(
+                        found.info.width.toInt(),
+                        found.info.height.toInt(),
+                        found.info.animated,
+                    ),
+                )
+            is FfiAttachmentInspection.Media -> TileReading(TileInspection.Cleanable)
+            else -> TileReading(TileInspection.Other)
         }
     } catch (cancellation: kotlin.coroutines.cancellation.CancellationException) {
         throw cancellation
     } catch (failure: FfiOutgoingException.Image) {
-        if (failure.reason is FfiImageException.Source) TileInspection.Unknown
-        else TileInspection.Uncleanable
+        TileReading(
+            if (failure.reason is FfiImageException.Source) TileInspection.Unknown
+            else TileInspection.Uncleanable
+        )
     } catch (failure: FfiOutgoingException.Media) {
-        if (failure.reason is FfiAvException.Source) TileInspection.Unknown
-        else TileInspection.Uncleanable
+        TileReading(
+            if (failure.reason is FfiAvException.Source) TileInspection.Unknown
+            else TileInspection.Uncleanable
+        )
     } catch (_: Exception) {
-        TileInspection.Unknown
+        TileReading(TileInspection.Unknown)
     }
+
+/** Bytes copied into the SDK's staging per write: the most one `write` takes (64 KiB). */
+private const val COPY_CHUNK_BYTES = 64 * 1024
+
+/** Copies the file at [uri] into the SDK's staging input, chunk by chunk, off the main thread. */
+internal suspend fun FfiAttachmentInput.copyFrom(context: Context, uri: Uri) {
+    withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openInputStream(uri) ?: error("unreadable")
+        stream.use {
+            val buffer = ByteArray(COPY_CHUNK_BYTES)
+            while (true) {
+                val read = it.read(buffer)
+                if (read < 0) break
+                if (read > 0) write(buffer.copyOf(read))
+            }
+        }
+    }
+}
 
 /** The SDK's default edit: the bytes go as staged. */
 internal fun unchangedEdit(): FfiAttachmentEdit = defaultAttachmentEdit()

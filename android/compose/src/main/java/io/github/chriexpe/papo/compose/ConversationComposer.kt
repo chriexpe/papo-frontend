@@ -24,17 +24,12 @@ import com.papo.sdk.generated.gifMessage
 import com.papo.sdk.generated.parseMessageContent
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** How long typing settles before the draft is saved; the capture is taken at the edit itself. */
 private const val AUTOSAVE_DELAY_MS = 400L
-
-/** Bytes copied into the SDK's staging per write. */
-private const val COPY_CHUNK_BYTES = 256 * 1024
 
 /**
  * One conversation's composer: the native editor value (text, selection, IME, mention bindings) and
@@ -148,29 +143,23 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             copies[key] =
                 scope.work.launch {
                     try {
-                        withContext(Dispatchers.IO) {
-                            val stream =
-                                context.contentResolver.openInputStream(uri) ?: error("unreadable")
-                            stream.use {
-                                val buffer = ByteArray(COPY_CHUNK_BYTES)
-                                while (true) {
-                                    val read = it.read(buffer)
-                                    if (read < 0) break
-                                    if (read > 0) input.write(buffer.copyOf(read))
-                                }
-                            }
-                        }
+                        input.copyFrom(context, uri)
                         input.finish()
                         tiles = tiles.map { tile ->
                             if (tile.key == key) tile.copy(copying = false) else tile
                         }
                         // Staging succeeded; an inspection that cannot run leaves the file unread.
-                        val inspection = runCatching {
+                        val reading = runCatching {
                             scope.inspect(input.pending().wait())
                         }
-                            .getOrDefault(TileInspection.Unknown)
+                            .getOrDefault(TileReading(TileInspection.Unknown))
                         tiles = tiles.map { tile ->
-                            if (tile.key == key) tile.copy(inspection = inspection) else tile
+                            if (tile.key == key)
+                                tile.copy(
+                                    inspection = reading.inspection,
+                                    picture = reading.picture,
+                                )
+                            else tile
                         }
                     } catch (cancellation: CancellationException) {
                         input.cancel()

@@ -1014,4 +1014,6 @@
     <string name="attachment_cleaned_random_name">"Um arquivo limpo é enviado com um nome aleatório."</string>
     <string name="media_cache_used">"%1$s em uso"</string>
     <string name="appearance_device_scope">"Tamanho do texto e espaçamento ficam neste aparelho, iguais para todas as contas."</string>
+    <string name="image_editor_kept_size">"%1$s × %2$s"</string>
+    <string name="picture_animated_unsupported">"Imagens animadas ainda não podem ser usadas aqui. Escolha uma imagem estática."</string>
 </resources>
