@@ -1016,4 +1016,15 @@
     <string name="appearance_device_scope">"Text size and spacing are kept on this device, the same for every account."</string>
     <string name="image_editor_kept_size">"%1$s × %2$s"</string>
     <string name="picture_animated_unsupported">"Animated pictures can’t be used here yet. Choose a still picture."</string>
+    <string name="record_no_microphone">"Couldn’t record: no microphone found."</string>
+    <string name="record_microphone_busy">"Couldn’t record: the microphone is in use."</string>
+    <string name="record_device_failed">"The microphone stopped. The recording was discarded."</string>
+    <string name="record_unsupported">"This system can’t record audio."</string>
+    <string name="record_lost">"Couldn’t keep the recording."</string>
+    <string name="record_empty">"Nothing was recorded."</string>
+    <string name="record_in_call">"You can’t record during a call."</string>
+    <string name="record_call_took">"Recording stopped. The call is using the microphone."</string>
+    <string name="record_limit">"Recording stopped at the %1$s limit."</string>
+    <string name="record_still_finishing">"The last recording is still finishing. Try again in a moment."</string>
+    <string name="attach_too_much_together">"These files are over %1$s together."</string>
 </resources>

@@ -86,117 +86,129 @@ internal fun BoxScope.ConversationComposerBar(
             horizontalArrangement = Arrangement.spacedBy(dimensions.composerGap),
             verticalAlignment = Alignment.Bottom,
         ) {
-            AttachmentActions(composer, enabled = composer.unsettled == 0)
+            val recording = composer.recorder.shown
+            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+            // As before: the keyboard goes away while the recorder takes the field's place.
+            androidx.compose.runtime.LaunchedEffect(recording != null) {
+                if (recording != null) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
+            }
+            AttachmentActions(composer, enabled = composer.unsettled == 0 && recording == null)
             Column(Modifier.weight(1f)) {
                 TypingIndicator(scope.typingNames(channelId), "")
                 GlassPill(radius = 28) {
-                    Column {
-                        val reply = composer.reply
-                        if (reply != null)
-                            Row(
-                                Modifier.testTag("composer-reply")
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = ui(R.string.open_original_message),
-                                    ) {
-                                        onOpenOriginal(reply)
-                                    }
-                                    .padding(start = 18.dp, top = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Reply,
-                                    null,
-                                    Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                val original =
-                                    remember(rows.size, reply) {
-                                        rows.firstNotNullOfOrNull { row ->
-                                            (row as? FfiTimelineItem.Message)
-                                                ?.takeIf { it.id == reply }
-                                                ?.let { scope.replyLine(it) }
+                    if (recording != null) RecorderBar(composer.recorder, recording, onSent)
+                    else
+                        Column {
+                            val reply = composer.reply
+                            if (reply != null)
+                                Row(
+                                    Modifier.testTag("composer-reply")
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = ui(R.string.open_original_message),
+                                        ) {
+                                            onOpenOriginal(reply)
                                         }
-                                    }
-                                Text(
-                                    original ?: ui(R.string.reply_to_message),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.weight(1f).padding(start = 8.dp),
-                                )
-                                IconButton(onClick = { composer.replyTo(null) }) {
-                                    Icon(
-                                        Icons.Outlined.Close,
-                                        ui(R.string.cancel_reply),
-                                        Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        PendingAttachments(
-                            composer.tiles,
-                            enabled = composer.unsettled == 0,
-                            edit = { options = it.key },
-                            remove = { composer.remove(it.key) },
-                        )
-                        AdaptiveComposer(
-                            draft = composerDraft,
-                            editor = { inputModifier, markdown ->
-                                ComposerInput(
-                                    composerDraft,
-                                    scope,
-                                    ui(
-                                        R.string.message_to,
-                                        if (direct) channelName else "#$channelName",
-                                    ),
-                                    onChange = composer::update,
-                                    modifier = inputModifier.focusRequester(focusRequester),
-                                    markdown = markdown,
-                                    onSubmit =
-                                        if (appearance.enterToSend) ({ composer.send(onSent) })
-                                        else null,
-                                    onFocusChange = { focused = it },
-                                    animationsAllowed = appearance.animations,
-                                    // As before: only where everyone can be
-                                    // mentioned, never in a direct conversation.
-                                    highlightEveryone = !direct && scope.everyoneMessage,
-                                )
-                            },
-                            actions = {
-                                IconButton(onClick = onEmoji, modifier = Modifier.size(48.dp)) {
-                                    Icon(
-                                        Icons.Outlined.SentimentSatisfiedAlt,
-                                        ui(R.string.emoji_and_stickers),
-                                        Modifier.size(22.dp),
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onGif,
-                                    modifier = Modifier.size(48.dp),
+                                        .padding(start = 18.dp, top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
-                                        Icons.Outlined.GifBox,
-                                        ui(R.string.gif_picker),
-                                        Modifier.size(24.dp),
+                                        Icons.Outlined.Reply,
+                                        null,
+                                        Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
+                                    val original =
+                                        remember(rows.size, reply) {
+                                            rows.firstNotNullOfOrNull { row ->
+                                                (row as? FfiTimelineItem.Message)
+                                                    ?.takeIf { it.id == reply }
+                                                    ?.let { scope.replyLine(it) }
+                                            }
+                                        }
+                                    Text(
+                                        original ?: ui(R.string.reply_to_message),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                                    )
+                                    IconButton(onClick = { composer.replyTo(null) }) {
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            ui(R.string.cancel_reply),
+                                            Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
-                                ComposerSendButton(
-                                    canSend = composer.canSend,
-                                    enabled = composer.unsettled == 0,
-                                    busy = composer.unsettled > 0,
-                                    onEmbeds = {},
-                                    onSend = { composer.send(onSent) },
-                                )
-                            },
-                        )
-                        if (composer.problem.isNotBlank())
-                            Text(
-                                composer.problem,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(start = 18.dp, bottom = 8.dp),
+                            PendingAttachments(
+                                composer.tiles,
+                                enabled = composer.unsettled == 0,
+                                edit = { options = it.key },
+                                remove = { composer.remove(it.key) },
                             )
-                    }
+                            AdaptiveComposer(
+                                draft = composerDraft,
+                                editor = { inputModifier, markdown ->
+                                    ComposerInput(
+                                        composerDraft,
+                                        scope,
+                                        ui(
+                                            R.string.message_to,
+                                            if (direct) channelName else "#$channelName",
+                                        ),
+                                        onChange = composer::update,
+                                        modifier = inputModifier.focusRequester(focusRequester),
+                                        markdown = markdown,
+                                        onSubmit =
+                                            if (appearance.enterToSend) ({ composer.send(onSent) })
+                                            else null,
+                                        onFocusChange = { focused = it },
+                                        animationsAllowed = appearance.animations,
+                                        // As before: only where everyone can be
+                                        // mentioned, never in a direct conversation.
+                                        highlightEveryone = !direct && scope.everyoneMessage,
+                                    )
+                                },
+                                actions = {
+                                    IconButton(onClick = onEmoji, modifier = Modifier.size(48.dp)) {
+                                        Icon(
+                                            Icons.Outlined.SentimentSatisfiedAlt,
+                                            ui(R.string.emoji_and_stickers),
+                                            Modifier.size(22.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onGif,
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.GifBox,
+                                            ui(R.string.gif_picker),
+                                            Modifier.size(24.dp),
+                                        )
+                                    }
+                                    ComposerSendButton(
+                                        canSend = composer.canSend,
+                                        enabled = composer.unsettled == 0,
+                                        busy = composer.unsettled > 0,
+                                        onEmbeds = {},
+                                        onSend = { composer.send(onSent) },
+                                    )
+                                },
+                            )
+                            if (composer.problem.isNotBlank())
+                                Text(
+                                    composer.problem,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(start = 18.dp, bottom = 8.dp),
+                                )
+                        }
                 }
             }
         }

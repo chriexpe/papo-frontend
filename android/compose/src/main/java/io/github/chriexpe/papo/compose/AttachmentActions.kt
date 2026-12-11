@@ -2,7 +2,9 @@
 
 package io.github.chriexpe.papo.compose
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Shield
@@ -125,6 +128,11 @@ internal fun AttachmentActions(
                 )
             else file.delete()
         }
+    val microphone =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+            if (allowed) composer.recorder.start()
+            else composer.note(ui(R.string.microphone_permission_description))
+        }
     BackHandler(expanded) { expanded = false }
     Box(modifier.size(LocalUiDimensions.current.attachmentSize)) {
         Column(
@@ -141,7 +149,14 @@ internal fun AttachmentActions(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.width(184.dp),
                 ) {
-                    // Record audio returns with the recording group.
+                    AttachmentAction(ui(R.string.record_audio), Icons.Outlined.Mic) {
+                        expanded = false
+                        val granted =
+                            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                        if (granted) composer.recorder.start()
+                        else microphone.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                     AttachmentAction(ui(R.string.choose_files), Icons.Outlined.AttachFile) {
                         expanded = false
                         runCatching { files.launch(arrayOf("*/*")) }

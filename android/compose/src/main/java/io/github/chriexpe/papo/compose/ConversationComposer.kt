@@ -19,6 +19,7 @@ import com.papo.sdk.generated.FfiGif
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOutgoingMessage
+import com.papo.sdk.generated.FfiStagedAttachment
 import com.papo.sdk.generated.encodeComposerMentions
 import com.papo.sdk.generated.gifMessage
 import com.papo.sdk.generated.parseMessageContent
@@ -218,6 +219,24 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         problem = text
     }
 
+    /** This conversation's voice recording, while one runs. */
+    val recorder = VoiceRecorder(this)
+
+    /** Puts a finished recording in the tray, staged as the SDK made it. */
+    fun addRecording(staged: FfiStagedAttachment, name: String) {
+        tiles =
+            tiles +
+                ComposerTile(
+                    UUID.randomUUID().toString(),
+                    name,
+                    mimeOf(name),
+                    staged.sizeBytes().toLong(),
+                    null,
+                    FfiAttachmentPayload.Staged(staged),
+                )
+        scheduleSave()
+    }
+
     fun remove(key: String) {
         tiles = tiles.filterNot { it.key == key }
         copies.remove(key)?.cancel()
@@ -340,7 +359,9 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
 
     override fun close() {
         // A pending autosave and unsettled sends still run in the account's work scope; the
-        // generated composer is left to its cleaner so they can finish with it.
+        // generated composer is left to its cleaner so they can finish with it. A recording
+        // stops and lands in this conversation's draft, as on desktop when the view leaves it.
+        recorder.stop()
         closed = true
     }
 }

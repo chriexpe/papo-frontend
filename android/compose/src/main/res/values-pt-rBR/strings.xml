@@ -1016,4 +1016,15 @@
     <string name="appearance_device_scope">"Tamanho do texto e espaçamento ficam neste aparelho, iguais para todas as contas."</string>
     <string name="image_editor_kept_size">"%1$s × %2$s"</string>
     <string name="picture_animated_unsupported">"Imagens animadas ainda não podem ser usadas aqui. Escolha uma imagem estática."</string>
+    <string name="record_no_microphone">"Não deu para gravar: nenhum microfone encontrado."</string>
+    <string name="record_microphone_busy">"Não deu para gravar: o microfone está em uso."</string>
+    <string name="record_device_failed">"O microfone parou. A gravação foi descartada."</string>
+    <string name="record_unsupported">"Este sistema não consegue gravar áudio."</string>
+    <string name="record_lost">"Não deu para guardar a gravação."</string>
+    <string name="record_empty">"Nada foi gravado."</string>
+    <string name="record_in_call">"Não dá para gravar durante uma chamada."</string>
+    <string name="record_call_took">"Gravação parada. A chamada está usando o microfone."</string>
+    <string name="record_limit">"Gravação parada no limite de %1$s."</string>
+    <string name="record_still_finishing">"A última gravação ainda está terminando. Tente de novo em instantes."</string>
+    <string name="attach_too_much_together">"Esses arquivos passam de %1$s juntos."</string>
 </resources>
