@@ -30,6 +30,7 @@ fn expected(channels: &[Channel]) -> Vector<Arc<ChannelListItem>> {
                 created_at: channel.created_at.clone(),
                 unread: None,
                 badges: None,
+                notification_settings: None,
             })
         })
         .collect()

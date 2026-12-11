@@ -16,6 +16,7 @@ fn channel(id: u128) -> Arc<ChannelListItem> {
         created_at: None,
         unread: None,
         badges: None,
+        notification_settings: None,
     })
 }
 fn reading(version: u64, generation: Generation, count: u64) -> Arc<ReadingSnapshot> {

@@ -37,6 +37,9 @@ pub struct ChannelListItem {
     pub unread: Option<papo_sdk::ReadState>,
     /// Core-owned eligible mention count and unread evidence; absent before a matching image.
     pub badges: Option<Arc<papo_sdk::ChannelBadges>>,
+    /// This account's notification mode for the channel as the server holds it; none when the
+    /// server sent none (it then notifies for mentions).
+    pub notification_settings: Option<papo_sdk::BackendMode>,
 }
 
 /// One visible change to channel metadata, read state or badges.
