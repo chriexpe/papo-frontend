@@ -734,7 +734,7 @@
     <string name="webhook_edit_identity">"Identidade do webhook"</string>
     <string name="webhook_nickname_hint">"Até 100 caracteres. Deixe vazio para usar o nome original do webhook."</string>
     <string name="webhook_keep_avatar">"Manter foto atual"</string>
-    <string name="webhook_avatar_hint">"Usa o editor de recorte compartilhado: até 512 × 512 e 2 MB, incluindo GIFs animados."</string>
+    <string name="webhook_avatar_hint">"Usa o editor de recorte compartilhado: até 512 × 512 e 2 MB."</string>
     <string name="webhook_token_title">"Token de acesso de %1$s"</string>
     <string name="webhook_token_warning">"Este token aparece uma única vez. Copie agora e mantenha em segredo. Fechar esta tela ou sair do aplicativo o descarta; não será possível recuperá-lo depois."</string>
     <string name="webhook_token">"Token do webhook"</string>
