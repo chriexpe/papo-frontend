@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material3.AlertDialog
@@ -122,6 +123,7 @@ internal fun UserProfileSheet(
     val blocked = scope.blocked(id)
     LaunchedEffect(scope, id) { scope.showProfile(id) }
     var blockDialog by remember(id) { mutableStateOf(false) }
+    var recoveryLink by remember(id) { mutableStateOf(false) }
     var copied by remember(id) { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -306,6 +308,10 @@ internal fun UserProfileSheet(
                         ) {
                             blockDialog = true
                         }
+                    if (!mine && scope.serverCapabilities?.resetOtherPassword == true)
+                        ProfileAction(ui(R.string.generate_recovery_link_2), Icons.Outlined.Key) {
+                            recoveryLink = true
+                        }
                     if (username.isNotBlank())
                         ProfileAction(
                             if (copied) ui(R.string.copied_username)
@@ -320,6 +326,7 @@ internal fun UserProfileSheet(
         }
     }
     if (blockDialog) PersonBlockDialog(scope, id, name, blocked) { blockDialog = false }
+    if (recoveryLink) RecoveryLinkDialog(scope, id, name) { recoveryLink = false }
 }
 
 @Composable
