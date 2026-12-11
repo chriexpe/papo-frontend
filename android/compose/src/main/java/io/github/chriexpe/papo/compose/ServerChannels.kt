@@ -189,6 +189,7 @@ internal fun ServerChannelEditor(
                     nameField,
                     { nameField = it },
                     Modifier.fillMaxWidth()
+                        .then(settingTarget("channel-name"))
                         .onFocusChanged { if (it.isFocused) insertInto = "name" }
                         .testTag("admin-channel-name"),
                     label = {
@@ -228,9 +229,11 @@ internal fun ServerChannelEditor(
                     OutlinedTextField(
                         topicField,
                         { topicField = it },
-                        Modifier.fillMaxWidth().onFocusChanged {
-                            if (it.isFocused) insertInto = "topic"
-                        },
+                        Modifier.fillMaxWidth()
+                            .then(settingTarget("channel-topic"))
+                            .onFocusChanged {
+                                if (it.isFocused) insertInto = "topic"
+                            },
                         label = { Text(ui(R.string.description)) },
                         minLines = 3,
                         maxLines = 8,
@@ -304,7 +307,10 @@ internal fun ServerChannelEditor(
                     OutlinedButton(
                         enabled = !calls.busy,
                         onClick = { delete = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .then(settingTarget("channel-delete")),
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, null)
                         Spacer(Modifier.width(8.dp))

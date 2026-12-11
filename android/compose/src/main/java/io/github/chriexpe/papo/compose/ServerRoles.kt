@@ -19,8 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiCreateRoleRequest
 import com.papo.sdk.generated.FfiOperationValue
@@ -34,12 +32,12 @@ import kotlinx.coroutines.CancellationException
 private const val ROLE_NAME_MOST = 32
 
 /** The colour swatches, as before. */
-private val ROLE_SWATCHES =
+internal val ROLE_SWATCHES =
     listOf("#FF6338", "#F6BB00", "#2CB34A", "#32BDF1", "#168BFF", "#8454FF", "#F24691", "#99999F")
 
 private val HEX_COLOR = Regex("#[0-9a-fA-F]{6}")
 
-private fun roleColor(value: String?) = runCatching {
+internal fun roleColor(value: String?) = runCatching {
     Color(android.graphics.Color.parseColor(value))
 }
     .getOrDefault(Color.Gray)
@@ -202,7 +200,7 @@ internal fun ServerRoleEditor(
             OutlinedTextField(
                 name,
                 { name = it },
-                Modifier.fillMaxWidth().testTag("admin-role-name"),
+                Modifier.fillMaxWidth().then(settingTarget("role-name")).testTag("admin-role-name"),
                 label = { Text(ui(R.string.role_name)) },
                 singleLine = true,
                 enabled = !calls.busy,
@@ -253,7 +251,10 @@ internal fun ServerRoleEditor(
                 OutlinedButton(
                     enabled = !calls.busy,
                     onClick = { delete = true },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .then(settingTarget("role-delete")),
                 ) {
                     Text(ui(R.string.delete_role), color = MaterialTheme.colorScheme.error)
                 }
@@ -278,115 +279,4 @@ internal fun ServerRoleEditor(
                 definitions.reload()
             }
         }
-}
-
-@Composable
-private fun RoleColorEditor(
-    color: String,
-    colorValid: Boolean,
-    enabled: Boolean,
-    onChange: (String) -> Unit,
-) {
-    SettingsCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsLabel(ui(R.string.color))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ROLE_SWATCHES.forEach { value ->
-                    FilterChip(
-                        color.equals(value, true),
-                        { onChange(value) },
-                        label = {
-                            Box(Modifier.size(22.dp).background(roleColor(value), CircleShape))
-                        },
-                        enabled = enabled,
-                        modifier =
-                            Modifier.semantics {
-                                contentDescription = ui(R.string.color_value, value)
-                            },
-                    )
-                }
-                FilterChip(
-                    color.isEmpty(),
-                    { onChange("") },
-                    label = { Text(ui(R.string.default_color)) },
-                    enabled = enabled,
-                )
-            }
-            OutlinedTextField(
-                color,
-                onChange,
-                Modifier.fillMaxWidth(),
-                label = { Text(ui(R.string.hex_color)) },
-                placeholder = { Text("#RRGGBB") },
-                singleLine = true,
-                enabled = enabled,
-                isError = !colorValid,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RolePermissionsEditor(
-    permissions: FfiRolePermissions,
-    enabled: Boolean,
-    onChange: (FfiRolePermissions) -> Unit,
-) {
-    SettingsCard {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            SettingsLabel(ui(R.string.permissions))
-            AdministrationToggle(
-                ui(R.string.manage_server),
-                permissions.manageServer == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(manageServer = it))
-            }
-            AdministrationToggle(
-                ui(R.string.manage_channels),
-                permissions.manageChannels == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(manageChannels = it))
-            }
-            AdministrationToggle(
-                ui(R.string.manage_roles),
-                permissions.manageRoles == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(manageRoles = it))
-            }
-            AdministrationToggle(
-                ui(R.string.manage_webhooks),
-                permissions.manageWebhooks == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(manageWebhooks = it))
-            }
-            AdministrationToggle(ui(R.string.ban_people), permissions.banMembers == true, enabled) {
-                onChange(permissions.copy(banMembers = it))
-            }
-            AdministrationToggle(
-                ui(R.string.pin_messages),
-                permissions.pinMessage == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(pinMessage = it))
-            }
-            AdministrationToggle(
-                ui(R.string.mention_everyone),
-                permissions.everyoneMessage == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(everyoneMessage = it))
-            }
-            AdministrationToggle(
-                ui(R.string.send_attachments),
-                permissions.sendAttachment == true,
-                enabled,
-            ) {
-                onChange(permissions.copy(sendAttachment = it))
-            }
-        }
-    }
 }
