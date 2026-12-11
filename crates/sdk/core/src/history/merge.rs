@@ -73,16 +73,8 @@ impl Model {
         has_more: bool,
     ) -> Result<(), HistoryError> {
         let points = ticket.validate(messages, has_more)?;
-        for point in &points {
-            let key = point.key()?;
-            if self
-                .entries
-                .get(&key.id_bytes())
-                .and_then(|entry| entry.point.as_ref())
-                .is_some_and(|existing| existing.key().ok() != Some(key))
-            {
-                return Err(HistoryError::InvalidPage);
-            }
+        if self.contradicts(&points)? {
+            return Err(HistoryError::InvalidPage);
         }
         let revision = self.next_revision()?;
         let present: BTreeSet<_> = points

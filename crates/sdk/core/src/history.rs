@@ -13,6 +13,9 @@ mod chunk_identity_tests;
 mod chunk_join;
 #[cfg(test)]
 mod chunk_reuse_tests;
+mod contradiction;
+#[cfg(test)]
+mod contradiction_tests;
 mod coverage;
 #[cfg(test)]
 mod coverage_tests;
