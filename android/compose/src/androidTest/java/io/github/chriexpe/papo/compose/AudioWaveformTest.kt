@@ -62,9 +62,7 @@ class AudioWaveformTest {
         val aac = File.createTempFile("wave-aac-", ".m4a", context.cacheDir)
         try {
             assertTrue(AudioWaveformDecoder.decode(silent).levels.all { it == 0f })
-            context.assets.open("demo/voice-note.m4a").use { input ->
-                aac.outputStream().use { input.copyTo(it) }
-            }
+            aac.writeBytes(testAsset("demo/voice-note.m4a"))
             val data = AudioWaveformDecoder.decode(aac)
             assertTrue(data.durationMs > 1500)
             assertTrue(data.levels.any { it > .5f })

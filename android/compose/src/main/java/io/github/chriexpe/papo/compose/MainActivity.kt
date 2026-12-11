@@ -361,7 +361,6 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                 entry.opening,
                 entry.error,
                 { entry.error = "" },
-                {},
                 { application.offerRecovery("") },
             ) {
                 addServer(it)
@@ -431,7 +430,6 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                             }
                                         },
                                     notificationCount = inboxes.unread,
-                                    demoShown = false,
                                     onAdd = { adding = true },
                                     onSelect = {
                                         conversationId = ""
@@ -440,7 +438,6 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                     },
                                     onDirect = { tab = "GlobalDirect" },
                                     onNotifications = { tab = "GlobalNotifications" },
-                                    onDemo = {},
                                 )
                             "GlobalNotifications" ->
                                 GlobalNotifications(

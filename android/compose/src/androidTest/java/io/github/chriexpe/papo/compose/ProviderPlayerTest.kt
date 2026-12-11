@@ -79,12 +79,7 @@ class ProviderPlayerTest {
         onView(isAssignableFrom(ProviderWebView::class.java)).check { view, _ ->
             web = view as ProviderWebView
         }
-        val clip =
-            InstrumentationRegistry.getInstrumentation()
-                .targetContext
-                .assets
-                .open("demo/clip.mp4")
-                .use { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
+        val clip = Base64.encodeToString(testAsset("demo/clip.mp4"), Base64.NO_WRAP)
         activity.onActivity {
             web.loadDataWithBaseURL(
                 "https://provider.example/",

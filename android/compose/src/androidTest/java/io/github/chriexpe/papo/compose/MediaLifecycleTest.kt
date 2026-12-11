@@ -63,7 +63,9 @@ class MediaLifecycleTest {
                 val context = instrumentation.targetContext
                 val player =
                     ExoPlayer.Builder(context).build().apply {
-                        setMediaItem(MediaItem.fromUri("asset:///demo/$file"))
+                        setMediaItem(
+                            MediaItem.fromUri(android.net.Uri.fromFile(testAssetFile("demo/$file")))
+                        )
                         prepare()
                     }
                 var saved: PlaybackBookmark? = null
@@ -128,7 +130,7 @@ class MediaLifecycleTest {
                     .data(
                         CachedImage(identity) {
                             onLoad()
-                            context.assets.open(asset).use { it.readBytes() }
+                            testAsset(asset)
                         }
                     )
                     .size(256)

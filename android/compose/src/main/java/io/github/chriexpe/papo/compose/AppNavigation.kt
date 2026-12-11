@@ -124,12 +124,10 @@ internal fun ServerList(
     selectedServerId: String?,
     directCount: Int,
     notificationCount: Int,
-    demoShown: Boolean,
     onAdd: () -> Unit,
     onSelect: (String) -> Unit,
     onDirect: () -> Unit,
     onNotifications: () -> Unit,
-    onDemo: () -> Unit,
 ) {
     var forgetting by remember { mutableStateOf<Pair<ShownServer, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -249,15 +247,6 @@ internal fun ServerList(
                 Text(ui(R.string.add_server))
             }
         }
-        if (!demoShown)
-            item {
-                TextButton(
-                    onClick = onDemo,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text(ui(R.string.explore_demo))
-                }
-            }
     }
 }
 

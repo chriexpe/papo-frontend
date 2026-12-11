@@ -36,7 +36,6 @@ internal fun Welcome(
     opening: Boolean,
     error: String,
     clearError: () -> Unit,
-    onDemo: () -> Unit,
     onRecovery: () -> Unit,
     onConnect: (String) -> Unit,
 ) {
@@ -103,9 +102,6 @@ internal fun Welcome(
             AddServerForm(opening, error, showHeading = false, onConnect = onConnect)
             TextButton(onClick = onRecovery, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(ui(R.string.use_a_recovery_link))
-            }
-            TextButton(onClick = onDemo, Modifier.align(Alignment.CenterHorizontally)) {
-                Text(ui(R.string.explore_demo))
             }
             if (error.isNotBlank())
                 TextButton(onClick = clearError) { Text(ui(R.string.dismiss_error)) }
