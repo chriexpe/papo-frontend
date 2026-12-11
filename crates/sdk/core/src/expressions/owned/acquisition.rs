@@ -1,6 +1,9 @@
 //! Authorized complete acquisition and FULL favorite publication; ordinary media policy and storage stay shared.
 
-use super::{Origin, OwnedGif, OwnedGifError, OwnedGifSource, persistence};
+use super::{
+    Origin, OwnedGif, OwnedGifError, OwnedGifSource, persistence,
+    saved_sources::{self, SavedSource},
+};
 use crate::{ExpressionService, ImageFormat, Session, registry::visible_account};
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, sync::Arc};
@@ -22,11 +25,16 @@ impl ExpressionService {
         if title.len() > 4096 {
             return Err(OwnedGifError::InvalidInput);
         }
+        let saved_from = SavedSource::from(&source);
         let source = source.media()?;
         let session = self.session.clone();
         let cancel = CancellationToken::new();
         let _cancel_on_drop = cancel.clone().drop_guard();
-        super::run(&self.session, acquire(session, source, title, cancel)).await
+        super::run(
+            &self.session,
+            acquire(session, source, saved_from, title, cancel),
+        )
+        .await
     }
 
     /// Changes an already retained owned GIF's favorite reference after a FULL commit.
@@ -77,6 +85,7 @@ impl ExpressionService {
 async fn acquire(
     session: Session,
     source: crate::MediaSource,
+    saved_from: SavedSource,
     title: String,
     cancel: CancellationToken,
 ) -> Result<OwnedGif, OwnedGifError> {
@@ -129,6 +138,7 @@ async fn acquire(
         digest,
         pin: Some(pin),
         captured_session: Some(session.inner.root.clone()),
+        sources: Vec::new(),
     };
     if cancel.is_cancelled() {
         return Err(OwnedGifError::Cancelled);
@@ -161,7 +171,10 @@ async fn acquire(
                         .unwrap_or_else(|| origin.clone());
                 saved.pin.clone_from(&origin.pin);
                 saved.captured_session.clone_from(&origin.captured_session);
-                persistence::favorite(tx, &saved, true)
+                saved.remember(saved_from);
+                let gif = persistence::favorite(tx, &saved, true)?;
+                saved_sources::record(tx, &saved)?;
+                Ok(gif)
             })?
         })
         .await;

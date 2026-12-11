@@ -4,6 +4,7 @@ mod account_record;
 mod acquisition;
 mod persistence;
 mod references;
+mod saved_sources;
 mod selection;
 #[cfg(test)]
 mod tests;
@@ -155,6 +156,9 @@ pub(crate) struct Origin {
     /// token and must resolve an existing reference through their current session.
     #[serde(skip)]
     pub(crate) captured_session: Option<tokio_util::sync::CancellationToken>,
+    /// The message sources this GIF was saved from, the most recent last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sources: Vec<saved_sources::SavedSource>,
 }
 
 impl Origin {

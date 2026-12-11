@@ -18,10 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,9 +94,9 @@ internal fun OwnedGifTile(scope: AccountScope, gif: FfiOwnedGif, onPick: () -> U
 /**
  * The star on a GIF in a message (as before: top right, light on the picture). A provider's GIF
  * ([provider]) toggles in Favorites; any other ([candidate], from the SDK's `ownedGifCandidates`)
- * is copied into this account's own GIFs, which keeps it when the message goes. The SDK can't say
- * whether a candidate is already saved, so its star fills once saved here; saving again keeps one
- * copy.
+ * is copied into this account's own GIFs, which keeps it when the message goes, and its star is
+ * filled while the SDK says that copy is a favorite (`savedOwnedGif`); pressing it then takes it
+ * out of Favorites.
  */
 @Composable
 internal fun BoxScope.GifStar(
@@ -109,20 +107,30 @@ internal fun BoxScope.GifStar(
     if (provider == null && candidate == null) return
     val context = LocalContext.current
     val coroutines = rememberCoroutineScope()
-    var saved by remember(candidate) { mutableStateOf(false) }
+    val favorites = scope.favoriteGifs
+    val saved by
+        produceState<FfiOwnedGif?>(null, candidate, favorites) {
+            value =
+                try {
+                    candidate?.let { scope.session.savedOwnedGif(it.source) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    null
+                }
+        }
     val favorite =
-        if (provider != null)
-            scope.favoriteGifs.any { (it as? PickedGif.Provider)?.gif?.id == provider.id }
-        else saved
+        if (provider != null) favorites.any { (it as? PickedGif.Provider)?.gif?.id == provider.id }
+        else saved != null
     IconButton(
         onClick = {
             coroutines.launch {
                 try {
+                    val owned = saved
                     if (provider != null) scope.session.favoriteGif(provider, !favorite)
-                    else if (candidate != null && !saved) {
+                    else if (owned != null) scope.session.favoriteOwnedGif(owned.id, false)
+                    else if (candidate != null)
                         scope.session.acquireOwnedGif(candidate.source, candidate.title)
-                        saved = true
-                    }
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (_: Exception) {
