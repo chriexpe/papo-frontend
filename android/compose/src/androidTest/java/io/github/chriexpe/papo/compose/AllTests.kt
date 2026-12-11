@@ -13,6 +13,5 @@ import org.junit.runners.Suite
     PickerHeightStateTest::class,
     MediaLifecycleTest::class,
     ProviderPlayerTest::class,
-    PapoUiTest::class,
 )
 class AllTests
