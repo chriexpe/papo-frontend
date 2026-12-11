@@ -5,8 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   # The Compose app builds only the SDK and its Android image (scripts/android-compose.sh),
-  # which depend on neither papo-call nor the desktop, so pull requests that touch only those
-  # skip this workflow. main and release tags always run it.
+  # which links papo-call for recording and calls but not the desktop, so pull requests that
+  # touch only the desktop skip this workflow. main and release tags always run it.
   pull_request:
     branches: [main]
     paths:
@@ -14,6 +14,7 @@ on:
       - "!android/sdk-proof/**"
       - "!android/video-proof/**"
       - "crates/sdk/**"
+      - "crates/papo-call/**"
       - "scripts/android-compose*.sh"
       - "tests/test_android_compose_script.py"
       - "Cargo.toml"
