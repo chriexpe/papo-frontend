@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         consumeRecovery(intent)
+        consumeNotified(intent)
         setContent { PapoApp() }
     }
 
@@ -65,6 +66,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         consumeRecovery(intent)
+        consumeNotified(intent)
+    }
+
+    private fun consumeNotified(intent: android.content.Intent?) {
+        val message = NotifiedMessage.of(intent) ?: return
+        application.offerNotified(message)
+        // Handled once: a recreated activity must not open it again.
+        intent?.replaceExtras(null as Bundle?)
     }
 
     private fun consumeRecovery(intent: android.content.Intent?) {
@@ -264,6 +273,16 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
         tab = if (tab == "Direct" || tab == "GlobalDirect") "Direct" else "Chats"
     }
     val leaveConversation: () -> Unit = { conversationId = "" }
+    // A tapped notification opens its message once the saved accounts are known; an account no
+    // longer signed in here opens nothing.
+    val notified by application.notified.collectAsStateWithLifecycle()
+    LaunchedEffect(notified, registry.loaded) {
+        val message = notified ?: return@LaunchedEffect
+        if (!registry.loaded) return@LaunchedEffect
+        application.consumeNotified()
+        if (servers.any { it.account?.id == message.account })
+            enterConversation(message.account, message.channelId, message.messageId)
+    }
     // A person's or an app author's card, over whatever is shown.
     var profileOf by remember { mutableStateOf<Pair<FfiAccountId, String>?>(null) }
     var externalAuthor by remember { mutableStateOf<MessageItem?>(null) }

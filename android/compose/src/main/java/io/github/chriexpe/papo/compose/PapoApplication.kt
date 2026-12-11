@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class PapoApplication : Application() {
     internal val updates: AppUpdates by lazy { AppUpdates(this) }
     internal val sdk: AppSdk by lazy { AppSdk(this) }
+    internal val notifications: AppNotifications by lazy { AppNotifications(this, sdk) }
 
     // A recovery link offered by an intent or an in-app link, until its dialog consumes it. The
     // token lives only in memory.
@@ -23,8 +24,22 @@ class PapoApplication : Application() {
         mutableRecoveryLink.value = null
     }
 
+    // The message a tapped notification names, until the app opens it.
+    private val mutableNotified = MutableStateFlow<NotifiedMessage?>(null)
+    internal val notified: StateFlow<NotifiedMessage?> = mutableNotified.asStateFlow()
+
+    internal fun offerNotified(message: NotifiedMessage) {
+        mutableNotified.value = message
+    }
+
+    internal fun consumeNotified() {
+        mutableNotified.value = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         AppLanguage.update(this)
+        // Deliveries are shown whenever the process runs, not only while a screen is open.
+        notifications.start()
     }
 }

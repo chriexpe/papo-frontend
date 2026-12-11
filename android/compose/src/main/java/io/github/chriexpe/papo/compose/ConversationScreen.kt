@@ -56,6 +56,7 @@ internal fun ConversationScreen(
     val channelName =
         channelRow?.name ?: directRow?.let { displayName(it.nickname, it.username) } ?: ""
     val channelTopic = channelRow?.topic.orEmpty()
+    ReportVisibleConversation(scope, channelId)
     val draftKey = "${scope.account.serverId}/${scope.account.userId}/$channelId"
     val appearance = LocalClientPreferences.current
     val composer = rememberConversationComposer(scope, channelId)

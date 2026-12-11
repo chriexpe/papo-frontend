@@ -200,6 +200,13 @@ private fun AccountScope.replyText(reply: FfiReplyOriginal?): String =
 
 /** A one-line stand-in for a message, as the SDK summarized it. Spoilers stay hidden. */
 internal fun AccountScope.snippetText(snippet: FfiSnippet): String =
+    snippetLine(snippet, ::memberName)
+
+/**
+ * [snippet] as one line, a mentioned person named by [nameOf] (null when unknown: "Someone").
+ * Spoilers stay hidden.
+ */
+internal fun snippetLine(snippet: FfiSnippet, nameOf: (String) -> String?): String =
     when (snippet) {
         is FfiSnippet.Text ->
             snippet.parts.joinToString("") { part ->
@@ -208,7 +215,7 @@ internal fun AccountScope.snippetText(snippet: FfiSnippet): String =
                     is FfiSnippetPart.Mention ->
                         when (val target = part.target) {
                             is FfiMentionTarget.User ->
-                                "@" + (memberName(target.userId) ?: ui(R.string.someone))
+                                "@" + (nameOf(target.userId) ?: ui(R.string.someone))
                             FfiMentionTarget.Everyone -> "@everyone"
                         }
                     is FfiSnippetPart.CustomEmoji -> part.raw

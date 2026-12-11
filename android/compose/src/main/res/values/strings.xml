@@ -1027,4 +1027,8 @@
     <string name="record_limit">"Recording stopped at the %1$s limit."</string>
     <string name="record_still_finishing">"The last recording is still finishing. Try again in a moment."</string>
     <string name="attach_too_much_together">"These files are over %1$s together."</string>
+    <string name="notification_title_channel">"%1$s · #%2$s"</string>
+    <string name="notification_title_server">"%1$s (%2$s)"</string>
+    <string name="notification_new_message">"New message"</string>
+    <string name="notification_direct_message">"Direct message"</string>
 </resources>
