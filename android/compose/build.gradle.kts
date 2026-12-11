@@ -140,7 +140,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     // Captures the content layer once and samples it behind the floating
     // controls. This is backdrop blur, not a blur applied to the text/controls.
     implementation("dev.chrisbanes.haze:haze:1.6.10")
