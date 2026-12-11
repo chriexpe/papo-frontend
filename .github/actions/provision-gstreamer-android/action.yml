@@ -1,0 +1,44 @@
+name: Provision GStreamer for Android
+description: >-
+  Download the pinned GStreamer Android distribution, verify its checksum and extract the ABIs the
+  SDK's Android image links (the same archive and checks as papo-sdk.yml's android-native job).
+inputs:
+  root:
+    description: Directory to extract into; the build reads it as GSTREAMER_ROOT_ANDROID
+    required: true
+  abis:
+    description: GStreamer ABI folders to extract, space separated (arm64, x86_64)
+    default: "arm64 x86_64"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GSTREAMER_ROOT_ANDROID: ${{ inputs.root }}
+        SDK_GST_ABIS: ${{ inputs.abis }}
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y pkg-config libclang-dev curl xz-utils
+        mkdir -p "$GSTREAMER_ROOT_ANDROID"
+        sdk_archive="$RUNNER_TEMP/gstreamer-1.0-android-universal-1.28.7.tar.xz"
+        curl --fail --location --retry 3 --connect-timeout 20 --max-time 1200 \
+          --proto '=https' --proto-redir '=https' \
+          --output "$sdk_archive" \
+          'https://gstreamer.freedesktop.org/data/pkg/android/1.28.7/gstreamer-1.0-android-universal-1.28.7.tar.xz'
+        printf '%s  %s\n' \
+          'fa914bcf8695af1c6fa1f81db2e8da019a0306a89c2c3e48659438e1654023da' \
+          "$sdk_archive" | sha256sum --check
+        read -r -a abis <<< "$SDK_GST_ABIS"
+        patterns=()
+        for abi in "${abis[@]}"; do patterns+=("$abi/*"); done
+        tar --extract --xz --file "$sdk_archive" --directory "$GSTREAMER_ROOT_ANDROID" \
+          --wildcards "${patterns[@]}"
+        rm "$sdk_archive"
+        for abi in "${abis[@]}"; do
+          test -f "$GSTREAMER_ROOT_ANDROID/$abi/lib/pkgconfig/gstreamer-webrtc-1.0.pc"
+          version=$(PKG_CONFIG_PATH= \
+            PKG_CONFIG_LIBDIR="$GSTREAMER_ROOT_ANDROID/$abi/lib/pkgconfig" \
+            pkg-config --modversion gstreamer-1.0)
+          test "$version" = '1.28.7'
+        done

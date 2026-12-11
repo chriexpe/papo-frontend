@@ -20,6 +20,7 @@ on:
       - "Cargo.lock"
       - ".github/workflows/android.yml"
       - ".github/actions/install-cargo-ndk/**"
+      - ".github/actions/provision-gstreamer-android/**"
   workflow_dispatch:
 
 # Keep separate PRs independent, but stop rebuilding superseded PR commits.
@@ -73,8 +74,13 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
+      # The app's only native image is the SDK's, which links GStreamer.
+      - uses: ./.github/actions/provision-gstreamer-android
+        with:
+          root: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
       - name: Build native Compose APK and run lint
         env:
+          GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
           PAPO_COMPOSE_FIREBASE_APP_ID: ${{ secrets.PAPO_COMPOSE_FIREBASE_APP_ID }}
           PAPO_FIREBASE_API_KEY: ${{ secrets.PAPO_FIREBASE_API_KEY }}
           PAPO_FIREBASE_PROJECT_ID: ${{ secrets.PAPO_FIREBASE_PROJECT_ID }}

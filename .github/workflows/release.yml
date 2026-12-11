@@ -55,6 +55,11 @@ jobs:
             "build-tools;37.0.0" \
             "ndk;30.0.16248370"
       - uses: ./.github/actions/install-cargo-ndk
+      # The app's only native image is the SDK's, which links GStreamer.
+      - uses: ./.github/actions/provision-gstreamer-android
+        with:
+          root: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
+          abis: arm64
 
       - name: Prepare Android signing key
         env:
@@ -69,6 +74,7 @@ jobs:
 
       - name: Build signed Android APK
         env:
+          GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
           PAPO_ANDROID_KEYSTORE: ${{ runner.temp }}/papo-release.jks
           PAPO_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           PAPO_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
