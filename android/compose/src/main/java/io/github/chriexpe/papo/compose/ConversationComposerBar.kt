@@ -196,7 +196,6 @@ internal fun BoxScope.ConversationComposerBar(
                                         canSend = composer.canSend,
                                         enabled = composer.unsettled == 0,
                                         busy = composer.unsettled > 0,
-                                        onEmbeds = {},
                                         onSend = { composer.send(onSent) },
                                     )
                                 },
