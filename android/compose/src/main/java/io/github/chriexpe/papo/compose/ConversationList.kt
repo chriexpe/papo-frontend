@@ -89,6 +89,8 @@ internal fun ConversationList(
     val search = rememberMessageSearch(scope, query.text)
     val picks = if (focused && searching) search.picks(query.selection.end) else emptyList()
     var selectedResult by remember(scope) { mutableStateOf<Pair<String, MessageItem>?>(null) }
+    // The channel whose long-press sheet is open.
+    var channelActions by remember(scope) { mutableStateOf<String?>(null) }
     val coroutines = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Row(
@@ -320,12 +322,26 @@ internal fun ConversationList(
                             items(layout, key = { it.id }) { channel ->
                                 if (channel.kind == FfiChannelKind.CATEGORY)
                                     SearchHeading(channel.name.orEmpty().uppercase())
-                                else ChannelItem(channel, scope.badgeOf(channel), onOpen)
+                                else
+                                    ChannelItem(
+                                        channel,
+                                        scope.badgeOf(channel),
+                                        onOpen,
+                                        onSettings = { channelActions = it },
+                                        muted = scope.channelMute(channel.id) != null,
+                                    )
                             }
                     }
                 }
                 selectedResult?.let { (channelId, message) ->
                     ResultMessageActions(scope, channelId, message, null) { selectedResult = null }
+                }
+                channelActions?.let { id ->
+                    scope.channels.rows.items
+                        .firstOrNull { it.id == id }
+                        ?.let { channel ->
+                            ChannelActionsSheet(scope, channel) { channelActions = null }
+                        } ?: run { channelActions = null }
                 }
             }
         }

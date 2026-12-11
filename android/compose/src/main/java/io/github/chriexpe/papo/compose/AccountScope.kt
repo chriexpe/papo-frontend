@@ -212,6 +212,36 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
             return connectionImage
         }
 
+    // The account's notification handle for this phone's settings, released with the scope.
+    private val phoneNotifications = lazy { session.notifications() }
+    private var phoneSettingsImage by
+        mutableStateOf<com.papo.sdk.generated.FfiNotificationSettings?>(null)
+    private val phoneSettingsObservation by lazy {
+        start(
+            sdkObservation(
+                open = { phoneNotifications.value.observeSettings() },
+                next = { it.next() },
+                cancel = { it.cancel() },
+            )
+        ) {
+            phoneSettingsImage = it
+        }
+    }
+
+    /**
+     * This phone's notification settings for the account (the SDK's phone layer: its switch and the
+     * channels muted here); null until read. An ended mute is gone from it.
+     */
+    val phoneSettings: com.papo.sdk.generated.FfiNotificationSettings?
+        get() {
+            phoneSettingsObservation
+            return phoneSettingsImage
+        }
+
+    /** How [channelId] is muted on this phone, or null when it is not. */
+    fun channelMute(channelId: String): com.papo.sdk.generated.FfiChannelMute? =
+        phoneSettings?.mutes?.firstOrNull { it.channelId == channelId }?.mute
+
     private var capabilityImage by mutableStateOf<FfiAccountCapabilityView?>(null)
     private val capabilityObservation by lazy {
         start(
@@ -461,6 +491,7 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         if (membersStart.isInitialized()) membersStart.value.close()
         if (profilesStart.isInitialized()) profilesStart.value.close()
         if (blocksStart.isInitialized()) blocksStart.value.close()
+        if (phoneNotifications.isInitialized()) phoneNotifications.value.release()
     }
 }
 

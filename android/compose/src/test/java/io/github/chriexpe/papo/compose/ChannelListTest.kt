@@ -12,7 +12,7 @@ class ChannelListTest {
         id: String,
         kind: FfiChannelKind = FfiChannelKind.TEXT,
         parent: String? = null,
-    ) = FfiChannelItem(id, id, kind, null, parent, null, null, null, null)
+    ) = FfiChannelItem(id, id, kind, null, parent, null, null, null, null, null)
 
     @Test
     fun categoriesKeepTheirChannelsWithoutResortingTheBackendOrder() {

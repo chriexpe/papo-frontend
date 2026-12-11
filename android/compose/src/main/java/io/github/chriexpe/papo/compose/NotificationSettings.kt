@@ -19,31 +19,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiAccountNotificationEvent
-import com.papo.sdk.generated.FfiNotificationSettings
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-/** This phone's notification settings for the account, as the SDK holds them; null until read. */
-@Composable
-private fun rememberPhoneSettings(scope: AccountScope): MutableState<FfiNotificationSettings?> {
-    val settings = remember(scope) { mutableStateOf<FfiNotificationSettings?>(null) }
-    LaunchedEffect(scope) {
-        val notifications = scope.session.notifications()
-        val changes = notifications.observeSettings()
-        try {
-            while (true) settings.value = changes.next() ?: break
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            // The page keeps what it last read; the switch stays as it was.
-        } finally {
-            changes.cancel()
-            notifications.release()
-        }
-    }
-    return settings
-}
 
 /** Whether the account's own Notifications switch (on the server) is on; null while unknown. */
 @Composable
@@ -79,7 +57,7 @@ internal fun NotificationSettings(scope: AccountScope) {
     val context = LocalContext.current
     val coroutines = rememberCoroutineScope()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var settings by rememberPhoneSettings(scope)
+    val settings = scope.phoneSettings
     val accountEnabled = rememberAccountEnabled(scope)
     var saving by remember { mutableStateOf(false) }
     var available by remember { mutableStateOf(DeliveryNotifications.available(context)) }
@@ -100,7 +78,6 @@ internal fun NotificationSettings(scope: AccountScope) {
             val notifications = scope.session.notifications()
             try {
                 notifications.setSettings(current.copy(enabled = on))
-                settings = current.copy(enabled = on)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
