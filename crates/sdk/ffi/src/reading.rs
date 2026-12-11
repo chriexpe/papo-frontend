@@ -204,6 +204,21 @@ impl FfiSession {
             .map(|count| count as u64)
             .map_err(Into::into)
     }
+
+    /// Deliberately marks one server channel read up to its newest known message, by the
+    /// rules of `mark_all_read`. Returns false when nothing was marked: already read, not one
+    /// of the account's server channels (direct conversations included), or access being
+    /// checked.
+    ///
+    /// # Errors
+    /// Returns a malformed channel id, or the shared reading, storage or session failure if
+    /// the mark cannot be committed under this account incarnation.
+    pub async fn mark_channel_read(&self, channel_id: String) -> Result<bool, FfiReadingError> {
+        self.inner
+            .mark_channel_read(parse_uuid(&channel_id)?)
+            .await
+            .map_err(Into::into)
+    }
 }
 
 /// Read persistence failures preserve revocation, temporary access uncertainty and storage outcomes.

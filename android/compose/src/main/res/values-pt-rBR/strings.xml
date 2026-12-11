@@ -293,6 +293,7 @@
     <string name="manage_websites_that_open_without_confirmation">"Gerenciar sites que abrem sem confirmação"</string>
     <string name="mark_notification_as_read">"Marcar aviso como lido"</string>
     <string name="mark_server_as_read">"Marcar servidor como lido"</string>
+    <string name="mark_channel_as_read">Marcar canal como lido</string>
     <string name="media">"Mídia"</string>
     <string name="media_cache">"Cache de mídia"</string>
     <string name="media_cache_cleared">"Cache de mídia limpo"</string>

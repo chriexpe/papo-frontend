@@ -293,6 +293,7 @@
     <string name="manage_websites_that_open_without_confirmation">"Manage websites that open without confirmation"</string>
     <string name="mark_notification_as_read">"Mark notification as read"</string>
     <string name="mark_server_as_read">"Mark server as read"</string>
+    <string name="mark_channel_as_read">Mark channel as read</string>
     <string name="media">"Media"</string>
     <string name="media_cache">"Media cache"</string>
     <string name="media_cache_cleared">"Media cache cleared"</string>

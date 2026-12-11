@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.papo.sdk.generated.FfiChannelItem
@@ -52,6 +53,7 @@ internal fun ChannelActionsSheet(
     onDismiss: () -> Unit,
 ) {
     val coroutines = rememberCoroutineScope()
+    val context = LocalContext.current
     val current = scope.channels.rows.items.firstOrNull { it.id == channel.id } ?: channel
     var policies by remember(channel.id) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -97,6 +99,20 @@ internal fun ChannelActionsSheet(
                 // The chips keep showing what the SDK holds.
             } finally {
                 notifications.release()
+            }
+        }
+    }
+
+    // The sheet closes at once, as before; the mark outlives it on the account's scope.
+    fun markRead() {
+        scope.work.launch {
+            try {
+                scope.session.markChannelRead(channel.id)
+                DeliveryNotifications.clear(context, scope.account, channel.id)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // The badge keeps showing what the SDK holds.
             }
         }
     }
@@ -198,6 +214,19 @@ internal fun ChannelActionsSheet(
                         )
                     }
                 }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            TextButton(
+                onClick = {
+                    markRead()
+                    onDismiss()
+                },
+                modifier =
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("channel-mark-read"),
+            ) {
+                Icon(Icons.Outlined.DoneAll, null)
+                Spacer(Modifier.width(12.dp))
+                Text(ui(R.string.mark_channel_as_read), Modifier.weight(1f))
             }
         }
     }
