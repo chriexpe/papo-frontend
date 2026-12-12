@@ -611,3 +611,42 @@ fn an_animated_emoji_gif_past_the_backends_limits_is_written_again_at_the_emoji_
             .all(|&(width, height)| width == height && width <= 320)
     );
 }
+
+#[test]
+fn an_animated_png_or_webp_keeps_its_frames_and_delays_cropped() {
+    for source in [
+        include_bytes!("testdata/animated-sticker.png").as_slice(),
+        include_bytes!("testdata/animated-sticker.webp").as_slice(),
+    ] {
+        let crop = CropRect {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 6,
+        };
+        let upload = fixed(
+            &mut Cursor::new(source.to_vec()),
+            FixedImage::Emoji,
+            0,
+            Some(crop),
+        )
+        .unwrap();
+        assert_eq!(upload.format, ImageFormat::Gif);
+        let frames = {
+            use image::AnimationDecoder;
+            image::codecs::gif::GifDecoder::new(Cursor::new(upload.bytes))
+                .unwrap()
+                .into_frames()
+                .collect_frames()
+                .unwrap()
+        };
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].buffer().dimensions(), (320, 320));
+        assert_ne!(
+            frames[0].buffer().get_pixel(0, 0),
+            frames[1].buffer().get_pixel(0, 0)
+        );
+        assert_eq!(frames[0].delay().numer_denom_ms(), (80, 1));
+        assert_eq!(frames[1].delay().numer_denom_ms(), (120, 1));
+    }
+}

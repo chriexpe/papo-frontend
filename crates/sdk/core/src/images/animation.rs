@@ -34,16 +34,21 @@ const ENCODER_SPEED: i32 = 10;
 /// [`ImageError::TooLarge`] past the frame or pixel limits, or when even the smallest size does
 /// not fit; [`ImageError::InvalidEdit`] for a crop outside the picture; decode failures.
 pub(super) fn fixed<R: BufRead + Seek>(
-    src: R,
+    src: &mut R,
     container: Container,
     target: FixedImage,
     quarter_turns: u8,
     crop: Option<CropRect>,
 ) -> Result<FixedUpload, ImageError> {
+    // The editor crops the picture as shown, which is the frames turned upright.
+    let (_, _, orientation) = pixels::headers(&mut *src, container.format())?;
+    super::rewind(src)?;
     let frames = frames(src, container)?
         .into_iter()
         .map(|(pixels, delay)| {
-            let edited = pixels::edit(DynamicImage::ImageRgba8(pixels), quarter_turns, crop)?;
+            let mut upright = DynamicImage::ImageRgba8(pixels);
+            upright.apply_orientation(orientation);
+            let edited = pixels::edit(upright, quarter_turns, crop)?;
             Ok((edited, delay))
         })
         .collect::<Result<Vec<_>, ImageError>>()?;
@@ -67,7 +72,7 @@ pub(super) fn fixed<R: BufRead + Seek>(
 
 /// Every frame, composed on the full canvas, with its delay; within the frame and pixel limits.
 fn frames<R: BufRead + Seek>(
-    src: R,
+    src: &mut R,
     container: Container,
 ) -> Result<Vec<(RgbaImage, image::Delay)>, ImageError> {
     let mut limits = Limits::default();
