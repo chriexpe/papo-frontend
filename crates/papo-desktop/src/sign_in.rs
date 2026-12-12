@@ -30,8 +30,9 @@ use rune::{Image, TextEdit};
 pub(crate) use address::{AddressCheck, AddressProblem, shown as shown_address};
 pub(crate) use events::{Created, Discovery, Effect, Event, Failure, Probe, ProbeFailure};
 pub(crate) use feedback::{AlreadyAdded, Line, LineAction, SavedAccounts, Tone};
+pub(crate) use papo_sdk::operations::password::password_rules_met;
 pub(crate) use requests::{now, remove_left_server, run};
-pub(crate) use transitions::{can_submit, password_rules_met};
+pub(crate) use transitions::can_submit;
 pub(crate) use view::{popup, screen};
 
 use crate::account_watch::{Credentials, SignedOut};
@@ -43,9 +44,6 @@ pub(crate) const USERNAME_MAX_CHARS: usize = 16;
 pub(crate) const PASSWORD_MAX_CHARS: usize = 64;
 /// The shortest username Create account takes, in characters.
 pub(crate) const NEW_USERNAME_MIN_CHARS: usize = 3;
-/// The shortest password Create account takes, in characters. The rules are
-/// the test backend's (`docs/design.md` §7, Open).
-pub(crate) const NEW_PASSWORD_MIN_CHARS: usize = 8;
 
 /// Which host shows the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
