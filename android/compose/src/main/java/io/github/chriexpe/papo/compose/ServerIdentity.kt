@@ -1,9 +1,12 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.papo.sdk.generated.FfiAdmittedServer
@@ -17,8 +20,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.scan
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -91,11 +94,14 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
         }
     val fallback = addressLabel(shown.server.address)
     // A replaced icon of the same format keeps its words, so the SDK's change notices (and a
-    // Reset) are part of its identity, under a number of this screen's own.
-    val incarnation = remember { PictureIncarnations.next() }
-    val iconChanges by
-        remember(session) { session?.serverIconChanges() ?: emptyFlow() }
-            .collectAsStateWithLifecycle(initialValue = 0)
+    // Reset) are part of its identity, under a number of this screen's own. The count is kept here,
+    // not in the observation, which starts again whenever the screen resumes: a count that began
+    // anew would name a picture that an earlier count already named.
+    val incarnation = remember(session) { PictureIncarnations.next() }
+    var iconChanges by remember(session) { mutableIntStateOf(0) }
+    LaunchedEffect(session) {
+        session?.serverIconChanges()?.collect { iconChanges += 1 }
+    }
     return remember(session, admitted, discovered, shown.server.id, iconChanges) {
         when {
             session != null && admitted != null ->
@@ -129,22 +135,19 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
     }
 }
 
-/** How many times this account's server icon changed (or every picture was read again) so far. */
-private fun FfiSession.serverIconChanges(): Flow<Int> =
+/** Each time this account's server icon changed, or every picture is to be read again. */
+private fun FfiSession.serverIconChanges(): Flow<Unit> =
     sdkObservation(
             open = { subscribeMediaChanges() },
             next = { it.next() },
             cancel = { it.cancel() },
         )
         .endQuietly()
-        .scan(0) { count, change ->
-            if (
-                change is FfiMediaChange.Reset ||
-                    change is FfiMediaChange.Source && change.source is FfiMediaSource.ServerIcon
-            )
-                count + 1
-            else count
+        .filter { change ->
+            change is FfiMediaChange.Reset ||
+                change is FfiMediaChange.Source && change.source is FfiMediaSource.ServerIcon
         }
+        .map {}
 
 /** A server's host, standing in for its name until the server answers. */
 internal fun addressLabel(address: String): String =

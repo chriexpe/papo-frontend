@@ -66,9 +66,6 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     private val collections = mutableListOf<Job>()
     private var closed = false
 
-    /** Each conversation's composer still saving after it was left, so the next one waits. */
-    val composerWork = mutableMapOf<String, Job>()
-
     /** Set when one of this account's observations ends with an SDK failure (sign-out, closure). */
     var ended by mutableStateOf(false)
         private set

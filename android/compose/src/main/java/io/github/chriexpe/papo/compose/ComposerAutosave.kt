@@ -2,7 +2,9 @@ package io.github.chriexpe.papo.compose
 
 import com.papo.sdk.ComposerEditor
 import com.papo.sdk.ComposerSave
+import com.papo.sdk.generated.FfiOutgoingException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -11,15 +13,20 @@ import kotlinx.coroutines.launch
 private const val AUTOSAVE_DELAY_MS = 400L
 
 /**
- * The debounced saving of one conversation's draft through its [editor]. A save runs in the
- * account's work scope, so it finishes even when the screen is left.
+ * The debounced saving of one conversation's draft through its [editor]. A save runs in [work], so
+ * it finishes even when the screen is left; [onSettled] tells the owner a save ended.
  */
 internal class ComposerAutosave(
-    private val scope: AccountScope,
+    private val work: CoroutineScope,
     private val editor: ComposerEditor<ComposerDraft>,
+    private val onSettled: () -> Unit,
 ) {
     private var pending: ComposerSave? = null
     private var job: Job? = null
+
+    /** A save is waiting for the debounce or running. */
+    val busy: Boolean
+        get() = pending != null || job?.isActive == true
 
     /** Captures the editor as it is now and saves it once typing settles. */
     fun schedule() {
@@ -27,13 +34,16 @@ internal class ComposerAutosave(
         val capture = editor.captureSave()
         pending = capture
         job?.cancel()
-        job =
-            scope.work.launch {
-                delay(AUTOSAVE_DELAY_MS)
-                if (pending !== capture) return@launch
-                pending = null
+        job = work.launch {
+            delay(AUTOSAVE_DELAY_MS)
+            if (pending !== capture) return@launch
+            pending = null
+            try {
                 saveNow(capture)
+            } finally {
+                onSettled()
             }
+        }
     }
 
     /** Drops the save waiting for the debounce (a send takes the draft instead). */
@@ -43,37 +53,55 @@ internal class ComposerAutosave(
         job?.cancel()
     }
 
-    /**
-     * Starts the pending save now and returns what is still saving, or null when nothing is: the
-     * work a successor composer of the same conversation must wait for.
-     */
-    fun flush(): Job? {
-        val capture = pending
+    /** Starts the pending save now (the screen was left), without waiting for the debounce. */
+    fun flush() {
+        val capture = pending ?: return
         pending = null
-        return if (capture != null) {
-            job?.cancel()
-            scope.work.launch { saveNow(capture) }
-        } else job?.takeIf { it.isActive }
+        job?.cancel()
+        job = work.launch {
+            try {
+                saveNow(capture)
+            } finally {
+                onSettled()
+            }
+        }
     }
 
     /**
-     * Saves [capture]. A refused save means another writer stored a draft since this one last read
-     * it (its revision is stale): adopt the stored revision through the SDK's load, then save the
-     * editor as it stands now, once, so what the person has is what lands. Any other failure leaves
-     * the editor as it is; the next edit saves again.
+     * Saves the editor as it is now, in place of any save waiting, and says whether the SDK took
+     * it. A caller that must know (a draft put together from refused messages) uses this.
+     */
+    suspend fun saveChecked(): Boolean {
+        cancel()
+        val capture = editor.captureSave()
+        return try {
+            editor.save(capture, nowMicros())
+            true
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Saves [capture]. Only a save the SDK refuses as stale (another writer stored a draft since
+     * this one last read it) adopts the stored revision and saves the editor as it stands now,
+     * once. Any other failure leaves the editor as it is: nothing is lost, and the next edit or
+     * flush saves again.
      */
     private suspend fun saveNow(capture: ComposerSave) {
         try {
             editor.save(capture, nowMicros())
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (_: Exception) {
+        } catch (_: FfiOutgoingException.StaleDraft) {
             try {
                 editor.load()
                 editor.save(editor.captureSave(), nowMicros())
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {}
-        }
+        } catch (_: Exception) {}
     }
 }

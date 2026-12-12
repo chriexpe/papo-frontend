@@ -9,6 +9,7 @@ import com.papo.sdk.ComposerSubmission
 import com.papo.sdk.generated.FfiEmbedInput
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOutgoingMessage
+import com.papo.sdk.releaseAttachmentSources
 
 /** What the composer holds after refused messages are put back in front of the current draft. */
 internal class RefusedRestored(
@@ -16,6 +17,8 @@ internal class RefusedRestored(
     val tiles: List<ComposerTile>,
     val embeds: List<FfiEmbedInput>,
     val reply: String?,
+    val tickets: List<ComposerSubmission<ComposerDraft>>,
+    val payloads: List<FfiOutgoingMessage>,
 )
 
 /**
@@ -41,10 +44,12 @@ internal class RefusedSends {
     }
 
     /**
-     * Takes every held message back: its text, mentions, files and cards go before the current
-     * draft's, a reply stays unless none is open. Null when nothing is held. The tickets close.
+     * Puts every held message together with the current draft: its text, mentions, files and cards
+     * go before the current draft's, a reply stays unless none is open. Null when nothing is held.
+     * The tickets stay open until [commit], once the combined draft is saved; [abandon] hands the
+     * files taken for it back when it is not.
      */
-    fun takeBack(
+    fun prepareRestore(
         current: ComposerDraft,
         tiles: List<ComposerTile>,
         embeds: List<FfiEmbedInput>,
@@ -57,8 +62,10 @@ internal class RefusedSends {
         var files = emptyList<ComposerTile>()
         var cards = emptyList<FfiEmbedInput>()
         var replyTo = reply
+        val payloads = mutableListOf<FfiOutgoingMessage>()
         for (ticket in tickets) {
             val payload = ticket.snapshot()
+            payloads += payload
             val before = ticket.original
             val offset = if (text.isEmpty()) 0 else text.length + 1
             text = if (text.isEmpty()) before.text else text + "\n" + before.text
@@ -66,10 +73,7 @@ internal class RefusedSends {
             files = files + restoredTiles(payload)
             cards = cards + payload.embeds
             if (replyTo == null) replyTo = (payload.replyTo as? FfiMessageTarget.Remote)?.id
-            ticket.close()
         }
-        tickets.clear()
-        count = 0
         val joined =
             when {
                 current.text.isEmpty() -> text
@@ -82,6 +86,25 @@ internal class RefusedSends {
                 TextFieldValue(joined, TextRange(joined.length)),
                 mentions + current.mentions.map { it.copy(start = it.start + shifted) },
             )
-        return RefusedRestored(merged, files + tiles, cards + embeds, replyTo)
+        return RefusedRestored(
+            merged,
+            files + tiles,
+            cards + embeds,
+            replyTo,
+            tickets.toList(),
+            payloads,
+        )
+    }
+
+    /** The combined draft is saved: the held messages are in it now, and their tickets close. */
+    fun commit(restored: RefusedRestored) {
+        restored.tickets.forEach { it.close() }
+        tickets.removeAll(restored.tickets.toSet())
+        count = tickets.size
+    }
+
+    /** The combined draft was refused: the files taken for it are released, the tickets stay. */
+    fun abandon(restored: RefusedRestored) {
+        restored.payloads.forEach { runCatching { it.releaseAttachmentSources() } }
     }
 }

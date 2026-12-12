@@ -1,13 +1,8 @@
 package io.github.chriexpe.papo.compose
 
-import android.content.Context
-import android.net.Uri
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.papo.sdk.ComposerAdmission
 import com.papo.sdk.ComposerEditor
@@ -17,11 +12,13 @@ import com.papo.sdk.generated.FfiDraftBody
 import com.papo.sdk.generated.FfiEmbedInput
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOutgoingMessage
+import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.FfiStagedAttachment
 import com.papo.sdk.generated.encodeComposerMentions
 import com.papo.sdk.generated.parseMessageContent
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -32,9 +29,17 @@ import kotlinx.coroutines.launch
  * editor shows and the tickets of sends that have not been settled yet.
  */
 @Stable
-internal class ConversationComposer(val scope: AccountScope, val channelId: String) :
-    AutoCloseable {
-    private val native = scope.session.composer(channelId)
+internal class ConversationComposer(
+    val session: FfiSession,
+    val channelId: String,
+    /** Outlives every screen: late copies, settlements and recordings finish in it. */
+    val work: CoroutineScope,
+    private val onRetired: (ConversationComposer) -> Unit,
+) {
+    private val native = session.composer(channelId)
+
+    /** How many screens show this composer now; it is kept while work of its own is running. */
+    private var attached = 0
 
     /** The message being replied to, by its backend id; part of the draft. */
     var reply by mutableStateOf<String?>(null)
@@ -42,7 +47,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
 
     /** Shown under the composer when a send was refused or could not be confirmed. */
     var problem by mutableStateOf("")
-        private set
+        internal set
 
     /**
      * True while a full-screen composer dialog (the embed editor, a file's options) covers the
@@ -52,7 +57,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
 
     /** The files to send with the text, in order; part of the draft. */
     var tiles by mutableStateOf<List<ComposerTile>>(emptyList())
-        private set
+        internal set
 
     /** The custom embeds to send with the text, in order; part of the draft. */
     var embeds by mutableStateOf<List<FfiEmbedInput>>(emptyList())
@@ -86,31 +91,29 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         get() = editor.value
 
     // Copies still running, by tile: removing a tile cancels its copy.
-    private val copies = mutableMapOf<String, Job>()
+    internal val copies = mutableMapOf<String, Job>()
 
     // Capture files the tray's tiles preview, by tile; each goes when its tile leaves the tray.
-    private val ownedFiles = mutableMapOf<String, java.io.File>()
+    internal val ownedFiles = mutableMapOf<String, java.io.File>()
 
-    private fun sweepOwnedFiles() {
+    internal fun sweepOwnedFiles() {
+        // A capture is read until its tile has left the tray and its copy has finished with it.
         ownedFiles.keys
-            .filter { key -> tiles.none { it.key == key } }
+            .filter { key -> tiles.none { it.key == key } && key !in copies }
             .forEach { ownedFiles.remove(it)?.delete() }
     }
 
-    private val autosave = ComposerAutosave(scope, editor)
+    private val autosave = ComposerAutosave(work, editor, ::retireIfIdle)
     private var closed = false
 
     init {
-        scope.work.launch {
-            // A composer left a moment ago may still be saving its last edit: wait for it, so this
-            // writer reads what it wrote and the two never order each other's saves.
-            scope.composerWork[channelId]?.join()
+        work.launch {
             val saved = runCatching { editor.load() }.getOrNull() ?: return@launch
             // Typing that started before the draft arrived wins over the saved one.
             if (closed || editor.value.text.isNotEmpty()) return@launch
             val body = saved.body.message
             val decoded =
-                runCatching { scope.session.decodeComposerMentions(body.content) }.getOrNull()
+                runCatching { session.decodeComposerMentions(body.content) }.getOrNull()
                     ?: return@launch
             editor.edit(ComposerDraft.fromDecoded(decoded))
             reply = (body.replyTo as? FfiMessageTarget.Remote)?.id
@@ -125,14 +128,14 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         editor.edit(next)
         problem = ""
         scheduleSave()
-        if (typed) runCatching { scope.session.reportTyping(channelId) }
+        if (typed) runCatching { session.reportTyping(channelId) }
     }
 
     /**
      * The outgoing body changed outside the text field (a file, a card, the reply): the editor
      * moves on, because the SDK ignores a save whose sequence it has already stored, then saves.
      */
-    private fun bodyChanged() {
+    internal fun bodyChanged() {
         editor.edit(editor.value)
         scheduleSave()
     }
@@ -146,91 +149,6 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     fun replyTo(messageId: String?) {
         reply = messageId
         bodyChanged()
-    }
-
-    /**
-     * Adds picked files to the tray. Each is copied into the SDK's staging as it arrives; the tile
-     * shows at once, and a file that cannot be read leaves the tray with a note.
-     */
-    fun attach(
-        context: Context,
-        uris: List<Uri>,
-        name: String? = null,
-        ownedFile: java.io.File? = null,
-    ) {
-        uris.forEach { uri ->
-            val picked =
-                context.describe(uri).let { if (name != null) it.copy(name = name) else it }
-            val input =
-                runCatching { scope.session.beginAttachmentInput() }.getOrNull() ?: return@forEach
-            val key = UUID.randomUUID().toString()
-            // The capture is also the tile's preview (and the image editor's source), so it stays
-            // until the tile leaves the tray.
-            ownedFile?.let { ownedFiles[key] = it }
-            tiles =
-                tiles +
-                    ComposerTile(
-                        key,
-                        picked.name,
-                        picked.mime,
-                        picked.sizeBytes,
-                        uri,
-                        FfiAttachmentPayload.Pending(input.pending()),
-                        copying = true,
-                    )
-            bodyChanged()
-            copies[key] =
-                scope.work.launch {
-                    // Whether the file was still in the tray when its copy ended: one already
-                    // sent or removed leaves the draft as it is.
-                    var inTray = false
-                    try {
-                        input.copyFrom(context, uri)
-                        input.finish()
-                        inTray = tiles.any { it.key == key }
-                        // From here the tile holds the staged file itself, which is what a draft
-                        // saves and a send takes; the unfinished copy's handle is done with.
-                        val staged = input.pending().wait()
-                        tiles = tiles.map { tile ->
-                            if (tile.key == key)
-                                tile.copy(
-                                    copying = false,
-                                    payload = FfiAttachmentPayload.Staged(staged),
-                                )
-                            else tile
-                        }
-                        // Staging succeeded; an inspection that cannot run leaves the file unread.
-                        val reading = runCatching {
-                            scope.inspect(staged)
-                        }
-                            .getOrDefault(TileReading(TileInspection.Unknown))
-                        tiles = tiles.map { tile ->
-                            if (tile.key == key)
-                                tile.copy(
-                                    inspection = reading.inspection,
-                                    picture = reading.picture,
-                                )
-                            else tile
-                        }
-                    } catch (cancellation: CancellationException) {
-                        input.cancel()
-                        throw cancellation
-                    } catch (_: Exception) {
-                        input.cancel()
-                        // A tile removed while it copied is no failure.
-                        inTray = tiles.any { it.key == key }
-                        if (inTray) {
-                            tiles = tiles.filterNot { it.key == key }
-                            problem = ui(R.string.couldn_t_attach_this_file)
-                            sweepOwnedFiles()
-                        }
-                    } finally {
-                        copies.remove(key)
-                        if (closed) ownedFiles.remove(key)?.delete()
-                    }
-                    if (inTray) bodyChanged()
-                }
-        }
     }
 
     /** Shows [text] under the composer until the next edit. */
@@ -285,7 +203,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         embeds = emptyList()
         sweepOwnedFiles()
         unsettled++
-        scope.work.launch {
+        work.launch {
             try {
                 settle(submission, editor.admit(submission), onAdmitted)
             } catch (cancellation: CancellationException) {
@@ -296,6 +214,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
                 problem = ui(R.string.could_not_queue_message)
             } finally {
                 unsettled--
+                retireIfIdle()
             }
         }
     }
@@ -309,13 +228,13 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             is ComposerAdmission.Admitted -> onAdmitted()
             is ComposerAdmission.Refused -> {
                 problem = ui(R.string.could_not_queue_message)
-                if (!admission.restored) keepRefused(submission)
+                if (admission.restored) autosave.schedule() else keepRefused(submission)
             }
             is ComposerAdmission.Reconcile ->
                 settle(submission, editor.reconcile(submission), onAdmitted)
             is ComposerAdmission.NotAdmitted -> {
                 problem = ui(R.string.could_not_queue_message)
-                if (!admission.restored) keepRefused(submission)
+                if (admission.restored) autosave.schedule() else keepRefused(submission)
             }
         }
     }
@@ -325,20 +244,41 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     }
 
     /** Drops the refused messages the person does not want back. */
-    fun discardRefused() = refused.discard()
+    fun discardRefused() {
+        refused.discard()
+        retireIfIdle()
+    }
 
     /**
      * Puts the refused messages (text, mentions, files, cards, a reply when none is open) back in
-     * front of what is being typed, which stays as it is after them.
+     * front of what is being typed, which stays as it is after them. The combined draft must be one
+     * the SDK accepts (its limits on text and files): the refused messages are kept as they are
+     * until it has been saved, and put back as they were when it is refused.
      */
     fun restoreRefused() {
-        val back = refused.takeBack(editor.value, tiles, embeds, reply, ::restoredTiles) ?: return
+        val back =
+            refused.prepareRestore(editor.value, tiles, embeds, reply, ::restoredTiles) ?: return
+        val before = Triple(editor.value, tiles, Pair(embeds, reply))
         tiles = back.tiles
         embeds = back.embeds
         reply = back.reply
         editor.edit(back.draft)
         problem = ""
-        bodyChanged()
+        work.launch {
+            if (autosave.saveChecked()) refused.commit(back)
+            else {
+                // Too much together. Nothing typed since is touched; the messages stay held.
+                if (editor.value === back.draft) {
+                    tiles = before.second
+                    embeds = before.third.first
+                    reply = before.third.second
+                    editor.edit(before.first)
+                }
+                refused.abandon(back)
+                problem = ui(R.string.could_not_restore_message)
+            }
+            retireIfIdle()
+        }
     }
 
     private fun message(draft: ComposerDraft): FfiOutgoingMessage {
@@ -380,29 +320,39 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             )
         }
 
-    override fun close() {
-        // A pending autosave and unsettled sends still run in the account's work scope; the
-        // generated composer is left to its cleaner so they can finish with it. A recording
-        // stops and lands in this conversation's draft, as on desktop when the view leaves it.
+    /** A screen starts showing this composer. */
+    internal fun attach() {
+        attached += 1
+    }
+
+    /**
+     * A screen stopped showing it. What is pending saves now and a recording stops and is kept; the
+     * composer itself stays while a copy, a send, a refused message or a recording of its is still
+     * running, so each lands in this conversation however the screen came and went.
+     */
+    internal fun detach() {
+        attached -= 1
+        if (attached > 0) return
         recorder.stop()
+        autosave.flush()
+        retireIfIdle()
+    }
+
+    /** Ends this composer once nothing of its is running and no screen shows it. */
+    internal fun retireIfIdle() {
+        val idle =
+            !closed &&
+                attached == 0 &&
+                copies.isEmpty() &&
+                unsettled == 0 &&
+                refused.count == 0 &&
+                recorder.shown == null &&
+                !autosave.busy
+        if (!idle) return
         closed = true
-        // The tray is gone with the screen, and so are the captures its tiles previewed.
-        // A capture still being copied goes when its copy ends.
-        ownedFiles.keys.filter { it !in copies }.forEach { ownedFiles.remove(it)?.delete() }
-        // A refused message not taken back before leaving goes into the draft, not nowhere.
-        restoreRefused()
-        // Save what is pending now rather than after the debounce, and let the next composer of
-        // this conversation wait for it.
-        autosave.flush()?.let { flushing ->
-            scope.composerWork[channelId] = flushing
-            flushing.invokeOnCompletion { scope.composerWork.remove(channelId, flushing) }
-        }
+        // Its tray lives on in the saved draft, without the captures its previews read.
+        ownedFiles.values.forEach { it.delete() }
+        ownedFiles.clear()
+        onRetired(this)
     }
 }
-
-@Composable
-internal fun rememberConversationComposer(scope: AccountScope, channelId: String) =
-    remember(scope, channelId) { ConversationComposer(scope, channelId) }
-        .also { composer ->
-            DisposableEffect(composer) { onDispose { composer.close() } }
-        }

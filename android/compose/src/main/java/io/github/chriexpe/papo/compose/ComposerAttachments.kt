@@ -13,6 +13,7 @@ import com.papo.sdk.generated.FfiAvException
 import com.papo.sdk.generated.FfiImageException
 import com.papo.sdk.generated.FfiOutgoingAttachment
 import com.papo.sdk.generated.FfiOutgoingException
+import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.generated.FfiStagedAttachment
 import com.papo.sdk.generated.defaultAttachmentEdit
 import kotlinx.coroutines.Dispatchers
@@ -96,9 +97,9 @@ internal enum class TileInspection {
 }
 
 /** Desktop's reading of an inspection's outcome. */
-internal suspend fun AccountScope.inspect(staged: FfiStagedAttachment): TileReading =
+internal suspend fun FfiSession.inspect(staged: FfiStagedAttachment): TileReading =
     try {
-        when (val found = session.inspectAttachment(staged)) {
+        when (val found = inspectAttachment(staged)) {
             is FfiAttachmentInspection.Image ->
                 TileReading(
                     TileInspection.Cleanable,

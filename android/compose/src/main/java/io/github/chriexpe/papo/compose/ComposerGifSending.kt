@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 internal fun ConversationComposer.sendGif(choice: PickedGif, onQueued: () -> Unit) {
     val replying = reply
     replyTo(null)
-    scope.work.launch {
+    work.launch {
         try {
             val message =
                 when (choice) {
@@ -26,12 +26,12 @@ internal fun ConversationComposer.sendGif(choice: PickedGif, onQueued: () -> Uni
                             "",
                             null,
                             emptyList(),
-                            listOf(scope.session.selectOwnedGif(choice.gif.id)),
+                            listOf(session.selectOwnedGif(choice.gif.id)),
                             null,
                             emptyList(),
                         )
                 }
-            scope.session
+            session
                 .outgoing()
                 .enqueue(
                     channelId,
