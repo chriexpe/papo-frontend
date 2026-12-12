@@ -196,8 +196,13 @@ internal fun ConversationScreen(
     var reactionPeople by
         remember(draftKey) { mutableStateOf<Pair<String, FfiReactionEmoji?>?>(null) }
     val pins = rememberConversationPins(scope, channelId)
+    // Another window in front (a dialog, the keyboard's own windows aside) means the list is not
+    // being looked at, whichever screen state opened it.
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     val readingBlocked =
         overlayBlocking ||
+            composer.covering ||
+            !windowFocused ||
             viewedMedia != null ||
             selected != null ||
             editing != null ||

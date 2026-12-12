@@ -55,6 +55,9 @@ internal class VoiceRecorder(private val composer: ConversationComposer) {
     private var recording: FfiRecording? = null
     private var sendWhenDone: (() -> Unit)? = null
 
+    // Stop was asked for: the recording is to be kept, not dropped.
+    private var keeping = false
+
     /** Starts recording for this conversation; nothing happens while one already runs. */
     fun start() {
         if (shown != null) return
@@ -76,6 +79,7 @@ internal class VoiceRecorder(private val composer: ConversationComposer) {
                 return
             }
         recording = started
+        keeping = false
         sendWhenDone = null
         shown = RecorderShown.Starting
         follow(started, MESSAGE_FILES_BYTES - held)
@@ -85,6 +89,7 @@ internal class VoiceRecorder(private val composer: ConversationComposer) {
     fun stop(onSent: (() -> Unit)? = null) {
         val running = recording ?: return
         if (onSent != null) sendWhenDone = onSent
+        keeping = true
         running.stop()
     }
 
@@ -100,6 +105,13 @@ internal class VoiceRecorder(private val composer: ConversationComposer) {
                 var state: FfiRecordingState? = started.state()
                 while (state != null && !ended(state, budgetBytes)) state = states.next()
             } catch (cancellation: CancellationException) {
+                // The screen went away. A recording asked to stop and be kept still lands in this
+                // conversation's draft; only one that was not, or whose account ended, is dropped.
+                if (keeping && !composer.scope.session.isClosed()) {
+                    keepAfterScreen(started, composer.scope, composer.channelId)
+                    states.cancel()
+                    return@launch
+                }
                 started.cancel()
                 throw cancellation
             } catch (_: Exception) {
