@@ -8,6 +8,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.papo.sdk.generated.FfiAdmittedServer
 import com.papo.sdk.generated.FfiClient
+import com.papo.sdk.generated.FfiMediaChange
 import com.papo.sdk.generated.FfiMediaSource
 import com.papo.sdk.generated.FfiServerMetadata
 import com.papo.sdk.generated.FfiSession
@@ -16,6 +17,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.withContext
 
 /**
@@ -87,13 +90,21 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
             if (shown.account == null) client.discover(shown.server.address) else null
         }
     val fallback = addressLabel(shown.server.address)
-    return remember(session, admitted, discovered, shown.server.id) {
+    // A replaced icon of the same format keeps its words, so the SDK's change notices (and a
+    // Reset) are part of its identity, under a number of this screen's own.
+    val incarnation = remember { PictureIncarnations.next() }
+    val iconChanges by
+        remember(session) { session?.serverIconChanges() ?: emptyFlow() }
+            .collectAsStateWithLifecycle(initialValue = 0)
+    return remember(session, admitted, discovered, shown.server.id, iconChanges) {
         when {
             session != null && admitted != null ->
                 ServerIdentity(
                     admitted.name?.takeIf { it.isNotBlank() } ?: fallback,
                     admitted.iconFormat?.let {
-                        CachedImage("${shown.server.id}/server-icon/${admitted.id}/$it") {
+                        CachedImage(
+                            "${shown.server.id}/server-icon/${admitted.id}/$it/$incarnation.$iconChanges"
+                        ) {
                             session.imageBytes(FfiMediaSource.ServerIcon)
                         }
                     },
@@ -117,6 +128,23 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
         }
     }
 }
+
+/** How many times this account's server icon changed (or every picture was read again) so far. */
+private fun FfiSession.serverIconChanges(): Flow<Int> =
+    sdkObservation(
+            open = { subscribeMediaChanges() },
+            next = { it.next() },
+            cancel = { it.cancel() },
+        )
+        .endQuietly()
+        .scan(0) { count, change ->
+            if (
+                change is FfiMediaChange.Reset ||
+                    change is FfiMediaChange.Source && change.source is FfiMediaSource.ServerIcon
+            )
+                count + 1
+            else count
+        }
 
 /** A server's host, standing in for its name until the server answers. */
 internal fun addressLabel(address: String): String =

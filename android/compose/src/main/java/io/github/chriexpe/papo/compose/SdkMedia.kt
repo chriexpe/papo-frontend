@@ -171,8 +171,11 @@ internal class SdkExtractorSource private constructor(private val stream: FfiMed
 }
 
 /**
- * Copies a file attachment out through the SDK into the app's short-lived export folder, for Open
- * with and Download. Exports older than a day are removed first, as before.
+ * Copies a file out through the SDK into the app's short-lived export folder, for Open with and
+ * Download. Exports older than a day are removed first, as before. A source the SDK streams by
+ * range (an attachment, a clip, a blob, an owned GIF) is read that way; a picture the SDK only
+ * fetches whole (a link preview's) is read through that fetch. A failure, including one acquiring
+ * the source, leaves no export behind.
  */
 internal suspend fun SdkMedia.export(context: Context, name: String): File =
     withContext(Dispatchers.IO) {
@@ -187,23 +190,53 @@ internal suspend fun SdkMedia.export(context: Context, name: String): File =
                 "bin"
             }
         val temporary = File.createTempFile("media-", ".$extension", directory)
-        val stream = scope.session.mediaStream(source)
         try {
             temporary.outputStream().buffered().use { output ->
-                var offset = 0uL
-                while (true) {
-                    val chunk = stream.read(offset, STREAM_CHUNK_BYTES.toUInt())
-                    if (chunk.isEmpty()) break
-                    output.write(chunk)
-                    offset += chunk.size.toULong()
+                if (streamsByRange(source)) {
+                    val stream = scope.session.mediaStream(source)
+                    try {
+                        copyChunks(output) { offset ->
+                            stream.read(offset, STREAM_CHUNK_BYTES.toUInt())
+                        }
+                    } finally {
+                        stream.release()
+                        stream.close()
+                    }
+                } else {
+                    val fetched = scope.session.mediaFetch(source)
+                    try {
+                        copyChunks(output) { offset ->
+                            fetched.read(offset, STREAM_CHUNK_BYTES.toUInt())
+                        }
+                    } finally {
+                        fetched.release()
+                        fetched.close()
+                    }
                 }
             }
             temporary
         } catch (failure: Exception) {
             temporary.delete()
             throw failure
-        } finally {
-            stream.release()
-            stream.close()
         }
     }
+
+/** The sources the SDK's range stream accepts; every other picture is read through its fetch. */
+private fun streamsByRange(source: FfiMediaSource): Boolean =
+    source is FfiMediaSource.Attachment ||
+        source is FfiMediaSource.EmbedVideo ||
+        source is FfiMediaSource.Blob ||
+        source is FfiMediaSource.OwnedGif
+
+private suspend fun copyChunks(
+    output: java.io.OutputStream,
+    read: suspend (ULong) -> ByteArray,
+) {
+    var offset = 0uL
+    while (true) {
+        val chunk = read(offset)
+        if (chunk.isEmpty()) break
+        output.write(chunk)
+        offset += chunk.size.toULong()
+    }
+}

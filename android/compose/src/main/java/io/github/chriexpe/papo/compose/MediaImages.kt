@@ -63,6 +63,17 @@ private class SdkImageFetcher : Fetcher.Factory<SdkMedia> {
         }
 }
 
+/**
+ * Numbers a composition's view of mutable pictures. The decoded cache lives as long as the process,
+ * so a picture identity that restarts at zero with each screen could meet an older picture cached
+ * under the same words; every screen takes a new number.
+ */
+internal object PictureIncarnations {
+    private val last = java.util.concurrent.atomic.AtomicLong()
+
+    fun next(): Long = last.incrementAndGet()
+}
+
 /** Reads an SDK media representation in bounded chunks; closing releases the SDK read. */
 private class SdkMediaSource(private val media: FfiMediaBytes, private val length: ULong) :
     okio.Source {
