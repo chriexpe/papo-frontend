@@ -3,35 +3,37 @@ package io.github.chriexpe.papo.compose
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import com.papo.sdk.generated.FfiSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * The composers of the conversations that have one, one per account and conversation, kept past the
- * screen (and the Activity) that showed them so a late copy, settlement or recording reaches the
- * same editor and the same ordered writer. Main thread only.
+ * The composers of the conversations opened in each account session, one per conversation, kept for
+ * as long as the session so a draft always has the same single writer and late work (a copy, a
+ * settlement, a recording) reaches the editor that started it, whatever happened to the screen or
+ * the Activity. A closed session's composers go with it. Main thread only.
  */
 internal object ConversationComposers {
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val held = mutableMapOf<String, ConversationComposer>()
+    private val held = mutableMapOf<Pair<FfiSession, String>, ConversationComposer>()
 
-    fun attach(scope: AccountScope, channelId: String): ConversationComposer {
-        val key = "${scope.account.serverId}/${scope.account.userId}/$channelId"
-        val existing = held[key]
-        if (existing != null && existing.session.isClosed()) held.remove(key)
-        val composer =
-            held[key]
-                ?: ConversationComposer(scope.session, channelId, work) { retired ->
-                        if (held[key] === retired) held.remove(key)
-                    }
-                    .also { held[key] = it }
-        composer.attach()
-        return composer
+    fun of(session: FfiSession, channelId: String): ConversationComposer {
+        held.entries.removeAll { (_, composer) ->
+            composer.session.isClosed().also { closed -> if (closed) composer.closed() }
+        }
+        return held.getOrPut(session to channelId) {
+            ConversationComposer(session, channelId, work)
+        }
     }
 }
 
 @Composable
 internal fun rememberConversationComposer(scope: AccountScope, channelId: String) =
-    remember(scope, channelId) { ConversationComposers.attach(scope, channelId) }
-        .also { composer -> DisposableEffect(composer) { onDispose { composer.detach() } } }
+    remember(scope.session, channelId) { ConversationComposers.of(scope.session, channelId) }
+        .also { composer ->
+            DisposableEffect(composer) {
+                composer.shown()
+                onDispose { composer.hidden() }
+            }
+        }

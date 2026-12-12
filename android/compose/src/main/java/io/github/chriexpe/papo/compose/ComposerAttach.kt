@@ -5,6 +5,7 @@ import android.net.Uri
 import com.papo.sdk.generated.FfiAttachmentPayload
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -24,68 +25,54 @@ internal fun ConversationComposer.attach(
         // The capture is also the tile's preview (and the image editor's source), so it stays
         // until the tile leaves the tray.
         ownedFile?.let { ownedFiles[key] = it }
-        tiles =
-            tiles +
-                ComposerTile(
-                    key,
-                    picked.name,
-                    picked.mime,
-                    picked.sizeBytes,
-                    uri,
-                    FfiAttachmentPayload.Pending(input.pending()),
-                    copying = true,
-                )
-        bodyChanged()
-        copies[key] = work.launch {
-            // Whether the file was still in the tray when its copy ended: one already
-            // sent or removed leaves the draft as it is.
-            var inTray = false
-            try {
-                input.copyFrom(context, uri)
-                input.finish()
-                inTray = tiles.any { it.key == key }
-                // From here the tile holds the staged file itself, which is what a draft
-                // saves and a send takes; the unfinished copy's handle is done with.
-                val staged = input.pending().wait()
-                tiles = tiles.map { tile ->
-                    if (tile.key == key)
-                        tile.copy(
-                            copying = false,
-                            payload = FfiAttachmentPayload.Staged(staged),
-                        )
-                    else tile
-                }
-                // Staging succeeded; an inspection that cannot run leaves the file unread.
-                val reading = runCatching {
-                    session.inspect(staged)
-                }
-                    .getOrDefault(TileReading(TileInspection.Unknown))
-                tiles = tiles.map { tile ->
-                    if (tile.key == key)
-                        tile.copy(
-                            inspection = reading.inspection,
-                            picture = reading.picture,
-                        )
-                    else tile
-                }
-            } catch (cancellation: CancellationException) {
-                input.cancel()
-                throw cancellation
-            } catch (_: Exception) {
-                input.cancel()
-                // A tile removed while it copied is no failure.
-                inTray = tiles.any { it.key == key }
-                if (inTray) {
-                    tiles = tiles.filterNot { it.key == key }
-                    problem = ui(R.string.couldn_t_attach_this_file)
+        add(
+            ComposerTile(
+                key,
+                picked.name,
+                picked.mime,
+                picked.sizeBytes,
+                uri,
+                FfiAttachmentPayload.Pending(input.pending()),
+                copying = true,
+            )
+        )
+        // Registered before it starts: a copy that fails at once still finds itself to remove.
+        val copy =
+            work.launch(start = CoroutineStart.LAZY) {
+                try {
+                    input.copyFrom(context, uri)
+                    input.finish()
+                    // From here the tile holds the staged file itself, which is what a draft saves
+                    // and a send takes; the unfinished copy's handle is done with.
+                    val staged = input.pending().wait()
+                    change(key) {
+                        it.copy(copying = false, payload = FfiAttachmentPayload.Staged(staged))
+                    }
+                    // Staging succeeded; an inspection that cannot run leaves the file unread.
+                    val reading = runCatching {
+                        session.inspect(staged)
+                    }
+                        .getOrDefault(TileReading(TileInspection.Unknown))
+                    change(key) {
+                        it.copy(inspection = reading.inspection, picture = reading.picture)
+                    }
+                } catch (cancellation: CancellationException) {
+                    input.cancel()
+                    throw cancellation
+                } catch (_: Exception) {
+                    input.cancel()
+                    // A tile removed (or sent) while it copied is no failure.
+                    if (tiles.any { it.key == key }) {
+                        copies.remove(key)
+                        remove(key)
+                        note(ui(R.string.couldn_t_attach_this_file))
+                    }
+                } finally {
+                    copies.remove(key)
                     sweepOwnedFiles()
                 }
-            } finally {
-                copies.remove(key)
             }
-            if (inTray) bodyChanged()
-            sweepOwnedFiles()
-            retireIfIdle()
-        }
+        copies[key] = copy
+        copy.start()
     }
 }

@@ -53,10 +53,6 @@ internal fun BoxScope.ConversationComposerBar(
             embedEditor = true
         else composer.send(onSent)
     }
-    // The timeline is covered while either dialog is open, and only then.
-    val covering = embedEditor || options != null
-    LaunchedEffect(covering) { composer.covering = covering }
-    DisposableEffect(composer) { onDispose { composer.covering = false } }
     if (embedEditor)
         EmbedDraftEditor(
             composer.embeds,

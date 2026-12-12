@@ -112,7 +112,6 @@ internal class VoiceRecorder(private val composer: ConversationComposer) {
                     shown = null
                 }
                 started.release()
-                composer.retireIfIdle()
             }
         }
     }

@@ -14,19 +14,14 @@ private const val AUTOSAVE_DELAY_MS = 400L
 
 /**
  * The debounced saving of one conversation's draft through its [editor]. A save runs in [work], so
- * it finishes even when the screen is left; [onSettled] tells the owner a save ended.
+ * it finishes even when the screen is left.
  */
 internal class ComposerAutosave(
     private val work: CoroutineScope,
-    private val editor: ComposerEditor<ComposerDraft>,
-    private val onSettled: () -> Unit,
+    private val editor: ComposerEditor<ComposerBody>,
 ) {
     private var pending: ComposerSave? = null
     private var job: Job? = null
-
-    /** A save is waiting for the debounce or running. */
-    val busy: Boolean
-        get() = pending != null || job?.isActive == true
 
     /** Captures the editor as it is now and saves it once typing settles. */
     fun schedule() {
@@ -38,11 +33,7 @@ internal class ComposerAutosave(
             delay(AUTOSAVE_DELAY_MS)
             if (pending !== capture) return@launch
             pending = null
-            try {
-                saveNow(capture)
-            } finally {
-                onSettled()
-            }
+            saveNow(capture)
         }
     }
 
@@ -58,13 +49,7 @@ internal class ComposerAutosave(
         val capture = pending ?: return
         pending = null
         job?.cancel()
-        job = work.launch {
-            try {
-                saveNow(capture)
-            } finally {
-                onSettled()
-            }
-        }
+        job = work.launch { saveNow(capture) }
     }
 
     /**
