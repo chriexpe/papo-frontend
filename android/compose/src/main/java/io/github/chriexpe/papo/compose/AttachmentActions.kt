@@ -124,7 +124,7 @@ internal fun AttachmentActions(
                         FileProvider.getUriForFile(context, "${context.packageName}.files", file)
                     ),
                     name = cameraName,
-                    afterCopy = { file.delete() },
+                    ownedFile = file,
                 )
             else file.delete()
         }

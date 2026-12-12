@@ -53,6 +53,10 @@ internal fun BoxScope.ConversationComposerBar(
             embedEditor = true
         else composer.send(onSent)
     }
+    // The timeline is covered while either dialog is open, and only then.
+    val covering = embedEditor || options != null
+    LaunchedEffect(covering) { composer.covering = covering }
+    DisposableEffect(composer) { onDispose { composer.covering = false } }
     if (embedEditor)
         EmbedDraftEditor(
             composer.embeds,
@@ -251,6 +255,19 @@ internal fun BoxScope.ConversationComposerBar(
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(start = 18.dp, bottom = 8.dp),
                                 )
+                            // A refused message newer typing kept the editor from taking back.
+                            if (composer.refusedCount > 0)
+                                Row(
+                                    Modifier.padding(start = 10.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    TextButton(onClick = composer::restoreRefused) {
+                                        Text(ui(R.string.restore_unsent_message))
+                                    }
+                                    TextButton(onClick = composer::discardRefused) {
+                                        Text(ui(R.string.discard_unsent_message))
+                                    }
+                                }
                         }
                 }
             }

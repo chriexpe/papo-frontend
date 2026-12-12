@@ -6,6 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,9 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         )
     private val collections = mutableListOf<Job>()
     private var closed = false
+
+    /** Each conversation's composer still saving after it was left, so the next one waits. */
+    val composerWork = mutableMapOf<String, Job>()
 
     /** Set when one of this account's observations ends with an SDK failure (sign-out, closure). */
     var ended by mutableStateOf(false)
@@ -411,6 +415,10 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
     // Avatars: a picture that failed to load is not asked for again until the SDK says the
     // picture changed; a change also gives the new picture a new cache identity.
     private val avatarRevisions = mutableStateMapOf<String, Int>()
+    // This scope's own number and the resets seen: both are part of every avatar's identity, so a
+    // scope made later (the screen recreated) or a Reset never meets a picture decoded before.
+    private val incarnation = PictureIncarnations.next()
+    private var resets by mutableIntStateOf(0)
     private val missingAvatars = mutableStateMapOf<String, Boolean>()
     private val mediaObservation by lazy {
         start(
@@ -427,10 +435,9 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
                         avatarRevisions[key] = (avatarRevisions[key] ?: 0) + 1
                     }
                 is FfiMediaChange.Reset -> {
+                    // Every picture read so far is read again, including those no event named.
                     missingAvatars.clear()
-                    avatarRevisions.keys.toList().forEach {
-                        avatarRevisions[it] = (avatarRevisions[it] ?: 0) + 1
-                    }
+                    resets += 1
                 }
                 else -> {}
             }
@@ -449,7 +456,9 @@ internal class AccountScope(val session: FfiSession, private val owner: Lifecycl
         val key = source.avatarKey() ?: return null
         if (missingAvatars[key] == true) return null
         val revision = avatarRevisions[key] ?: 0
-        return CachedImage("${account.serverId}/${account.userId}/$key/$revision") {
+        return CachedImage(
+            "${account.serverId}/${account.userId}/$key/$incarnation.$resets.$revision"
+        ) {
             try {
                 session.imageBytes(source)
             } catch (failure: Exception) {

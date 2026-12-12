@@ -194,6 +194,7 @@
     <string name="discard_changes">"Discard changes?"</string>
     <string name="discard_profile_changes">"Discard profile changes?"</string>
     <string name="discard_recording">"Discard recording"</string>
+    <string name="restore_unsent_message">"Restore message"</string>
     <string name="discard_unsent_message">"Discard unsent message"</string>
     <string name="dismiss_error">"Dismiss error"</string>
     <string name="dismiss_notification">"Dismiss notification"</string>
