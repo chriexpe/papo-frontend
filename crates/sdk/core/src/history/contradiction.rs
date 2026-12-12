@@ -3,7 +3,7 @@
 //! replaced, as an outdated layout is; page validation stays in `merge`, publication in
 //! `publication`.
 
-use papo_api::wire::Message;
+use std::collections::BTreeSet;
 
 use crate::{AccountCache, Generation};
 
@@ -38,29 +38,38 @@ impl Model {
 enum Newer {
     /// A message removed since the request, with the revision it was removed at.
     Deleted([u8; 16], u64),
-    /// A message that arrived or was edited since, with the revision it arrived at.
-    Live(Box<Message>, u64),
+    /// A message the page does not hold (an arrival, or a cached row elsewhere) that was added or
+    /// edited since. It keeps its place and every field revision.
+    Live(Box<Entry>),
+    /// A change to a message the page supplies a position for, or to one not loaded (an edit or
+    /// embed update held for it): the page decides where it lies, the change keeps its content
+    /// and revisions. Its position is dropped, which is what the page contradicted.
+    Overlay([u8; 16], Box<Entry>),
 }
 
 impl Model {
-    /// What this model accepted after `since` (the revision the request was made at).
-    fn newer_than(&self, since: u64) -> Vec<Newer> {
+    /// What this model accepted after `since` (the revision the request was made at). `paged` are
+    /// the ids the contradicting page holds.
+    fn newer_than(&self, since: u64, paged: &BTreeSet<[u8; 16]>) -> Vec<Newer> {
         let mut deleted = Vec::new();
-        let mut live = Vec::new();
+        let mut kept = Vec::new();
         for (id, entry) in &self.entries {
             if entry.revision <= since {
                 continue;
             }
             if entry.deleted {
                 deleted.push(Newer::Deleted(*id, entry.revision));
-            } else if entry.timeline
-                && let Some(message) = &entry.message
-            {
-                live.push(Newer::Live(Box::new(message.clone()), entry.revision));
+            } else if entry.timeline && entry.message.is_some() && !paged.contains(id) {
+                kept.push(Newer::Live(Box::new(entry.clone())));
+            } else {
+                let mut overlay = entry.clone();
+                overlay.point = None;
+                overlay.timeline = false;
+                kept.push(Newer::Overlay(*id, Box::new(overlay)));
             }
         }
-        // Removals first: a removed message is never revived by a live copy of it.
-        deleted.extend(live);
+        // Removals first: a removed message is never revived by a later copy of it.
+        deleted.extend(kept);
         deleted
     }
 
@@ -68,15 +77,32 @@ impl Model {
     fn carry(&mut self, newer: Newer, generation: u64) -> Result<(), HistoryError> {
         match newer {
             Newer::Deleted(id, revision) => {
-                // Only the removal is kept: the position the cache gave the message is what the
-                // server contradicted.
                 let mut entry = Entry::empty(revision);
                 entry.deleted = true;
                 self.record_deletions(revision, vec![id]);
                 self.entries.insert(id, entry);
                 self.dirty.insert(id);
             }
-            Newer::Live(message, revision) => self.live_message(&message, generation, revision)?,
+            Newer::Live(entry) => {
+                if let Some(message) = &entry.message {
+                    let id = Self::id(message.id.as_deref().ok_or(HistoryError::InvalidPage)?)?;
+                    self.live_message(message, generation, entry.revision)?;
+                    // The arrival keeps what only its field changes say.
+                    if let Some(carried) = self.entries.get_mut(&id) {
+                        carried.embeds_revision = entry.embeds_revision;
+                        carried.pending_embeds.clone_from(&entry.pending_embeds);
+                        carried.edit.clone_from(&entry.edit);
+                        carried
+                            .pending_reactions
+                            .clone_from(&entry.pending_reactions);
+                        carried.own_reactions.clone_from(&entry.own_reactions);
+                    }
+                }
+            }
+            Newer::Overlay(id, entry) => {
+                self.dirty.insert(id);
+                self.entries.insert(id, *entry);
+            }
         }
         Ok(())
     }
@@ -94,7 +120,7 @@ impl State {
         since: u64,
     ) -> Result<(), HistoryError> {
         if self.model.contradicts(points)? {
-            self.replace_contradicted(cache, channel, generation, since)
+            self.replace_contradicted(cache, channel, generation, since, points)
                 .await?;
         }
         Ok(())
@@ -112,9 +138,19 @@ impl State {
         channel: [u8; 16],
         generation: Generation,
         since: u64,
+        points: &[Point],
     ) -> Result<(), HistoryError> {
+        let paged: BTreeSet<[u8; 16]> = points
+            .iter()
+            .filter_map(|point| {
+                point
+                    .key()
+                    .ok()
+                    .map(super::message_key::MessageKey::id_bytes)
+            })
+            .collect();
         let set_id = cache.history_authorize(channel, generation, true).await?;
-        let newer = self.model.newer_than(since);
+        let newer = self.model.newer_than(since, &paged);
         let revision = self.model.revision;
         self.reset();
         self.model.revision = revision;
