@@ -69,6 +69,9 @@ internal fun TimelineMessage(
                     activePlayer,
                     onPlayer = { interactions.send(TimelineInteraction.Player(it)) },
                     onActions = { interactions.send(TimelineInteraction.Select(message.id)) },
+                    onCardActions = {
+                        interactions.send(TimelineInteraction.Select(message.id, embed = it))
+                    },
                 )
             },
             showCompactTime = showCompactTime,

@@ -79,6 +79,8 @@ internal fun MessageMedia(
     activePlayer: String?,
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
+    /** A card's long press, with its embed id (its actions can edit that card). */
+    onCardActions: (String) -> Unit = { onActions() },
 ) {
     val scope = LocalAccountScope.current ?: return
     val source = message.message ?: return
@@ -116,7 +118,7 @@ internal fun MessageMedia(
                 )
             is FfiLinkPreview.Card -> {
                 val card = remember(preview) { preview.card.snapshot() }
-                LinkCard(scope, card, activePlayer, onPlayer, onActions)
+                LinkCard(scope, card, activePlayer, onPlayer) { onCardActions(card.embedId) }
             }
         }
     }
@@ -446,6 +448,21 @@ private fun LinkCard(
     onPlayer: (String?) -> Unit,
     onActions: () -> Unit,
 ) {
+    LinkCardLayout(card, onActions) { rule ->
+        CardMedia(scope, card, rule, activePlayer, onPlayer, onActions)
+    }
+}
+
+/**
+ * A link card's anatomy around its [media], which gets the card's rule colour: the timeline draws
+ * the server's media there, the embed editor's preview its placeholders.
+ */
+@Composable
+internal fun LinkCardLayout(
+    card: FfiLinkCardView,
+    onActions: () -> Unit = {},
+    media: @Composable (rule: Color) -> Unit,
+) {
     val uriHandler = LocalUriHandler.current
     // The same rule as links in message text.
     val page = card.page?.address?.let { markdownHref("", it) }
@@ -546,7 +563,7 @@ private fun LinkCard(
                         }
                     }
                 }
-            CardMedia(scope, card, rule, activePlayer, onPlayer, onActions)
+            media(rule)
             card.footer?.let {
                 Text(
                     it,

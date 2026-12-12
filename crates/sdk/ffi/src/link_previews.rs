@@ -216,6 +216,12 @@ pub struct FfiLinkCardView {
 pub struct FfiLinkCard {
     inner: ui::LinkCard,
 }
+impl FfiLinkCard {
+    pub(crate) fn new(inner: ui::LinkCard) -> Self {
+        Self { inner }
+    }
+}
+
 #[uniffi::export]
 impl FfiLinkCard {
     /// Transfers all card parts together; images and provider pages are never loaded here.

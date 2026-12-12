@@ -46,6 +46,23 @@ internal fun BoxScope.ConversationComposerBar(
     val composerDraft = composer.draft
     var focused by remember(channelId) { mutableStateOf(false) }
     var options by remember(channelId) { mutableStateOf<String?>(null) }
+    var embedEditor by remember(channelId) { mutableStateOf(false) }
+    // As before: cards that break the backend's rules open the editor instead of sending.
+    fun requestSend() {
+        if (embedIssues(composer.embeds, composer.tiles.embedFiles()).isNotEmpty())
+            embedEditor = true
+        else composer.send(onSent)
+    }
+    if (embedEditor)
+        EmbedDraftEditor(
+            composer.embeds,
+            composer.tiles.embedFiles(),
+            onApply = {
+                composer.replaceEmbeds(it)
+                embedEditor = false
+            },
+            onDismiss = { embedEditor = false },
+        )
     options?.let { key ->
         val tile = composer.tiles.firstOrNull { it.key == key }
         if (tile == null) options = null
@@ -151,6 +168,32 @@ internal fun BoxScope.ConversationComposerBar(
                                 edit = { options = it.key },
                                 remove = { composer.remove(it.key) },
                             )
+                            if (composer.embeds.isNotEmpty()) {
+                                val valid =
+                                    embedIssues(composer.embeds, composer.tiles.embedFiles())
+                                        .isEmpty()
+                                AssistChip(
+                                    onClick = { embedEditor = true },
+                                    label = {
+                                        Text(
+                                            uiQuantity(
+                                                if (valid) R.plurals.embed_draft_count
+                                                else R.plurals.embed_draft_needs_attention,
+                                                composer.embeds.size,
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (valid) Icons.Outlined.ViewAgenda
+                                            else Icons.Outlined.WarningAmber,
+                                            null,
+                                        )
+                                    },
+                                    modifier =
+                                        Modifier.padding(start = 12.dp).testTag("composer-embeds"),
+                                )
+                            }
                             AdaptiveComposer(
                                 draft = composerDraft,
                                 editor = { inputModifier, markdown ->
@@ -165,7 +208,7 @@ internal fun BoxScope.ConversationComposerBar(
                                         modifier = inputModifier.focusRequester(focusRequester),
                                         markdown = markdown,
                                         onSubmit =
-                                            if (appearance.enterToSend) ({ composer.send(onSent) })
+                                            if (appearance.enterToSend) ({ requestSend() })
                                             else null,
                                         onFocusChange = { focused = it },
                                         animationsAllowed = appearance.animations,
@@ -196,7 +239,8 @@ internal fun BoxScope.ConversationComposerBar(
                                         canSend = composer.canSend,
                                         enabled = composer.unsettled == 0,
                                         busy = composer.unsettled > 0,
-                                        onSend = { composer.send(onSent) },
+                                        onSend = { requestSend() },
+                                        onEmbeds = { embedEditor = true },
                                     )
                                 },
                             )

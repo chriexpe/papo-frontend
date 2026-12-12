@@ -186,7 +186,10 @@ internal fun ConversationScreen(
     // Sheets and pickers that cover the list join this gate as their groups move.
     // The message sheet and what it opens.
     var selected by remember(draftKey) { mutableStateOf<String?>(null) }
+    // The custom card whose long press opened the actions: Edit then edits that card.
+    var selectedEmbed by remember(draftKey) { mutableStateOf<String?>(null) }
     var editing by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
+    var editingEmbeds by remember(draftKey) { mutableStateOf<Pair<MessageItem, Int>?>(null) }
     var deleting by remember(draftKey) { mutableStateOf<MessageSheetResult.Delete?>(null) }
     var retrying by remember(draftKey) { mutableStateOf<MessageItem?>(null) }
     var showingPins by remember(draftKey) { mutableStateOf(false) }
@@ -198,6 +201,7 @@ internal fun ConversationScreen(
             viewedMedia != null ||
             selected != null ||
             editing != null ||
+            editingEmbeds != null ||
             deleting != null ||
             retrying != null ||
             reactionPeople != null ||
@@ -394,6 +398,7 @@ internal fun ConversationScreen(
                 is TimelineInteraction.Select -> {
                     keyboard?.hide()
                     selected = action.id
+                    selectedEmbed = action.embed
                 }
                 is TimelineInteraction.React ->
                     scope.work.launch {
@@ -560,12 +565,20 @@ internal fun ConversationScreen(
         }
         if (message == null) selected = null
         else
-            MessageActionsSheet(scope, channelId, message, pins, onDismiss = { selected = null }) {
-                result ->
+            MessageActionsSheet(
+                scope,
+                channelId,
+                message,
+                pins,
+                embed = selectedEmbed,
+                onDismiss = { selected = null },
+            ) { result ->
                 when (result) {
                     is MessageSheetResult.Reply ->
                         currentInteraction.value(TimelineInteraction.Reply(result.id))
                     is MessageSheetResult.Edit -> editing = result.message
+                    is MessageSheetResult.EditEmbeds ->
+                        editingEmbeds = result.message to result.index
                     is MessageSheetResult.Delete -> deleting = result
                     is MessageSheetResult.Retry -> retrying = result.message
                     is MessageSheetResult.Reactions -> reactionPeople = result.message.id to null
@@ -574,6 +587,9 @@ internal fun ConversationScreen(
             }
     }
     editing?.let { EditMessageSheet(scope, channelId, it) { editing = null } }
+    editingEmbeds?.let { (message, index) ->
+        EditMessageEmbeds(scope, channelId, message, index) { editingEmbeds = null }
+    }
     deleting?.let { DeleteMessageDialog(scope, channelId, it.message, it.by) { deleting = null } }
     retrying?.let { RetrySendingDialog(scope, it) { retrying = null } }
     pickerDetail?.let { id -> StickerDetails(scope, id) { pickerDetail = null } }

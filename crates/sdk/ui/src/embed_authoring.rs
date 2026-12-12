@@ -6,11 +6,17 @@ use papo_sdk::{
     EmbedMedia, EmbedMediaInput, Message,
 };
 
+mod card;
+#[cfg(test)]
+mod check_tests;
+mod checks;
 mod refusal;
+pub use card::authored_card;
+pub use checks::{
+    EmbedInputIssue, EmbedInputPart, EmbedInputProblem, MAX_EMBED_FIELDS, MAX_EMBED_TEXT_CHARS,
+    MAX_EMBEDS, check_custom_embeds,
+};
 pub use refusal::{EmbedEditComponent, EmbedEditError, EmbedEditField, EmbedEditMedia};
-
-/// Maximum Unicode scalar count accepted for a direct custom-video input URL by the pin.
-const MAX_VIDEO_URL_CHARS: usize = 2048;
 
 /// Derives the complete custom-embed replacement list from this message revision.
 ///
@@ -112,19 +118,7 @@ fn video(media: &EmbedMedia, embed_index: usize) -> Result<EmbedMediaInput, Embe
     let Some(raw) = media.url.as_deref() else {
         return Err(EmbedEditError::UnsupportedVideo { embed_index });
     };
-    let supported_mime = matches!(
-        media.mime_type.as_deref(),
-        Some("video/mp4" | "video/webm" | "video/ogg")
-    );
-    let public_source = raw.chars().count() <= MAX_VIDEO_URL_CHARS
-        && url::Url::parse(raw).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.has_host()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.port().is_none()
-        });
-    if !supported_mime || !public_source {
+    if !checks::is_public_video(raw, media.mime_type.as_deref()) {
         return Err(EmbedEditError::UnsupportedVideo { embed_index });
     }
     // The pinned backend retains a custom video's public URL/MIME. Pictures instead lose

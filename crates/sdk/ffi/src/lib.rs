@@ -47,6 +47,7 @@ pub mod discovery;
 pub mod disk;
 pub mod disk_records;
 pub mod embed_authoring;
+pub mod embed_checks;
 pub mod embed_fields;
 pub mod emoji;
 pub mod error;

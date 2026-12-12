@@ -27,7 +27,9 @@ mod hex_colour;
 pub use gif_favorite::{favorite_gif, favorite_gif_of};
 mod embed_authoring;
 pub use embed_authoring::{
-    EmbedEditComponent, EmbedEditError, EmbedEditField, EmbedEditMedia, editable_custom_embeds,
+    EmbedEditComponent, EmbedEditError, EmbedEditField, EmbedEditMedia, EmbedInputIssue,
+    EmbedInputPart, EmbedInputProblem, MAX_EMBED_FIELDS, MAX_EMBED_TEXT_CHARS, MAX_EMBEDS,
+    authored_card, check_custom_embeds, editable_custom_embeds,
 };
 mod link_preview;
 pub use link_preview::{

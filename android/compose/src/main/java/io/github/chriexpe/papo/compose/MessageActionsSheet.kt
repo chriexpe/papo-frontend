@@ -108,6 +108,9 @@ internal sealed interface MessageSheetResult {
 
     data class Edit(val message: MessageItem) : MessageSheetResult
 
+    /** Edit the message's custom cards, starting at the one at [index]. */
+    data class EditEmbeds(val message: MessageItem, val index: Int) : MessageSheetResult
+
     data class Delete(val message: MessageItem, val by: FfiDeleteAs) : MessageSheetResult
 
     data class Reactions(val message: MessageItem) : MessageSheetResult
@@ -129,9 +132,24 @@ internal fun MessageActionsSheet(
     channelId: String,
     message: MessageItem,
     pins: ConversationPins,
+    /** The embed whose card was long pressed, if one was. */
+    embed: String? = null,
     onDismiss: () -> Unit,
     onResult: (MessageSheetResult) -> Unit,
 ) {
+    // As before: a custom card's long press makes Edit edit that card; a link card is text's.
+    val cardIndex =
+        remember(message.message, embed) {
+            embed?.let { id ->
+                message.message
+                    ?.snapshot()
+                    ?.embeds
+                    .orEmpty()
+                    .filter { it.sourceType == "custom" }
+                    .indexOfFirst { it.id == id }
+                    .takeIf { it >= 0 }
+            }
+        }
     val clipboard = LocalClipboardManager.current
     val coroutines = rememberCoroutineScope()
     val pinned = pins.pinned(message.id)
@@ -211,8 +229,14 @@ internal fun MessageActionsSheet(
                     finish(MessageSheetResult.Reply(message.id))
                 }
             if (actions?.edit == true)
-                SheetAction(ui(R.string.edit_message), Icons.Outlined.Edit) {
-                    finish(MessageSheetResult.Edit(message))
+                SheetAction(
+                    ui(if (cardIndex == null) R.string.edit_message else R.string.edit_embed),
+                    Icons.Outlined.Edit,
+                ) {
+                    finish(
+                        if (cardIndex == null) MessageSheetResult.Edit(message)
+                        else MessageSheetResult.EditEmbeds(message, cardIndex)
+                    )
                 }
             when (val pin = actions?.pin) {
                 FfiPinChange.PIN,

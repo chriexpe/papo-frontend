@@ -15,6 +15,7 @@ import com.papo.sdk.ComposerSave
 import com.papo.sdk.ComposerSubmission
 import com.papo.sdk.generated.FfiAttachmentPayload
 import com.papo.sdk.generated.FfiDraftBody
+import com.papo.sdk.generated.FfiEmbedInput
 import com.papo.sdk.generated.FfiMessageTarget
 import com.papo.sdk.generated.FfiOperationKind
 import com.papo.sdk.generated.FfiOutgoingMessage
@@ -54,6 +55,10 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
     var tiles by mutableStateOf<List<ComposerTile>>(emptyList())
         private set
 
+    /** The custom embeds to send with the text, in order; part of the draft. */
+    var embeds by mutableStateOf<List<FfiEmbedInput>>(emptyList())
+        private set
+
     /** Sends whose admission is not settled yet: their tickets keep the original payload. */
     var unsettled by mutableStateOf(0)
         private set
@@ -68,6 +73,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             restore = { original, payload ->
                 reply = (payload.replyTo as? FfiMessageTarget.Remote)?.id
                 tiles = restoredTiles(payload)
+                embeds = payload.embeds
                 original
             },
         )
@@ -94,6 +100,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
             editor.edit(ComposerDraft.fromDecoded(decoded))
             reply = (body.replyTo as? FfiMessageTarget.Remote)?.id
             if (tiles.isEmpty()) tiles = restoredTiles(body)
+            if (embeds.isEmpty()) embeds = body.embeds
         }
     }
 
@@ -104,6 +111,13 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         problem = ""
         scheduleSave()
         if (typed) runCatching { scope.session.reportTyping(channelId) }
+    }
+
+    /** Replaces the embeds, as the embed editor's Apply hands them over. */
+    fun replaceEmbeds(next: List<FfiEmbedInput>) {
+        embeds = next
+        editor.edit(editor.value)
+        scheduleSave()
     }
 
     fun replyTo(messageId: String?) {
@@ -292,6 +306,7 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         val submission = editor.captureAndClear(UUID.randomUUID().toString(), nowMicros())
         reply = null
         tiles = emptyList()
+        embeds = emptyList()
         unsettled++
         scope.work.launch {
             try {
@@ -341,16 +356,16 @@ internal class ConversationComposer(val scope: AccountScope, val channelId: Stri
         return FfiOutgoingMessage(
             content,
             reply?.let { FfiMessageTarget.Remote(it) },
-            emptyList(),
+            embeds,
             tiles.map(ComposerTile::outgoing),
             null,
             emoji,
         )
     }
 
-    /** Text or at least one file. */
+    /** Text, a file or an embed. */
     val canSend: Boolean
-        get() = editor.value.text.isNotBlank() || tiles.isNotEmpty()
+        get() = editor.value.text.isNotBlank() || tiles.isNotEmpty() || embeds.isNotEmpty()
 
     /** A saved or refused draft's files, back in the tray without their thumbnails. */
     private fun restoredTiles(message: FfiOutgoingMessage): List<ComposerTile> =
