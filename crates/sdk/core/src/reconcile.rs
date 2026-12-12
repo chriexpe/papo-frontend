@@ -74,10 +74,10 @@ pub(crate) async fn run(
             Admission::new(session),
         )
         .await;
-        let avatars = facts
-            .as_mut()
-            .map(|mutation| std::mem::take(&mut mutation.avatar_responses))
-            .unwrap_or_default();
+        let avatars = match facts.as_mut() {
+            Ok(mutation) => std::mem::take(&mut mutation.avatar_responses),
+            Err(_) => Vec::new(),
+        };
         resource_commit::commit(session, connection, guard, stamp, facts)
             .await?
             .require_current()?;
