@@ -1,7 +1,6 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -17,11 +16,14 @@ import com.papo.sdk.generated.FfiServerMetadata
 import com.papo.sdk.generated.FfiSession
 import com.papo.sdk.sdkObservation
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -93,23 +95,17 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
             if (shown.account == null) client.discover(shown.server.address) else null
         }
     val fallback = addressLabel(shown.server.address)
-    // A replaced icon of the same format keeps its words, so the SDK's change notices (and a
-    // Reset) are part of its identity, under a number of this screen's own. The count is kept here,
-    // not in the observation, which starts again whenever the screen resumes: a count that began
-    // anew would name a picture that an earlier count already named.
-    val incarnation = remember(session) { PictureIncarnations.next() }
-    var iconChanges by remember(session) { mutableIntStateOf(0) }
-    LaunchedEffect(session) {
-        session?.serverIconChanges()?.collect { iconChanges += 1 }
-    }
-    return remember(session, admitted, discovered, shown.server.id, iconChanges) {
+    // A replaced icon of the same format keeps its words, so the session's icon identity (its
+    // own number and the SDK's change notices) is part of them.
+    val iconIdentity = session?.let { iconIdentityOf(it).current }
+    return remember(session, admitted, discovered, shown.server.id, iconIdentity) {
         when {
             session != null && admitted != null ->
                 ServerIdentity(
                     admitted.name?.takeIf { it.isNotBlank() } ?: fallback,
                     admitted.iconFormat?.let {
                         CachedImage(
-                            "${shown.server.id}/server-icon/${admitted.id}/$it/$incarnation.$iconChanges"
+                            "${shown.server.id}/server-icon/${admitted.id}/$it/$iconIdentity"
                         ) {
                             session.imageBytes(FfiMediaSource.ServerIcon)
                         }
@@ -134,6 +130,32 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
         }
     }
 }
+
+/**
+ * One session's server-icon identity in the decoded-picture cache, shared by every screen that
+ * shows the icon so the cache keeps serving it: a number of its own (a later session never meets a
+ * picture decoded under an earlier one's), then one more each time the SDK says the icon changed or
+ * every picture is to be read again. Followed from first use until the session ends.
+ */
+private class ServerIconIdentity(session: FfiSession) {
+    private val incarnation = PictureIncarnations.next()
+    private var changes by mutableIntStateOf(0)
+
+    val current: String
+        get() = "$incarnation.$changes"
+
+    init {
+        iconWork.launch { session.serverIconChanges().collect { changes += 1 } }
+    }
+}
+
+private val iconWork = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+// Main thread only; an entry goes once its session is closed and unreferenced.
+private val iconIdentities = java.util.WeakHashMap<FfiSession, ServerIconIdentity>()
+
+private fun iconIdentityOf(session: FfiSession): ServerIconIdentity =
+    iconIdentities.getOrPut(session) { ServerIconIdentity(session) }
 
 /** Each time this account's server icon changed, or every picture is to be read again. */
 private fun FfiSession.serverIconChanges(): Flow<Unit> =
