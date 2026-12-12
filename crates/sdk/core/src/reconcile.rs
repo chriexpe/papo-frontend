@@ -68,15 +68,27 @@ pub(crate) async fn run(
     collect(session, epoch, socket, &mut journal, async {
         let guard = resource_commit::reserve(session).await;
         let mut stamp = FetchStamp::capture(session, epoch.generation, Refetch::Complete).await?;
-        let facts = crate::reconcile_fetch::fetch(
+        let mut facts = crate::reconcile_fetch::fetch(
             &mut stamp.observing(session, Some(&guard)),
             connection,
             Admission::new(session),
         )
         .await;
+        let avatars = facts
+            .as_mut()
+            .map(|mutation| std::mem::take(&mut mutation.avatar_responses))
+            .unwrap_or_default();
         resource_commit::commit(session, connection, guard, stamp, facts)
             .await?
-            .require_current()
+            .require_current()?;
+        // The profiles this refresh kept now apply their pictures, as a request for them would.
+        crate::Session {
+            inner: Arc::clone(session),
+            client: connection.client.clone(),
+        }
+        .keep_refreshed_avatars(epoch, &avatars)
+        .await;
+        Ok(())
     })
     .await?;
     crate::notifications::live::start(connection.client.session(session.account)?);

@@ -47,7 +47,8 @@ pub(crate) async fn fetch(
 /// which a complete refresh otherwise drops while a card or page may still show them. One
 /// batch at most ([`crate::profiles::MAX_RECENT_PROFILES`]); older profiles are dropped as
 /// before and read again on request. A batch the server can't answer is left out the same way.
-/// Avatars stay with the media store: the snapshot keeps metadata only.
+/// The avatars of the answers go to the media store after the refresh commits (see
+/// `AdmittedMutation::avatar_responses`): the snapshot keeps metadata only.
 async fn held_profiles(
     connection: &ResourceConnection,
     admission: Admission<'_>,
@@ -80,6 +81,7 @@ async fn held_profiles(
     else {
         return Ok(());
     };
+    let raw = wire.profiles.clone().unwrap_or_default();
     let metadata = wire.profiles.map(|profiles| {
         profiles
             .into_iter()
@@ -91,6 +93,8 @@ async fn held_profiles(
     });
     if let Ok(batch) = admission.profiles(&ids, metadata) {
         mutation.profiles.push(batch);
+        // The media store applies each admitted picture (or its removal) after the commit.
+        mutation.avatar_responses.extend(raw);
     }
     Ok(())
 }

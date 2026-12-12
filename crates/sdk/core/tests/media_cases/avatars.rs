@@ -195,6 +195,71 @@ fn a_profile_read_stores_the_avatar_it_carries() -> Result {
     f.finish()
 }
 
+/// The server changes `user`'s profile while this session is not connected, so no event tells it.
+async fn change_while_away(f: &Fixture, session: &Session, profile: UserProfile) -> Result {
+    f.server().set_gateway_accepting(false).await;
+    f.server().disconnect_gateways();
+    f.server().set_profile(profile).await?;
+    f.server().set_gateway_accepting(true).await;
+    let generation = session.generation();
+    session.reconnect()?;
+    // Past the complete refresh of the new connection, which is what keeps the profile.
+    let mut resources = session.subscribe_resources();
+    resources
+        .wait_for(|snapshot| snapshot.generation != generation && snapshot.channel_census_complete)
+        .await?;
+    fixture::online(session).await?;
+    Ok(())
+}
+
+#[test]
+fn a_reconnect_applies_the_new_or_removed_avatar_of_a_profile_it_kept() -> Result {
+    let f = Fixture::new(Config::default())?;
+    f.run(async {
+        let (session, other) = accounts(&f).await?;
+        let user = other.account().user();
+        let avatar = MediaSource::UserAvatar { user };
+        change_profile(&f, &session, profile(user, "media-second", Some(b"first"))).await?;
+        session.profiles(&[user]).await?;
+        assert_eq!(
+            &*session.media().fetch(avatar.clone()).await?.value.bytes,
+            b"first"
+        );
+
+        // Replaced while away: the refresh that keeps the profile also keeps its new picture.
+        change_while_away(&f, &session, profile(user, "media-second", Some(b"second"))).await?;
+        assert!(
+            session
+                .subscribe_resources()
+                .borrow()
+                .profiles
+                .get(user)
+                .is_some()
+        );
+        assert_eq!(
+            &*session.media().fetch(avatar.clone()).await?.value.bytes,
+            b"second"
+        );
+
+        // Removed while away: the held picture is let go.
+        change_while_away(&f, &session, profile(user, "media-second", None)).await?;
+        assert!(
+            session
+                .subscribe_resources()
+                .borrow()
+                .profiles
+                .get(user)
+                .is_some()
+        );
+        assert!(matches!(
+            session.media().cached(avatar).await,
+            Err(MediaError::Unavailable)
+        ));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    f.finish()
+}
+
 #[test]
 fn an_avatar_change_is_announced_and_the_next_read_fetches_it() -> Result {
     let f = Fixture::new(Config::default())?;

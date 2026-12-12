@@ -215,6 +215,17 @@ impl Session {
 }
 
 impl Session {
+    /// Applies the avatars of profile responses a complete refresh read again, after it
+    /// committed: a replacement or a removal reaches the media store as it does on request.
+    pub(crate) async fn keep_refreshed_avatars(&self, epoch: &Epoch, profiles: &[UserProfile]) {
+        let ids: Vec<Uuid> = profiles
+            .iter()
+            .filter_map(|profile| profile.id.as_deref().and_then(|id| id.parse().ok()))
+            .collect();
+        let mut avatars = AvatarChanges::new(self, &ids);
+        self.keep_avatars(epoch, profiles, &mut avatars).await;
+    }
+
     /// Stores the avatar each admitted profile carries, or removes one it says is gone. A media
     /// failure is a disk fault; the profiles are read all the same.
     async fn keep_avatars(

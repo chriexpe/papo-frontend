@@ -57,7 +57,12 @@ fn a_contradicted_cache_is_replaced_and_the_page_is_kept() {
         ));
 
         state
-            .replace_contradicted(&cache, *Uuid::from_u128(CHANNEL).as_bytes(), Generation(1))
+            .replace_contradicted(
+                &cache,
+                *Uuid::from_u128(CHANNEL).as_bytes(),
+                Generation(1),
+                revision,
+            )
             .await
             .unwrap();
         assert_ne!(state.set_id, old_set);
@@ -84,5 +89,81 @@ fn a_contradicted_cache_is_replaced_and_the_page_is_kept() {
                 .map(|point| point.key().unwrap())
                 .collect::<Vec<_>>()
         );
+    });
+}
+
+/// A live event for the test channel.
+fn deletion(id: u128) -> papo_api::gateway::KnownEvent {
+    papo_api::gateway::KnownEvent::MessageDelete(Box::new(papo_api::gateway::MessageDeleteEvent {
+        id: Uuid::from_u128(id).to_string(),
+        channel_id: Uuid::from_u128(CHANNEL).to_string(),
+    }))
+}
+
+fn arrival(id: u128, offset: i64) -> papo_api::gateway::KnownEvent {
+    let message = message_at(u128::try_from(offset).unwrap(), id, false);
+    papo_api::gateway::KnownEvent::Message(Box::new(papo_api::gateway::MessageEvent {
+        id: Uuid::from_u128(id).to_string(),
+        channel_id: Uuid::from_u128(CHANNEL).to_string(),
+        author_id: Uuid::from_u128(9).to_string(),
+        content: "live".into(),
+        created_at: message.created_at.unwrap(),
+        reply_to: None,
+        webhook_id: None,
+        external_author: None,
+        attachments: Vec::new(),
+    }))
+}
+
+#[test]
+fn what_arrived_during_the_request_survives_the_replacement_and_a_reopen() {
+    let fixture = Fixture::new();
+    fixture.runtime().block_on(async {
+        let cache = cache(&fixture, &[CHANNEL]).await;
+        let mut state = open(&cache, CHANNEL, 1).await;
+        state
+            .model
+            .merge_page(&ticket(state.model.revision), &page(0), false)
+            .unwrap();
+        persist(&mut state, &cache, 1).await;
+
+        // The request starts here; while it is out the channel deletes message 3 and gets 9.
+        let request = ticket(state.model.revision);
+        state.model.event(&deletion(3), 1).unwrap();
+        state.model.event(&arrival(9, 50), 1).unwrap();
+
+        // The server's page: the same ids at other times, still holding message 3.
+        let served = page(100);
+        let points = request.validate(&served, false).unwrap();
+        assert!(state.model.contradicts(&points).unwrap());
+        state
+            .replace_contradicted(
+                &cache,
+                *Uuid::from_u128(CHANNEL).as_bytes(),
+                Generation(1),
+                request.revision,
+            )
+            .await
+            .unwrap();
+        state.model.merge_page(&request, &served, false).unwrap();
+        state
+            .persist(&cache, *Uuid::from_u128(CHANNEL).as_bytes(), &epoch(1))
+            .await
+            .unwrap();
+
+        let shown = |state: &super::persistence::State| {
+            state
+                .model
+                .order
+                .values()
+                .map(|id| u128::from_be_bytes(*id))
+                .collect::<Vec<_>>()
+        };
+        let live = shown(&state);
+        assert!(!live.contains(&3), "the deletion stands");
+        assert!(live.contains(&9), "the arrival stands");
+        assert_eq!(live.len(), 5, "1, 2, 4, 5 from the page and 9");
+        let reopened = open(&cache, CHANNEL, 1).await;
+        assert_eq!(shown(&reopened), live);
     });
 }

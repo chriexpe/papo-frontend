@@ -106,11 +106,15 @@ pub(super) async fn server_page(
     state
         .ensure(&connection.cache, ticket.channel, generation)
         .await?;
-    if state.model.contradicts(&points)? {
-        state
-            .replace_contradicted(&connection.cache, ticket.channel, generation)
-            .await?;
-    }
+    state
+        .settle_contradiction(
+            &connection.cache,
+            &points,
+            ticket.channel,
+            generation,
+            ticket.revision,
+        )
+        .await?;
     state.model.merge_page(&ticket, &messages, has_more)?;
     if let Err(error) = pending.replay(&mut state.model) {
         state.reset();
