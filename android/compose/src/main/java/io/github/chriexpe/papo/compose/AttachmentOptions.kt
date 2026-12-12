@@ -23,120 +23,48 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import io.github.chriexpe.papo.core.MediaEditPurpose
-import io.github.chriexpe.papo.core.PreparedMediaImage
-import java.io.File
-import java.util.UUID
+import com.papo.sdk.generated.FfiAnonymize
+import com.papo.sdk.generated.randomAttachmentName
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-/** Disposal can race an IO callback. Registration and closing share one lock. */
-private class AttachmentOptionFiles {
-    private val files = mutableListOf<File>()
-    private var closed = false
-
-    @Synchronized
-    fun open(directory: File, extension: String): Pair<File, java.io.OutputStream> {
-        check(!closed)
-        val file = File.createTempFile("crop-", ".$extension", directory)
-        try {
-            // Open before publishing ownership: close() may unlink an open file,
-            // but a late writer cannot recreate its path after disposal.
-            val output = file.outputStream()
-            files += file
-            return file to output
-        } catch (error: Exception) {
-            file.delete()
-            throw error
-        }
-    }
-
-    @Synchronized
-    fun close() {
-        closed = true
-        files.forEach(File::delete)
-    }
-}
-
-private val privacyImageTypes = setOf("image/jpeg", "image/png", "image/webp", "image/gif")
-
-/** The sheet owns tentative edits. Only Apply publishes files or options to the durable draft. */
+/**
+ * A file's options before sending: its name (or a random one the SDK draws), Spoiler, and Remove
+ * metadata, which asks the SDK to send only what shows the picture or plays the sound, and for a
+ * still picture Edit image, its framing. The bytes stay staged as they are; the SDK applies the
+ * choices when the message is sent.
+ */
 @Composable
 internal fun AttachmentOptions(
-    original: PendingAttachment,
-    draftKey: String,
-    server: ServerState,
-    model: PapoViewModel,
+    tile: ComposerTile,
+    onApply: (ComposerTile) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var stem by rememberSaveable(original.path) { mutableStateOf(attachmentStem(original.name)) }
-    var spoiler by rememberSaveable(original.path) { mutableStateOf(original.spoiler) }
-    var removeMetadata by
-        rememberSaveable(original.path) { mutableStateOf(original.sanitized != null) }
-    var busy by remember { mutableStateOf(false) }
+    val extension = attachmentExtension(tile.filename)
+    var stem by rememberSaveable(tile.key) { mutableStateOf(attachmentStem(tile.filename)) }
+    var spoiler by rememberSaveable(tile.key) { mutableStateOf(tile.spoiler) }
+    var removeMetadata by rememberSaveable(tile.key) { mutableStateOf(tile.anonymized) }
+    // A name drawn here is the SDK's random shape, so cleaning keeps it rather than draw another.
+    var drawn by rememberSaveable(tile.key) { mutableStateOf(tile.edit.randomNameChosen) }
     var error by remember { mutableStateOf("") }
-    var cropSource by remember { mutableStateOf<MediaEditorSource?>(null) }
-    var edited by remember { mutableStateOf<PreparedMediaImage?>(null) }
-    var preview by remember { mutableStateOf<File?>(null) }
-    val temporaryFiles = remember { AttachmentOptionFiles() }
-    // Temporary crop previews belong to this options transaction, not the media
-    // editor: cancelling either screen must not touch the durable attachment.
-    DisposableEffect(original.path) {
-        onDispose { temporaryFiles.close() }
-    }
-    val extension =
-        edited?.extension
-            ?: if (removeMetadata && original.sanitized != null) attachmentExtension(original.name)
-            else original.sourceExtension
-    val filename =
-        (if (spoiler && !stem.startsWith("SPOILER_")) "SPOILER_" else "") +
-            stem +
-            if (extension.isEmpty()) "" else ".$extension"
+    // Framing is a choice like the others: it reaches the tile only with Apply.
+    var crop by remember(tile.key) { mutableStateOf(tile.edit.crop) }
+    var editing by remember { mutableStateOf<EditorPicture?>(null) }
+    val coroutines = rememberCoroutineScope()
+    val filename = stem + if (extension.isEmpty()) "" else ".$extension"
     val valid = validAttachmentName(stem) && validAttachmentName(filename)
-    val canStrip = (edited?.mime ?: original.mime) in privacyImageTypes
-    val source = cropSource
-    if (source != null) {
-        MediaEditor(
-            source,
-            MediaEditPurpose.ATTACHMENT,
-            server,
-            model,
-            onDismiss = { cropSource = null },
-        ) { prepared, _ ->
-            val file =
-                withContext(Dispatchers.IO) {
-                    val directory = File(context.cacheDir, "attachment-options").apply { mkdirs() }
-                    directory
-                        .listFiles()
-                        .orEmpty()
-                        .filter {
-                            System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L
-                        }
-                        .forEach(File::delete)
-                    val (file, output) = temporaryFiles.open(directory, prepared.extension)
-                    output.use {
-                        it.write(
-                            android.util.Base64.decode(prepared.blob, android.util.Base64.DEFAULT)
-                        )
-                    }
-                    file
-                }
-            preview = file
-            edited = prepared
+    // Only a file the SDK found it can clean offers cleaning; any other would be refused at Send.
+    val canStrip = tile.inspection == TileInspection.Cleanable
+    val framed = tile.copy(edit = tile.edit.copy(crop = crop))
+    editing?.let { picture ->
+        ImageEditor(picture, ImageUse.Attachment, crop, onDismiss = { editing = null }) {
+            crop = it
         }
         return
     }
     ModalBottomSheet(
-        onDismissRequest = { if (!busy) onDismiss() },
-        sheetState =
-            rememberModalBottomSheetState(
-                skipPartiallyExpanded = true,
-                confirmValueChange = { !busy },
-            ),
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -152,12 +80,7 @@ internal fun AttachmentOptions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AttachmentThumbnail(
-                    preview?.absolutePath ?: original.path,
-                    original.mime,
-                    spoiler,
-                    Modifier.size(76.dp),
-                )
+                AttachmentThumbnail(framed, spoiler, Modifier.size(76.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         filename,
@@ -165,31 +88,32 @@ internal fun AttachmentOptions(
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall,
                     )
-                    Text(
-                        attachmentSize(edited?.bytes?.toLong() ?: original.uploadSize),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (tile.sizeBytes >= 0)
+                        Text(
+                            attachmentSize(tile.sizeBytes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                 }
             }
             OutlinedTextField(
                 value = stem,
                 onValueChange = {
-                    if (it.startsWith("SPOILER_")) {
-                        spoiler = true
-                        stem = it.removePrefix("SPOILER_")
-                    } else stem = it
+                    stem = it
+                    drawn = false
                     error = ""
                 },
-                enabled = !busy,
                 label = { Text(ui(R.string.attachment_filename)) },
-                prefix =
-                    if (spoiler && !stem.startsWith("SPOILER_")) ({ Text("SPOILER_") }) else null,
                 suffix = if (extension.isNotEmpty()) ({ Text(".$extension") }) else null,
                 trailingIcon = {
                     IconButton(
-                        onClick = { stem = UUID.randomUUID().toString().replace("-", "").take(16) },
-                        enabled = !busy,
+                        onClick = {
+                            runCatching { randomAttachmentName(tile.filename) }
+                                .onSuccess {
+                                    stem = attachmentStem(it)
+                                    drawn = true
+                                }
+                        }
                     ) {
                         Icon(Icons.Outlined.Shuffle, ui(R.string.attachment_random_name))
                     }
@@ -204,7 +128,7 @@ internal fun AttachmentOptions(
                 ui(R.string.attachment_spoiler),
                 ui(R.string.attachment_spoiler_description),
                 spoiler,
-                !busy,
+                true,
                 "attachment-spoiler",
             ) {
                 spoiler = it
@@ -214,33 +138,39 @@ internal fun AttachmentOptions(
                     ui(R.string.attachment_remove_metadata),
                     ui(R.string.attachment_metadata_description),
                     removeMetadata,
-                    !busy,
+                    true,
                     "attachment-metadata",
                 ) {
                     removeMetadata = it
                 }
-            if (original.mime.startsWith("image/")) {
+            if (canStrip && removeMetadata)
+                Text(
+                    ui(R.string.attachment_cleaned_random_name),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            val facts = tile.picture
+            val preview = tile.preview
+            if (tile.editable && facts != null && preview != null) {
                 OutlinedButton(
-                    enabled = !busy,
                     modifier = Modifier.fillMaxWidth().testTag("attachment-edit-image"),
                     onClick = {
-                        busy = true
                         error = ""
-                        scope.launch {
+                        coroutines.launch {
                             try {
-                                cropSource =
-                                    withContext(Dispatchers.IO) {
-                                        val file =
-                                            preview?.let { original.copy(path = it.absolutePath) }
-                                                ?: original
-                                        MediaEditorSource.attachment(file)
-                                    }
-                            } catch (e: CancellationException) {
-                                throw e
+                                val staged = tile.staged() ?: error("not staged")
+                                editing =
+                                    EditorPicture(
+                                        staged,
+                                        preview,
+                                        tile.filename,
+                                        facts.width,
+                                        facts.height,
+                                    )
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
                             } catch (_: Exception) {
                                 error = ui(R.string.couldn_t_edit_this_image)
-                            } finally {
-                                busy = false
                             }
                         }
                     },
@@ -262,42 +192,32 @@ internal fun AttachmentOptions(
                     style = MaterialTheme.typography.bodySmall,
                 )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                ) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
                     Text(ui(R.string.cancel))
                 }
                 Button(
-                    enabled = valid && !busy,
+                    enabled = valid,
                     modifier = Modifier.weight(1f).testTag("apply-attachment-options"),
                     onClick = {
-                        busy = true
-                        error = ""
-                        scope.launch {
-                            try {
-                                model.attachments.applyOptions(
-                                    draftKey,
-                                    original,
-                                    stem,
-                                    spoiler,
-                                    removeMetadata,
-                                    edited,
-                                )
-                                onDismiss()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message ?: ui(R.string.attachment_options_failed)
-                            } finally {
-                                busy = false
-                            }
-                        }
+                        onApply(
+                            tile.copy(
+                                filename = filename,
+                                spoiler = spoiler,
+                                edit =
+                                    tile.edit.copy(
+                                        anonymize =
+                                            if (removeMetadata) FfiAnonymize.WHERE_SUPPORTED
+                                            else FfiAnonymize.OFF,
+                                        randomNameChosen = drawn,
+                                        quarterTurns = 0u,
+                                        crop = crop,
+                                    ),
+                            )
+                        )
+                        onDismiss()
                     },
                 ) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text(ui(R.string.attachment_apply))
+                    Text(ui(R.string.attachment_apply))
                 }
             }
         }
@@ -339,14 +259,20 @@ internal fun attachmentSize(bytes: Long): String =
     if (bytes >= 1024 * 1024) "${bytes / (1024 * 1024)} MB"
     else "${(bytes / 1024).coerceAtLeast(1)} KB"
 
-/** Shared thumbnail treatment for the pending strip and its options sheet. */
+/**
+ * Shared thumbnail treatment for the pending strip and its options sheet: a picture as it will go,
+ * its framing applied.
+ */
 @Composable
 internal fun AttachmentThumbnail(
-    path: String,
-    mime: String,
+    tile: ComposerTile,
     spoiler: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val preview = tile.preview
+    val mime = tile.mime
+    val crop = tile.shownCrop
+    val facts = tile.picture
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
@@ -354,9 +280,16 @@ internal fun AttachmentThumbnail(
         contentAlignment = Alignment.Center,
     ) {
         if (spoiler) Icon(Icons.Outlined.VisibilityOff, ui(R.string.attachment_spoiler))
-        else if (mime.startsWith("image/"))
+        else if (preview != null && crop != null && facts != null)
+            CroppedPicture(
+                preview,
+                crop,
+                Modifier.fillMaxSize(),
+                pictureAspect = facts.width.toFloat() / facts.height,
+            )
+        else if (mime.startsWith("image/") && preview != null)
             AsyncImage(
-                File(path),
+                preview,
                 null,
                 imageLoader = MediaImages.loader(LocalContext.current),
                 modifier = Modifier.fillMaxSize(),

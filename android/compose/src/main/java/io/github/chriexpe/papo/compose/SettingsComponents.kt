@@ -136,13 +136,19 @@ internal fun SettingsSwitch(
     subtitle: String,
     value: Boolean,
     id: String,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = { Text(subtitle) },
         trailingContent = {
-            Switch(value, onChange, Modifier.semantics { contentDescription = title })
+            Switch(
+                value,
+                onChange,
+                Modifier.semantics { contentDescription = title },
+                enabled = enabled,
+            )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.then(settingTarget(id)).heightIn(min = 72.dp),

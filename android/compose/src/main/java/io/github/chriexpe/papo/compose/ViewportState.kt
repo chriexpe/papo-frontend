@@ -97,12 +97,3 @@ internal fun reduceViewport(phase: ViewportPhase, event: ViewportEvent): Viewpor
 
 /** Auto-scrolling does not lock read reporting; the caller still checks layout and loading. */
 internal fun viewportCanReport(phase: ViewportPhase): Boolean = phase is ViewportPhase.Free
-
-internal fun navigationResult(value: String): NavigationResult? =
-    when (value) {
-        "located" -> NavigationResult.Located
-        "unavailable" -> NavigationResult.Unavailable
-        "failed" -> NavigationResult.Failed
-        "cancelled" -> NavigationResult.Cancelled
-        else -> null
-    }

@@ -35,8 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.chriexpe.papo.core.ComposerMarkdownSpan
-import io.github.chriexpe.papo.core.EmojiView
+import com.papo.sdk.generated.FfiCustomEmoji
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -49,7 +48,7 @@ private val composerEveryone = Regex("(?i)(?<![\\p{L}\\p{N}_<])@everyone\\b")
 
 internal fun composerStickers(
     text: String,
-    emojis: List<EmojiView>,
+    emojis: Collection<FfiCustomEmoji>,
     markdown: List<ComposerMarkdownSpan> = emptyList(),
 ): List<ComposerSticker> {
     val byName = emojis.associateBy { it.name }
@@ -61,8 +60,8 @@ internal fun composerStickers(
         .filter { sticker ->
             markdown.none { span ->
                 (span.kind == "code" || span.kind == "code-block") &&
-                    span.start.toInt() <= sticker.range.first &&
-                    span.end.toInt() > sticker.range.last
+                    span.start <= sticker.range.first &&
+                    span.end > sticker.range.last
             }
         }
         .toList()
@@ -165,8 +164,7 @@ private data class LoadedComposerStickers(
 @Composable
 internal fun ComposerInput(
     draft: ComposerDraft,
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
     placeholder: String,
     onChange: (ComposerDraft) -> Unit,
     modifier: Modifier = Modifier,
@@ -174,21 +172,23 @@ internal fun ComposerInput(
     animationsAllowed: Boolean = true,
     inputTag: String = "composer-input",
     enabled: Boolean = true,
-    channelId: String = server.selected,
+    highlightEveryone: Boolean = false,
     onSubmit: (() -> Unit)? = null,
     markdown: List<ComposerMarkdownSpan>? = null,
 ) {
     val dimensions = LocalUiDimensions.current
-    val formatting = remember(server.url, server.me, server.selected) { ComposerFormatting() }
+    val formatting = remember(scope) { ComposerFormatting() }
     DisposableEffect(formatting) { onDispose { formatting.close() } }
     SideEffect { formatting.sync(draft) }
     val preview = markdown ?: rememberComposerMarkdown(draft)
     val stickers =
-        remember(draft.text, server.emojis, preview) {
-            composerStickers(draft.text, server.emojis, preview)
+        remember(draft.text, scope.emojis, preview) {
+            composerStickers(draft.text, scope.emojis.values, preview)
         }
     val ids = remember(stickers) { stickers.map { it.id }.toSet() }
-    val owner = "${server.url}/${server.me}/${server.emojis.joinToString {it.revision}}"
+    val owner =
+        "${scope.account.serverId}/${scope.account.userId}/" +
+            scope.emojis.values.joinToString { it.createdAt }
     val pixels = with(LocalDensity.current) { 28.sp.toPx().roundToInt().coerceAtLeast(1) }
     val loaded by
         produceState(LoadedComposerStickers(owner, pixels, emptyMap()), owner, ids, pixels) {
@@ -199,7 +199,8 @@ internal fun ComposerInput(
             value = LoadedComposerStickers(owner, pixels, retained)
             for (id in ids - retained.keys) {
                 try {
-                    val bytes = model.emojiImage(server, id)
+                    val emoji = scope.customEmoji(id) ?: continue
+                    val bytes = scope.session.imageBytes(emoji.source)
                     val drawable =
                         withContext(Dispatchers.IO) {
                             ImageDecoder.decodeDrawable(
@@ -225,7 +226,6 @@ internal fun ComposerInput(
         }
     val images = if (loaded.owner == owner && loaded.size == pixels) loaded.images else emptyMap()
     val color = MaterialTheme.colorScheme.primary
-    val highlightEveryone = server.canSuggestEveryone(channelId)
     val typography = MaterialTheme.typography
     val codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest
     val quoteColor = MaterialTheme.colorScheme.onSurfaceVariant

@@ -27,37 +27,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.Action
-import io.github.chriexpe.papo.core.Capabilities
-
-internal val Capabilities.canAdmin
-    get() = manageServer || manageChannels || manageRoles || manageWebhooks
+import com.papo.sdk.generated.FfiServerCapabilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 // The backend currently checks manage_server on both ban and unban. The raw
 // banMembers bit still belongs to role editing and must round-trip independently.
-internal val Capabilities.canBanMembers
-    get() = manageServer
-
 @Composable
-internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Modifier = Modifier) {
+internal fun ServerIcon(name: String, image: CachedImage?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val revision = server.serverIconRevision
-    val image =
-        remember(server.url, server.me, revision) {
-            if (revision.isBlank()) null
-            else
-                CachedImage("${server.url}/${server.me}/server-icon/$revision") {
-                    model.serverIcon(server)
-                }
-        }
-    var loaded by remember(server.url, server.me, revision) { mutableStateOf(false) }
+    var loaded by remember(image) { mutableStateOf(false) }
     Box(
         modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).testTag("server-icon").semantics {
-            contentDescription = ui(R.string.label_1_s_server_icon, server.name)
+            contentDescription = ui(R.string.label_1_s_server_icon, name)
             stateDescription = if (loaded) ui(R.string.icon_loaded) else uiLabel("Initials")
         }
     ) {
-        if (!loaded) Avatar(server.name, Modifier.fillMaxSize())
+        if (!loaded) Avatar(name, Modifier.fillMaxSize())
         image?.let {
             ManagedAsyncImage(
                 it,
@@ -67,7 +53,7 @@ internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Mod
                 ContentScale.Crop,
                 onSuccess = { loaded = true },
                 onError = { loaded = false },
-                retentionKey = "server/${server.url}/$revision",
+                retentionKey = "server/${it.identity}",
                 eager = true,
             )
         }
@@ -76,14 +62,15 @@ internal fun ServerIcon(server: ServerState, model: PapoViewModel, modifier: Mod
 
 @Composable
 internal fun ServerHeader(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
+    identity: ServerIdentity,
+    address: String,
     appError: String,
     modifier: Modifier = Modifier,
 ) {
-    var panel by rememberSaveable(server.url) { mutableStateOf("") }
+    var panel by rememberSaveable(scope.account) { mutableStateOf("") }
     var settingsFromInfo by remember { mutableStateOf(false) }
-    val canAdmin = server.capabilities.canAdmin
+    val canAdmin = scope.serverCapabilities?.canAdmin == true
     val dimensions = LocalUiDimensions.current
     GlassPill(modifier.fillMaxWidth(), radius = 24) {
         Row(
@@ -96,11 +83,11 @@ internal fun ServerHeader(
         ) {
             Box(Modifier.size(dimensions.touchSize), contentAlignment = Alignment.Center) {
                 UpdateIndicator {
-                    ServerIcon(server, model, Modifier.size(dimensions.headerIcon))
+                    ServerIcon(identity.name, identity.icon, Modifier.size(dimensions.headerIcon))
                 }
             }
             Text(
-                server.name,
+                identity.name,
                 Modifier.weight(1f).testTag("server-header-name"),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
@@ -122,36 +109,40 @@ internal fun ServerHeader(
     }
     if (panel == "info")
         ServerInfoSheet(
-            server,
-            model,
+            scope,
+            identity,
+            address,
             appError,
+            canAdmin,
             onDismiss = { panel = "" },
             onAdmin = {
                 settingsFromInfo = true
                 panel = "settings"
             },
         )
-    if (panel == "settings" && canAdmin)
-        ServerSettingsSheet(server, model, appError) {
-            panel = if (settingsFromInfo) "info" else ""
-        }
-    LaunchedEffect(canAdmin) { if (!canAdmin && panel == "settings") panel = "" }
+    if (panel == "settings") ServerSettings(scope, identity, address) { panel = "" }
 }
+
+/** Any server-wide administration the account may do, as the old capability rule counted it. */
+internal val FfiServerCapabilities.canAdmin
+    get() = manageServer || manageChannels || manageRoles || manageWebhooks
 
 @Composable
 private fun ServerInfoSheet(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
+    identity: ServerIdentity,
+    address: String,
     appError: String,
+    canAdmin: Boolean,
     onDismiss: () -> Unit,
     onAdmin: () -> Unit,
 ) {
     BackHandler(onBack = onDismiss)
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    val notificationPreferences =
-        remember(server.url, server.me) { NotificationPolicyUi(model, scope) }
+    val coroutines = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val members = scope.members
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -169,24 +160,28 @@ private fun ServerInfoSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ServerIcon(server, model)
+                    ServerIcon(identity.name, identity.icon)
                     Column(Modifier.weight(1f)) {
                         Text(
-                            server.name,
+                            identity.name,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
                             ui(
                                 R.string.online_people,
-                                server.members.count { it.presence == "online" },
-                                administrationPeople(server.members.size),
+                                members.online.items.size,
+                                administrationPeople(
+                                    members.unsorted.items.size +
+                                        members.online.items.size +
+                                        members.offline.items.size
+                                ),
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (server.capabilities.canAdmin)
+                    if (canAdmin)
                         IconButton(onClick = onAdmin) {
                             Icon(Icons.Outlined.Settings, ui(R.string.server_settings))
                         }
@@ -200,7 +195,7 @@ private fun ServerInfoSheet(
                 ListItem(
                     headlineContent = {
                         Text(
-                            server.url.removePrefix("https://").removePrefix("http://"),
+                            address.removePrefix("https://").removePrefix("http://"),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -217,16 +212,27 @@ private fun ServerInfoSheet(
                         ),
                     modifier =
                         Modifier.clickable {
-                            clipboard.setText(AnnotatedString(server.url))
+                            clipboard.setText(AnnotatedString(address))
                             copied = true
                         },
                 )
             }
-            channelNotificationPreferences(server, notificationPreferences)
+            // Per-channel notification preferences move with the notifications group.
             item {
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 TextButton(
-                    onClick = { model.command(Action.MarkServerRead, server.url) },
+                    onClick = {
+                        error = ""
+                        coroutines.launch {
+                            try {
+                                scope.session.markAllRead()
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (_: Exception) {
+                                error = ui(R.string.could_not_complete_action)
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(Icons.Outlined.DoneAll, null)
@@ -234,8 +240,8 @@ private fun ServerInfoSheet(
                     Text(ui(R.string.mark_server_as_read))
                 }
             }
-            if (appError.isNotBlank() || server.error.isNotBlank())
-                item { CommunityError(appError.ifBlank { server.error }) }
+            if (appError.isNotBlank() || error.isNotBlank())
+                item { CommunityError(appError.ifBlank { error }) }
         }
     }
 }

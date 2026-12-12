@@ -47,6 +47,7 @@ fn seed(tx: &Transaction<'_>, account: AccountId, index: u8) -> Result<Origin, O
         digest: [index; 32],
         pin: None,
         captured_session: None,
+        sources: Vec::new(),
     };
     tx.execute(
         "INSERT INTO expression_media(server_id,user_id,id,digest,payload) VALUES(?1,?2,?3,?4,?5)",

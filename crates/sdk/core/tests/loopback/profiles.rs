@@ -208,6 +208,74 @@ fn profile_batch_captured_before_reconnect_cannot_publish_in_the_new_generation(
 }
 
 #[test]
+fn a_profile_read_on_request_is_read_again_by_a_reconnect() -> Result {
+    let fixture = Fixture::new(Config::default())?;
+    fixture.run(async {
+        let before = profile(10);
+        let id = Uuid::parse_str(before.id.as_deref().unwrap())?;
+        fixture.server().set_profile(before.clone()).await?;
+        let session = signed_in(&fixture, "held-profile").await?;
+        session.profiles(&[id]).await?;
+        let mut snapshots = session.subscribe_resources();
+        resources(&mut snapshots, |snapshot| {
+            snapshot.profiles.get(id).is_some()
+        })
+        .await?;
+        let mut changed = before;
+        changed.description = Some("after-reconnect".into());
+        fixture.server().set_profile(changed).await?;
+        let generation = session.generation();
+        session.reconnect()?;
+        online(&session).await?;
+        let snapshot = resources(&mut snapshots, |snapshot| {
+            snapshot.generation != generation && snapshot.channel_census_complete
+        })
+        .await?;
+        let held = snapshot
+            .profiles
+            .get(id)
+            .ok_or("profile dropped by the refresh")?;
+        assert_eq!(held.description.as_deref(), Some("after-reconnect"));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn a_reconnect_reads_again_only_the_fifty_most_recent_profiles() -> Result {
+    let fixture = Fixture::new(Config::default())?;
+    fixture.run(async {
+        let mut ids = Vec::new();
+        for index in 100..151 {
+            let profile = profile(index);
+            ids.push(Uuid::parse_str(profile.id.as_deref().unwrap())?);
+            fixture.server().set_profile(profile).await?;
+        }
+        let session = signed_in(&fixture, "recent-profiles").await?;
+        // The oldest request first, then fifty newer ones.
+        session.profiles(&ids[..1]).await?;
+        session.profiles(&ids[1..]).await?;
+        let mut snapshots = session.subscribe_resources();
+        resources(&mut snapshots, |snapshot| snapshot.profiles.len() == 51).await?;
+        let generation = session.generation();
+        session.reconnect()?;
+        online(&session).await?;
+        let snapshot = resources(&mut snapshots, |snapshot| {
+            snapshot.generation != generation && snapshot.channel_census_complete
+        })
+        .await?;
+        assert!(snapshot.profiles.get(ids[0]).is_none());
+        assert!(
+            ids[1..]
+                .iter()
+                .all(|id| snapshot.profiles.get(*id).is_some())
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
 fn profile_admission_is_bounded_and_duplicate_ids_are_requested_only_once() -> Result {
     let fixture = Fixture::new(Config::default())?;
     fixture.run(async {

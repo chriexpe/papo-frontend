@@ -269,7 +269,7 @@ internal class IncomingChatFixture(
                 path.endsWith("/notifications") -> "{\"notifications\":[]}".toByteArray()
                 path.contains("/embeds/") || path.startsWith("/media/") -> {
                     mime = "image/png"
-                    context.assets.open("demo/portrait.png").use { it.readBytes() }
+                    testAsset("demo/portrait.png")
                 }
                 else -> {
                     status = "404 Not Found"

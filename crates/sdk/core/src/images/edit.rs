@@ -270,7 +270,8 @@ pub enum FixedImage {
     ServerIcon,
     /// Custom emoji: 320 × 320 PNG, at most 256 KiB (the backend's emoji cap). A GIF the
     /// backend takes as it is (no turn or crop, at most 512 px and 256 KiB once cleaned) goes
-    /// unchanged, its animation kept.
+    /// unchanged, its animation kept. An animation for any target is written as a GIF at the
+    /// target's size, smaller while it passes the cap.
     Emoji,
 }
 

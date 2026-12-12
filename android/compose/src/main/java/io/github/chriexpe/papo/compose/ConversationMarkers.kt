@@ -1,10 +1,12 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -12,11 +14,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,37 +34,48 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.ReadingView
 import kotlin.math.roundToInt
 
-/** This is the only composition that observes the moving read-boundary IDs. */
+/**
+ * This is the only composition that observes the moving read boundaries: the SDK's first unread
+ * message and, with the catch-up setting, its catch-up block.
+ */
 @Composable
 internal fun ConversationReadMarkers(
     list: LazyListState,
-    reading: State<ReadingView>,
+    unreadStart: String?,
+    gapStart: String?,
+    gapEnd: String?,
     catchUp: Boolean,
     topPadding: Dp,
     bottomPadding: Dp,
     avatars: Boolean,
 ) {
-    val value = reading.value
     val boundaries = buildList {
-        if (catchUp && value.gapStart.isNotBlank())
-            add(
-                ReadBoundary(
-                    value.gapStart,
-                    ui(R.string.unread_below),
-                    "unread-gap-start",
-                    true,
-                    "↓",
-                )
-            )
-        if (value.unreadStart.isNotBlank() && (!catchUp || value.unreadStart != value.gapStart))
-            add(ReadBoundary(value.unreadStart, ui(R.string.new_messages), "unread-new", true, "•"))
-        if (catchUp && value.gapEnd.isNotBlank())
-            add(ReadBoundary(value.gapEnd, ui(R.string.unread_above), "unread-gap-end", false, "↑"))
+        if (catchUp && gapStart != null)
+            add(ReadBoundary(gapStart, ui(R.string.unread_below), "unread-gap-start", true, "↓"))
+        if (unreadStart != null && (!catchUp || unreadStart != gapStart))
+            add(ReadBoundary(unreadStart, ui(R.string.new_messages), "unread-new", true, "•"))
+        if (catchUp && gapEnd != null)
+            add(ReadBoundary(gapEnd, ui(R.string.unread_above), "unread-gap-end", true, "↑"))
     }
     ReadBoundaryOverlay(list, boundaries, topPadding, bottomPadding, avatars)
+}
+
+/** A gap whose fill failed: it stays unknown, never read, until Retry. */
+@Composable
+internal fun HistoryGapFailed(onRetry: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("history-gap-failed"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            ui(R.string.couldn_t_load_these_messages),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        TextButton(onClick = onRetry) { Text(ui(R.string.retry)) }
+    }
 }
 
 internal data class ReadBoundary(

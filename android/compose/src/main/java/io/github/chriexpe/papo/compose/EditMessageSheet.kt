@@ -3,46 +3,76 @@
 package io.github.chriexpe.papo.compose
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
+import com.papo.sdk.generated.FfiMessageTarget
+import com.papo.sdk.generated.FfiOperationKind
+import com.papo.sdk.generated.encodeComposerMentions
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
-/** Editing has its own bound draft; changing it never replaces the unsent chat composer. */
+/**
+ * Editing has its own bound draft; it never replaces the unsent chat composer. The text is decoded
+ * with its mentions named, and Save queues the edit in the SDK's outbox, which applies it even if
+ * the app closes. Embeds are left as they are.
+ */
 @Composable
 internal fun EditMessageSheet(
-    message: ChatMessage,
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
+    channelId: String,
+    message: MessageItem,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    val accountKey = "${scope.account.serverId}/${scope.account.userId}/${message.id}"
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var draft by
-        rememberSaveable(server.url, server.me, message.id, stateSaver = ComposerDraft.Saver) {
+        rememberSaveable(accountKey, stateSaver = ComposerDraft.Saver) {
             mutableStateOf(ComposerDraft())
         }
-    var loaded by rememberSaveable(server.url, server.me, message.id) { mutableStateOf(false) }
+    var loaded by rememberSaveable(accountKey) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(server.url, server.me, message.id) {
+    LaunchedEffect(accountKey) {
         if (!loaded)
             try {
-                draft = model.editableMessage(server, message.content)
+                draft =
+                    ComposerDraft.fromDecoded(scope.session.decodeComposerMentions(message.source))
                 loaded = true
-            } catch (e: CancellationException) {
-                throw e
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (_: Exception) {
                 error = ui(R.string.edit_message_load_failed)
             }
@@ -54,23 +84,27 @@ internal fun EditMessageSheet(
             keyboard?.show()
         }
     }
-    val canSave =
-        loaded &&
-            !busy &&
-            (draft.text.isNotBlank() ||
-                message.attachments.isNotEmpty() ||
-                message.embeds.any { it.sourceType == "custom" })
+    val canSave = loaded && !busy && (draft.text.isNotBlank() || message.hasMedia)
     fun save() {
         if (!canSave) return
         busy = true
         error = ""
-        scope.launch {
+        scope.work.launch {
             try {
-                // Omit embeds: text edits preserve their existing IDs and media.
-                model.editMessage(server, message.id, draft)
+                val bindings =
+                    draft.mentions.filter { it.valid(draft.text) }.map { it.binding(draft.text) }
+                val content = encodeComposerMentions(draft.text, bindings)
+                scope.session
+                    .outgoing()
+                    .enqueue(
+                        channelId,
+                        UUID.randomUUID().toString(),
+                        FfiOperationKind.Edit(FfiMessageTarget.Remote(message.id), content, null),
+                        nowMicros(),
+                    )
                 onDismiss()
-            } catch (e: CancellationException) {
-                throw e
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (_: Exception) {
                 error = ui(R.string.edit_message_save_failed)
             } finally {
@@ -113,12 +147,10 @@ internal fun EditMessageSheet(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier.fillMaxWidth().testTag("edit-message-field"),
                     ) {
-                        // Reuse rich input for bound mentions/stickers. Enter keeps a newline
-                        // here even when Enter-to-send is enabled for the chat composer.
+                        // Enter keeps a newline here even with Enter-to-send in the chat composer.
                         ComposerInput(
                             draft,
-                            server,
-                            model,
+                            scope,
                             ui(R.string.message),
                             { draft = it },
                             Modifier.fillMaxWidth().heightIn(min = 104.dp).focusRequester(focus),
@@ -126,7 +158,7 @@ internal fun EditMessageSheet(
                             enabled = !busy,
                         )
                     }
-                    if (!busy) ComposerSuggestions(draft, server, model) { draft = it }
+                    if (!busy) ComposerSuggestions(draft, scope, channelId) { draft = it }
                 }
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             }
@@ -138,8 +170,7 @@ internal fun EditMessageSheet(
                     onClick = ::save,
                     modifier = Modifier.testTag("edit-message-save"),
                 ) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text(ui(R.string.save))
+                    Text(ui(R.string.save))
                 }
             }
         }

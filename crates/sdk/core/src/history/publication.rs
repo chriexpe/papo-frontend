@@ -225,19 +225,15 @@ impl Publication {
             .get(&id)
             .filter(|entry| entry.timeline && !entry.deleted);
         let Some(entry) = entry else {
-            if let Some(old) = self.payloads.remove(&id) {
-                let index = self
-                    .keys
-                    .binary_search(&old.key)
-                    .map_err(|_| CacheError::InvalidData)?;
-                self.keys.remove(index);
-                self.messages.remove(index);
-                self.payload_bytes = self.payload_bytes.saturating_sub(old.bytes.len());
-            }
-            return Ok(());
+            return self.remove_payload(id);
         };
         let message = entry.message.as_ref().ok_or(CacheError::InvalidData)?;
         let key = entry.point.as_ref().ok_or(CacheError::InvalidData)?.key()?;
+        // A message never moves within one cache incarnation. A new one may hold it elsewhere:
+        // the server contradicted the old cache, which was replaced.
+        if !same && self.payloads.get(&id).is_some_and(|old| old.key != key) {
+            self.remove_payload(id)?;
+        }
         let previous = self.payloads.get(&id);
         if same && previous.is_some_and(|old| old.revision == entry.revision && old.key == key) {
             return Ok(());
@@ -283,6 +279,19 @@ impl Publication {
         }
         self.payload_bytes = self.payload_bytes.saturating_add(payload.bytes.len());
         self.payloads.insert(id, payload);
+        Ok(())
+    }
+
+    fn remove_payload(&mut self, id: [u8; 16]) -> Result<(), HistoryError> {
+        if let Some(old) = self.payloads.remove(&id) {
+            let index = self
+                .keys
+                .binary_search(&old.key)
+                .map_err(|_| CacheError::InvalidData)?;
+            self.keys.remove(index);
+            self.messages.remove(index);
+            self.payload_bytes = self.payload_bytes.saturating_sub(old.bytes.len());
+        }
         Ok(())
     }
 

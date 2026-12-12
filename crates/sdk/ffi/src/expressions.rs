@@ -59,6 +59,19 @@ impl From<FfiGif> for sdk::Gif {
     }
 }
 
+/// A picked GIF as the message that sends it: its link, which the server makes a GIF embed, and
+/// the GIF's metadata for confirmed-send bookkeeping. Selection records no recent.
+///
+/// # Errors
+/// Returns `InvalidData` when the GIF's metadata fails the shared validation.
+#[uniffi::export]
+pub fn gif_message(
+    gif: FfiGif,
+) -> Result<crate::outgoing_payload::FfiOutgoingMessage, FfiExpressionError> {
+    let message = sdk::Gif::from(gif).message()?;
+    Ok((&message).into())
+}
+
 /// Typed expression storage, lifecycle or provider failure.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiExpressionError {
@@ -380,5 +393,40 @@ impl FfiSession {
                 searches: value.value,
             })
             .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FfiExpressionError, FfiGif, gif_message};
+
+    fn gif(url: &str) -> FfiGif {
+        FfiGif {
+            id: "abc".into(),
+            url: url.into(),
+            page_url: "https://giphy.com/gifs/abc".into(),
+            title: "A GIF".into(),
+            width: 200,
+            height: 100,
+            preview_url: String::new(),
+            preview_width: 0,
+            preview_height: 0,
+        }
+    }
+
+    #[test]
+    fn a_picked_gif_sends_its_link_with_its_metadata() {
+        let message = gif_message(gif("https://giphy.com/gifs/abc")).unwrap();
+        assert_eq!(message.content, "https://giphy.com/gifs/abc");
+        assert_eq!(message.gif.map(|gif| gif.id).as_deref(), Some("abc"));
+        assert!(message.attachments.is_empty());
+    }
+
+    #[test]
+    fn a_gif_with_an_unsafe_link_is_refused() {
+        assert!(matches!(
+            gif_message(gif("http://giphy.com/gifs/abc")),
+            Err(FfiExpressionError::InvalidData)
+        ));
     }
 }

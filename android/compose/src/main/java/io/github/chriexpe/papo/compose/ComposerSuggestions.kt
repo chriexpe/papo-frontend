@@ -11,7 +11,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.EmojiView
+import androidx.compose.ui.unit.sp
+import com.papo.sdk.generated.FfiCustomEmoji
+import com.papo.sdk.generated.FfiEmojiSuggestion
+import com.papo.sdk.generated.FfiMentionTarget
+import com.papo.sdk.generated.FfiUnicodeEmoji
 
 internal sealed interface ComposerSuggestion {
     val key: String
@@ -20,54 +24,48 @@ internal sealed interface ComposerSuggestion {
         override val key = "everyone"
     }
 
-    data class User(val person: Person) : ComposerSuggestion {
-        override val key = "person/${person.id}"
+    data class User(val userId: String, val name: String, val username: String?) :
+        ComposerSuggestion {
+        override val key = "person/$userId"
     }
 
-    data class Sticker(val emoji: EmojiView) : ComposerSuggestion {
+    data class Sticker(val emoji: FfiCustomEmoji) : ComposerSuggestion {
         override val key = "sticker/${emoji.id}"
     }
 
-    data class Unicode(val emoji: UnicodeEmoji) : ComposerSuggestion {
+    data class Unicode(val emoji: FfiUnicodeEmoji) : ComposerSuggestion {
         override val key = "unicode/${emoji.glyph}"
     }
 }
 
-internal fun ServerState.canSuggestEveryone(channelId: String = selected): Boolean =
-    me.isNotEmpty() &&
-        capabilities.everyoneMessage &&
-        channels.any { it.id == channelId && it.kind in setOf("text", "voice") }
+/** At most this many emoji completions; the list scrolls inside a 216 dp popup. */
+private const val EMOJI_SUGGESTIONS: UInt = 40u
 
-internal fun composerSuggestions(
+/**
+ * Completions for the open @ or : token. People and the "everyone" token, with its eligibility,
+ * come from the SDK; emoji from the account's catalog search, server stickers first.
+ */
+internal fun AccountScope.composerSuggestions(
     trigger: ComposerTrigger,
-    server: ServerState,
-    unicode: List<UnicodeEmoji>,
-    channelId: String = server.selected,
-): List<ComposerSuggestion> = buildList {
-    val query = trigger.query
-    if (trigger.people) {
-        // This is a plain protocol token, not a synthetic user binding. Never offer it in DMs.
-        if (server.canSuggestEveryone(channelId) && "everyone".startsWith(query, true))
-            add(ComposerSuggestion.Everyone)
-        server.members
-            .filter { it.name.contains(query, true) || it.username.contains(query, true) }
-            .sortedWith(
-                compareBy<Person> { !it.name.startsWith(query, true) }
-                    .thenBy { it.name.lowercase() }
-            )
-            .forEach { add(ComposerSuggestion.User(it)) }
-    } else {
-        // Server stickers retain priority, including when their alias matches a Unicode keyword.
-        server.emojis
-            .filter { it.name.contains(query, true) }
-            .sortedWith(
-                compareBy<EmojiView> { !it.name.startsWith(query, true) }
-                    .thenBy { it.name.lowercase() }
-            )
-            .forEach { add(ComposerSuggestion.Sticker(it)) }
-        matchingUnicodeEmoji(unicode, query).forEach { add(ComposerSuggestion.Unicode(it)) }
-    }
-}
+    channelId: String,
+): List<ComposerSuggestion> =
+    if (trigger.people)
+        runCatching { session.mentionSuggestions(channelId, trigger.query) }
+            .getOrDefault(emptyList())
+            .map { suggestion ->
+                when (val target = suggestion.target) {
+                    is FfiMentionTarget.User ->
+                        ComposerSuggestion.User(target.userId, suggestion.name, suggestion.username)
+                    FfiMentionTarget.Everyone -> ComposerSuggestion.Everyone
+                }
+            }
+    else
+        emojiSearch(trigger.query, EMOJI_SUGGESTIONS).map { suggestion ->
+            when (suggestion) {
+                is FfiEmojiSuggestion.Custom -> ComposerSuggestion.Sticker(suggestion.emoji)
+                is FfiEmojiSuggestion.Unicode -> ComposerSuggestion.Unicode(suggestion.emoji)
+            }
+        }
 
 internal fun ComposerDraft.pickSuggestion(
     suggestion: ComposerSuggestion,
@@ -76,7 +74,7 @@ internal fun ComposerDraft.pickSuggestion(
     when (suggestion) {
         ComposerSuggestion.Everyone -> insert("@everyone", trigger)
         is ComposerSuggestion.User ->
-            insert("@${suggestion.person.name}", trigger, suggestion.person)
+            insert("@${suggestion.name}", trigger, suggestion.userId, suggestion.name)
         is ComposerSuggestion.Sticker -> insert(":${suggestion.emoji.name}:", trigger)
         is ComposerSuggestion.Unicode -> insert(suggestion.emoji.glyph, trigger)
     }
@@ -84,37 +82,25 @@ internal fun ComposerDraft.pickSuggestion(
 @Composable
 internal fun ComposerSuggestions(
     draft: ComposerDraft,
-    server: ServerState,
-    model: PapoViewModel,
-    channelId: String = server.selected,
+    scope: AccountScope,
+    channelId: String,
     onPick: (ComposerDraft) -> Unit,
 ) {
     val trigger = draft.trigger() ?: return
-    // People suggestions never need the emoji asset, even on the first cold trigger.
-    val standard by rememberUnicodeEmojiCatalog(enabled = !trigger.people)
     val suggestions =
-        remember(
-            trigger,
-            standard,
-            server.members,
-            server.emojis,
-            server.capabilities,
-            server.me,
-            server.channels,
-            channelId,
-        ) {
-            composerSuggestions(trigger, server, standard, channelId)
+        remember(trigger, scope, channelId, scope.emojis, scope.members.version) {
+            scope.composerSuggestions(trigger, channelId)
         }
     if (suggestions.isEmpty()) return
     GlassPill(Modifier.fillMaxWidth().padding(bottom = 8.dp), radius = 24) {
         // A new token/query starts at the first match rather than inheriting another list's scroll.
-        key(server.url, server.me, trigger.start, trigger.people, trigger.query) {
+        key(scope, trigger.start, trigger.people, trigger.query) {
             LazyColumn(
                 Modifier.heightIn(max = 216.dp).testTag("composer-suggestions"),
                 contentPadding = PaddingValues(6.dp),
             ) {
                 items(suggestions, key = { it.key }) { suggestion ->
-                    ComposerSuggestionRow(suggestion, server, model) {
+                    ComposerSuggestionRow(suggestion) {
                         onPick(draft.pickSuggestion(suggestion, trigger))
                     }
                 }
@@ -124,12 +110,7 @@ internal fun ComposerSuggestions(
 }
 
 @Composable
-private fun ComposerSuggestionRow(
-    suggestion: ComposerSuggestion,
-    server: ServerState,
-    model: PapoViewModel,
-    onClick: () -> Unit,
-) {
+private fun ComposerSuggestionRow(suggestion: ComposerSuggestion, onClick: () -> Unit) {
     when (suggestion) {
         ComposerSuggestion.Everyone ->
             SuggestionRow(
@@ -139,22 +120,20 @@ private fun ComposerSuggestionRow(
                 ui(R.string.mention_everyone),
                 onClick,
             )
-        is ComposerSuggestion.User -> {
-            val person = suggestion.person
+        is ComposerSuggestion.User ->
             SuggestionRow(
-                person.name,
-                person.username,
-                { UserAvatar(person.id, person.name) },
-                ui(R.string.mention_named, person.name),
+                suggestion.name,
+                suggestion.username.orEmpty(),
+                { UserAvatar(suggestion.userId, suggestion.name) },
+                ui(R.string.mention_named, suggestion.name),
                 onClick,
             )
-        }
         is ComposerSuggestion.Sticker -> {
             val emoji = suggestion.emoji
             SuggestionRow(
                 ":${emoji.name}:",
                 ui(R.string.server_sticker),
-                { EmojiGlyph(server, EmojiChoice(emoji.id, true, emoji.name), 36, model) },
+                { CustomEmojiGlyph(emoji.id, ":${emoji.name}:", 36) },
                 ui(R.string.insert_sticker, emoji.name),
                 onClick,
             )
@@ -162,9 +141,9 @@ private fun ComposerSuggestionRow(
         is ComposerSuggestion.Unicode -> {
             val emoji = suggestion.emoji
             SuggestionRow(
-                emoji.keywords,
+                if (AppLanguage.locale.language == "pt") emoji.namePt else emoji.nameEn,
                 ui(R.string.emoji),
-                { EmojiGlyph(server, EmojiChoice(emoji.glyph), 36, model) },
+                { Text(emoji.glyph, fontSize = 36.sp, maxLines = 1) },
                 ui(R.string.composer_insert_unicode, emoji.glyph),
                 onClick,
             )

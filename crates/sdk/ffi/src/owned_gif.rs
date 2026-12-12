@@ -122,6 +122,23 @@ impl FfiSession {
         Ok((&gif).into())
     }
 
+    /// The owned GIF this account keeps as a favorite that was saved from `source`, if any: a
+    /// message's GIF shows it as already saved.
+    /// # Errors
+    /// Preserves invalid identity, closed account and durable read failures.
+    pub async fn saved_owned_gif(
+        &self,
+        source: FfiOwnedGifSource,
+    ) -> Result<Option<FfiOwnedGif>, FfiOwnedGifError> {
+        Ok(self
+            .inner
+            .expressions()
+            .saved_owned_gif(source.try_into()?)
+            .await?
+            .as_ref()
+            .map(Into::into))
+    }
+
     /// Adds/removes this exact account's owned favorite ref; other existing owners remain intact.
     /// # Errors
     /// Preserves invalid identity, absent source, favorite-count, durable and account failures.

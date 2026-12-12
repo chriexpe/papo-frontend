@@ -25,8 +25,15 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.papo.sdk.DirectMessageState
+import com.papo.sdk.collectWhileActive
+import com.papo.sdk.directMessageDeliveries
+import com.papo.sdk.generated.FfiAccountId
+import com.papo.sdk.generated.FfiDirectMessageItem
+import com.papo.sdk.generated.displayName
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.InboxItem
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun GlobalAction(
@@ -65,64 +72,55 @@ internal fun GlobalAction(
 /** Shared by server-scoped and global lists; only the scope label changes. */
 @Composable
 internal fun DirectMessageItem(
-    server: ServerState,
-    model: PapoViewModel,
-    channel: Conversation,
+    scope: AccountScope,
+    dm: FfiDirectMessageItem,
     onOpen: () -> Unit,
     onProfile: () -> Unit,
-    showServer: Boolean = false,
+    serverName: String? = null,
 ) {
-    var options by remember(server.url, server.me, channel.id) { mutableStateOf(false) }
-    CompositionLocalProvider(LocalProfileContext provides ProfileContext(server, model)) {
-        DensityListItem(
-            headlineContent = {
-                Text(
-                    channel.name,
-                    color = userNameColor(channel.userId),
-                    fontWeight = if (channel.unread) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            supportingContent =
-                if (showServer)
-                    ({ Text(server.name, maxLines = 1, overflow = TextOverflow.Ellipsis) })
-                else null,
-            leadingContent = {
-                Box(
-                    Modifier.size(48.dp).clickable(onClick = onProfile),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    UserAvatar(
-                        channel.userId,
-                        channel.name,
-                        Modifier.size(LocalUiDimensions.current.listIcon),
-                    )
+    val name = displayName(dm.nickname, dm.username) ?: ui(R.string.someone)
+    val badge = ConversationBadge.of(scope.badges(dm.channelId))
+    DensityListItem(
+        headlineContent = {
+            Text(
+                name,
+                color = userNameColor(dm.userId),
+                fontWeight = if (badge.unread) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent =
+            if (serverName != null)
+                ({ Text(serverName, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            else null,
+        leadingContent = {
+            Box(
+                Modifier.size(48.dp).clickable(onClick = onProfile),
+                contentAlignment = Alignment.Center,
+            ) {
+                CompositionLocalProvider(LocalAccountScope provides scope) {
+                    UserAvatar(dm.userId, name, Modifier.size(LocalUiDimensions.current.listIcon))
                 }
-            },
-            trailingContent = {
-                if (channel.mentions > 0) Badge { Text(channel.mentions.toString()) }
-                else if (channel.unread)
-                    Box(
-                        Modifier.size(8.dp)
-                            .background(MaterialTheme.colorScheme.primary, CircleShape)
-                    )
-                else Icon(Icons.Outlined.ChevronRight, null)
-            },
-            modifier =
-                Modifier.testTag("dm-${server.key}-${channel.id}")
-                    .clip(RoundedCornerShape(18.dp))
-                    .combinedClickable(
-                        onClick = onOpen,
-                        onLongClick = { options = true },
-                        onLongClickLabel = ui(R.string.conversation_options),
-                    ),
-        )
-    }
-    if (options)
-        key(server.url, server.me, channel.id) {
-            DirectMessageOptions(server, model, channel) { options = false }
-        }
+            }
+        },
+        trailingContent = {
+            val label = badge.label
+            if (label != null) Badge { Text(label) }
+            else if (badge.unread)
+                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            else Icon(Icons.Outlined.ChevronRight, null)
+        },
+        // Conversation options (hide, block) move with the people group.
+        modifier =
+            Modifier.testTag("dm-${dm.account.serverId}-${dm.account.userId}-${dm.channelId}")
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = {},
+                    onLongClickLabel = ui(R.string.conversation_options),
+                ),
+    )
 }
 
 @Composable
@@ -147,39 +145,33 @@ private fun GlobalHeader(title: String, onBack: () -> Unit, action: @Composable 
     }
 }
 
-internal data class ScopedDirect(val server: ServerState, val channel: Conversation)
-
-internal fun globalDirects(state: PapoState, query: String) =
-    state.servers
-        .filter { it.screen == "chat" && it.me.isNotBlank() }
-        .flatMap { server ->
-            server.dms
-                .filter { dm ->
-                    listOf(
-                            dm.name,
-                            server.name,
-                            server.members.firstOrNull { it.id == dm.userId }?.username.orEmpty(),
-                        )
-                        .any { it.contains(query.trim(), true) }
-                }
-                .map { ScopedDirect(server, it) }
-        }
-        .sortedWith(
-            compareByDescending<ScopedDirect> { it.channel.unread }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.channel.name }
-                .thenBy { it.server.url }
-        )
-
+/**
+ * Every signed-in account's direct conversations in one list, in the SDK's newest-activity order.
+ * Each row keeps its own account; opening it uses that account, never the shown one.
+ */
 @Composable
 internal fun GlobalDirectMessages(
-    state: PapoState,
-    model: PapoViewModel,
+    scopes: Map<FfiAccountId, AccountScope>,
+    serverNames: Map<FfiAccountId, String>,
     onBack: () -> Unit,
-    onProfile: (ServerState, String) -> Unit,
-    onOpen: (ServerState, Conversation) -> Unit,
+    onProfile: (FfiAccountId, String) -> Unit,
+    onOpen: (FfiAccountId, String) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     BackHandler(onBack = onBack)
+    val owner = LocalLifecycleOwner.current
+    val sessions = scopes.values.map { it.session }
+    val state = remember(sessions) { DirectMessageState() }
+    DisposableEffect(state, owner) {
+        val collection =
+            directMessageDeliveries(sessions).collectWhileActive(owner, onFailure = {}) {
+                state.apply(it)
+            }
+        onDispose {
+            collection.cancel()
+            state.close()
+        }
+    }
     Column(Modifier.fillMaxSize().testTag("global-direct-messages")) {
         GlobalHeader(ui(R.string.direct_messages), onBack)
         OutlinedTextField(
@@ -199,7 +191,14 @@ internal fun GlobalDirectMessages(
                     }
             },
         )
-        val rows = globalDirects(state, query)
+        val needle = query.trim()
+        val rows =
+            state.rows.items.filter { dm ->
+                needle.isEmpty() ||
+                    listOf(dm.nickname, dm.username, serverNames[dm.account]).any {
+                        it.orEmpty().contains(needle, true)
+                    }
+            }
         LazyColumn(
             Modifier.weight(1f).hazeSource(LocalHaze.current).testTag("global-direct-list"),
             contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 140.dp),
@@ -213,122 +212,138 @@ internal fun GlobalDirectMessages(
                         else ui(R.string.search_by_nickname_username_or_server_name),
                     )
                 }
-            items(rows, key = { "${it.server.url}/${it.server.me}/${it.channel.id}" }) { row ->
+            items(
+                rows,
+                key = { "${it.account.serverId}/${it.account.userId}/${it.channelId}" },
+            ) { dm ->
+                val scope = scopes[dm.account] ?: return@items
                 DirectMessageItem(
-                    row.server,
-                    model,
-                    row.channel,
-                    { onOpen(row.server, row.channel) },
-                    { onProfile(row.server, row.channel.userId) },
-                    showServer = true,
+                    scope,
+                    dm,
+                    { onOpen(dm.account, dm.channelId) },
+                    { onProfile(dm.account, dm.userId) },
+                    serverName = serverNames[dm.account].orEmpty(),
                 )
             }
         }
     }
 }
 
+/**
+ * Every signed-in account's notifications in one list, newest first, in the established layout: the
+ * SDK's inbox (the reliable list, apart from banners), older pages per account, Read per row and
+ * for everything loaded. Opening a row uses its own account and the SDK's target.
+ */
 @Composable
 internal fun GlobalNotifications(
-    state: PapoState,
-    model: PapoViewModel,
+    inboxes: AccountInboxes,
+    scopes: Map<FfiAccountId, AccountScope>,
+    serverNames: Map<FfiAccountId, String>,
     onBack: () -> Unit,
-    onOpen: (ServerState, InboxItem) -> Unit,
-    inbox: NotificationInbox = model.notificationInbox,
+    onOpen: (FfiAccountId, String, String) -> Unit,
 ) {
-    val servers = state.servers.filter { it.screen == "chat" && it.me.isNotBlank() }
-    val owners = servers.map { listOf(it.url, it.me, it.notificationCount, it.inboxRevision) }
+    val coroutines = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    DisposableEffect(inbox) {
-        inbox.show(servers)
-        onDispose { inbox.hide() }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(inboxes) {
+        loading = true
+        inboxes.reload()
+        loading = false
     }
-    LaunchedEffect(inbox) { inbox.messages.collect { snackbar.showSnackbar(it) } }
     BackHandler(onBack = onBack)
-    LaunchedEffect(owners) { inbox.synchronize(servers) }
-    val active = servers.mapNotNull { server ->
-        inbox.pages[server.inboxOwner()]?.let { server to it }
+    val rows = inboxes.entries
+    val unread = rows.count { !inboxes.read(it) }
+    fun failedRead() {
+        coroutines.launch { snackbar.showSnackbar(ui(R.string.couldn_t_mark_notification_as_read)) }
     }
-    val rows =
-        active
-            .flatMap { (server, page) -> page.items.map { ScopedNotice(server, it) } }
-            .sortedWith(
-                compareByDescending<ScopedNotice> { it.item.orderTime }
-                    .thenBy { it.server.url }
-                    .thenByDescending { it.item.id }
-            )
-    val unread = rows.count { !it.item.read }
     Box(Modifier.fillMaxSize().testTag("global-notifications")) {
         Column(Modifier.fillMaxSize()) {
             GlobalHeader(ui(R.string.notifications), onBack) {
                 IconButton(
-                    onClick = inbox::markLoaded,
-                    enabled = unread > 0 && !inbox.marking && inbox.reading.isEmpty(),
+                    onClick = {
+                        coroutines.launch { if (!inboxes.markLoaded()) failedRead() }
+                    },
+                    enabled = unread > 0 && !inboxes.marking,
                     modifier =
                         Modifier.testTag("mark-loaded-notifications").semantics {
                             contentDescription = uiQuantity(R.plurals.inbox_mark_loaded, unread)
                         },
                 ) {
-                    if (inbox.marking)
+                    if (inboxes.marking)
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else
-                        Icon(
-                            Icons.Outlined.DoneAll,
-                            null,
-                        )
+                    else Icon(Icons.Outlined.DoneAll, null)
                 }
             }
-            if (active.any { it.second.loading })
+            if (loading || inboxes.accounts.values.any { it.loading })
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
             LazyColumn(
                 Modifier.weight(1f).hazeSource(LocalHaze.current).testTag("notification-list"),
                 contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 140.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (
-                    rows.isEmpty() &&
-                        active.none { it.second.loading || it.second.error.isNotBlank() }
-                )
+                if (rows.isEmpty() && !loading && inboxes.accounts.values.none { it.failed })
                     item {
                         EmptyState(
                             ui(R.string.all_quiet_for_now),
                             ui(R.string.notifications_from_your_signed_in_servers_will_appear_here),
                         )
                     }
-                items(rows, key = { "${it.server.url}/${it.server.me}/${it.item.id}" }) { notice ->
-                    NotificationInboxRow(
-                        notice,
-                        model,
-                        inbox.marking ||
-                            (notice.server.inboxOwner() to notice.item.id) in inbox.reading,
-                        onRead = { inbox.readOne(notice.server.inboxOwner(), notice.item.id) },
-                        onOpen = onOpen,
-                    )
+                items(rows, key = { it.key }) { entry ->
+                    val scope = scopes[entry.view.account]
+                    CompositionLocalProvider(LocalAccountScope provides scope) {
+                        NotificationInboxRow(
+                            entry,
+                            scope,
+                            serverNames[entry.view.account].orEmpty(),
+                            read = inboxes.read(entry),
+                            reading = inboxes.marking,
+                            onRead = {
+                                coroutines.launch {
+                                    if (!inboxes.markRead(listOf(entry))) failedRead()
+                                }
+                            },
+                            onOpen = { channel, message ->
+                                onOpen(entry.view.account, channel, message)
+                            },
+                        )
+                    }
                 }
                 items(
-                    active.filter { it.second.hasMore || it.second.error.isNotBlank() },
-                    key = { "page/${it.first.url}/${it.first.me}" },
-                ) { (server, page) ->
-                    val owner = server.inboxOwner()
+                    inboxes.accounts.entries
+                        .filter { it.value.next != null || it.value.failed }
+                        .map { it.key to it.value },
+                    key = { "page/${it.first.serverId}/${it.first.userId}" },
+                ) { (account, inbox) ->
                     Column(
                         Modifier.fillMaxWidth().padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(server.name, style = MaterialTheme.typography.labelLarge)
-                        if (page.error.isNotBlank()) {
-                            Text(page.error, color = MaterialTheme.colorScheme.error)
-                            TextButton(enabled = !page.loading, onClick = { inbox.retry(owner) }) {
+                        Text(
+                            serverNames[account].orEmpty(),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        if (inbox.failed)
+                            TextButton(
+                                enabled = !inbox.loading,
+                                onClick = {
+                                    coroutines.launch {
+                                        if (inbox.next != null) inboxes.more(account)
+                                        else inboxes.reload()
+                                    }
+                                },
+                            ) {
                                 Text(ui(R.string.retry))
                             }
-                        } else {
-                            LaunchedEffect(owner, page.data?.cursor, page.loading) {
-                                if (!page.loading) inbox.more(owner)
+                        else {
+                            // Older pages come as the list's end shows, as before.
+                            LaunchedEffect(account, inbox.next, inbox.loading) {
+                                if (!inbox.loading) inboxes.more(account)
                             }
                             TextButton(
-                                enabled = !page.loading,
-                                onClick = { inbox.more(owner) },
-                                modifier = Modifier.testTag("inbox-more-${server.key}"),
+                                enabled = !inbox.loading,
+                                onClick = { coroutines.launch { inboxes.more(account) } },
                             ) {
-                                if (page.loading)
+                                if (inbox.loading)
                                     CircularProgressIndicator(
                                         Modifier.size(18.dp),
                                         strokeWidth = 2.dp,

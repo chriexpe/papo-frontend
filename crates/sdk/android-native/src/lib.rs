@@ -40,6 +40,30 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeInitialize(
     }
 }
 
+/// Desktop's `PAPO_DEV_LOOPBACK=1`, for Android: a debug build run after
+/// `adb shell setprop debug.papo.dev_loopback 1` lets a server on plain-HTTP loopback (the SDK's
+/// test server, through `adb reverse`) keep its Secure sign-in cookie. While it is set the SDK
+/// connects only to loopback servers. Release builds never read the property.
+fn dev_loopback() -> bool {
+    cfg!(debug_assertions) && system_property("debug.papo.dev_loopback").as_deref() == Some("1")
+}
+
+#[cfg(target_os = "android")]
+fn system_property(name: &str) -> Option<String> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let mut value = [0 as libc::c_char; libc::PROP_VALUE_MAX as usize];
+    // SAFETY: `name` is NUL-terminated and `value` has the PROP_VALUE_MAX bytes the call may write.
+    unsafe { libc::__system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+    // SAFETY: the call always NUL-terminates `value`, also when the property is unset.
+    let value = unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) };
+    value.to_str().ok().map(str::to_owned)
+}
+
+#[cfg(not(target_os = "android"))]
+fn system_property(_name: &str) -> Option<String> {
+    None
+}
+
 /// Returns a generated owned native-services handle from this exact final image.
 /// The host initializes linked plugins before opening a client. Export tools stay explicitly
 /// unavailable until a host has a real SDK `MediaExporter` implementation to inject.
@@ -56,6 +80,7 @@ pub extern "system" fn Java_com_papo_sdk_NativeVideo_nativeServices(
         let config = papo_sdk::ClientConfig {
             media_engine: Some(factory.clone()),
             voice_recorder: Some(factory),
+            insecure_loopback: dev_loopback(),
             ..Default::default()
         };
         Ok(FfiNativeServices::from_sdk(config))

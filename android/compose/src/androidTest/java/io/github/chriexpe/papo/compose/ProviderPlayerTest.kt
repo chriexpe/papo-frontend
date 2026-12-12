@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.util.Base64
 import android.view.View
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -38,7 +39,7 @@ import org.junit.Test
 /** Local HTML/video exercise Chromium without relying on YouTube/network availability. */
 class ProviderPlayerTest {
     @get:Rule val compose = createEmptyComposeRule()
-    private lateinit var activity: ActivityScenario<MainActivity>
+    private lateinit var activity: ActivityScenario<ComponentActivity>
     private lateinit var web: ProviderWebView
     private var replies = 0
     private var actions = 0
@@ -47,7 +48,9 @@ class ProviderPlayerTest {
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @Before
     fun launch() {
-        activity = ActivityScenario.launch(MainActivity::class.java)
+        // A plain host: the app's own screen would make SDK calls that Compose's test interceptor
+        // resumes on the SDK's native callback thread (S14), and this fixture needs none of it.
+        activity = ActivityScenario.launch(ComponentActivity::class.java)
         activity.onActivity { host ->
             host.setContent {
                 MaterialTheme {
@@ -76,12 +79,7 @@ class ProviderPlayerTest {
         onView(isAssignableFrom(ProviderWebView::class.java)).check { view, _ ->
             web = view as ProviderWebView
         }
-        val clip =
-            InstrumentationRegistry.getInstrumentation()
-                .targetContext
-                .assets
-                .open("demo/clip.mp4")
-                .use { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
+        val clip = Base64.encodeToString(testAsset("demo/clip.mp4"), Base64.NO_WRAP)
         activity.onActivity {
             web.loadDataWithBaseURL(
                 "https://provider.example/",

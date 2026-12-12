@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.papo.sdk.generated.FfiClient
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -118,22 +119,24 @@ private fun NavigationDestination(
 
 @Composable
 internal fun ServerList(
-    state: PapoState,
-    model: PapoViewModel,
+    client: FfiClient,
+    servers: List<ShownServer>,
+    selectedServerId: String?,
+    directCount: Int,
+    notificationCount: Int,
     onAdd: () -> Unit,
     onSelect: (String) -> Unit,
     onDirect: () -> Unit,
     onNotifications: () -> Unit,
-    onDemo: () -> Unit,
 ) {
-    var forgetting by remember { mutableStateOf<ServerState?>(null) }
+    var forgetting by remember { mutableStateOf<Pair<ShownServer, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    forgetting?.let { target ->
+    forgetting?.let { (target, name) ->
         AlertDialog(
             onDismissRequest = { if (!busy) forgetting = null },
-            title = { Text(ui(R.string.forget_server_title, target.name)) },
+            title = { Text(ui(R.string.forget_server_title, name)) },
             text = {
                 Column {
                     Text(ui(R.string.forget_server_description))
@@ -148,7 +151,7 @@ internal fun ServerList(
                         error = ""
                         scope.launch {
                             try {
-                                model.forgetServer(target)
+                                client.removeServer(target.server.id)
                                 forgetting = null
                             } catch (e: CancellationException) {
                                 throw e
@@ -189,20 +192,14 @@ internal fun ServerList(
                 GlobalAction(
                     ui(R.string.direct_messages),
                     Icons.Outlined.ChatBubbleOutline,
-                    state.servers
-                        .filter { it.screen == "chat" }
-                        .sumOf { s -> s.dms.count { it.unread } },
+                    directCount,
                     onDirect,
                     Modifier.weight(1f),
                 )
                 GlobalAction(
                     ui(R.string.notifications),
                     Icons.Outlined.NotificationsNone,
-                    state.servers
-                        .filter { it.screen == "chat" }
-                        .sumOf { it.notificationCount.toLong() }
-                        .coerceAtMost(Int.MAX_VALUE.toLong())
-                        .toInt(),
+                    notificationCount,
                     onNotifications,
                     Modifier.weight(1f),
                 )
@@ -216,23 +213,28 @@ internal fun ServerList(
                 modifier = Modifier.padding(top = 16.dp, start = 8.dp, bottom = 4.dp),
             )
         }
-        items(state.servers, key = { it.url }) { server ->
+        items(servers, key = { it.server.id }) { shown ->
+            val identity = rememberServerIdentity(client, shown)
             DensityListItem(
-                headlineContent = { Text(server.name, fontWeight = FontWeight.SemiBold) },
+                headlineContent = { Text(identity.name, fontWeight = FontWeight.SemiBold) },
                 supportingContent = {
-                    Text(server.url, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(shown.server.address, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                leadingContent = { ServerIcon(server, model) },
+                leadingContent = { ServerIcon(identity.name, identity.icon) },
                 trailingContent = {
-                    ServerEntryActions(server, state.activeUrl == server.url) {
+                    ServerEntryActions(
+                        shown.server.address,
+                        identity.name,
+                        selectedServerId == shown.server.id,
+                    ) {
                         error = ""
-                        forgetting = server
+                        forgetting = shown to identity.name
                     }
                 },
                 modifier =
                     Modifier.clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.surface)
-                        .clickable { onSelect(server.url) },
+                        .clickable { onSelect(shown.server.id) },
             )
         }
         item {
@@ -245,29 +247,25 @@ internal fun ServerList(
                 Text(ui(R.string.add_server))
             }
         }
-        if (state.servers.none { it.isDemo })
-            item {
-                TextButton(
-                    onClick = onDemo,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text(ui(R.string.explore_demo))
-                }
-            }
     }
 }
 
 @Composable
-private fun ServerEntryActions(server: ServerState, active: Boolean, onForget: () -> Unit) {
-    var expanded by remember(server.url) { mutableStateOf(false) }
+private fun ServerEntryActions(
+    address: String,
+    name: String,
+    active: Boolean,
+    onForget: () -> Unit,
+) {
+    var expanded by remember(address) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (active) Icon(Icons.Outlined.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
         Box {
             IconButton(
                 onClick = { expanded = true },
-                modifier = Modifier.testTag("server-actions-${server.url}"),
+                modifier = Modifier.testTag("server-actions-$address"),
             ) {
-                Icon(Icons.Outlined.MoreVert, ui(R.string.server_actions_named, server.name))
+                Icon(Icons.Outlined.MoreVert, ui(R.string.server_actions_named, name))
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 DropdownMenuItem(

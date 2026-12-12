@@ -9,6 +9,8 @@ mod fixture;
 mod handoff;
 #[path = "owned_gif_cases/retention.rs"]
 mod retention;
+#[path = "owned_gif_cases/saved_source.rs"]
+mod saved_source;
 
 use base64::Engine;
 use fixture::{Fixture, Result, login, register};

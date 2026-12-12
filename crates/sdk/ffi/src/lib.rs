@@ -7,6 +7,8 @@
 uniffi::setup_scaffolding!();
 
 pub mod activity;
+pub mod administration_channels;
+pub mod administration_webhooks;
 pub mod admission;
 pub mod attachment_edit;
 pub mod attachment_input;
@@ -30,6 +32,7 @@ pub mod call_view;
 pub mod call_warnings;
 pub mod calls;
 pub mod capabilities;
+pub mod channel_badges;
 pub mod channels;
 pub mod client;
 pub mod client_config;
@@ -46,6 +49,7 @@ pub mod discovery;
 pub mod disk;
 pub mod disk_records;
 pub mod embed_authoring;
+pub mod embed_checks;
 pub mod embed_fields;
 pub mod emoji;
 pub mod error;
@@ -191,6 +195,7 @@ pub mod unresolved_reactions;
 pub mod waveform;
 
 pub mod native_services;
+pub mod operation_password;
 pub use native_services::FfiNativeServices;
 
 pub use client::FfiClient;

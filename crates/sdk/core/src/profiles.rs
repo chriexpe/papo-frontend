@@ -1,7 +1,7 @@
 //! On-demand generation-stamped profile batches; member listing and live invalidation belong to reconcile.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -29,7 +29,14 @@ use crate::{
 pub(crate) struct ProfileBatches {
     lane: tokio::sync::Mutex<()>,
     active: Mutex<Weak<Pending>>,
+    /// People asked for in this process, the most recent last, at most
+    /// [`MAX_RECENT_PROFILES`]: the profiles a complete refresh reads again.
+    recent: Mutex<VecDeque<Uuid>>,
 }
+
+/// How many recently requested profiles a complete refresh reads again: one profile batch,
+/// which covers the cards and pages a client can have open.
+pub(crate) const MAX_RECENT_PROFILES: usize = 50;
 
 struct Pending {
     ids: Box<[Uuid]>,
@@ -37,6 +44,29 @@ struct Pending {
 }
 
 impl ProfileBatches {
+    fn remember(&self, ids: &[Uuid]) {
+        let mut recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for id in ids {
+            recent.retain(|held| held != id);
+            recent.push_back(*id);
+        }
+        let excess = recent.len().saturating_sub(MAX_RECENT_PROFILES);
+        recent.drain(..excess);
+    }
+
+    /// The people asked for most recently in this process, at most [`MAX_RECENT_PROFILES`].
+    pub(crate) fn recent(&self) -> Vec<Uuid> {
+        self.recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .copied()
+            .collect()
+    }
+
     fn watch(&self, ids: &[Uuid]) -> Arc<Pending> {
         let batch = Arc::new(Pending {
             ids: ids.into(),
@@ -87,11 +117,12 @@ impl Session {
             return Err(ClientError::ProfileLimit);
         }
         let mut seen = HashSet::new();
-        let users = users
+        let users: Vec<Uuid> = users
             .iter()
             .filter(|user| seen.insert(**user))
             .copied()
             .collect();
+        self.inner.profile_batches.remember(&users);
         let session = self.clone();
         let token = self.inner.tasks.token();
         self.client
@@ -184,6 +215,17 @@ impl Session {
 }
 
 impl Session {
+    /// Applies the avatars of profile responses a complete refresh read again, after it
+    /// committed: a replacement or a removal reaches the media store as it does on request.
+    pub(crate) async fn keep_refreshed_avatars(&self, epoch: &Epoch, profiles: &[UserProfile]) {
+        let ids: Vec<Uuid> = profiles
+            .iter()
+            .filter_map(|profile| profile.id.as_deref().and_then(|id| id.parse().ok()))
+            .collect();
+        let mut avatars = AvatarChanges::new(self, &ids);
+        self.keep_avatars(epoch, profiles, &mut avatars).await;
+    }
+
     /// Stores the avatar each admitted profile carries, or removes one it says is gone. A media
     /// failure is a disk fault; the profiles are read all the same.
     async fn keep_avatars(

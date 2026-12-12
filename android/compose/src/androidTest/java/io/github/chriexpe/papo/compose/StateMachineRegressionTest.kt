@@ -23,18 +23,4 @@ class StateMachineRegressionTest {
         phase = reduceViewport(phase, ViewportEvent.Settled)
         assertTrue(viewportCanReport(phase))
     }
-
-    @Test
-    fun typingIsScopedToServerAccountAndChannel() {
-        val timestamps = mutableMapOf<Triple<String, String, String>, Long>()
-        val first = Triple("server", "alice", "channel-a")
-        assertTrue(shouldSendTyping(timestamps, first, 10000))
-        assertFalse(shouldSendTyping(timestamps, first, 11000))
-        assertTrue(shouldSendTyping(timestamps, Triple("server", "alice", "channel-b"), 11000))
-        assertTrue(shouldSendTyping(timestamps, Triple("server", "bob", "channel-a"), 11000))
-        assertTrue(shouldSendTyping(timestamps, Triple("other", "alice", "channel-a"), 11000))
-        assertTrue(shouldSendTyping(timestamps, first, 13001))
-        timestamps.keys.removeAll { it.first == "server" }
-        assertTrue(shouldSendTyping(timestamps, first, 13002))
-    }
 }

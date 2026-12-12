@@ -1,26 +1,22 @@
 package io.github.chriexpe.papo.compose
 
-import android.content.Context
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.LruCache
-import io.github.chriexpe.papo.core.MediaRequest
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import com.papo.sdk.generated.FfiWaveformBuilder
+import com.papo.sdk.generated.waveformLimits
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.MessageDigest
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -47,6 +43,7 @@ internal object AudioWaveformDecoder {
         withContext(Dispatchers.IO) {
             val extractor = MediaExtractor()
             var codec: MediaCodec? = null
+            var shared: RmsBlocks? = null
             var started = false
             try {
                 configure(extractor)
@@ -65,7 +62,7 @@ internal object AudioWaveformDecoder {
                     if (format.containsKey(MediaFormat.KEY_DURATION))
                         format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0)
                     else 0
-                val peaks = PeakEnvelope(durationUs * rate / 1_000_000)
+                val reducer = RmsBlocks(durationUs * rate / 1_000_000).also { shared = it }
                 val decoder =
                     MediaCodec.createDecoderByType(
                         requireNotNull(format.getString(MediaFormat.KEY_MIME))
@@ -132,7 +129,7 @@ internal object AudioWaveformDecoder {
                                                 .order(ByteOrder.LITTLE_ENDIAN)
                                         buffer.position(info.offset)
                                         buffer.limit(info.offset + info.size)
-                                        addPcm(buffer, encoding, channels, peaks)
+                                        addPcm(buffer, encoding, channels, reducer)
                                     }
                                     outputEnded =
                                         info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -145,13 +142,14 @@ internal object AudioWaveformDecoder {
                     if (android.os.SystemClock.elapsedRealtime() - lastProgress > 10_000)
                         throw IOException(ui(R.string.audio_decoder_stalled))
                 }
-                check(peaks.frames > 0 && rate > 0) { ui(R.string.audio_has_no_decoded_samples) }
+                check(reducer.frames > 0 && rate > 0) { ui(R.string.audio_has_no_decoded_samples) }
                 AudioWaveform(
-                    peaks.finish(),
+                    reducer.finish(WAVEFORM_BARS),
                     if (durationUs > 0) durationUs / 1000
-                    else (peaks.frames * 1000 / rate).coerceAtLeast(1),
+                    else (reducer.frames * 1000 / rate).coerceAtLeast(1L),
                 )
             } finally {
+                shared?.release()
                 if (started) runCatching { codec?.stop() }
                 try {
                     codec?.release()
@@ -161,7 +159,7 @@ internal object AudioWaveformDecoder {
             }
         }
 
-    private fun addPcm(buffer: ByteBuffer, encoding: Int, channels: Int, peaks: PeakEnvelope) {
+    private fun addPcm(buffer: ByteBuffer, encoding: Int, channels: Int, reducer: RmsBlocks) {
         require(channels > 0) { ui(R.string.invalid_channel_count) }
         val bytes =
             when (encoding) {
@@ -173,7 +171,7 @@ internal object AudioWaveformDecoder {
                 else -> throw IOException(ui(R.string.unsupported_pcm_encoding))
             }
         while (buffer.remaining() >= channels * bytes) {
-            var peak = 0f
+            var squares = 0f
             repeat(channels) {
                 val sample =
                     when (encoding) {
@@ -190,75 +188,99 @@ internal object AudioWaveformDecoder {
                             value / 8388608f
                         }
                     }
-                if (sample.isFinite()) peak = max(peak, abs(sample).coerceAtMost(1f))
+                if (sample.isFinite()) {
+                    val clipped = sample.coerceIn(-1f, 1f)
+                    squares += clipped * clipped
+                }
             }
-            peaks.add(peak)
+            reducer.add(squares / channels)
         }
     }
 }
 
+/** Bars an audio player draws, as before. */
+private const val WAVEFORM_BARS = 96
+
+/** Frames combined into one value before it crosses into the SDK. */
+private const val FRAMES_PER_VALUE = 64
+
+/** Values sent to the SDK in one call. */
+private const val VALUES_PER_PUSH = 4096
+
 /**
- * Fixed memory even when duration is missing or incorrect. Compress adjacent time windows when
- * full, then resample against the actual decoded length.
+ * Feeds the SDK's shared waveform reduction (RMS over every channel, design §14.5), so every client
+ * draws the same bars from the same audio. Each block of [FRAMES_PER_VALUE] frames crosses as the
+ * RMS of its samples: the SDK's RMS over those values equals its RMS over the frames to within one
+ * block, and the boundary carries 1/64 of the samples.
  */
-internal class PeakEnvelope(expectedFrames: Long = 0) {
-    private val peaks = FloatArray(256)
-    private var window = ((expectedFrames + peaks.size - 1) / peaks.size).coerceAtLeast(1)
+internal class RmsBlocks(expectedFrames: Long) {
+    private val builder =
+        FfiWaveformBuilder(1u, (expectedFrames / FRAMES_PER_VALUE).takeIf { it > 0 }?.toULong())
+    private val batchLimit =
+        minOf(VALUES_PER_PUSH.toLong(), waveformLimits().maxBatchSamples.toLong())
+            .toInt()
+            .coerceAtLeast(1)
+    private val batch = ArrayList<Float>(batchLimit)
+    private var blockSquares = 0.0
+    private var blockFrames = 0
+    private var finished = false
     var frames = 0L
         private set
 
-    fun add(peak: Float) {
-        if (frames / window >= peaks.size) {
-            for (i in 0 until peaks.size / 2) peaks[i] = max(peaks[i * 2], peaks[i * 2 + 1])
-            peaks.fill(0f, peaks.size / 2)
-            window *= 2
-        }
-        val index = (frames / window).toInt()
-        peaks[index] = max(peaks[index], peak)
+    /** One frame, as the mean of its channels' squared samples. */
+    fun add(meanSquare: Float) {
+        blockSquares += meanSquare
+        blockFrames++
         frames++
+        if (blockFrames == FRAMES_PER_VALUE) endBlock()
     }
 
-    fun finish(): FloatArray {
-        val maximum = peaks.maxOrNull() ?: 0f
-        if (maximum < 0.0001f || frames == 0L) return FloatArray(96)
-        return FloatArray(96) { i ->
-            val start = (frames * i / 96 / window).toInt().coerceIn(peaks.indices)
-            val end =
-                ((frames * (i + 1) / 96).coerceAtLeast(1) - 1)
-                    .div(window)
-                    .toInt()
-                    .coerceIn(peaks.indices)
-            var peak = 0f
-            for (p in start..max(start, end)) peak = max(peak, peaks[p])
-            sqrt(peak / maximum).coerceIn(0f, 1f)
-        }
+    private fun endBlock() {
+        if (blockFrames == 0) return
+        batch.add(sqrt(blockSquares / blockFrames).toFloat())
+        blockSquares = 0.0
+        blockFrames = 0
+        if (batch.size >= batchLimit) push()
+    }
+
+    private fun push() {
+        if (batch.isEmpty()) return
+        builder.push(batch.toList())
+        batch.clear()
+    }
+
+    /** The finished bars, 0 to 1 each. */
+    fun finish(bars: Int): FloatArray {
+        endBlock()
+        push()
+        finished = true
+        val levels = builder.finish().bars(bars.toUInt()).levels
+        return FloatArray(bars) { levels.getOrNull(it) ?: 0f }
+    }
+
+    /** Abandons an unfinished reduction; after [finish] it does nothing. */
+    fun release() {
+        if (!finished) builder.release()
+        builder.close()
     }
 }
 
 /**
- * Account-scoped cache with shared work and a maximum of two decoders. A scrolled-away row cancels
- * work unless another row still needs it.
+ * Waveforms of received audio, decoded at most two at a time with shared work. A scrolled-away row
+ * cancels work unless another row still needs it. Finished waveforms stay in memory, keyed by the
+ * media's identity.
  */
-internal class AudioWaveforms(private val context: Context, private val scope: CoroutineScope) {
+internal object AudioWaveforms {
     private class Work(val result: Deferred<AudioWaveform>, var readers: Int = 0)
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private val jobs = mutableMapOf<String, Work>()
     private val memory = LruCache<String, AudioWaveform>(128)
     private val decoders = Semaphore(2)
-    private val mediaCache = MediaCache.get(context)
 
-    suspend fun forgetAllMemory() = lock.withLock {
-        jobs.values.forEach { it.result.cancel() }
-        jobs.clear()
-        memory.evictAll()
-    }
-
-    suspend fun load(source: MediaRequest): AudioWaveform {
-        val key =
-            MessageDigest.getInstance("SHA-256")
-                .digest(("v1/" + source.cacheKey).toByteArray())
-                .joinToString("") { "%02x".format(it) }
+    suspend fun load(media: SdkMedia): AudioWaveform {
+        val key = media.identity
         val work = lock.withLock {
             memory.get(key)?.let {
                 return it
@@ -266,27 +288,12 @@ internal class AudioWaveforms(private val context: Context, private val scope: C
             jobs
                 .getOrPut(key) {
                     Work(
-                        scope.async(Dispatchers.IO) {
+                        scope.async {
                             decoders.withPermit {
-                                val bytes =
-                                    mediaCache.blob(
-                                        mediaCache.derivedIdentity(source, "waveform"),
-                                        4096,
-                                    ) {
-                                        val decoded =
-                                            mediaCache.extractorSource(source).use {
-                                                AudioWaveformDecoder.decode(it)
-                                            }
-                                        val output = java.io.ByteArrayOutputStream()
-                                        DataOutputStream(output).use { stream ->
-                                            stream.writeInt(1)
-                                            stream.writeLong(decoded.durationMs)
-                                            stream.writeInt(decoded.levels.size)
-                                            decoded.levels.forEach(stream::writeFloat)
-                                        }
-                                        output.toByteArray()
+                                val result =
+                                    SdkExtractorSource.open(media).use {
+                                        AudioWaveformDecoder.decode(it)
                                     }
-                                val result = requireNotNull(read(bytes))
                                 lock.withLock { memory.put(key, result) }
                                 result
                             }
@@ -309,19 +316,4 @@ internal class AudioWaveforms(private val context: Context, private val scope: C
             }
         }
     }
-
-    private fun read(bytes: ByteArray): AudioWaveform? = runCatching {
-        DataInputStream(bytes.inputStream()).use { input ->
-            require(input.readInt() == 1)
-            val duration = input.readLong()
-            require(duration > 0 && input.readInt() == 96)
-            AudioWaveform(
-                FloatArray(96) {
-                    input.readFloat().also { require(it.isFinite() && it in 0f..1f) }
-                },
-                duration,
-            )
-        }
-    }
-        .getOrNull()
 }

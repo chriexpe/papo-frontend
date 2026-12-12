@@ -30,6 +30,8 @@ mod read_upload;
 mod reconnect;
 #[path = "history_cases/routing.rs"]
 mod routing;
+#[path = "history_cases/server_reset.rs"]
+mod server_reset;
 use fixture::{Fixture, Result, login, register, wait_for};
 
 const CHANNEL: &str = "10000000-0000-4000-8000-000000000001";

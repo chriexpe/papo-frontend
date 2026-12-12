@@ -28,7 +28,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.Action
 
 private val Blue = Color(0xFF0A84FF)
 
@@ -37,7 +36,6 @@ internal fun Welcome(
     opening: Boolean,
     error: String,
     clearError: () -> Unit,
-    onDemo: () -> Unit,
     onRecovery: () -> Unit,
     onConnect: (String) -> Unit,
 ) {
@@ -104,9 +102,6 @@ internal fun Welcome(
             AddServerForm(opening, error, showHeading = false, onConnect = onConnect)
             TextButton(onClick = onRecovery, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(ui(R.string.use_a_recovery_link))
-            }
-            TextButton(onClick = onDemo, Modifier.align(Alignment.CenterHorizontally)) {
-                Text(ui(R.string.explore_demo))
             }
             if (error.isNotBlank())
                 TextButton(onClick = clearError) { Text(ui(R.string.dismiss_error)) }
@@ -202,16 +197,23 @@ internal fun AddServerForm(
 
 @Composable
 internal fun Authentication(
-    server: ServerState,
-    appError: String,
+    name: String,
+    address: String,
+    step: AuthStep,
+    busy: Boolean,
+    error: String,
     onBack: () -> Unit,
     onSwitch: () -> Unit,
     onRecovery: () -> Unit,
-    command: (Action) -> Unit,
+    onUnlock: (password: String) -> Unit,
+    onCreateServer: (name: String) -> Unit,
+    onSignIn: (username: String, password: String, register: Boolean) -> Unit,
 ) {
-    var username by rememberSaveable(server.url) { mutableStateOf("") }
+    val locked = step == AuthStep.Locked
+    // The server name starts empty rather than keeping the username typed on the step before.
+    var username by rememberSaveable(address, step == AuthStep.NameServer) { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var register by rememberSaveable(server.url) { mutableStateOf(false) }
+    var register by rememberSaveable(address) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize()
             .imePadding()
@@ -224,57 +226,53 @@ internal fun Authentication(
         BrandMark()
         Spacer(Modifier.height(32.dp))
         Text(
-            if (server.locked) ui(R.string.a_little_privacy)
-            else if (server.screen == "needs_server") ui(R.string.make_it_yours)
-            else ui(R.string.welcome_to_1_s, server.name),
+            if (locked) ui(R.string.a_little_privacy)
+            else if (step == AuthStep.NameServer) ui(R.string.make_it_yours)
+            else ui(R.string.welcome_to_1_s, name),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            server.url,
+            address,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp),
         )
-        if (server.screen == "starting") {
+        if (step == AuthStep.Starting) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 20.dp))
             Text(
                 ui(R.string.connecting_to_your_server),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            if (!server.locked)
+            if (!locked)
                 OutlinedTextField(
                     username,
                     { username = it },
                     label = {
                         Text(
-                            if (server.screen == "needs_server") ui(R.string.server_name)
+                            if (step == AuthStep.NameServer) ui(R.string.server_name)
                             else ui(R.string.username)
                         )
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !server.busy,
+                    enabled = !busy,
                     shape = RoundedCornerShape(16.dp),
                 )
-            if (server.screen != "needs_server")
+            if (step != AuthStep.NameServer)
                 OutlinedTextField(
                     password,
                     { password = it },
                     label = {
-                        Text(
-                            if (server.locked) ui(R.string.server_password)
-                            else ui(R.string.password)
-                        )
+                        Text(if (locked) ui(R.string.server_password) else ui(R.string.password))
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    enabled = !server.busy,
+                    enabled = !busy,
                     shape = RoundedCornerShape(16.dp),
                 )
-            val error = appError.ifBlank { server.error }
             if (error.isNotBlank())
                 Text(
                     error,
@@ -284,32 +282,28 @@ internal fun Authentication(
             Button(
                 onClick = {
                     when {
-                        server.locked -> command(Action.Unlock(password))
-                        server.screen == "needs_server" -> command(Action.CreateServer(username))
-                        else ->
-                            command(
-                                if (register) Action.Register(username, password)
-                                else Action.Login(username, password)
-                            )
+                        locked -> onUnlock(password)
+                        step == AuthStep.NameServer -> onCreateServer(username)
+                        else -> onSignIn(username, password, register)
                     }
                     password = ""
                 },
                 enabled =
-                    !server.busy &&
-                        (if (server.locked) password.isNotBlank()
-                        else if (server.screen == "needs_server") username.isNotBlank()
+                    !busy &&
+                        (if (locked) password.isNotBlank()
+                        else if (step == AuthStep.NameServer) username.isNotBlank()
                         else username.isNotBlank() && password.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp).heightIn(min = 52.dp),
             ) {
-                if (server.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else
                     Text(
-                        if (server.locked) ui(R.string.unlock_server)
-                        else if (server.screen == "needs_server") ui(R.string.create_server)
+                        if (locked) ui(R.string.unlock_server)
+                        else if (step == AuthStep.NameServer) ui(R.string.create_server)
                         else if (register) ui(R.string.create_account) else ui(R.string.sign_in)
                     )
             }
-            if (!server.locked && server.screen == "auth")
+            if (step == AuthStep.Credentials)
                 TextButton(
                     onClick = { register = !register },
                     Modifier.align(Alignment.CenterHorizontally),
@@ -320,7 +314,7 @@ internal fun Authentication(
                     )
                 }
         }
-        if (server.screen == "auth" && !server.locked)
+        if (step == AuthStep.Credentials)
             TextButton(onClick = onRecovery, Modifier.align(Alignment.CenterHorizontally)) {
                 Text(ui(R.string.use_a_recovery_link))
             }

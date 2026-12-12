@@ -1,8 +1,8 @@
-//! Marking every server channel of an account read at once (a server card's "Mark all as
-//! read"), through the same read state visible reports advance: the durable local point, the
-//! published reading image and the debounced per-channel upload. Direct conversations are
-//! left as they are. The backend has no server-wide read call, so each channel uploads its
-//! own mark.
+//! Marking server channels read on request: every one at once (a server card's "Mark all as
+//! read") or a single one (a channel's "Mark channel as read"), through the same read state
+//! visible reports advance: the durable local point, the published reading image and the
+//! debounced per-channel upload. Direct conversations are left as they are. The backend has no
+//! server-wide read call, so each channel uploads its own mark.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -27,14 +27,51 @@ impl Session {
         self.client
             .dispatch(async move {
                 let _token = token;
-                Ok(mark_all(&session).await)
+                Ok(mark(&session, MarkScope::Every).await)
             })
             .await
             .map_err(ReadingError::from)?
     }
+
+    /// Marks one server channel read up to the newest message this account knows of in it,
+    /// by the rules of [`Session::mark_all_read`]: its catch-up block is cleared, the mark is
+    /// committed with FULL before this returns and uploads in the background. Returns false
+    /// when there was nothing to mark: the channel is already read, unknown to the account's
+    /// channel list (direct conversations included), or its access is being checked.
+    /// # Errors
+    /// Returns a stale or revoked session, or a storage failure.
+    pub async fn mark_channel_read(&self, channel: Uuid) -> Result<bool, ReadingError> {
+        let session = self.clone();
+        let token = self.inner.tasks.token();
+        let marked = self
+            .client
+            .dispatch(async move {
+                let _token = token;
+                Ok(mark(&session, MarkScope::One(channel)).await)
+            })
+            .await
+            .map_err(ReadingError::from)??;
+        Ok(marked == 1)
+    }
 }
 
-async fn mark_all(session: &Session) -> Result<usize, ReadingError> {
+/// Which server channels a request marks.
+#[derive(Clone, Copy)]
+enum MarkScope {
+    Every,
+    One(Uuid),
+}
+
+impl MarkScope {
+    fn includes(self, channel: Uuid) -> bool {
+        match self {
+            Self::Every => true,
+            Self::One(only) => only == channel,
+        }
+    }
+}
+
+async fn mark(session: &Session, scope: MarkScope) -> Result<usize, ReadingError> {
     let _serial = session.inner.reading.serial.lock().await;
     let generation = session.generation();
     session.inner.epochs.validate(generation)?;
@@ -47,7 +84,7 @@ async fn mark_all(session: &Session) -> Result<usize, ReadingError> {
         .into_iter()
         .filter(|(_, snapshot)| snapshot.generation == generation)
         .collect();
-    let marks = unread_marks(session, generation, &snapshots).await;
+    let marks = unread_marks(session, generation, scope, &snapshots).await;
     if marks.is_empty() {
         return Ok(0);
     }
@@ -77,13 +114,14 @@ async fn mark_all(session: &Session) -> Result<usize, ReadingError> {
     Ok(marks.len())
 }
 
-/// Every server channel whose newest known message is past its read point, with the point
-/// to move to and its catch-up state cleared to there. The newest known message is the later
-/// of the channel list's head and the last message this connection's history holds, which
-/// live messages extend. A fenced channel (access being checked, or revoked) is left out.
+/// Every server channel in `scope` whose newest known message is past its read point, with the
+/// point to move to and its catch-up state cleared to there. The newest known message is the
+/// later of the channel list's head and the last message this connection's history holds,
+/// which live messages extend. A fenced channel (access being checked, or revoked) is left out.
 async fn unread_marks(
     session: &Session,
     generation: crate::Generation,
+    scope: MarkScope,
     snapshots: &BTreeMap<Uuid, Arc<HistorySnapshot>>,
 ) -> Vec<MarkedRead> {
     let channels: Vec<Uuid> = session
@@ -93,6 +131,7 @@ async fn unread_marks(
         .channels
         .iter()
         .map(|channel| channel.id)
+        .filter(|channel| scope.includes(*channel))
         .collect();
     let heads = session.inner.reading.heads.lock().await.clone();
     let image = Arc::clone(&session.inner.reading.image.borrow());

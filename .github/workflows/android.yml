@@ -4,23 +4,24 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  # The Compose app builds only papo-core and papo-android (scripts/android-compose.sh),
-  # which depend on neither the SDK, papo-call nor the desktop, so pull requests that touch
-  # only those skip this workflow. main and release tags always run it.
+  # The Compose app builds only the SDK and its Android image (scripts/android-compose.sh),
+  # which links papo-call for recording and calls but not the desktop, so pull requests that
+  # touch only the desktop skip this workflow. main and release tags always run it.
   pull_request:
     branches: [main]
     paths:
       - "android/**"
       - "!android/sdk-proof/**"
       - "!android/video-proof/**"
-      - "crates/papo-core/**"
-      - "crates/papo-android/**"
+      - "crates/sdk/**"
+      - "crates/papo-call/**"
       - "scripts/android-compose*.sh"
       - "tests/test_android_compose_script.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/android.yml"
       - ".github/actions/install-cargo-ndk/**"
+      - ".github/actions/provision-gstreamer-android/**"
   workflow_dispatch:
 
 # Keep separate PRs independent, but stop rebuilding superseded PR commits.
@@ -49,26 +50,6 @@ jobs:
       - name: Check Compose formatting
         run: ./android/gradlew -p android :compose:checkComposeFormatting --no-daemon --console=plain
 
-  android-rust:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-          components: clippy
-      - uses: ./.github/actions/install-cargo-ndk
-      - name: Ensure project NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370"
-      - name: Check Android Rust cfg/JNI
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
-          cargo ndk -t arm64-v8a --platform 31 clippy --locked -p papo-android --lib -- -D warnings
-
   android-compose:
     runs-on: ubuntu-latest
     steps:
@@ -94,8 +75,13 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "platforms;android-37.0" "platforms;android-37.2"
+      # The app's only native image is the SDK's, which links GStreamer.
+      - uses: ./.github/actions/provision-gstreamer-android
+        with:
+          root: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
       - name: Build native Compose APK and run lint
         env:
+          GSTREAMER_ROOT_ANDROID: ${{ github.workspace }}/.papo/gstreamer-android-1.28.7
           PAPO_COMPOSE_FIREBASE_APP_ID: ${{ secrets.PAPO_COMPOSE_FIREBASE_APP_ID }}
           PAPO_FIREBASE_API_KEY: ${{ secrets.PAPO_FIREBASE_API_KEY }}
           PAPO_FIREBASE_PROJECT_ID: ${{ secrets.PAPO_FIREBASE_PROJECT_ID }}

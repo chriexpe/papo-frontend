@@ -51,10 +51,7 @@ pub(super) fn of(page: PageId, facts: &ServerFacts) -> Vec<Group> {
 
 /// Where a webhook posts its messages, on the server at `server_url`.
 pub(crate) fn post_url(server_url: &str, webhook: Uuid) -> String {
-    format!(
-        "{}/webhooks/{webhook}/messages",
-        server_url.trim_end_matches('/')
-    )
+    papo_sdk_ui::webhook_post_url(server_url, webhook)
 }
 
 fn list(facts: &ServerFacts) -> Vec<Group> {

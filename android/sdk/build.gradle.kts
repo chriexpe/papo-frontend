@@ -5,8 +5,16 @@ abstract class GenerateSdkBindings : Exec() {
     @get:OutputDirectory abstract val kotlinOutput: DirectoryProperty
 }
 
+// The application's -PpapoAbis selects the same ABIs for its single SDK image.
 val sdkAbis =
-    providers.gradleProperty("papoSdkAbis").orElse("arm64-v8a,x86_64").get().split(',').distinct()
+    providers
+        .gradleProperty("papoSdkAbis")
+        .orElse(providers.gradleProperty("papoAbis"))
+        .orElse("arm64-v8a,x86_64")
+        .get()
+        .split(',')
+        .map(String::trim)
+        .distinct()
 
 require(sdkAbis.isNotEmpty() && sdkAbis.all { it in setOf("arm64-v8a", "x86_64") }) {
     "papoSdkAbis must contain arm64-v8a and/or x86_64"

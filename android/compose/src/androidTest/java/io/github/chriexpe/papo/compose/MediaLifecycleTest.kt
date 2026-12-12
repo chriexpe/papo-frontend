@@ -4,7 +4,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.chriexpe.papo.core.MediaRequest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -64,16 +63,14 @@ class MediaLifecycleTest {
                 val context = instrumentation.targetContext
                 val player =
                     ExoPlayer.Builder(context).build().apply {
-                        setMediaItem(MediaItem.fromUri("asset:///demo/$file"))
+                        setMediaItem(
+                            MediaItem.fromUri(android.net.Uri.fromFile(testAssetFile("demo/$file")))
+                        )
                         prepare()
                     }
                 var saved: PlaybackBookmark? = null
                 val handle =
-                    PlaybackHandle(
-                        player,
-                        MediaRequest("asset:///demo/$file", emptyMap(), file, "demo"),
-                        true,
-                    ) {
+                    PlaybackHandle(player, true) {
                         saved = it
                     }
                 val inline = Any()
@@ -133,7 +130,7 @@ class MediaLifecycleTest {
                     .data(
                         CachedImage(identity) {
                             onLoad()
-                            context.assets.open(asset).use { it.readBytes() }
+                            testAsset(asset)
                         }
                     )
                     .size(256)

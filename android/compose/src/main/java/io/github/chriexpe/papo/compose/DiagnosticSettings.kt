@@ -19,14 +19,32 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiDiskReport
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** How a connection state reads under the server's name. */
+private fun FfiConnectionState?.label(): String =
+    when (this) {
+        is FfiConnectionState.Online -> uiLabel("Online")
+        is FfiConnectionState.Connecting,
+        is FfiConnectionState.Backoff -> ui(R.string.reconnecting)
+        else -> uiLabel("Offline")
+    }
+
+/**
+ * Settings › Diagnostics: the account's connection (with Reconnect), the SDK's media cache on this
+ * device (its measured size, and Clear for every signed-in account, as desktop does), and the app
+ * and Android versions.
+ */
 @Composable
 internal fun DiagnosticSettings(
-    server: ServerState,
-    model: PapoViewModel,
+    account: AccountScope,
+    serverName: String,
+    measure: suspend () -> FfiDiskReport,
+    clearMedia: suspend () -> Unit,
     feedback: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -43,16 +61,14 @@ internal fun DiagnosticSettings(
             }
         if (index >= 0) list.scrollToItem(index)
     }
-    var bytes by remember { mutableLongStateOf(model.mediaCache.size) }
+    var bytes by remember { mutableStateOf<Long?>(null) }
     var clearing by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        while (true) {
-            bytes = model.mediaCache.size
-            kotlinx.coroutines.delay(2000)
-        }
+    suspend fun remeasure() {
+        bytes = runCatching { measure().mediaBytes.toLong() }.getOrNull()
     }
+    LaunchedEffect(Unit) { remeasure() }
     LazyColumn(
         Modifier.fillMaxSize().hazeSource(LocalHaze.current),
         state = list,
@@ -63,38 +79,35 @@ internal fun DiagnosticSettings(
         item {
             SettingsCard {
                 ListItem(
-                    headlineContent = { Text(server.name) },
-                    supportingContent = {
-                        Text(
-                            if (server.isDemo) ui(R.string.offline_demo_no_server_connection)
-                            else
-                                "${uiLabel(server.connection.replaceFirstChar(Char::uppercase))}\n${server.url}"
-                        )
-                    },
+                    headlineContent = { Text(serverName) },
+                    supportingContent = { Text(account.connection.label()) },
                     leadingContent = { Icon(Icons.Outlined.Cloud, null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 )
-                if (!server.isDemo) {
-                    SettingsDivider()
-                    SettingsLink(
-                        ui(R.string.reconnect),
-                        ui(R.string.refresh_the_connection_and_server_state),
-                        Icons.Outlined.Refresh,
-                        { model.command(io.github.chriexpe.papo.core.Action.Refresh, server.url) },
-                        target = "reconnect",
-                    )
-                }
+                SettingsDivider()
+                SettingsLink(
+                    ui(R.string.reconnect),
+                    ui(R.string.refresh_the_connection_and_server_state),
+                    Icons.Outlined.Refresh,
+                    { account.session.reconnect() },
+                    target = "reconnect",
+                )
             }
         }
         item { SettingsLabel(ui(R.string.media_cache)) }
         item {
             SettingsCard {
                 ListItem(
-                    headlineContent = {
-                        Text(android.text.format.Formatter.formatFileSize(context, bytes))
-                    },
+                    headlineContent = { Text(ui(R.string.media_cache)) },
                     supportingContent = {
-                        Text(ui(R.string.label_256_mb_shared_limit_oldest_media_is_removed_first))
+                        bytes?.let {
+                            Text(
+                                ui(
+                                    R.string.media_cache_used,
+                                    android.text.format.Formatter.formatFileSize(context, it),
+                                )
+                            )
+                        }
                     },
                     leadingContent = { Icon(Icons.Outlined.Storage, null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -167,8 +180,8 @@ internal fun DiagnosticSettings(
                                     Uri.parse("package:${context.packageName}"),
                                 )
                             )
-                        } catch (e: Exception) {
-                            feedback(e.message ?: ui(R.string.couldn_t_open_android_settings))
+                        } catch (_: Exception) {
+                            feedback(ui(R.string.couldn_t_open_android_settings))
                         }
                     },
                     target = "android",
@@ -190,16 +203,16 @@ internal fun DiagnosticSettings(
                         clearing = true
                         scope.launch {
                             try {
-                                model.mediaCache.clear()
+                                clearMedia()
                                 MediaImages.loader(context).memoryCache?.clear()
-                                bytes = model.mediaCache.size
                                 feedback(ui(R.string.media_cache_cleared))
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Exception) {
-                                feedback(e.message ?: ui(R.string.couldn_t_clear_cache))
+                            } catch (_: Exception) {
+                                feedback(ui(R.string.couldn_t_clear_cache))
                             } finally {
                                 clearing = false
+                                remeasure()
                             }
                         }
                     }

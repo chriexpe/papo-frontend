@@ -65,10 +65,11 @@ pub(crate) fn siblings(facts: &ServerFacts, id: Uuid) -> Vec<&ChannelFacts> {
     let Some(this) = facts.channel(id) else {
         return Vec::new();
     };
+    let group = papo_sdk_ui::channel_move_group(this.is_category(), this.parent);
     facts
         .channels
         .iter()
-        .filter(|c| c.is_category() == this.is_category() && c.parent == this.parent)
+        .filter(|c| papo_sdk_ui::channel_move_group(c.is_category(), c.parent) == group)
         .collect()
 }
 

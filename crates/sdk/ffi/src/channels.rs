@@ -5,6 +5,7 @@ use std::sync::Arc;
 use papo_sdk_ui as ui;
 use papo_sdk_ui::sdk;
 
+use crate::notification_settings::FfiChannelNotificationMode;
 use crate::{
     error::FfiError,
     reading::{FfiChannelBadges, FfiReadState},
@@ -54,6 +55,9 @@ pub struct FfiChannelItem {
     pub unread: Option<FfiReadState>,
     /// Shared notification-policy eligibility and count evidence.
     pub badges: Option<FfiChannelBadges>,
+    /// This account's notification mode for the channel on the server: mentions when the server
+    /// sent none, absent for a spelling this SDK doesn't know.
+    pub notify: Option<FfiChannelNotificationMode>,
 }
 
 impl From<&ui::ChannelListItem> for FfiChannelItem {
@@ -68,7 +72,19 @@ impl From<&ui::ChannelListItem> for FfiChannelItem {
             created_at: value.created_at.clone(),
             unread: value.unread.as_ref().map(Into::into),
             badges: value.badges.as_deref().map(Into::into),
+            notify: server_mode(value.notification_settings.as_ref()),
         }
+    }
+}
+
+/// The server's mode as the device layer names it (desktop's reading): none set means mentions,
+/// the server's default; an unknown spelling is not guessed.
+fn server_mode(mode: Option<&sdk::BackendMode>) -> Option<FfiChannelNotificationMode> {
+    match mode {
+        Some(sdk::BackendMode::All) => Some(FfiChannelNotificationMode::All),
+        Some(sdk::BackendMode::OnlyMentions) | None => Some(FfiChannelNotificationMode::Mentions),
+        Some(sdk::BackendMode::Off) => Some(FfiChannelNotificationMode::Off),
+        Some(sdk::BackendMode::Unknown(_)) => None,
     }
 }
 
@@ -148,5 +164,36 @@ impl FfiSession {
             },
             stream: PullStream::new(subscription.stream),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FfiChannelNotificationMode, server_mode};
+    use papo_sdk_ui::sdk::BackendMode;
+
+    #[test]
+    fn a_channel_without_a_server_mode_notifies_for_mentions() {
+        assert!(matches!(
+            server_mode(None),
+            Some(FfiChannelNotificationMode::Mentions)
+        ));
+    }
+
+    #[test]
+    fn each_server_mode_keeps_its_meaning_and_an_unknown_one_is_not_guessed() {
+        assert!(matches!(
+            server_mode(Some(&BackendMode::All)),
+            Some(FfiChannelNotificationMode::All)
+        ));
+        assert!(matches!(
+            server_mode(Some(&BackendMode::OnlyMentions)),
+            Some(FfiChannelNotificationMode::Mentions)
+        ));
+        assert!(matches!(
+            server_mode(Some(&BackendMode::Off)),
+            Some(FfiChannelNotificationMode::Off)
+        ));
+        assert!(server_mode(Some(&BackendMode::Unknown("later".into()))).is_none());
     }
 }

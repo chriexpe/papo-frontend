@@ -1,0 +1,278 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package io.github.chriexpe.papo.compose
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.papo.sdk.generated.FfiServerCapabilities
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/** One page of server settings and whether the account may use it (desktop's `server_pages`). */
+internal enum class ServerPage(val allowed: (FfiServerCapabilities) -> Boolean) {
+    Overview({ it.canAdmin || it.banNonowner }),
+    General({ it.manageServer }),
+    Channels({ it.manageChannels }),
+    Channel({ it.manageChannels }),
+    ChannelAccess({ it.manageChannels }),
+    Roles({ it.manageRoles }),
+    Role({ it.manageRoles }),
+    RolePeople({ it.manageRoles }),
+    People({ it.banNonowner }),
+    Stickers({ it.manageServer }),
+    Webhooks({ it.manageWebhooks }),
+    Webhook({ it.manageWebhooks }),
+    Audit({ it.manageServer }),
+}
+
+/** A page's route: its name, then its subject's id after a slash when it has one. */
+private fun route(page: ServerPage, id: String = "") =
+    if (id.isEmpty()) page.name else "${page.name}/$id"
+
+private fun pageOf(route: String) = ServerPage.valueOf(route.substringBefore('/'))
+
+/**
+ * One account call at a time from server settings: the header's spinner while it runs, the page's
+ * failure line when it fails, a note at the bottom when it is done. The SDK authorizes and applies
+ * every change; nothing here mirrors the server.
+ */
+@Stable
+internal class AdminCalls(
+    private val coroutines: kotlinx.coroutines.CoroutineScope,
+    private val snackbar: SnackbarHostState,
+) {
+    var busy by mutableStateOf(false)
+        private set
+
+    var error by mutableStateOf("")
+
+    /** Shows [message] at the bottom, for a change made outside [run] (a picture's editor). */
+    fun note(message: String) {
+        coroutines.launch { snackbar.showSnackbar(message) }
+    }
+
+    /** Runs [request]; on success [done] runs and [message] shows. Never repeated on failure. */
+    fun run(message: String, done: () -> Unit = {}, request: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = ""
+        coroutines.launch {
+            try {
+                request()
+                done()
+                // The note shows on its own; the page is free again at once.
+                note(message)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // An uncertain answer is not repeated: the next read shows what the server holds.
+                error = ui(R.string.couldn_t_save_changes)
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+/**
+ * Server settings, in the established full-screen layout: an overview with the pages the account
+ * may use (desktop's capability rules), and a page stack with Back. A page's facts come from the
+ * account's SDK observations; its changes go through the SDK's operations. While capabilities are
+ * unknown (a reconnect) the last known ones hold; a page the account may no longer use closes.
+ */
+@Composable
+internal fun ServerSettings(
+    scope: AccountScope,
+    identity: ServerIdentity,
+    address: String,
+    onDismiss: () -> Unit,
+) {
+    val coroutines = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val calls = remember(scope) { AdminCalls(coroutines, snackbar) }
+    val roleDefinitions = remember(scope) { RoleDefinitions(scope) }
+    val webhooks = remember(scope) { ServerWebhookList(scope) }
+    var pages by
+        rememberSaveable(scope.account) { mutableStateOf(listOf(ServerPage.Overview.name)) }
+    var dirtyPages by rememberSaveable(scope.account) { mutableStateOf(emptyList<String>()) }
+    var discard by remember { mutableStateOf(false) }
+    var query by rememberSaveable(scope.account) { mutableStateOf("") }
+    // The field a search result opened its page at; it is highlighted once.
+    var target by rememberSaveable(scope.account) { mutableStateOf("") }
+    var known by remember(scope) { mutableStateOf(scope.serverCapabilities) }
+    scope.serverCapabilities?.let { known = it }
+    val can = known
+    val holder = rememberSaveableStateHolder()
+    val route = pages.last()
+    val page = pageOf(route)
+    val subject = route.substringAfter('/', "")
+    fun pop() {
+        holder.removeState(route)
+        dirtyPages = dirtyPages - route
+        if (pages.size > 1) pages = pages.dropLast(1) else onDismiss()
+    }
+    fun back() {
+        if (calls.busy) return
+        if (route in dirtyPages) discard = true else pop()
+    }
+    fun open(next: ServerPage, id: String = "", field: String = "") {
+        target = field
+        pages = pages + route(next, id)
+    }
+    val dirty: (Boolean) -> Unit = { value ->
+        dirtyPages = if (value) (dirtyPages + route).distinct() else dirtyPages - route
+    }
+    // A page the account may no longer use closes, and with none left the panel does.
+    LaunchedEffect(can, route) {
+        if (can == null) return@LaunchedEffect
+        if (!ServerPage.Overview.allowed(can)) onDismiss()
+        else if (!page.allowed(can)) pages = pages.filter { pageOf(it).allowed(can) }
+    }
+    Dialog(
+        onDismissRequest = ::back,
+        properties =
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val haze = remember { HazeState() }
+        CompositionLocalProvider(
+            LocalHaze provides haze,
+            LocalAccountScope provides scope,
+            LocalSettingTarget provides target,
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .testTag("server-settings")
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        SettingsHeader(
+                            when (page) {
+                                ServerPage.Overview -> ui(R.string.server_settings)
+                                ServerPage.Channel ->
+                                    if (subject == NEW_CHANNEL) ui(R.string.create_channel)
+                                    else if (subject == NEW_CATEGORY) ui(R.string.create_category)
+                                    else ui(R.string.edit_channel)
+                                ServerPage.ChannelAccess -> ui(R.string.channel_access)
+                                ServerPage.Role ->
+                                    if (subject == NEW_ROLE) ui(R.string.create_role)
+                                    else ui(R.string.edit_role)
+                                ServerPage.RolePeople -> ui(R.string.role_members)
+                                ServerPage.Webhooks -> ui(R.string.webhooks)
+                                ServerPage.Webhook ->
+                                    if (subject == NEW_WEBHOOK) ui(R.string.create_webhook)
+                                    else ui(R.string.webhook_edit_identity)
+                                else -> uiLabel(page.name)
+                            },
+                            ::back,
+                            close = page == ServerPage.Overview,
+                            enabled = !calls.busy,
+                        ) {
+                            if (calls.busy)
+                                CircularProgressIndicator(
+                                    Modifier.padding(12.dp).size(24.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                        }
+                        if (calls.error.isNotBlank()) SettingsError(calls.error)
+                        holder.SaveableStateProvider(route) {
+                            when (page) {
+                                ServerPage.Overview ->
+                                    ServerSettingsOverview(
+                                        scope,
+                                        identity,
+                                        can,
+                                        query,
+                                        { query = it },
+                                        { hit -> open(hit.page, hit.subject, hit.entry.id) },
+                                    ) {
+                                        open(it)
+                                    }
+                                ServerPage.General ->
+                                    GeneralServerSettings(scope, identity, calls, dirty, ::pop)
+                                ServerPage.Channels ->
+                                    ServerChannelList(scope, calls) { open(ServerPage.Channel, it) }
+                                ServerPage.Channel ->
+                                    ServerChannelEditor(scope, calls, subject, dirty, ::pop) {
+                                        open(ServerPage.ChannelAccess, it)
+                                    }
+                                ServerPage.ChannelAccess ->
+                                    ServerChannelAccess(scope, calls, subject)
+                                ServerPage.Roles ->
+                                    ServerRoleList(scope, calls) { open(ServerPage.Role, it) }
+                                ServerPage.Role ->
+                                    ServerRoleEditor(
+                                        scope,
+                                        calls,
+                                        roleDefinitions,
+                                        subject,
+                                        dirty,
+                                        ::pop,
+                                    ) {
+                                        open(ServerPage.RolePeople, it)
+                                    }
+                                ServerPage.RolePeople -> ServerRolePeople(scope, calls, subject)
+                                ServerPage.People -> ServerPeople(scope, calls)
+                                ServerPage.Stickers -> ServerStickers(scope, calls)
+                                ServerPage.Audit -> ServerAudit(scope)
+                                ServerPage.Webhooks ->
+                                    ServerWebhooks(scope, calls, webhooks) {
+                                        open(ServerPage.Webhook, it)
+                                    }
+                                ServerPage.Webhook ->
+                                    if (subject == NEW_WEBHOOK)
+                                        NewServerWebhook(scope, calls, webhooks, dirty, ::pop)
+                                    else
+                                        ServerWebhookIdentity(
+                                            scope,
+                                            calls,
+                                            webhooks,
+                                            subject,
+                                            dirty,
+                                            ::pop,
+                                        )
+                            }
+                        }
+                    }
+                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+                }
+                webhooks.issued?.let { created ->
+                    WebhookTokenDialog(address, created) { webhooks.issued = null }
+                }
+                if (discard)
+                    AlertDialog(
+                        onDismissRequest = { discard = false },
+                        title = { Text(ui(R.string.discard_changes)) },
+                        text = { Text(ui(R.string.your_unsaved_edits_will_be_lost)) },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    discard = false
+                                    pop()
+                                }
+                            ) {
+                                Text(ui(R.string.discard))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { discard = false }) {
+                                Text(ui(R.string.keep_editing))
+                            }
+                        },
+                    )
+            }
+        }
+    }
+}

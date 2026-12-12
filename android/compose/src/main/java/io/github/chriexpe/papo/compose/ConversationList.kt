@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
@@ -17,8 +18,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,70 +39,40 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.papo.sdk.generated.FfiChannelItem
+import com.papo.sdk.generated.FfiChannelKind
+import com.papo.sdk.generated.FfiConnectionState
+import com.papo.sdk.generated.FfiMemberItem
+import com.papo.sdk.generated.displayName
 import dev.chrisbanes.haze.hazeSource
-import io.github.chriexpe.papo.core.Action
-import io.github.chriexpe.papo.core.SearchAnalysis
-import io.github.chriexpe.papo.core.SearchSuggestion
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-
-/** The editor uses ranges returned by the core, including quoted token suffixes. */
-internal fun applySearchSuggestion(value: TextFieldValue, hint: SearchSuggestion): TextFieldValue {
-    val start = hint.start.toInt().coerceIn(0, value.text.length)
-    val end = hint.end.toInt().coerceIn(start, value.text.length)
-    val prefix = value.text.take(start) + hint.replacement
-    val complete = !hint.replacement.endsWith(':')
-    val text =
-        prefix +
-            (if (complete) " " else "") +
-            value.text.drop(end).let { if (complete) it.trimStart() else it }
-    return TextFieldValue(text, TextRange(prefix.length + if (complete) 1 else 0))
-}
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun ConversationList(
-    server: ServerState,
-    model: PapoViewModel,
+    scope: AccountScope,
+    shown: ShownServer,
+    identity: ServerIdentity,
     appError: String,
     direct: Boolean,
     onSettings: () -> Unit,
     onOpen: (String) -> Unit,
+    onOpenMessage: (channelId: String, messageId: String) -> Unit,
     onProfile: (String) -> Unit,
-    onMessage: (String, String) -> Unit,
 ) {
-    var channelActions by remember(server.url, server.me) { mutableStateOf<String?>(null) }
-    val muteRevision by MessageAlerts.muteChanges.collectAsState()
-    fun muted(id: String) = muteRevision >= 0L && MessageAlerts.isMuted(server.url, server.me, id)
-    LaunchedEffect(muteRevision, server.channels) {
-        val expiry =
-            server.channels
-                .map { MessageAlerts.muteUntil(server.url, server.me, it.id) }
-                .filter { it > 0L && it != MessageAlerts.MUTED_FOREVER }
-                .minOrNull()
-        if (expiry != null) {
-            kotlinx.coroutines.delay((expiry - System.currentTimeMillis()).coerceAtLeast(0L) + 500L)
-            MessageAlerts.muteChanges.value += 1
-        }
-    }
     val dimensions = LocalUiDimensions.current
-    // A server owns its search; changing servers never leaks terms/results.
+    // A server owns its search; changing accounts never leaks terms.
     var query by
-        rememberSaveable(server.url, stateSaver = TextFieldValue.Saver) {
+        rememberSaveable(scope.account, stateSaver = TextFieldValue.Saver) {
             mutableStateOf(TextFieldValue())
         }
-    var analysis by remember(server.url) { mutableStateOf<SearchAnalysis?>(null) }
     var focused by remember { mutableStateOf(false) }
-    var analyzing by remember { mutableStateOf(false) }
     val searching = query.text.isNotBlank()
-    var selectedResult by
-        remember(server.url, server.me) { mutableStateOf<Pair<String, ChatMessage>?>(null) }
     val resultsList =
         rememberLazyListState(
             cacheWindow =
@@ -101,41 +80,18 @@ internal fun ConversationList(
         )
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    fun update(value: TextFieldValue) {
-        if (value.text != query.text) analysis = null
-        query = value
-    }
-    fun pick(hint: SearchSuggestion) {
-        update(applySearchSuggestion(query, hint))
-    }
     BackHandler(searching) {
-        update(TextFieldValue())
+        query = TextFieldValue()
         focus.clearFocus()
         keyboard?.hide()
     }
-    LaunchedEffect(query.text, query.selection, server.url, server.members, server.channels) {
-        analyzing = true
-        try {
-            analysis = model.analyzeSearch(server, query.text, query.selection.end)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            analysis = null
-        } finally {
-            analyzing = false
-        }
-    }
-    LaunchedEffect(query.text, analysis?.valid, server.url, server.connection) {
-        val text = query.text
-        if (!searching || analysis?.valid != true) {
-            model.command(Action.ClearSearch, server.url)
-            return@LaunchedEffect
-        }
-        delay(300)
-        if (server.connection == "online" && server.searchQuery != text)
-            model.command(Action.Search(text, false), server.url)
-    }
-    val hints = if (focused) analysis?.suggestions.orEmpty() else emptyList()
+    val connection = scope.connection
+    val search = rememberMessageSearch(scope, query.text)
+    val picks = if (focused && searching) search.picks(query.selection.end) else emptyList()
+    var selectedResult by remember(scope) { mutableStateOf<Pair<String, MessageItem>?>(null) }
+    // The channel whose long-press sheet is open.
+    var channelActions by remember(scope) { mutableStateOf<String?>(null) }
+    val coroutines = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Row(
             Modifier.fillMaxWidth()
@@ -144,7 +100,7 @@ internal fun ConversationList(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(dimensions.contentGap),
         ) {
-            ServerHeader(server, model, appError, Modifier.weight(1f))
+            ServerHeader(scope, identity, shown.server.address, appError, Modifier.weight(1f))
             GlassPill(Modifier.size(dimensions.headerHeight), radius = 20) {
                 Box(
                     Modifier.fillMaxSize()
@@ -158,25 +114,29 @@ internal fun ConversationList(
                     contentAlignment = Alignment.Center,
                 ) {
                     UserAvatar(
-                        server.me,
-                        server.myName,
+                        scope.account.userId,
+                        shown.account?.let { displayName(it.displayName, it.username) }.orEmpty(),
                         Modifier.fillMaxSize(),
                         shape = RoundedCornerShape(16.dp),
                     )
                 }
             }
         }
-        if (server.connection != "online")
-            ConnectionBanner(server.connection) { model.command(Action.Refresh, server.url) }
+        if (connection != null && connection !is FfiConnectionState.Online)
+            ConnectionBanner(
+                if (connection is FfiConnectionState.Offline) "offline" else "connecting"
+            ) {
+                runCatching { scope.session.reconnect() }
+            }
         OutlinedTextField(
             query,
-            ::update,
+            { query = it },
             placeholder = { Text(ui(R.string.search_channels_people_messages)) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             trailingIcon =
                 if (query.text.isNotEmpty())
                     ({
-                        IconButton(onClick = { update(TextFieldValue()) }) {
+                        IconButton(onClick = { query = TextFieldValue() }) {
                             Icon(Icons.Outlined.Close, ui(R.string.clear_search))
                         }
                     })
@@ -187,7 +147,8 @@ internal fun ConversationList(
             keyboardActions =
                 KeyboardActions(
                     onSearch = {
-                        if (hints.isNotEmpty()) pick(hints.first())
+                        val first = picks.firstOrNull()
+                        if (first != null) query = search.apply(query, first)
                         else {
                             focus.clearFocus()
                             keyboard?.hide()
@@ -200,25 +161,22 @@ internal fun ConversationList(
                     .testTag("global-search")
                     .onFocusChanged { focused = it.isFocused },
         )
-        if (hints.isNotEmpty())
+        if (picks.isNotEmpty())
             Surface(
                 Modifier.padding(horizontal = dimensions.screenPadding).fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 LazyColumn(Modifier.heightIn(max = 216.dp).testTag("search-suggestions")) {
-                    items(hints, key = { it.replacement }) { hint ->
+                    items(picks, key = { it.binding }) { pick ->
                         ListItem(
                             headlineContent = {
-                                Text(
-                                    searchSuggestionLabel(hint),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Text(pick.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             },
+                            supportingContent = pick.detail?.let { { Text(it, maxLines = 1) } },
                             leadingContent = { Icon(Icons.Outlined.FilterAlt, null) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable { pick(hint) },
+                            modifier = Modifier.clickable { query = search.apply(query, pick) },
                         )
                     }
                 }
@@ -227,27 +185,15 @@ internal fun ConversationList(
             if (searching && ':' !in query.text)
                 query.text.trim().removePrefix("@").removePrefix("#")
             else ""
-        val channels =
-            server.channels.filter {
-                it.kind == "text" &&
-                    (!searching || (needle.isNotBlank() && it.name.contains(needle, true)))
-            }
-        val people =
-            server.members.filter {
-                it.id != server.me &&
-                    (!searching ||
-                        ((needle.isNotBlank() || query.text.trim() == "@") &&
-                            (it.name.contains(needle, true) || it.username.contains(needle, true))))
-            }
-        val exact = server.searchQuery == query.text
-        val results = if (exact) server.searchResults else emptyList()
+        // Recomputed only when the SDK publishes channel edits, not on every recomposition.
+        val layout by
+            remember(scope) { derivedStateOf { channelLayout(scope.channels.rows.items) } }
+        val hits = search.batch?.items.orEmpty()
         Box(Modifier.weight(1f)) {
             MessageResultsMediaHost(
-                server,
-                model,
                 resultsList,
-                results.map { "message/${it.id}" },
-                sessionKey = query.text,
+                hits.map { "message/${it.hashCode()}" },
+                scope.account.toString(),
             ) { active, onPlayer, visible ->
                 LazyColumn(
                     state = resultsList,
@@ -258,79 +204,93 @@ internal fun ConversationList(
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 128.dp),
                 ) {
                     if (searching) {
+                        val channels = layout.filter {
+                            it.kind == FfiChannelKind.TEXT &&
+                                needle.isNotBlank() &&
+                                it.name.orEmpty().contains(needle, true)
+                        }
+                        val people =
+                            scope.members.everyone.filter {
+                                val person = it.member
+                                person.id != scope.account.userId &&
+                                    (needle.isNotBlank() || query.text.trim() == "@") &&
+                                    (person.name.contains(needle, true) ||
+                                        person.username.orEmpty().contains(needle, true))
+                            }
                         if (channels.isNotEmpty()) item { SearchHeading("Channels") }
                         items(channels, key = { "channel/${it.id}" }) {
-                            ChannelItem(
-                                it,
-                                onOpen,
-                                onSettings = { id -> channelActions = id },
-                                muted = muted(it.id),
-                            )
+                            ChannelItem(it, scope.badgeOf(it), onOpen)
                         }
                         if (people.isNotEmpty()) item { SearchHeading("People") }
-                        items(people, key = { "person/${it.id}" }) { PersonItem(it, onProfile) }
+                        items(people, key = { "person/${it.member.id}" }) {
+                            PersonItem(it.member, onProfile)
+                        }
                         item { SearchHeading("Messages") }
-                        if (server.connection != "online")
-                            item {
-                                SearchNotice(
-                                    ui(R.string.connect_to_search_messages_across_this_server)
-                                )
-                            }
-                        else if (!analyzing && analysis?.valid == false)
-                            item {
-                                SearchNotice(
-                                    ui(R.string.complete_a_filter_above_or_enter_a_search_term)
-                                )
-                            }
-                        else if (analyzing || !exact || server.searching)
-                            item {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(Modifier.size(24.dp))
+                        val online = connection is FfiConnectionState.Online
+                        when {
+                            !online ->
+                                item {
+                                    SearchNotice(
+                                        ui(R.string.connect_to_search_messages_across_this_server)
+                                    )
                                 }
-                            }
-                        if (exact && !server.searching && server.error.isNotBlank())
-                            item { SearchNotice(server.error) }
-                        if (
-                            exact &&
-                                !server.searching &&
-                                server.error.isBlank() &&
-                                results.isEmpty() &&
-                                analysis?.valid == true &&
-                                server.connection == "online"
-                        )
-                            item { SearchNotice(ui(R.string.no_matching_messages)) }
-                        items(results, key = { "message/${it.id}" }) { hit ->
-                            val row = "message/${hit.id}"
+                            !search.runnable ->
+                                item {
+                                    SearchNotice(
+                                        ui(R.string.complete_a_filter_above_or_enter_a_search_term)
+                                    )
+                                }
+                            search.loading && search.batch == null ->
+                                item {
+                                    Box(
+                                        Modifier.fillMaxWidth().padding(24.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(Modifier.size(24.dp))
+                                    }
+                                }
+                            search.failed && search.batch == null ->
+                                item { SearchNotice(ui(R.string.couldn_t_search_messages)) }
+                            search.batch != null && hits.isEmpty() && !search.loading ->
+                                item { SearchNotice(ui(R.string.no_matching_messages)) }
+                        }
+                        items(hits.size, key = { "message/${hits[it].hashCode()}" }) { index ->
+                            val hit = hits[index]
+                            val shownHit = remember(hit) { hit.snapshot() }
+                            val message =
+                                remember(hit) {
+                                    scope.standaloneItem(shownHit.message, shownHit.content)
+                                } ?: return@items
+                            val row = "message/${hit.hashCode()}"
                             CompositionLocalProvider(
                                 LocalMediaRowId provides row,
                                 LocalTimelineMediaVisible provides (row in visible),
                             ) {
-                                SearchMessageResult(
-                                    hit,
-                                    server,
-                                    model,
-                                    row in visible,
+                                MessageResultCard(
+                                    message,
+                                    shownHit.channelName.orEmpty(),
+                                    pinned = false,
                                     active,
                                     onPlayer,
-                                    {
+                                    onOpen = {
                                         focus.clearFocus()
                                         keyboard?.hide()
-                                        onMessage(hit.channelId, hit.id)
+                                        val target = search.target(hit)
+                                        onOpenMessage(
+                                            target?.channelId ?: shownHit.channelId,
+                                            target?.messageId ?: message.id,
+                                        )
                                     },
-                                    { selectedResult = hit.channelId to it },
+                                    onActions = { selectedResult = shownHit.channelId to message },
+                                    tag = "search-hit-${message.id}",
                                 )
                             }
                         }
-                        if (exact && server.searchHasMore)
+                        if (search.batch?.next != null)
                             item {
                                 TextButton(
-                                    onClick = {
-                                        model.command(Action.Search(query.text, true), server.url)
-                                    },
-                                    enabled = !server.searching,
+                                    onClick = { coroutines.launch { search.more() } },
+                                    enabled = !search.loading,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(ui(R.string.load_more_messages))
@@ -338,12 +298,8 @@ internal fun ConversationList(
                             }
                     } else {
                         if (direct) item { SearchHeading(ui(R.string.direct_messages)) }
-                        val conversations =
-                            if (direct) server.dms
-                            else
-                                server.channels.filter {
-                                    it.kind != "direct"
-                                }
+                        val conversations: List<Any> =
+                            if (direct) scope.directs.rows.items else layout
                         if (conversations.isEmpty())
                             item {
                                 EmptyState(
@@ -353,47 +309,51 @@ internal fun ConversationList(
                                     else ui(R.string.your_text_channels_will_appear_here),
                                 )
                             }
-                        items(conversations, key = { it.id }) { channel ->
-                            if (channel.kind == "category") SearchHeading(channel.name.uppercase())
-                            else if (direct)
+                        if (direct)
+                            items(scope.directs.rows.items, key = { it.channelId }) { dm ->
                                 DirectMessageItem(
-                                    server,
-                                    model,
-                                    channel,
-                                    onOpen = { onOpen(channel.id) },
-                                    onProfile = { onProfile(channel.userId) },
+                                    scope,
+                                    dm,
+                                    onOpen = { onOpen(dm.channelId) },
+                                    onProfile = { onProfile(dm.userId) },
                                 )
-                            else
-                                ChannelItem(
-                                    channel,
-                                    onOpen,
-                                    onSettings = { channelActions = it },
-                                    muted = muted(channel.id),
-                                )
-                        }
+                            }
+                        else
+                            items(layout, key = { it.id }) { channel ->
+                                if (channel.kind == FfiChannelKind.CATEGORY)
+                                    SearchHeading(channel.name.orEmpty().uppercase())
+                                else
+                                    ChannelItem(
+                                        channel,
+                                        scope.badgeOf(channel),
+                                        onOpen,
+                                        onSettings = { channelActions = it },
+                                        muted = scope.channelMute(channel.id) != null,
+                                    )
+                            }
                     }
                 }
+                selectedResult?.let { (channelId, message) ->
+                    ResultMessageActions(scope, channelId, message, null) { selectedResult = null }
+                }
                 channelActions?.let { id ->
-                    server.channels
+                    scope.channels.rows.items
                         .firstOrNull { it.id == id }
                         ?.let { channel ->
-                            ChannelActionsSheet(
-                                server,
-                                model,
-                                channel,
-                                onDismiss = { channelActions = null },
-                            )
+                            ChannelActionsSheet(scope, channel) { channelActions = null }
                         } ?: run { channelActions = null }
-                }
-                selectedResult?.let { (channel, stale) ->
-                    val current =
-                        server.searchResults.firstOrNull { it.id == stale.id }?.message ?: stale
-                    ResultMessageActions(current, channel, server, model, { selectedResult = null })
                 }
             }
         }
     }
 }
+
+/** A channel's badge: the list's own evidence, which the SDK keeps in step with its row. */
+internal fun AccountScope.badgeOf(channel: FfiChannelItem) = ConversationBadge.of(channel.badges)
+
+/** A member's name as the app shows it: nickname, else username. */
+internal val FfiMemberItem.name: String
+    get() = displayName(nickname, username) ?: username.orEmpty()
 
 @Composable
 private fun SearchHeading(text: String) {
@@ -416,10 +376,7 @@ private fun SearchNotice(text: String) {
 }
 
 @Composable
-private fun PersonItem(
-    person: io.github.chriexpe.papo.core.MemberView,
-    onProfile: (String) -> Unit,
-) {
+private fun PersonItem(person: FfiMemberItem, onProfile: (String) -> Unit) {
     DensityListItem(
         headlineContent = {
             Text(
@@ -429,7 +386,7 @@ private fun PersonItem(
                 fontWeight = FontWeight.Medium,
             )
         },
-        supportingContent = { Text("@${person.username}") },
+        supportingContent = { Text("@${person.username.orEmpty()}") },
         leadingContent = { UserAvatar(person.id, person.name) },
         trailingContent = { Icon(Icons.Outlined.PersonOutline, null) },
         modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { onProfile(person.id) },
@@ -438,24 +395,26 @@ private fun PersonItem(
 
 @Composable
 internal fun ChannelItem(
-    channel: io.github.chriexpe.papo.core.ChannelView,
+    channel: FfiChannelItem,
+    badge: ConversationBadge,
     onOpen: (String) -> Unit,
     onSettings: ((String) -> Unit)? = null,
     muted: Boolean = false,
 ) {
+    val topic = channel.topic.orEmpty()
     DensityListItem(
         headlineContent = {
             Text(
-                channel.name,
-                fontWeight = if (!muted && channel.unread) FontWeight.Bold else FontWeight.Medium,
+                channel.name.orEmpty(),
+                fontWeight = if (!muted && badge.unread) FontWeight.Bold else FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (muted) .55f else 1f),
             )
         },
         supportingContent =
-            if (channel.topic.isNotBlank())
+            if (topic.isNotBlank())
                 ({
                     Text(
-                        channel.topic,
+                        topic,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -468,7 +427,7 @@ internal fun ChannelItem(
                     .background(MaterialTheme.colorScheme.surfaceContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                if (channel.kind == "voice")
+                if (channel.kind == FfiChannelKind.VOICE)
                     Icon(
                         Icons.Outlined.VolumeUp,
                         ui(R.string.voice_channel),
@@ -479,8 +438,8 @@ internal fun ChannelItem(
         },
         trailingContent = {
             if (muted) Icon(Icons.Outlined.NotificationsOff, ui(R.string.channel_muted_state))
-            else if (channel.mentions > 0) Badge { Text(channel.mentions.toString()) }
-            else if (channel.unread)
+            else if (badge.label != null) Badge { Text(badge.label!!) }
+            else if (badge.unread)
                 Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
             else
                 Icon(
@@ -498,16 +457,3 @@ internal fun ChannelItem(
                 ),
     )
 }
-
-/**
- * Filter replacements are protocol syntax. Only their explanatory labels use the app locale;
- * server-provided names and usernames retain their spelling.
- */
-internal fun searchSuggestionLabel(hint: io.github.chriexpe.papo.core.SearchSuggestion): String =
-    when (hint.replacement) {
-        "de:" -> ui(R.string.search_filter_author, hint.replacement)
-        "em:" -> ui(R.string.search_filter_channel, hint.replacement)
-        "tem:" -> ui(R.string.search_filter_content, hint.replacement)
-        "mentions:" -> ui(R.string.search_filter_mention, hint.replacement)
-        else -> hint.label
-    }

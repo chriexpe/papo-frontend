@@ -95,6 +95,8 @@ pub struct FfiProfileItem {
     pub status_message: Option<String>,
     /// Original backend membership timestamp.
     pub member_since: Option<String>,
+    /// The banner's media id, for `FfiMediaSource::Blob`; none without a banner.
+    pub banner_media: Option<String>,
 }
 impl From<&ui::ProfileItem> for FfiProfileItem {
     fn from(value: &ui::ProfileItem) -> Self {
@@ -104,6 +106,7 @@ impl From<&ui::ProfileItem> for FfiProfileItem {
             typing_phrase: value.typing_phrase.clone(),
             status_message: value.status_message.clone(),
             member_since: value.member_since.clone(),
+            banner_media: value.banner_media.clone(),
         }
     }
 }

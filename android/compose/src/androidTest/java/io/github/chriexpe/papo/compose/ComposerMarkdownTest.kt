@@ -9,7 +9,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
-import io.github.chriexpe.papo.core.NativeClient
+import com.papo.sdk.generated.FfiCustomEmoji
+import com.papo.sdk.generated.FfiMediaSource
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -62,7 +63,10 @@ class ComposerMarkdownTest {
     fun boundNamesCannotIntroduceMarkdownAndTransientSurrogatesStayEditable() {
         val text = "@**Ana** plain *italic*"
         val draft =
-            ComposerDraft(TextFieldValue(text), listOf(ComposerMention(0, "**Ana**", "ana")))
+            ComposerDraft(
+                TextFieldValue(text),
+                listOf(ComposerMention(0, "**Ana**", "00000000-0000-4000-8000-0000000000a1")),
+            )
         val spans = composerMarkdownSpans(draft)
         assertEquals(listOf("italic"), spans.map { it.kind })
         assertEquals(
@@ -78,12 +82,13 @@ class ComposerMarkdownTest {
 
     @Test
     fun stickerCompressionKeepsFollowingStylesAndCodeShortcodesLiteral() {
-        val client = NativeClient.demo()
-        try {
+        run {
             val text = ":papo_wave: 🙂 **bold** `:papo_wave:`\n\n```\n:papo_wave:\n```"
             val draft = ComposerDraft(TextFieldValue(text))
             val markdown = composerMarkdownSpans(draft)
-            val stickers = composerStickers(text, client.poll().emojis, markdown)
+            val wave =
+                FfiCustomEmoji("demo-wave", "papo_wave", "png", "", FfiMediaSource.Blob("wave"))
+            val stickers = composerStickers(text, listOf(wave), markdown)
             assertEquals(1, stickers.size)
             val projection =
                 ComposerProjection(
@@ -109,9 +114,6 @@ class ComposerMarkdownTest {
                     mapping.transformedToOriginal(mapping.originalToTransformed(offset)),
                 )
             }
-        } finally {
-            client.shutdown()
-            client.close()
         }
     }
 

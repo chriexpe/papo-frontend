@@ -102,6 +102,12 @@ android {
                         .joinToString("") { "%02x".format(it) } +
                     "\"",
             )
+            // Provider search is optional; an unconfigured build has no GIF provider.
+            buildConfigField(
+                "String",
+                "GIPHY_API_KEY",
+                "\"" + (firebaseValue("PAPO_GIPHY_API_KEY") ?: "") + "\"",
+            )
             if (configured) config.forEach { (key, value) -> resValue("string", key, value!!) }
             resValue("string", "app_name", if (debug) "Papo Compose" else "Papo")
         }
@@ -123,6 +129,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":sdk"))
     implementation(libs.work.runtime)
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation(platform(libs.firebase.bom))
@@ -133,17 +140,14 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     // Captures the content layer once and samples it behind the floating
     // controls. This is backdrop blur, not a blur applied to the text/controls.
     implementation("dev.chrisbanes.haze:haze:1.6.10")
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-gif:3.3.0")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
@@ -156,110 +160,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
-// Android Studio and Gradle builds must build the real shared core too.
-// -PpapoAbis=x86_64 speeds up emulator-only builds; default APKs support both.
-// Keep native debug/release artifacts and bindings separate: the official
-// release must not accidentally package a development-profile Rust library.
-listOf("debug", "release", "benchmark").forEach { variant ->
-    val release = variant != "debug"
-    val capitalized = variant.replaceFirstChar { it.uppercaseChar() }
-    val suffix = if (variant == "debug") "" else capitalized
-    val nativeDirectory = layout.buildDirectory.dir("rust${suffix}JniLibs")
-    val generatedDirectory = layout.buildDirectory.dir("generated/uniffi/$variant")
-    android.sourceSets[variant].jniLibs.setSrcDirs(listOf(nativeDirectory.get().asFile))
-    android.sourceSets[variant].kotlin.srcDir(generatedDirectory.get().asFile)
-    val native =
-        tasks.register<Exec>("buildRust${suffix}Native") {
-            group = "build"
-            description = "Build $variant papo-core and UniFFI"
-            workingDir(rootProject.file(".."))
-            inputs.files(rootProject.file("../Cargo.toml"), rootProject.file("../Cargo.lock"))
-            inputs.files(
-                fileTree(rootProject.file("../crates/papo-core")) {
-                    include("Cargo.toml", "src/**", "build.rs")
-                }
-            )
-            inputs.files(
-                fileTree(rootProject.file("../crates/papo-android")) {
-                    include("Cargo.toml", "src/**")
-                }
-            )
-            inputs.file(rootProject.file("../scripts/android-compose-native.sh"))
-            inputs.files(fileTree("src/main/assets/demo"))
-            inputs.property("abis", papoAbis)
-            inputs.property("profile", variant)
-            // UniFFI reads the full symbol table before AGP strips the packaged
-            // library. Cargo's workspace strip=true removes that metadata table.
-            if (release) environment("CARGO_PROFILE_RELEASE_STRIP", "debuginfo")
-            inputs.property(
-                "gifProviderConfiguration",
-                providers
-                    .environmentVariable("PAPO_GIPHY_API_KEY")
-                    .map {
-                        MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString(
-                            ""
-                        ) { byte ->
-                            "%02x".format(byte)
-                        }
-                    }
-                    .orElse("unconfigured"),
-            )
-            papoAbis.forEach { abi ->
-                outputs.file(nativeDirectory.map { it.file("$abi/libpapo_compose.so") })
-            }
-            commandLine(
-                "bash",
-                "scripts/android-compose-native.sh",
-                if (release) "release" else "debug",
-                nativeDirectory.get().asFile.absolutePath,
-                papoAbis.joinToString(","),
-            )
-            doFirst {
-                environment(
-                    "ANDROID_NDK_HOME",
-                    androidComponents.sdkComponents.sdkDirectory
-                        .get()
-                        .asFile
-                        .resolve("ndk/${android.ndkVersion}")
-                        .absolutePath,
-                )
-            }
-        }
-    val bindings =
-        tasks.register<Exec>("generate${suffix}UniFFI") {
-            dependsOn(native)
-            workingDir(rootProject.file(".."))
-            inputs.file(rootProject.file("../crates/papo-android/uniffi.toml"))
-            inputs.file(nativeDirectory.map { it.file("${papoAbis.first()}/libpapo_compose.so") })
-            outputs.dir(generatedDirectory)
-            commandLine(
-                "cargo",
-                "run",
-                "--locked",
-                "-p",
-                "papo-android",
-                "--features",
-                "bindgen",
-                "--bin",
-                "papo-bindgen",
-                "--",
-                "generate",
-                "--library",
-                nativeDirectory
-                    .get()
-                    .asFile
-                    .resolve("${papoAbis.first()}/libpapo_compose.so")
-                    .absolutePath,
-                "--language",
-                "kotlin",
-                "--out-dir",
-                generatedDirectory.get().asFile.absolutePath,
-            )
-        }
-    tasks.matching { it.name == "pre${capitalized}Build" }.configureEach { dependsOn(bindings) }
-}
-
-// Format only checked-in Compose sources. UniFFI output belongs to its generator.
+// Format only checked-in Compose sources.
 val composeFormatter by configurations.creating {
     isCanBeResolved = true
     isCanBeConsumed = false

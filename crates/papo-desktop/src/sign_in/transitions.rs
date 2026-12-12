@@ -10,8 +10,8 @@ use rune::machine::Effects;
 use super::feedback::line_for;
 use super::{
     AccountForm, AddressCheck, Created, Effect, Event, Failure, Fields, Form, Line,
-    NEW_PASSWORD_MIN_CHARS, NEW_USERNAME_MIN_CHARS, PASSWORD_MAX_CHARS, Phase, Screen, SignIn,
-    USERNAME_MAX_CHARS, address,
+    NEW_USERNAME_MIN_CHARS, PASSWORD_MAX_CHARS, Phase, Screen, SignIn, USERNAME_MAX_CHARS, address,
+    password_rules_met,
 };
 
 mod server_step;
@@ -256,16 +256,6 @@ pub(crate) fn can_submit(form: Form, fields: &Fields) -> bool {
                 && password_rules_met(&fields.new_password.text)
         }
     }
-}
-
-/// The test backend's password rules: eight characters or more, an uppercase
-/// letter and a symbol.
-pub(crate) fn password_rules_met(password: &str) -> bool {
-    password.chars().count() >= NEW_PASSWORD_MIN_CHARS
-        && password.chars().any(char::is_uppercase)
-        && password
-            .chars()
-            .any(|c| !c.is_alphanumeric() && !c.is_whitespace())
 }
 
 /// Focuses the first field `form` asks for.

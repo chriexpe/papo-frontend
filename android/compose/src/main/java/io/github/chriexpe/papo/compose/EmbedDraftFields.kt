@@ -12,30 +12,41 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.*
+import com.papo.sdk.generated.FfiEmbedFieldInput
+import com.papo.sdk.generated.FfiEmbedInput
+import com.papo.sdk.generated.FfiEmbedMediaInput
 
+private val VIDEO_TYPES = listOf("video/mp4", "video/webm", "video/ogg")
+private val PICTURE_TYPES = listOf("image/png", "image/jpeg", "image/webp", "image/gif")
+
+/** One card's form, in the established order and sections. */
 @Composable
 internal fun EmbedForm(
-    d: EmbedDraft,
-    files: List<PendingAttachment>,
-    onChange: (EmbedDraft) -> Unit,
+    d: FfiEmbedInput,
+    files: List<EmbedFile>,
+    onChange: (FfiEmbedInput) -> Unit,
 ) {
-    EmbedText(d.title, R.string.embed_title, 256) { onChange(d.copy(title = it)) }
+    EmbedText(d.title, R.string.embed_title, 256) { onChange(d.copy(title = typed(it))) }
     EmbedText(d.description, R.string.embed_description, 4192, multiline = true) {
-        onChange(d.copy(description = it))
+        onChange(d.copy(description = typed(it)))
     }
-    EmbedText(d.url, R.string.embed_url, 2048) { onChange(d.copy(url = it)) }
-    EmbedText(d.color, R.string.embed_color, 7) { onChange(d.copy(color = it)) }
-    EmbedText(d.site, R.string.embed_site, 256) { onChange(d.copy(site = it)) }
+    EmbedText(d.url, R.string.embed_url, 2048) { onChange(d.copy(url = typed(it))) }
+    EmbedText(d.color, R.string.embed_color, 7) { onChange(d.copy(color = typed(it))) }
+    EmbedText(d.siteName, R.string.embed_site, 256) { onChange(d.copy(siteName = typed(it))) }
     EmbedSection(ui(R.string.embed_author_footer)) {
-        EmbedText(d.author, R.string.embed_author, 256) { onChange(d.copy(author = it)) }
-        EmbedText(d.authorUrl, R.string.embed_author_url, 2048) { onChange(d.copy(authorUrl = it)) }
-        EmbedText(d.authorIcon, R.string.embed_author_icon, 2048) {
-            onChange(d.copy(authorIcon = it))
+        EmbedText(d.author?.name, R.string.embed_author, 256) {
+            onChange(d.withAuthor(name = typed(it)))
         }
-        EmbedText(d.footer, R.string.embed_footer, 2048, multiline = true) {
-            onChange(d.copy(footer = it))
+        EmbedText(d.author?.url, R.string.embed_author_url, 2048) {
+            onChange(d.withAuthor(url = typed(it)))
+        }
+        EmbedText(d.author?.iconUrl, R.string.embed_author_icon, 2048) {
+            onChange(d.withAuthor(icon = typed(it)))
+        }
+        EmbedText(d.footer?.text, R.string.embed_footer, 2048, multiline = true) {
+            onChange(d.withFooter(typed(it)))
         }
     }
     EmbedSection(ui(R.string.embed_media)) {
@@ -44,28 +55,27 @@ internal fun EmbedForm(
         EmbedImageInput(ui(R.string.embed_thumbnail), d.thumbnail, files) {
             onChange(d.copy(thumbnail = it))
         }
-        EmbedText(d.video?.url.orEmpty(), R.string.embed_video, 2048) { url ->
+        EmbedText(d.video?.url, R.string.embed_video, 2048) { url ->
             onChange(
                 d.copy(
                     video =
-                        url.takeIf { it.isNotBlank() }
-                            ?.let {
-                                (d.video ?: newEmbedMedia().copy(mime = "video/mp4")).copy(url = it)
-                            }
+                        typed(url)?.let {
+                            linkedMedia(it, d.video?.mimeType ?: VIDEO_TYPES.first())
+                        }
                 )
             )
         }
         d.video?.let { video ->
             var menu by remember { mutableStateOf(false) }
             Box {
-                OutlinedButton(onClick = { menu = true }) { Text(video.mime) }
+                OutlinedButton(onClick = { menu = true }) { Text(video.mimeType.orEmpty()) }
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    listOf("video/mp4", "video/webm", "video/ogg").forEach { mime ->
+                    VIDEO_TYPES.forEach { mime ->
                         DropdownMenuItem(
                             text = { Text(mime) },
                             onClick = {
                                 menu = false
-                                onChange(d.copy(video = video.copy(mime = mime)))
+                                onChange(d.copy(video = video.copy(mimeType = mime)))
                             },
                         )
                     }
@@ -73,14 +83,13 @@ internal fun EmbedForm(
             }
         }
     }
-    EmbedSection(ui(R.string.embed_fields, d.fields.size)) {
-        d.fields.forEachIndexed { index, field ->
+    val fields = d.fields.orEmpty()
+    EmbedSection(ui(R.string.embed_fields, fields.size)) {
+        fields.forEachIndexed { index, field ->
             ElevatedCard {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    fun update(next: EmbedFieldView) =
-                        onChange(
-                            d.copy(fields = d.fields.toMutableList().also { it[index] = next })
-                        )
+                    fun update(next: FfiEmbedFieldInput) =
+                        onChange(d.copy(fields = fields.toMutableList().also { it[index] = next }))
                     EmbedText(field.name, R.string.embed_field_name, 256) {
                         update(field.copy(name = it))
                     }
@@ -89,11 +98,14 @@ internal fun EmbedForm(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(ui(R.string.embed_field_inline), Modifier.weight(1f))
-                        Switch(field.inline, onCheckedChange = { update(field.copy(inline = it)) })
+                        Switch(
+                            field.inline == true,
+                            onCheckedChange = { update(field.copy(inline = it)) },
+                        )
                         IconButton(
                             onClick = {
                                 onChange(
-                                    d.copy(fields = d.fields.filterIndexed { i, _ -> i != index })
+                                    d.copy(fields = fields.filterIndexed { i, _ -> i != index })
                                 )
                             }
                         ) {
@@ -104,8 +116,8 @@ internal fun EmbedForm(
             }
         }
         OutlinedButton(
-            enabled = d.fields.size < 25,
-            onClick = { onChange(d.copy(fields = d.fields + EmbedFieldView("", "", false))) },
+            enabled = fields.size < 25,
+            onClick = { onChange(d.copy(fields = fields + FfiEmbedFieldInput("", "", false))) },
         ) {
             Text(ui(R.string.embed_add_field))
         }
@@ -137,45 +149,41 @@ private fun EmbedSection(title: String, content: @Composable ColumnScope.() -> U
 
 @Composable
 private fun EmbedText(
-    value: String,
+    value: String?,
     label: Int,
     limit: Int,
     multiline: Boolean = false,
     onChange: (String) -> Unit,
 ) {
+    val text = value.orEmpty()
     OutlinedTextField(
-        value,
+        text,
         onValueChange = onChange,
         label = { Text(ui(label)) },
         modifier = Modifier.fillMaxWidth().testTag("embed-field-$label"),
         singleLine = !multiline,
         minLines = if (multiline) 3 else 1,
         maxLines = if (multiline) 8 else 1,
-        isError = value.codePointsCount() > limit,
-        supportingText = { if (value.isNotEmpty()) Text("${value.codePointsCount()} / $limit") },
+        isError = text.scalars() > limit,
+        supportingText = { if (text.isNotEmpty()) Text("${text.scalars()} / $limit") },
     )
 }
 
 @Composable
 private fun EmbedImageInput(
     label: String,
-    value: EmbedMediaDraft?,
-    files: List<PendingAttachment>,
-    onChange: (EmbedMediaDraft?) -> Unit,
+    value: FfiEmbedMediaInput?,
+    files: List<EmbedFile>,
+    onChange: (FfiEmbedMediaInput?) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Text(label, style = MaterialTheme.typography.labelLarge)
-    if (!value?.attachment.isNullOrEmpty()) {
+    val attached = value?.attachmentName
+    if (!attached.isNullOrEmpty()) {
         InputChip(
             true,
             onClick = { menu = true },
-            label = {
-                Text(
-                    value!!.attachment,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            },
+            label = { Text(attached, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = {
                 IconButton(onClick = { onChange(null) }) {
                     Icon(Icons.Outlined.Close, ui(R.string.remove))
@@ -185,17 +193,13 @@ private fun EmbedImageInput(
     } else
         OutlinedTextField(
             value?.url.orEmpty(),
-            onValueChange = { url ->
-                onChange(url.takeIf { it.isNotBlank() }?.let { newEmbedMedia().copy(url = it) })
-            },
+            onValueChange = { url -> onChange(typed(url)?.let { linkedMedia(it) }) },
             label = { Text(ui(R.string.embed_https_image)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
     val choices = files.filter {
-        it.uploadMime in listOf("image/png", "image/jpeg", "image/webp", "image/gif") &&
-            !it.wireName.startsWith("SPOILER_") &&
-            files.count { other -> other.wireName == it.wireName } == 1
+        it.mime in PICTURE_TYPES && files.count { other -> other.name == it.name } == 1
     }
     if (choices.isNotEmpty())
         Box {
@@ -203,13 +207,10 @@ private fun EmbedImageInput(
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 choices.forEach { file ->
                     DropdownMenuItem(
-                        text = { Text(file.name) },
+                        text = { Text(file.shown) },
                         onClick = {
                             menu = false
-                            onChange(
-                                newEmbedMedia()
-                                    .copy(attachment = file.wireName, mime = file.uploadMime)
-                            )
+                            onChange(attachedMedia(file.name, file.mime))
                         },
                     )
                 }

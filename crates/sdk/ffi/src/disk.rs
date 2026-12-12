@@ -125,6 +125,14 @@ impl FfiDiskSubscription {
 }
 #[uniffi::export]
 impl FfiClient {
+    /// Clears media references for each signed-in account using the existing shared interaction.
+    /// False preserves a partial clear; staged/outgoing pins and unverified accounts are untouched.
+    /// # Errors
+    /// Returns the shared closed-client failure before starting, without a fabricated success.
+    pub async fn clear_signed_in_media_cache(&self) -> Result<bool, FfiError> {
+        Ok(papo_sdk_ui::clear_signed_in_media_cache(&self.handle).await?)
+    }
+
     /// Observes existing measurements without triggering a fresh filesystem walk.
     pub fn observe_disk(&self) -> Arc<FfiDiskSubscription> {
         Arc::new(FfiDiskSubscription {

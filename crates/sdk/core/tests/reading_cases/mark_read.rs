@@ -1,5 +1,6 @@
-//! Marking every channel read at once goes through the read points and uploads visible
-//! reports use, for a channel whose timeline is open and for one no timeline opened.
+//! Marking every channel read at once, or one channel, goes through the read points and
+//! uploads visible reports use, for a channel whose timeline is open and for one no timeline
+//! opened.
 
 use papo_sdk::UnreadCount;
 
@@ -105,6 +106,37 @@ fn a_message_that_arrived_live_is_marked_too() -> Result {
             Some(live)
         );
         assert_eq!(state.unread_count, UnreadCount::Exact(0));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })??;
+    fixture.finish()
+}
+
+#[test]
+fn one_channel_is_marked_and_an_unknown_one_is_not() -> Result {
+    let fixture = Fixture::new(config())?;
+    fixture.run(async {
+        let session = signed_in(&fixture).await?;
+        let snapshot = history(&session).await?;
+        let mut changes = session.subscribe_reading();
+        let newest = id(&snapshot, 9);
+        let unknown = super::Uuid::from_u128(0xff);
+        assert!(!session.mark_channel_read(unknown).await?);
+        assert!(session.mark_channel_read(channel()).await?);
+        let state = session.reading_state(channel()).ok_or("no read state")?;
+        assert_eq!(
+            state.local_point.map(|point| point.message_id),
+            Some(newest)
+        );
+        assert_eq!(state.unread_count, UnreadCount::Exact(0));
+        reading(&mut changes, |state| {
+            state
+                .uploaded_point
+                .is_some_and(|point| point.message_id == newest)
+        })
+        .await?;
+        assert_eq!(fixture.server().read_request_counts().await.uploads, 1);
+        // Already read: nothing to mark.
+        assert!(!session.mark_channel_read(channel()).await?);
         Ok::<_, Box<dyn std::error::Error>>(())
     })??;
     fixture.finish()

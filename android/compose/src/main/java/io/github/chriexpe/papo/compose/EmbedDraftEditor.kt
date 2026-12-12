@@ -8,57 +8,54 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import io.github.chriexpe.papo.core.*
+import com.papo.sdk.generated.FfiEmbedInput
+import com.papo.sdk.generated.FfiEmbedInputIssue
+import com.papo.sdk.generated.FfiEmbedInputPart
+import com.papo.sdk.generated.FfiEmbedInputProblem
 
-internal fun restoredEmbeds(json: String): List<EmbedDraft> = runCatching {
-    decodeEmbedDrafts(json)
-}
-    .getOrDefault(emptyList())
+/** The most custom embeds one message carries (the SDK's `MAX_EMBEDS`). */
+private const val MAX_EMBEDS = 10
 
-/** Cancel discards the staged list; Apply commits the complete list atomically to its owner. */
+/**
+ * The custom embed editor, in the established layout: a chip per card, Edit and Preview, the
+ * backend's rules from the SDK under the header. Cancel discards the staged list; Apply hands the
+ * complete list to its owner at once.
+ */
 @Composable
 internal fun EmbedDraftEditor(
-    original: List<EmbedDraft>,
-    files: List<PendingAttachment>,
-    server: ServerState,
-    model: PapoViewModel,
-    onApply: (List<EmbedDraft>) -> Unit,
+    original: List<FfiEmbedInput>,
+    files: List<EmbedFile>,
+    onApply: (List<FfiEmbedInput>) -> Unit,
     onDismiss: () -> Unit,
     initialIndex: Int = 0,
     saving: Boolean = false,
     saveError: String = "",
     editingMessage: Boolean = false,
 ) {
-    var json by rememberSaveable {
-        mutableStateOf(encodeEmbedDrafts(original.ifEmpty { listOf(newEmbedDraft()) }))
-    }
-    val drafts = remember(json) { restoredEmbeds(json) }
+    var drafts by remember { mutableStateOf(original.ifEmpty { listOf(newEmbed()) }) }
     var selected by rememberSaveable { mutableIntStateOf(initialIndex) }
     var preview by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
-    var contentBounds by remember { mutableStateOf<Rect?>(null) }
-    val issues = remember(json, files) { validateEmbedDrafts(drafts, files.map { it.wireName }) }
+    val issues = remember(drafts, files) { embedIssues(drafts, files) }
     val current = selected.coerceIn(0, (drafts.size - 1).coerceAtLeast(0))
-    fun replace(next: List<EmbedDraft>) {
-        if (!saving) json = encodeEmbedDrafts(next)
+    fun replace(next: List<FfiEmbedInput>) {
+        if (!saving) drafts = next
     }
     fun close() {
         if (saving) return
-        if (drafts == original || (original.isEmpty() && drafts == listOf(newEmbedDraft())))
-            onDismiss()
+        if (drafts == original || (original.isEmpty() && drafts == listOf(newEmbed()))) onDismiss()
         else confirmDiscard = true
     }
     Dialog(
@@ -102,10 +99,10 @@ internal fun EmbedDraftEditor(
                     }
                     item {
                         AssistChip(
-                            enabled = drafts.size < 10,
+                            enabled = drafts.size < MAX_EMBEDS,
                             onClick = {
-                                replace(drafts + newEmbedDraft())
-                                selected = drafts.size
+                                replace(drafts + newEmbed())
+                                selected = drafts.size - 1
                                 preview = false
                             },
                             label = { Text(ui(R.string.embed_add)) },
@@ -138,7 +135,10 @@ internal fun EmbedDraftEditor(
                                 selected = current - 1
                             },
                         ) {
-                            Icon(Icons.Outlined.ArrowBack, ui(R.string.embed_move_before))
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                ui(R.string.embed_move_before),
+                            )
                         }
                         IconButton(
                             enabled = current < drafts.lastIndex,
@@ -149,15 +149,15 @@ internal fun EmbedDraftEditor(
                                 selected = current + 1
                             },
                         ) {
-                            Icon(Icons.Outlined.ArrowForward, ui(R.string.embed_move_after))
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowForward,
+                                ui(R.string.embed_move_after),
+                            )
                         }
                     }
                 }
                 Column(
-                    Modifier.weight(1f)
-                        .onGloballyPositioned { contentBounds = it.boundsInWindow() }
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (saveError.isNotEmpty())
@@ -175,9 +175,7 @@ internal fun EmbedDraftEditor(
                             ui(R.string.embed_preview_note),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        CompositionLocalProvider(LocalMediaViewport provides contentBounds) {
-                            EmbedAuthoringPreview(drafts[current], files, server, model)
-                        }
+                        EmbedAuthoringPreview(drafts[current])
                     } else
                         key(current) {
                             EmbedForm(
@@ -211,8 +209,8 @@ internal fun EmbedDraftEditor(
                     TextButton(onClick = { confirmDiscard = false }) { Text(ui(R.string.cancel)) }
                 },
             )
-        // Keep the staged cards mounted on failure, and prevent edits/back navigation while
-        // the server mutation is pending. The owner's unsent chat draft is never involved.
+        // Keep the staged cards mounted on failure, and hold edits and Back while the server
+        // mutation is pending. The owner's unsent chat draft is never involved.
         if (saving)
             AlertDialog(
                 onDismissRequest = {},
@@ -232,37 +230,42 @@ internal fun EmbedDraftEditor(
     }
 }
 
-private fun embedIssueText(issue: EmbedIssue): String {
-    val field =
+/** One broken rule, as before: "Embed 2 · Title: at most 256 characters". */
+private fun embedIssueText(issue: FfiEmbedInputIssue): String {
+    val part =
         ui(
-            when (issue.field) {
-                "title" -> R.string.embed_title
-                "description" -> R.string.embed_description
-                "site_name" -> R.string.embed_site
-                "author" -> R.string.embed_author
-                "footer" -> R.string.embed_footer
-                "color" -> R.string.embed_color
-                "url" -> R.string.embed_url
-                "author_url" -> R.string.embed_author_url
-                "author_icon" -> R.string.embed_author_icon
-                "image" -> R.string.embed_image
-                "thumbnail" -> R.string.embed_thumbnail
-                "video" -> R.string.embed_video
-                "field_name" -> R.string.embed_field_name
-                "field_value" -> R.string.embed_field_value
-                "fields" -> R.string.embed_fields_label
-                "total" -> R.string.embed_total
-                else -> R.string.embed_editor_title
+            when (issue.part) {
+                FfiEmbedInputPart.TITLE -> R.string.embed_title
+                FfiEmbedInputPart.DESCRIPTION -> R.string.embed_description
+                FfiEmbedInputPart.SITE_NAME -> R.string.embed_site
+                FfiEmbedInputPart.AUTHOR -> R.string.embed_author
+                FfiEmbedInputPart.FOOTER -> R.string.embed_footer
+                FfiEmbedInputPart.COLOUR -> R.string.embed_color
+                FfiEmbedInputPart.LINK -> R.string.embed_url
+                FfiEmbedInputPart.AUTHOR_LINK -> R.string.embed_author_url
+                FfiEmbedInputPart.AUTHOR_ICON -> R.string.embed_author_icon
+                FfiEmbedInputPart.IMAGE -> R.string.embed_image
+                FfiEmbedInputPart.THUMBNAIL -> R.string.embed_thumbnail
+                FfiEmbedInputPart.VIDEO -> R.string.embed_video
+                FfiEmbedInputPart.FIELD_NAME -> R.string.embed_field_name
+                FfiEmbedInputPart.FIELD_VALUE -> R.string.embed_field_value
+                FfiEmbedInputPart.FIELDS -> R.string.embed_fields_label
+                FfiEmbedInputPart.TOTAL_TEXT -> R.string.embed_total
+                FfiEmbedInputPart.EMBEDS,
+                FfiEmbedInputPart.EMBED,
+                FfiEmbedInputPart.UNSUPPORTED -> R.string.embed_editor_title
             }
         )
     val reason =
-        when (issue.code) {
-            "limit" -> ui(R.string.embed_limit, issue.limit.toInt())
-            "color" -> ui(R.string.embed_invalid_color)
-            "attachment" -> ui(R.string.embed_invalid_attachment)
-            "mime" -> ui(R.string.embed_invalid_mime)
-            "empty" -> ui(R.string.embed_empty_card)
-            else -> ui(R.string.embed_invalid_url)
+        when (val problem = issue.problem) {
+            is FfiEmbedInputProblem.TooLong -> ui(R.string.embed_limit, problem.limit.toInt())
+            is FfiEmbedInputProblem.TooMany -> ui(R.string.embed_limit, problem.limit.toInt())
+            FfiEmbedInputProblem.Colour -> ui(R.string.embed_invalid_color)
+            FfiEmbedInputProblem.Attachment -> ui(R.string.embed_invalid_attachment)
+            FfiEmbedInputProblem.MediaType -> ui(R.string.embed_invalid_mime)
+            FfiEmbedInputProblem.Empty -> ui(R.string.embed_empty_card)
+            FfiEmbedInputProblem.Link,
+            FfiEmbedInputProblem.Unsupported -> ui(R.string.embed_invalid_url)
         }
-    return ui(R.string.embed_issue, issue.index.toInt() + 1, field, reason)
+    return ui(R.string.embed_issue, issue.embedIndex.toInt() + 1, part, reason)
 }

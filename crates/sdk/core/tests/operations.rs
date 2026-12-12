@@ -10,6 +10,8 @@ use serde_json::json;
 
 #[path = "operation_cases/lifecycle.rs"]
 mod lifecycle;
+#[path = "operation_cases/password.rs"]
+mod password;
 #[path = "operation_cases/personal.rs"]
 mod personal;
 #[path = "operation_cases/profile_image.rs"]

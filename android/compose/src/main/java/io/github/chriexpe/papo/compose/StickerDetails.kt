@@ -16,24 +16,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
-internal fun StickerDetails(
-    server: ServerState,
-    model: PapoViewModel,
-    id: String,
-    onDismiss: () -> Unit,
-) {
-    val sticker = server.emojis.firstOrNull { it.id == id }
-    val states by model.expressions.states.collectAsState()
-    val owner = model.expressions.owner(server)
-    val library = states[owner] ?: model.expressions.state(owner)
-    val favorite = id in library.favoriteStickers
+internal fun StickerDetails(scope: AccountScope, id: String, onDismiss: () -> Unit) {
+    val sticker = scope.emojis[id]
+    val favorite = id in scope.favoriteStickers
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
+    val coroutines = rememberCoroutineScope()
     var copied by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf("") }
     var saving by remember(id) { mutableStateOf(false) }
@@ -54,7 +44,7 @@ internal fun StickerDetails(
                 )
             else {
                 Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
-                    EmojiGlyph(server, EmojiChoice(id, true, sticker.name), 96, model)
+                    CustomEmojiGlyph(id, ":${sticker.name}:", 96)
                 }
                 Text(":${sticker.name}:", style = MaterialTheme.typography.titleLarge)
                 Text(
@@ -65,13 +55,11 @@ internal fun StickerDetails(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilledTonalButton(
                         onClick = {
-                            scope.launch {
+                            coroutines.launch {
                                 saving = true
                                 error = ""
                                 try {
-                                    withContext(Dispatchers.IO) {
-                                        model.expressions.favoriteSticker(owner, id)
-                                    }
+                                    scope.session.favoriteSticker(id, sticker.name, !favorite)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {

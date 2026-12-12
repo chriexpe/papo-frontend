@@ -33,14 +33,18 @@ internal fun localServer(url: String): Boolean {
 }
 
 @Composable
-internal fun LocalNetworkPermission(model: PapoViewModel, servers: List<ServerState>) {
+internal fun LocalNetworkPermission(
+    addresses: List<String>,
+    onAllowed: () -> Unit,
+    onDenied: () -> Unit,
+) {
     val context = LocalContext.current
     var asked by rememberSaveable { mutableStateOf(false) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-            if (allowed) model.resume() else model.reportLocalNetworkPermissionDenied()
+            if (allowed) onAllowed() else onDenied()
         }
-    val required = servers.any { localServer(it.url) }
+    val required = addresses.any(::localServer)
     LaunchedEffect(required) {
         if (
             required &&
@@ -51,5 +55,34 @@ internal fun LocalNetworkPermission(model: PapoViewModel, servers: List<ServerSt
             asked = true
             launcher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }
+    }
+}
+
+/**
+ * Asks for local-network access before the first request to a LAN address, so adding such a server
+ * does not wait out a refused connection. Public addresses and an existing grant proceed at once; a
+ * refusal does not proceed.
+ */
+@Composable
+internal fun rememberLocalNetworkRequest(
+    onDenied: () -> Unit
+): (address: String, proceed: () -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+            val proceed = pending
+            pending = null
+            if (allowed) proceed?.invoke() else onDenied()
+        }
+    return { address, proceed ->
+        if (
+            localServer(address) &&
+                context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+                    PackageManager.PERMISSION_GRANTED
+        ) {
+            pending = proceed
+            launcher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        } else proceed()
     }
 }

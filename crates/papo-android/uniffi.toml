@@ -1,4 +1,0 @@
-[bindings.kotlin]
-package_name = "io.github.chriexpe.papo.core"
-cdylib_name = "papo_compose"
-android = true

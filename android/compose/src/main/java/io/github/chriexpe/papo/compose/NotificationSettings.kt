@@ -18,28 +18,77 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import com.papo.sdk.generated.FfiAccountNotificationEvent
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Whether the account's own Notifications switch (on the server) is on; null while unknown. */
 @Composable
-internal fun NotificationSettings(server: ServerState) {
+private fun rememberAccountEnabled(scope: AccountScope): Boolean? {
+    var enabled by remember(scope) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(scope) {
+        val notifications = scope.session.notifications()
+        val changes = notifications.observeAccountSettings()
+        try {
+            while (true) {
+                val event = changes.next() ?: break
+                enabled = (event as? FfiAccountNotificationEvent.Known)?.settings?.enabled
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            enabled = null
+        } finally {
+            changes.cancel()
+            notifications.release()
+        }
+    }
+    return enabled
+}
+
+/**
+ * Settings › Notifications, in the established layout: Message notifications is this phone's switch
+ * for the account (the SDK's phone layer, Christian 2026-12-11), then Android's permission and
+ * settings, and how messages reach the phone. Which messages notify is the SDK's policy.
+ */
+@Composable
+internal fun NotificationSettings(scope: AccountScope) {
     val context = LocalContext.current
-    val prefs = LocalClientPreferences.current
+    val coroutines = rememberCoroutineScope()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var available by remember { mutableStateOf(MessageAlerts.listener.available()) }
+    val settings = scope.phoneSettings
+    val accountEnabled = rememberAccountEnabled(scope)
+    var saving by remember { mutableStateOf(false) }
+    var available by remember { mutableStateOf(DeliveryNotifications.available(context)) }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-            available = MessageAlerts.listener.available()
-            MessageAlerts.refresh()
+            available = DeliveryNotifications.available(context)
         }
     LaunchedEffect(lifecycle) {
         lifecycle.currentStateFlow.collect {
-            if (it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                available = MessageAlerts.listener.available()
-                MessageAlerts.refresh()
+            if (it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                available = DeliveryNotifications.available(context)
+        }
+    }
+    fun setEnabled(on: Boolean) {
+        val current = settings ?: return
+        saving = true
+        coroutines.launch {
+            val notifications = scope.session.notifications()
+            try {
+                notifications.setSettings(current.copy(enabled = on))
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // The switch shows what the SDK holds.
+            } finally {
+                notifications.release()
+                saving = false
             }
         }
     }
+    val phoneOn = settings?.enabled
     LazyColumn(
         Modifier.fillMaxSize().hazeSource(LocalHaze.current).testTag("notification-settings"),
         contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 40.dp),
@@ -50,21 +99,11 @@ internal fun NotificationSettings(server: ServerState) {
                 SettingsSwitch(
                     ui(R.string.message_notifications),
                     ui(R.string.notifications_description),
-                    prefs.boolean("notifications-enabled"),
+                    phoneOn == true,
                     "notifications-enabled",
-                ) {
-                    prefs.set("notifications-enabled", it)
-                    available = MessageAlerts.listener.available()
-                }
-                SettingsDivider()
-                SettingsSwitch(
-                    ui(R.string.reply_notifications_default),
-                    ui(R.string.reply_notifications_default_description),
-                    prefs.replyNotifications,
-                    "reply-notifications",
-                ) {
-                    prefs.set("reply-notifications", it)
-                }
+                    enabled = phoneOn != null && !saving,
+                    onChange = ::setEnabled,
+                )
             }
         }
         item {
@@ -116,14 +155,10 @@ internal fun NotificationSettings(server: ServerState) {
                     )
                     Text(
                         when {
-                            !prefs.boolean("notifications-enabled") ->
-                                ui(R.string.notifications_are_off_on_this_device)
+                            phoneOn == false -> ui(R.string.notifications_are_off_on_this_device)
                             !available -> ui(R.string.allow_android_notifications_to_receive_alerts)
-                            !server.notificationsEnabled ->
-                                ui(R.string.server_notifications_disabled)
-                            server.pushRegistered ->
-                                ui(R.string.push_connected_messages_can_arrive_while_papo_is_closed)
-                            MessageAlerts.configured -> ui(R.string.push_registration_pending)
+                            accountEnabled == false -> ui(R.string.server_notifications_disabled)
+                            // Push waits for its activation gate: periodic checks deliver.
                             else -> ui(R.string.push_unavailable_description)
                         },
                         style = MaterialTheme.typography.bodyMedium,

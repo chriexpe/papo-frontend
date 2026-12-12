@@ -11,17 +11,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.chriexpe.papo.core.AppearanceChange
 
 @Composable
 internal fun AccountFontSetting(
-    server: ServerState,
-    model: PapoViewModel,
-    busy: Boolean,
     previewSelection: AccountFontSize? = null,
     onPreviewChanged: (AccountFontSize) -> Unit = {},
 ) {
-    val selected = previewSelection ?: LocalClientPreferences.current.messageAppearance(server).font
+    val preferences = LocalClientPreferences.current
+    val selected = previewSelection ?: preferences.messageAppearance.font
     SettingsCard {
         Column(Modifier.then(settingTarget("text-size")).padding(16.dp)) {
             Text(ui(R.string.account_text_size), style = MaterialTheme.typography.titleMedium)
@@ -36,13 +33,9 @@ internal fun AccountFontSetting(
                         selected == choice,
                         {
                             onPreviewChanged(choice)
-                            model.accountAppearance.change(
-                                server,
-                                AppearanceChange.FontSize(choice.value),
-                            )
+                            preferences.setMessageFont(choice)
                         },
                         label = { Text(ui(choice.labelId)) },
-                        enabled = !busy,
                         modifier = Modifier.testTag("account-font-${choice.value}"),
                     )
                 }
@@ -53,9 +46,6 @@ internal fun AccountFontSetting(
 
 @Composable
 internal fun AccountDensitySetting(
-    server: ServerState,
-    model: PapoViewModel,
-    busy: Boolean,
     previewSelection: MessageDensity? = null,
     onPreviewChanged: (MessageDensity) -> Unit = {},
     previewStacked: Boolean? = null,
@@ -64,7 +54,7 @@ internal fun AccountDensitySetting(
     onGroupedChanged: (Boolean) -> Unit = {},
 ) {
     val preferences = LocalClientPreferences.current
-    val appearance = preferences.messageAppearance(server)
+    val appearance = preferences.messageAppearance
     val selected = previewSelection ?: appearance.density
     val stacked = previewStacked ?: appearance.stacked
     val grouped = previewGrouped ?: appearance.grouped
@@ -82,18 +72,9 @@ internal fun AccountDensitySetting(
                         selected == choice,
                         {
                             onPreviewChanged(choice)
-                            preferences.setExtraCompact(
-                                server,
-                                choice == MessageDensity.ExtraCompact,
-                            )
-                            if (choice != MessageDensity.ExtraCompact)
-                                model.accountAppearance.change(
-                                    server,
-                                    AppearanceChange.MessageDensity(choice.value),
-                                )
+                            preferences.setMessageDensity(choice)
                         },
                         label = { Text(ui(choice.labelId)) },
-                        enabled = !busy,
                         modifier = Modifier.testTag("message-density-${choice.value}"),
                     )
                 }
@@ -106,7 +87,7 @@ internal fun AccountDensitySetting(
                 "message-grouped",
             ) {
                 onGroupedChanged(it)
-                preferences.setMessageGrouping(server, it)
+                preferences.setMessageGrouping(it)
             }
             // Stacking is relevant only to extra compact, but its value survives
             // switching density presets so it is restored when returning here.
@@ -118,7 +99,7 @@ internal fun AccountDensitySetting(
                     "extra-compact-stack",
                 ) {
                     onStackedChanged(it)
-                    preferences.setExtraCompactStacked(server, it)
+                    preferences.setMessageStacked(it)
                 }
         }
     }
@@ -131,18 +112,15 @@ internal fun AccountDensitySetting(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AccountAppearanceEditor(
-    server: ServerState,
-    model: PapoViewModel,
-    busy: Boolean,
     density: Boolean,
     onDismiss: () -> Unit,
 ) {
     val prefs = LocalClientPreferences.current
-    val current = prefs.messageAppearance(server)
-    var previewFont by remember(server.url, server.me) { mutableStateOf(current.font) }
-    var previewDensity by remember(server.url, server.me) { mutableStateOf(current.density) }
-    var previewStacked by remember(server.url, server.me) { mutableStateOf(current.stacked) }
-    var previewGrouped by remember(server.url, server.me) { mutableStateOf(current.grouped) }
+    val current = prefs.messageAppearance
+    var previewFont by remember { mutableStateOf(current.font) }
+    var previewDensity by remember { mutableStateOf(current.density) }
+    var previewStacked by remember { mutableStateOf(current.stacked) }
+    var previewGrouped by remember { mutableStateOf(current.grouped) }
     val sample = MessageAppearance(previewFont, previewDensity, previewStacked, previewGrouped)
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -178,9 +156,6 @@ internal fun AccountAppearanceEditor(
             }
             if (density)
                 AccountDensitySetting(
-                    server,
-                    model,
-                    busy,
                     previewSelection = previewDensity,
                     onPreviewChanged = { previewDensity = it },
                     previewStacked = previewStacked,
@@ -190,14 +165,9 @@ internal fun AccountAppearanceEditor(
                 )
             else
                 AccountFontSetting(
-                    server,
-                    model,
-                    busy,
                     previewSelection = previewFont,
                     onPreviewChanged = { previewFont = it },
                 )
-            val status = model.accountAppearance.states[server.appearanceOwner()]
-            if (status != null) AppearanceSyncStatus(server, model, status)
         }
     }
 }
@@ -335,26 +305,4 @@ private fun AppearancePreviewStandardRow(
             }
         }
     }
-}
-
-@Composable
-internal fun AppearanceSyncStatus(
-    server: ServerState,
-    model: PapoViewModel,
-    status: AccountAppearanceStatus,
-) {
-    if (status.busy) {
-        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(ui(R.string.appearance_syncing), style = MaterialTheme.typography.bodySmall)
-        }
-    } else
-        status.error?.let { error ->
-            Column(Modifier.padding(8.dp)) {
-                Text(ui(error), color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = { model.accountAppearance.retry(server) }) {
-                    Text(ui(R.string.retry))
-                }
-            }
-        }
 }

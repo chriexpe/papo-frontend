@@ -40,6 +40,7 @@ fn project(snapshot: &ResourceSnapshot, id: Uuid) -> ChannelListItem {
         created_at: channel.created_at.clone(),
         unread: None,
         badges: None,
+        notification_settings: channel.notification_settings.clone(),
     }
 }
 

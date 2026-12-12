@@ -15,9 +15,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import coil3.request.ImageRequest
-import io.github.chriexpe.papo.core.EmbedView
-import io.github.chriexpe.papo.core.MediaRequest
-import io.github.chriexpe.papo.core.MediaResource
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -32,18 +29,21 @@ import kotlinx.coroutines.withContext
 internal object VideoPosters {
     private val decoders = Semaphore(2)
 
-    suspend fun load(cache: MediaCache, source: MediaRequest, revision: String = ""): ByteArray =
-        cache.blob(
-            cache.derivedIdentity(source, "video-poster-v2/$revision"),
-            limit = 2 * 1024 * 1024,
-        ) {
-            decoders.withPermit {
+    // Encoded posters (at most 720 px JPEGs), kept while the app runs.
+    private val posters = android.util.LruCache<String, ByteArray>(64)
+
+    suspend fun load(media: SdkMedia): ByteArray {
+        posters.get(media.identity)?.let {
+            return it
+        }
+        return decoders
+            .withPermit {
                 withContext(Dispatchers.IO) {
                     currentCoroutineContext().ensureActive()
                     val work = currentCoroutineContext()
                     val started = SystemClock.elapsedRealtime()
                     var read = 0
-                    val original = cache.extractorSource(source)
+                    val original = SdkExtractorSource.open(media)
                     val bounded =
                         object : MediaDataSource() {
                             override fun getSize() = original.size
@@ -120,38 +120,20 @@ internal object VideoPosters {
                     }
                 }
             }
-        }
+            .also { posters.put(media.identity, it) }
+    }
 }
 
 @Composable
-internal fun BoxScope.VideoPoster(
-    server: ServerState,
-    model: PapoViewModel,
-    resource: MediaResource?,
-    publicUrl: String,
-    embed: EmbedView,
-) {
+internal fun BoxScope.VideoPoster(media: SdkMedia, title: String, tag: String) {
     val context = LocalContext.current
     val activity = rememberMediaActivity()
-    var failed by
-        remember(server.url, server.me, embed.id, embed.revision) { mutableStateOf(false) }
+    var failed by remember(media) { mutableStateOf(false) }
     val bytes by
-        produceState<ByteArray?>(
-            null,
-            server.url,
-            server.me,
-            embed.id,
-            embed.revision,
-            resource,
-            publicUrl,
-            activity.retained,
-        ) {
+        produceState<ByteArray?>(null, media, activity.retained) {
             if (activity.retained && value == null && !failed) {
                 try {
-                    val source =
-                        if (publicUrl.isNotBlank()) model.publicMediaRequest(server, publicUrl)
-                        else model.mediaRequest(server.url, requireNotNull(resource))
-                    value = VideoPosters.load(MediaCache.get(context), source, embed.revision)
+                    value = VideoPosters.load(media)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -169,19 +151,17 @@ internal fun BoxScope.VideoPoster(
             val request = remember(bytes) { ImageRequest.Builder(context).data(bytes).build() }
             ManagedAsyncImage(
                 request,
-                embed.title,
+                title,
                 imageLoader = MediaImages.loader(context),
                 contentScale = ContentScale.Fit,
                 modifier =
-                    Modifier.fillMaxSize().testTag("video-poster-${embed.id}").semantics {
+                    Modifier.fillMaxSize().testTag("video-poster-$tag").semantics {
                         stateDescription =
                             if (decoded) ui(R.string.loaded) else ui(R.string.loading)
                     },
                 onSuccess = { decoded = true },
                 onError = { failed = true },
             )
-        } else if (failed && embed.hasImage) {
-            MediaImage(server, model, embed.title, embed = embed, viewer = false)
         }
     }
 }

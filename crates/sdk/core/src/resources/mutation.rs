@@ -49,6 +49,10 @@ pub(crate) struct AdmittedMutation {
     pub dms: Option<Vec<(DirectRecord, UserObservation)>>,
     pub blocks: Option<Vec<UserObservation>>,
     pub invalidate_profiles: Vec<Uuid>,
+    /// Profile responses as received, avatar bytes included, which the media store applies after
+    /// the commit (a replacement or a removal). Never part of the shared snapshot, which keeps
+    /// metadata only.
+    pub avatar_responses: Vec<papo_api::wire::UserProfile>,
 }
 
 impl AdmittedMutation {
