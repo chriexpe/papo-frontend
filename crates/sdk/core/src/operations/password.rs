@@ -1,15 +1,15 @@
-//! The existing desktop password-change sequence, shared by native clients. Owns validation and
+//! Password change for native clients: the new-password rule (which sign-up uses too) and the
 //! prepare-then-change ordering; authentication still owns sign-in and any explicit later login.
 
 use papo_api::wire::{ChangePasswordRequest, GenericResponse};
 
 use super::{OperationError, OperationReceipt, Operations, Refresh};
 
-/// The existing desktop/backend minimum, measured in Unicode scalar values rather than bytes.
+/// The backend's minimum, measured in Unicode scalar values rather than bytes.
 pub const NEW_PASSWORD_MIN_CHARS: usize = 8;
 
-/// Existing desktop password admission: at least eight characters, an uppercase letter and a
-/// non-alphanumeric, non-whitespace symbol. Check before preparing the account's reset flag.
+/// The backend's rule for a new password: at least eight characters, an uppercase letter and a
+/// non-alphanumeric, non-whitespace symbol. Checked before preparing the account's reset flag.
 #[must_use]
 pub fn password_rules_met(password: &str) -> bool {
     password.chars().count() >= NEW_PASSWORD_MIN_CHARS
@@ -20,8 +20,8 @@ pub fn password_rules_met(password: &str) -> bool {
 }
 
 impl Operations {
-    /// Prepares this exact account's reset, then changes its password once. This adopts the
-    /// desktop's existing two requests and keeps both in one original connection generation.
+    /// Prepares this exact account's reset, then changes its password once, both requests in one
+    /// original connection generation.
     /// The backend may end every authenticated session, including this one. A caller choosing
     /// to sign in again must perform that separate authentication after positive acknowledgment.
     /// No password is retained by the SDK or included in an error or receipt.

@@ -193,12 +193,17 @@ fn embeds(id: u128) -> papo_api::gateway::KnownEvent {
 }
 
 /// Replaces the cache with `served` and merges it, after `during` ran on the old model: the
-/// changes the channel accepted while the request was out.
+/// changes the channel accepted while the request was out. The result is persisted; the state
+/// returned is the live one, with its cache to reopen.
 async fn replaced_after(
     fixture: &Fixture,
     during: impl FnOnce(&mut super::model::Model),
     served: Vec<Message>,
-) -> (super::persistence::State, Vec<Point>) {
+) -> (
+    super::persistence::State,
+    Vec<Point>,
+    std::sync::Arc<crate::AccountCache>,
+) {
     let cache = cache(fixture, &[CHANNEL]).await;
     let mut state = open(&cache, CHANNEL, 1).await;
     state
@@ -224,7 +229,7 @@ async fn replaced_after(
         .persist(&cache, *Uuid::from_u128(CHANNEL).as_bytes(), &epoch(1))
         .await
         .unwrap();
-    (state, points)
+    (state, points, cache)
 }
 
 fn content(state: &super::persistence::State, id: u128) -> Option<String> {
@@ -242,7 +247,7 @@ fn content(state: &super::persistence::State, id: u128) -> Option<String> {
 fn an_edit_of_the_contradicted_row_keeps_its_text_at_the_servers_position() {
     let fixture = Fixture::new();
     fixture.runtime().block_on(async {
-        let (state, points) = replaced_after(
+        let (_, points, cache) = replaced_after(
             &fixture,
             |model| {
                 model.event(&edit(3, "edited"), 1).unwrap();
@@ -250,6 +255,7 @@ fn an_edit_of_the_contradicted_row_keeps_its_text_at_the_servers_position() {
             page(100),
         )
         .await;
+        let state = open(&cache, CHANNEL, 1).await;
         assert_eq!(content(&state, 3).as_deref(), Some("edited"));
         let position = state
             .model
@@ -272,7 +278,7 @@ fn an_edit_held_for_an_unloaded_row_and_a_newer_embed_update_survive_the_replace
         // Message 8 is only in the page; 2 is cached and gets a newer embed update.
         let mut served = page(100);
         served.insert(0, message_at(100 + 8, 8, false));
-        let (state, _) = replaced_after(
+        let (_, _, cache) = replaced_after(
             &fixture,
             |model| {
                 model.event(&edit(8, "held edit"), 1).unwrap();
@@ -281,6 +287,7 @@ fn an_edit_held_for_an_unloaded_row_and_a_newer_embed_update_survive_the_replace
             served,
         )
         .await;
+        let state = open(&cache, CHANNEL, 1).await;
         assert_eq!(content(&state, 8).as_deref(), Some("held edit"));
         let embedded = state
             .model
@@ -291,5 +298,37 @@ fn an_edit_held_for_an_unloaded_row_and_a_newer_embed_update_survive_the_replace
             .and_then(|embeds| embeds.first())
             .and_then(|embed| embed.title.clone());
         assert_eq!(embedded.as_deref(), Some("kept"));
+    });
+}
+
+#[test]
+fn a_pin_loaded_during_the_request_is_promoted_by_its_creation_after_the_replacement() {
+    let fixture = Fixture::new();
+    fixture.runtime().block_on(async {
+        // Message 9 is read by the pins request before its creation arrives; the page lacks it.
+        let pinned = message_at(50, 9, false);
+        let (mut state, _, cache) = replaced_after(
+            &fixture,
+            |model| {
+                let pins = ticket(model.revision);
+                model.pins(&pins, std::slice::from_ref(&pinned)).unwrap();
+            },
+            page(100),
+        )
+        .await;
+        state.model.event(&arrival(9, 50), 1).unwrap();
+        state
+            .persist(&cache, *Uuid::from_u128(CHANNEL).as_bytes(), &epoch(1))
+            .await
+            .unwrap();
+        let reopened = open(&cache, CHANNEL, 1).await;
+        assert!(
+            reopened
+                .model
+                .order
+                .values()
+                .any(|id| *id == *Uuid::from_u128(9).as_bytes()),
+            "the promoted pin is a timeline row after a reopen"
+        );
     });
 }

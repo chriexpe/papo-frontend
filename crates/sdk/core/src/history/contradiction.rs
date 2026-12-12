@@ -41,9 +41,11 @@ enum Newer {
     /// A message the page does not hold (an arrival, or a cached row elsewhere) that was added or
     /// edited since. It keeps its place and every field revision.
     Live(Box<Entry>),
-    /// A change to a message the page supplies a position for, or to one not loaded (an edit or
-    /// embed update held for it): the page decides where it lies, the change keeps its content
-    /// and revisions. Its position is dropped, which is what the page contradicted.
+    /// A change to a message the page supplies a position for, or to one outside the timeline
+    /// (an edit or embed update held for an unloaded row, a pin read before its creation): the
+    /// change keeps its content and revisions. Where the page holds the message, its old position
+    /// is dropped, which is what the page contradicted, and the page decides where it lies; any
+    /// other keeps its own, which a later creation event promotes it at.
     Overlay([u8; 16], Box<Entry>),
 }
 
@@ -63,8 +65,10 @@ impl Model {
                 kept.push(Newer::Live(Box::new(entry.clone())));
             } else {
                 let mut overlay = entry.clone();
-                overlay.point = None;
                 overlay.timeline = false;
+                if paged.contains(id) {
+                    overlay.point = None;
+                }
                 kept.push(Newer::Overlay(*id, Box::new(overlay)));
             }
         }
