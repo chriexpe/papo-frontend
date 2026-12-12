@@ -40,7 +40,7 @@ class RecoveryLinksTest {
 
     @Test
     fun aBareHostGetsHttpsAndAnyTypedSchemeIsKept() {
-        assertEquals("https://papo.chriexpe.com", withDefaultScheme(" papo.chriexpe.com "))
+        assertEquals("https://chat.example.invalid", withDefaultScheme(" chat.example.invalid "))
         assertEquals("https://localhost:8080", withDefaultScheme("localhost:8080"))
         assertEquals("http://10.0.0.2:5000", withDefaultScheme("http://10.0.0.2:5000"))
         assertEquals("", withDefaultScheme("  "))
