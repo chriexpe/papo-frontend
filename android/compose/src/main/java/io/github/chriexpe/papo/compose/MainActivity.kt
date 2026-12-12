@@ -471,8 +471,9 @@ private fun PapoShell(client: FfiClient, application: PapoApplication) {
                                                 .orEmpty(),
                                         measure = { client.diskUsage() },
                                         clearMedia = {
-                                            // Every signed-in account's, as desktop clears them.
-                                            scopes.values.forEach { it.session.clearMediaCache() }
+                                            // Every signed-in account's, as desktop clears them; a
+                                            // partial clear is a failure the settings row reports.
+                                            check(client.clearSignedInMediaCache())
                                         },
                                         onBack = { tab = settingsOrigin },
                                         onLogout = { signOut(scope.account) },

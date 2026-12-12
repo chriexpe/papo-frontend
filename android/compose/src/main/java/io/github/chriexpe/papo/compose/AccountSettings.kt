@@ -391,7 +391,7 @@ internal fun AccountSettings(
                             R.string.couldn_t_save_changes,
                             done = closePassword,
                         ) {
-                            scope.session.auth().changePassword(chosen)
+                            scope.session.operations().changePassword(chosen)
                         }
                     },
                 ) {

@@ -23,6 +23,7 @@ import com.papo.sdk.generated.FfiChannelItem
 import com.papo.sdk.generated.FfiChannelKind
 import com.papo.sdk.generated.FfiCreateChannelRequest
 import com.papo.sdk.generated.FfiUpdateChannelRequest
+import com.papo.sdk.generated.administrationChannelMoveGroup
 import dev.chrisbanes.haze.hazeSource
 
 /** A channel name's longest length, in characters (the backend's). */
@@ -64,7 +65,17 @@ internal fun ServerChannelList(scope: AccountScope, calls: AdminCalls, open: (St
                 )
             }
         items(channels, key = { it.id }) { channel ->
-            val siblings = channels.filter { it.parentId == channel.parentId }
+            // Categories move among categories, channels among those of one category (the SDK's
+            // grouping, as desktop's).
+            val group =
+                administrationChannelMoveGroup(
+                    channel.kind == FfiChannelKind.CATEGORY,
+                    channel.parentId,
+                )
+            val siblings = channels.filter {
+                administrationChannelMoveGroup(it.kind == FfiChannelKind.CATEGORY, it.parentId) ==
+                    group
+            }
             val index = siblings.indexOfFirst { it.id == channel.id }
             fun move(to: FfiChannelItem) {
                 val from = channel.position ?: return

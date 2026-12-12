@@ -7,6 +7,8 @@
 uniffi::setup_scaffolding!();
 
 pub mod activity;
+pub mod administration_channels;
+pub mod administration_webhooks;
 pub mod admission;
 pub mod attachment_edit;
 pub mod attachment_input;
@@ -193,6 +195,7 @@ pub mod unresolved_reactions;
 pub mod waveform;
 
 pub mod native_services;
+pub mod operation_password;
 pub use native_services::FfiNativeServices;
 
 pub use client::FfiClient;

@@ -179,7 +179,7 @@ impl Drop for Fixture {
     }
 }
 
-fn password() -> String {
+pub fn password() -> String {
     std::iter::once('A')
         .chain((0_u8..16).map(|index| char::from(b'a' + index)))
         .chain(std::iter::once('!'))

@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.papo.sdk.generated.FfiCreatedWebhook
 import com.papo.sdk.generated.FfiCropRect
 import com.papo.sdk.generated.FfiUpdateWebhookIdentityRequest
+import com.papo.sdk.generated.webhookPostUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -241,12 +242,7 @@ internal fun WebhookTokenDialog(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Text(
-                    runCatching {
-                            java.net
-                                .URI(address)
-                                .resolve("/webhooks/${created.webhook.id}/messages")
-                                .toString()
-                        }
+                    runCatching { webhookPostUrl(address, created.webhook.id.orEmpty()) }
                         .getOrDefault(""),
                     fontFamily = FontFamily.Monospace,
                 )

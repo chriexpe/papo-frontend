@@ -19,6 +19,7 @@ import com.papo.sdk.generated.FfiChannelPermissionEntry
 import com.papo.sdk.generated.FfiChannelPermissions
 import com.papo.sdk.generated.FfiOperationValue
 import com.papo.sdk.generated.FfiUpdateChannelPermissionsRequest
+import com.papo.sdk.generated.newChannelRoleAccess
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 
@@ -148,10 +149,14 @@ private fun ChannelRoleRule(
     onSave: (FfiChannelPermissions) -> Unit,
     onRemove: (() -> Unit)?,
 ) {
-    var read by remember(permissions) { mutableStateOf(permissions?.readChannel ?: true) }
-    var send by remember(permissions) { mutableStateOf(permissions?.sendMessages ?: true) }
-    var moderate by remember(permissions) { mutableStateOf(permissions?.deleteMessages ?: false) }
-    var voice by remember(permissions) { mutableStateOf(permissions?.connectVoice ?: true) }
+    // A role being added starts from the SDK's defaults, as desktop's Add role does.
+    val initial = remember { newChannelRoleAccess() }
+    var read by remember(permissions) { mutableStateOf(permissions?.readChannel ?: initial.read) }
+    var send by remember(permissions) { mutableStateOf(permissions?.sendMessages ?: initial.send) }
+    var moderate by
+        remember(permissions) { mutableStateOf(permissions?.deleteMessages ?: initial.delete) }
+    var voice by
+        remember(permissions) { mutableStateOf(permissions?.connectVoice ?: initial.voice) }
     SettingsCard {
         SettingsLink(
             name,
