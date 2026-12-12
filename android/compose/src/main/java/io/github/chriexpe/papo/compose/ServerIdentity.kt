@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.papo.sdk.generated.FfiAccountId
 import com.papo.sdk.generated.FfiAdmittedServer
 import com.papo.sdk.generated.FfiClient
 import com.papo.sdk.generated.FfiMediaChange
@@ -137,7 +138,7 @@ internal fun rememberServerIdentity(client: FfiClient, shown: ShownServer): Serv
  * picture decoded under an earlier one's), then one more each time the SDK says the icon changed or
  * every picture is to be read again. Followed from first use until the session ends.
  */
-private class ServerIconIdentity(session: FfiSession) {
+private class ServerIconIdentity(val session: FfiSession) {
     private val incarnation = PictureIncarnations.next()
     private var changes by mutableIntStateOf(0)
 
@@ -151,11 +152,16 @@ private class ServerIconIdentity(session: FfiSession) {
 
 private val iconWork = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-// Main thread only; an entry goes once its session is closed and unreferenced.
-private val iconIdentities = java.util.WeakHashMap<FfiSession, ServerIconIdentity>()
+// By account, since every screen lifts its own wrapper of the same session; an entry is replaced
+// once its session has closed (signed out, signed in again). Main thread only.
+private val iconIdentities = mutableMapOf<FfiAccountId, ServerIconIdentity>()
 
-private fun iconIdentityOf(session: FfiSession): ServerIconIdentity =
-    iconIdentities.getOrPut(session) { ServerIconIdentity(session) }
+private fun iconIdentityOf(session: FfiSession): ServerIconIdentity {
+    val account = session.account()
+    val held = iconIdentities[account]
+    if (held != null && !held.session.isClosed()) return held
+    return ServerIconIdentity(session).also { iconIdentities[account] = it }
+}
 
 /** Each time this account's server icon changed, or every picture is to be read again. */
 private fun FfiSession.serverIconChanges(): Flow<Unit> =

@@ -23,6 +23,10 @@ internal class ComposerAutosave(
     private var pending: ComposerSave? = null
     private var job: Job? = null
 
+    // The last save the SDK did not take (other than as stale): the editor holds edits no saved
+    // draft has, until a later save or a send supersedes them.
+    private var unsaved = false
+
     /** Captures the editor as it is now and saves it once typing settles. */
     fun schedule() {
         pending?.close()
@@ -41,12 +45,16 @@ internal class ComposerAutosave(
     fun cancel() {
         pending?.close()
         pending = null
+        unsaved = false
         job?.cancel()
     }
 
-    /** Starts the pending save now (the screen was left), without waiting for the debounce. */
+    /**
+     * Starts the pending save now (the screen was left), without waiting for the debounce; with
+     * none pending, saves the editor again if the last save failed.
+     */
     fun flush() {
-        val capture = pending ?: return
+        val capture = pending ?: if (unsaved) editor.captureSave() else return
         pending = null
         job?.cancel()
         job = work.launch { saveNow(capture) }
@@ -65,6 +73,7 @@ internal class ComposerAutosave(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
+            unsaved = true
             false
         }
     }
@@ -72,21 +81,28 @@ internal class ComposerAutosave(
     /**
      * Saves [capture]. Only a save the SDK refuses as stale (another writer stored a draft since
      * this one last read it) adopts the stored revision and saves the editor as it stands now,
-     * once. Any other failure leaves the editor as it is: nothing is lost, and the next edit or
-     * flush saves again.
+     * once. Any other failure leaves the editor as it is and is remembered: the next edit saves
+     * again, and so does leaving the screen.
      */
     private suspend fun saveNow(capture: ComposerSave) {
-        try {
-            editor.save(capture, nowMicros())
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: FfiOutgoingException.StaleDraft) {
+        unsaved =
             try {
-                editor.load()
-                editor.save(editor.captureSave(), nowMicros())
+                editor.save(capture, nowMicros())
+                false
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (_: Exception) {}
-        } catch (_: Exception) {}
+            } catch (_: FfiOutgoingException.StaleDraft) {
+                try {
+                    editor.load()
+                    editor.save(editor.captureSave(), nowMicros())
+                    false
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    true
+                }
+            } catch (_: Exception) {
+                true
+            }
     }
 }

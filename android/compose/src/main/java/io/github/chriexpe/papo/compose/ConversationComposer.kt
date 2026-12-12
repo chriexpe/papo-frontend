@@ -219,8 +219,10 @@ internal class ConversationComposer(
         if (restored) autosave.schedule() else refused.keep(submission)
     }
 
-    /** Drops the refused messages the person does not want back. */
-    fun discardRefused() = refused.discard()
+    /** Drops the refused messages the person does not want back; not while a restore saves. */
+    fun discardRefused() {
+        if (!restoring) refused.discard()
+    }
 
     /**
      * Puts the refused messages (text, mentions, files, cards, a reply when none is open) back in
@@ -291,8 +293,9 @@ internal class ConversationComposer(
         autosave.flush()
     }
 
-    /** Its session closed: the captures its tray previewed go, nothing else can be done. */
+    /** Its session closed: the refused messages and the captures its tray previewed go. */
     internal fun closed() {
+        refused.discard()
         ownedFiles.values.forEach { it.delete() }
         ownedFiles.clear()
     }
